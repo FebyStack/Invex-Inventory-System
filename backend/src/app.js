@@ -20,6 +20,7 @@ const userRoutes = require('../routes/userRoute');
 const reasonCodeRoutes = require('../routes/reasonCodeRoute');
 const notificationRoutes = require('../routes/notificationRoute');
 const activityLogRoutes = require('../routes/activityLogRoute');
+const auditRoutes = require('../routes/auditRoute');
 
 // Import middleware
 const { errorHandler, asyncHandler } = require('../middleware/errorMiddleware');
@@ -63,7 +64,7 @@ app.use('/api/auth', authRoutes);
 app.use(
   ['/api/products', '/api/categories', '/api/suppliers', '/api/orders', '/api/batches', '/api/adjustments',
     '/api/transfers', '/api/locations', '/api/reports', '/api/import', '/api/export', '/api/users',
-    '/api/reason-codes', '/api/notifications', '/api/dashboard', '/api/activity-logs'],
+    '/api/reason-codes', '/api/notifications', '/api/dashboard', '/api/activity-logs', '/api/audit-logs'],
   authenticate,
   requireAssignedLocation
 );
@@ -83,6 +84,7 @@ app.use('/api/reason-codes', reasonCodeRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
+app.use('/api/audit-logs', auditRoutes);
 
 // ---------------------
 // Health Check

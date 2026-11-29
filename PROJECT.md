@@ -138,7 +138,7 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
   browser check of login, logout, wrong-password 401 and rejected-token redirect. `scripts/stock-behaviour-check.js`
   was parameterized after that run and only syntax-checked since. Teammates need `npm install` after pulling (4
   packages removed). Not tested against Supabase.
-- 2026-11-29 (two stacked PRs, not merged: `advdb/febriel-callprocedure` → main, then `advdb/febriel-procedures` → it): `database/migrations/007_procedures.sql`
+- 2026-11-29 (`callProcedure.js` merged into main as PR #5; the rest is PR #6, `advdb/febriel-procedures`, not merged): `database/migrations/007_procedures.sql`
   (all 5 procedures) and `backend/src/utils/callProcedure.js` written test-first; 26 tests in `database/tests/` pass
   (`npm test`). `sp_transfer_stock` is token-identical to proposal 5.4. `callProcedure` throws `HttpError`: P0001 and
   CHECK (23514) → 400, foreign key (23503) → 409. `sp_process_stock_out` checks stock inline (`WHERE quantity >= n`)

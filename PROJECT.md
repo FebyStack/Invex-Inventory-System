@@ -16,7 +16,12 @@ template's sample calendar, unconfirmed).
 npm install
 npm start            # node server.js, port 3000 (PORT in backend/.env)
 INVEX_PASS=<admin password> ./scripts/smoke-test.sh   # needs curl + jq, server running
+npm test             # database tests (node:test); needs local Postgres + psql, no server
 ```
+
+`npm test` drops and rebuilds `invex_test` from `database/database.sql` + every migration on each run, seeds its
+own rows (`database/tests/setup.js`), and refuses any non-local host, so it never touches Supabase or `inventory_db`.
+Defaults are macOS (`/tmp` socket, user `postgres`); elsewhere set `TEST_DB_HOST=localhost TEST_DB_PASSWORD=...`.
 
 Safe test run without touching real data (verified 2026-11-25): copy the database
 (`createdb -U postgres invex_smoke && pg_dump -U postgres -d inventory_db --no-owner --no-privileges | psql -U postgres -d invex_smoke`),
@@ -45,7 +50,7 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
   Controllers validate and send 4xx replies first, then call it; inside, stop early with `throw new HttpError(status, message)`
   (the error handler replies `{ success: false, message }`, no stack). Never call `res` or use the shared pool inside it.
   Why: hand-written transactions leaked an open one (`set-stock` 403) and held a connection during validation; the
-  Supabase pool is 3. The planned `callProcedure.js` should build on it.
+  Supabase pool is 3. `callProcedure.js` builds on it.
 - **Stock movements**: `stockModel.MOVEMENTS` is the one table of what IN / OUT / INCREASE / DECREASE / TRANSFER do to
   stock; `stockModel.applyMovement(client, type, { productId, from, to, qty }, { reverse })` applies or undoes one.
   Mirror this table when writing the PL/pgSQL procedures.
@@ -125,7 +130,7 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
 
 - `docs/` is never pushed (Febriel, 2026-11-27): it is gitignored and lives only on Febriel's disk. Teammates get
   `docs/TEAM-SETUP.md` privately. The earlier docs commit 46a304e was dropped from main. Commits never credit Claude.
-- 2026-11-27 (state machines + dead code, on branch `febriel`, pushed to origin 2026-11-27 as bd0f039 + e5977b2, not merged to main): the 10 hand-written transactions in 6 controllers now go
+- 2026-11-27 (state machines + dead code, on branch `febriel`, merged into main 2026-11-27 as a3d7d3d, PR #4): the 10 hand-written transactions in 6 controllers now go
   through `withTransaction`; stock effects go through `stockModel.applyMovement`; scanner is single-flight; session end
   is one function; the bell refetches after its socket reconnects. Checked on a local copy: 62 of 64 snapshot steps
   identical before/after, the 2 that differ are intended (`order_type` outside IN/OUT/TRANSFER is now 400 instead of a
@@ -133,6 +138,15 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
   browser check of login, logout, wrong-password 401 and rejected-token redirect. `scripts/stock-behaviour-check.js`
   was parameterized after that run and only syntax-checked since. Teammates need `npm install` after pulling (4
   packages removed). Not tested against Supabase.
+- 2026-11-29 (`callProcedure.js` merged into main as PR #5; the rest is PR #6, `advdb/febriel-procedures`, not merged): `database/migrations/007_procedures.sql`
+  (all 5 procedures) and `backend/src/utils/callProcedure.js` written test-first; 26 tests in `database/tests/` pass
+  (`npm test`). `sp_transfer_stock` is token-identical to proposal 5.4. `callProcedure` throws `HttpError`: P0001 and
+  CHECK (23514) → 400, foreign key (23503) → 409. `sp_process_stock_out` checks stock inline (`WHERE quantity >= n`)
+  because Aaron's `006_functions` is not on main; swap in `fn_validate_stock_out` at the TODO when it lands (tests
+  unchanged). Audit `changed_by` tests wait for Leo's `005_audit_logs` (also not on main). 007 applied cleanly to a
+  copy of `inventory_db`; NOT applied to `inventory_db` or Supabase yet. No controller calls the procedures yet.
+  Local `main` is stale (1841af4) and a remote named `main` also exists, so plain `main` is ambiguous: use
+  `origin/main`.
 
 ## Secrets in git history (found 2026-11-27, not rewritten)
 
@@ -168,7 +182,7 @@ history was not done. `backend/.DS_Store` and `frontend/.DS_Store` are still tra
 - Still implicit (found 2026-11-27, not changed): the import page's steps (file chosen → parsed → review → saved) and
   the add/edit/delete modal modes are tracked by DOM visibility plus loose variables per page; batch status
   (expired / expiring) is derived separately in `batches.js`, `reports.js`, `notificationService.js` and `reportModel.js`
-  with different day limits (2, 7, 30). No README, no automated tests beyond the three scripts above.
+  with different day limits (2, 7, 30). No README. Automated tests: `npm test` (database only) plus the three scripts above.
 - `DELETE /api/adjustments/:id` answers 500 when the stock can no longer be reversed (orders answer 400).
   `POST /api/locations/import-stock` with an unknown location and `POST /api/products` with an unknown category answer
   500 from the foreign key.
@@ -183,4 +197,4 @@ history was not done. `backend/.DS_Store` and `frontend/.DS_Store` are still tra
 - 2026-11-23: for the Advanced Database project only the five stock operations move into PL/pgSQL procedures; audit
   goes to a new trigger-written `audit_logs` table and `activity_logs` stays for app events. Reasons are in the plan.
 
-last Claude session: 2026-11-27
+last Claude session: 2026-11-29 16:12

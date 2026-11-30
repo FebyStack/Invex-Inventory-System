@@ -11,7 +11,7 @@ body:
       "username": "newuser_test",
       "full_name": "New Test User",
       "email": "newuser@invex.com",
-      "password": "securePass123",
+      "password": "{{userPassword}}",
       "role": "staff"
     }
 scripts:

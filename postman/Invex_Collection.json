@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Invex API",
-    "description": "Every Invex endpoint in run order. Set adminUsername and adminPassword in the environment (never commit them), run the whole collection on a test copy of the database, and every request checks its status. Ids created along the way are saved as environment variables and deleted again in Clean-up.",
+    "description": "Every Invex endpoint in run order. Set adminUsername, adminPassword, staffPassword, staffPasswordNew and userPassword in the environment (never commit them), run the whole collection on a test copy of the database, and every request checks its status. Ids created along the way are saved as environment variables and deleted again in Clean-up.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -40,7 +40,7 @@
                 "exec": [
                   "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
                   "if ([200].includes(pm.response.code)) pm.environment.set('adminToken', String(pm.response.json().token));",
-                  "pm.environment.set('run', String(Date.now()).slice(-8)); pm.environment.set('staffPassword', 'StaffTest2026x');"
+                  "pm.environment.set('run', String(Date.now()).slice(-8)); ['staffPassword', 'staffPasswordNew', 'userPassword'].forEach(k => { if (!pm.environment.get(k)) throw new Error('Set ' + k + ' in the Postman environment'); });"
                 ]
               }
             }
@@ -244,7 +244,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"current_password\": \"{{staffPassword}}\",\n  \"new_password\": \"StaffTest2026y\"\n}",
+              "raw": "{\n  \"current_password\": \"{{staffPassword}}\",\n  \"new_password\": \"{{staffPasswordNew}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -258,8 +258,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
-                  "if (pm.response.code === 200) pm.environment.set('staffPassword', 'StaffTest2026y');"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
                 ]
               }
             }
@@ -2781,7 +2780,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"pm_user_{{run}}\",\n  \"password\": \"StaffTest2026x\",\n  \"full_name\": \"Postman Staff User\",\n  \"email\": \"pm_user_{{run}}@example.test\",\n  \"role\": \"staff\",\n  \"location_id\": \"{{locationId}}\"\n}",
+              "raw": "{\n  \"username\": \"pm_user_{{run}}\",\n  \"password\": \"{{userPassword}}\",\n  \"full_name\": \"Postman Staff User\",\n  \"email\": \"pm_user_{{run}}@example.test\",\n  \"role\": \"staff\",\n  \"location_id\": \"{{locationId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

@@ -2,7 +2,8 @@
 
 Run: python3 postman/build_collection.py
 The collection creates its own test data (ids saved as environment variables) and deletes it at the end.
-Credentials come from the environment (adminUsername / adminPassword), never from this file.
+Credentials come from the Postman environment (adminUsername, adminPassword, staffPassword, staffPasswordNew,
+userPassword), never from this file.
 """
 import json
 from pathlib import Path
@@ -43,7 +44,9 @@ RUN = '{{run}}'
 req('Auth', 'Login (super admin)', 'POST', '/auth/login', 200,
     {'username': '{{adminUsername}}', 'password': '{{adminPassword}}'}, token=None,
     save={'adminToken': f'{J}.token'},
-    script="pm.environment.set('run', String(Date.now()).slice(-8)); pm.environment.set('staffPassword', 'StaffTest2026x');")
+    script="pm.environment.set('run', String(Date.now()).slice(-8)); "
+           "['staffPassword', 'staffPasswordNew', 'userPassword'].forEach(k => { if (!pm.environment.get(k)) "
+           "throw new Error('Set ' + k + ' in the Postman environment'); });")
 req('Auth', 'Login – wrong password (401)', 'POST', '/auth/login', 401,
     {'username': '{{adminUsername}}', 'password': 'not-the-password'}, token=None)
 req('Auth', 'Register a new hire', 'POST', '/auth/register', 201,
@@ -57,8 +60,7 @@ req('Auth', 'Login (new hire)', 'POST', '/auth/login', 200,
 req('Auth', 'Get me (new hire)', 'GET', '/auth/me', 200, token='staffToken',
     save={'staffUserId': f'({J}.data || {J}.user).id'})
 req('Auth', 'Change password (new hire)', 'PUT', '/auth/change-password', 200,
-    {'current_password': '{{staffPassword}}', 'new_password': 'StaffTest2026y'}, token='staffToken',
-    script="if (pm.response.code === 200) pm.environment.set('staffPassword', 'StaffTest2026y');")
+    {'current_password': '{{staffPassword}}', 'new_password': '{{staffPasswordNew}}'}, token='staffToken')
 req('Auth', 'Get products – no token (401)', 'GET', '/products', 401, token=None)
 
 # ── Locations ──
@@ -206,7 +208,7 @@ req('Activity Logs', 'Activity logs – staff token (403)', 'GET', '/activity-lo
 
 # ── Users ──
 req('Users', 'Create user (staff)', 'POST', '/users', 201,
-    {'username': f'pm_user_{RUN}', 'password': 'StaffTest2026x', 'full_name': 'Postman Staff User',
+    {'username': f'pm_user_{RUN}', 'password': '{{userPassword}}', 'full_name': 'Postman Staff User',
      'email': f'pm_user_{RUN}@example.test', 'role': 'staff', 'location_id': '{{locationId}}'},
     save={'userId': f'{J}.data.id'})
 req('Users', 'Get all users', 'GET', '/users', 200)
@@ -237,8 +239,8 @@ for folder, item in ITEMS:
 order = list(folders)
 collection = {
     'info': {'name': 'Invex API', 'description': (
-        'Every Invex endpoint in run order. Set adminUsername and adminPassword in the environment (never commit '
-        'them), run the whole collection on a test copy of the database, and every request checks its status. '
+        'Every Invex endpoint in run order. Set adminUsername, adminPassword, staffPassword, staffPasswordNew and userPassword in the '
+        'environment (never commit them), run the whole collection on a test copy of the database, and every request checks its status. '
         'Ids created along the way are saved as environment variables and deleted again in Clean-up.'),
         'schema': 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'},
     'item': [{'name': f, 'item': [it for fo, it in ITEMS if fo == f]} for f in order],
@@ -256,6 +258,9 @@ env = {'name': 'Invex Local', 'values': [
     {'key': 'baseUrl', 'value': 'http://localhost:3000/api', 'enabled': True},
     {'key': 'adminUsername', 'value': '', 'enabled': True},
     {'key': 'adminPassword', 'value': '', 'type': 'secret', 'enabled': True},
+    {'key': 'staffPassword', 'value': '', 'type': 'secret', 'enabled': True},
+    {'key': 'staffPasswordNew', 'value': '', 'type': 'secret', 'enabled': True},
+    {'key': 'userPassword', 'value': '', 'type': 'secret', 'enabled': True},
     {'key': 'adminToken', 'value': '', 'enabled': True},
     {'key': 'staffToken', 'value': '', 'enabled': True}]}
 (HERE / 'Invex_Environment.json').write_text(json.dumps(env, indent=2) + '\n')

@@ -10,7 +10,7 @@ body:
     {
       "username": "forbidden_user",
       "full_name": "Should Fail",
-      "password": "pass123",
+      "password": "{{userPassword}}",
       "role": "staff"
     }
 scripts:

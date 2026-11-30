@@ -9,6 +9,8 @@ node_modules/
 backend/.env
 !.env.example
 !backend/.env.example
+!frontend/.env.example
+!backend/.env.supabase.example
 *.pem
 *.key
 *.p12

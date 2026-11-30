@@ -1,4 +1,4 @@
-const { query } = require('../src/config/db');
+const { query, hasDbConfig } = require('../src/config/db');
 const env = require('../src/config/env');
 const notificationModel = require('../models/notificationModel');
 const realtimeService = require('./realtimeService');
@@ -277,7 +277,10 @@ function requestScan() {
 let intervalHandle = null;
 function start(intervalMs = 15 * 60 * 1000) {
   if (intervalHandle) return;
-  // First scan after a short delay so the server has fully booted.
+  if (!hasDbConfig()) {
+    console.log('[notifications] scanner disabled (database not configured).');
+    return;
+  }
   setTimeout(() => {
     runScan().catch((err) => console.error('[notifications] initial scan failed:', err));
   }, 5000);

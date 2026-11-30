@@ -1,7 +1,8 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
-const { query } = require('./config/db');
+const config = require('./config/env');
+const { query, hasDbConfig } = require('./config/db');
 
 // Import route modules
 const authRoutes = require('../routes/authRoute');
@@ -29,6 +30,8 @@ const app = express();
 // Global Middleware
 // ---------------------
 app.use(cors({
+  origin: config.corsOrigin ? config.corsOrigin.split(',').map(s => s.trim()).filter(Boolean) : true,
+  credentials: true,
   exposedHeaders: ['Content-Disposition'],
 }));
 app.use(express.json());
@@ -37,12 +40,14 @@ app.use(express.urlencoded({ extended: true }));
 // ---------------------
 // Static Files
 // ---------------------
+const frontendDist = path.join(__dirname, '..', '..', 'frontend', 'dist');
+const frontendPublic = path.join(__dirname, '..', '..', 'frontend', 'public');
+const frontendDir = require('fs').existsSync(frontendDist) ? frontendDist : frontendPublic;
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
-app.use(express.static(path.join(__dirname, '..', '..', 'frontend', 'public')));
-app.use('/css', express.static(path.join(__dirname, '..', '..', 'frontend', 'css')));
-app.use('/js', express.static(path.join(__dirname, '..', '..', 'frontend', 'js')));
-app.use('/components', express.static(path.join(__dirname, '..', '..', 'frontend', 'components')));
-app.use('/assets', express.static(path.join(__dirname, '..', '..', 'frontend', 'assets')));
+app.use(express.static(frontendDir));
+app.use('/assets', express.static(path.join(frontendDir, 'assets')));
+app.use('/assets', express.static(path.join(__dirname, '..', '..', 'frontend', 'public', 'assets')));
+app.use('/assets', express.static(path.join(__dirname, '..', '..', 'frontend-legacy', 'assets')));
 
 const dashboardRoutes = require('../routes/dashboardRoute');
 
@@ -72,17 +77,25 @@ app.use('/api/activity-logs', activityLogRoutes);
 app.get(
   '/api/health',
   asyncHandler(async (req, res) => {
-    await query('SELECT 1');
-
-    res.json({
-      status: 'ok',
-      database: 'ok',
-      timestamp: new Date().toISOString(),
-      name: 'Invex API',
-      version: '1.0.0',
-    });
+    let database = 'not_configured';
+    if (hasDbConfig()) {
+      try { await query('SELECT 1'); database = 'ok'; }
+      catch (e) { database = 'error'; }
+    }
+    res.json({ status: 'ok', database, timestamp: new Date().toISOString(), name: 'Invex API', version: '1.0.0' });
   })
 );
+
+// ---------------------
+// SPA fallback (React Router)
+// ---------------------
+app.get('*', (req, res, next) => {
+  if (req.path.startsWith('/api') || req.path.startsWith('/uploads') || req.path.startsWith('/ws')) return next();
+  const fs = require('fs');
+  const indexPath = path.join(frontendDir, 'index.html');
+  if (fs.existsSync(indexPath)) return res.sendFile(indexPath);
+  return next();
+});
 
 // ---------------------
 // Error Handling
@@ -90,3 +103,5 @@ app.get(
 app.use(errorHandler);
 
 module.exports = app;
+
+// SPA fallback for React Router (after API routes, before error handler would catch? place before error handler)

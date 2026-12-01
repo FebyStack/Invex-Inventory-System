@@ -91,7 +91,7 @@
   text-transform: uppercase;
 }
 
-.cat-name {
+.categories-page .cat-name {
   font-size: 15px;
   font-weight: 500;
   color: var(--fg-1);
@@ -206,12 +206,12 @@
 /* ── Modal additions (color picker) ──────────────── */
 .cat-modal .modal-content { max-width: 460px; }
 
-.color-picker {
+.categories-page .color-picker {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
 }
-.color-picker .swatch {
+.categories-page .color-picker .swatch {
   width: 26px;
   height: 26px;
   border-radius: 50%;
@@ -221,8 +221,8 @@
   box-shadow: none;
   transition: transform 120ms ease;
 }
-.color-picker .swatch:hover { transform: scale(1.1); }
-.color-picker .swatch.selected {
+.categories-page .color-picker .swatch:hover { transform: scale(1.1); }
+.categories-page .color-picker .swatch.selected {
   border-color: var(--fg-1);
   outline: 1px solid var(--border);
 }

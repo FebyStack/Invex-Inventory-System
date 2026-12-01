@@ -4,7 +4,20 @@ import AppLayout from '@/components/AppLayout';
 import LoginPage from '@/pages/LoginPage';
 import RegisterPage from '@/pages/RegisterPage';
 import DashboardPage from '@/pages/DashboardPage';
-import SimplePage from '@/pages/SimplePage';
+import UsersPage from '@/pages/UsersPage';
+import ProductsPage from '@/pages/ProductsPage';
+import BatchesPage from '@/pages/BatchesPage';
+import StockHistoryPage from '@/pages/StockHistoryPage';
+import OrdersPage from '@/pages/OrdersPage';
+import AdjustmentsPage from '@/pages/AdjustmentsPage';
+import ReasonCodesPage from '@/pages/ReasonCodesPage';
+import LocationsPage from '@/pages/LocationsPage';
+import CategoriesPage from '@/pages/CategoriesPage';
+import SuppliersPage from '@/pages/SuppliersPage';
+import ReportsPage from '@/pages/ReportsPage';
+import ImportExportPage from '@/pages/ImportExportPage';
+import ActivityLogPage from '@/pages/ActivityLogPage';
+import ProfilePage from '@/pages/ProfilePage';
 
 export default function App() {
   return (
@@ -15,21 +28,21 @@ export default function App() {
         <Route element={<AppLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<DashboardPage />} />
-          <Route path="products" element={<SimplePage title="Products" endpoint="/products" />} />
-          <Route path="categories" element={<SimplePage title="Categories" endpoint="/categories" />} />
-          <Route path="suppliers" element={<SimplePage title="Suppliers" endpoint="/suppliers" />} />
-          <Route path="locations" element={<SimplePage title="Locations" endpoint="/locations" />} />
-          <Route path="batches" element={<SimplePage title="Batches" endpoint="/batches" />} />
-          <Route path="orders" element={<SimplePage title="Orders" endpoint="/orders" />} />
-          <Route path="adjustments" element={<SimplePage title="Adjustments" endpoint="/adjustments" />} />
-          <Route path="reports" element={<SimplePage title="Reports" endpoint="/reports/dashboard" />} />
-          <Route path="import-export" element={<SimplePage title="Import / Export" endpoint="/products" />} />
-          <Route path="profile" element={<SimplePage title="Profile" endpoint="/auth/me" />} />
-          <Route path="stock-history" element={<SimplePage title="Stock History" endpoint="/reports/movement-log" />} />
+          <Route path="products" element={<ProductsPage />} />
+          <Route path="categories" element={<CategoriesPage />} />
+          <Route path="suppliers" element={<SuppliersPage />} />
+          <Route path="locations" element={<LocationsPage />} />
+          <Route path="batches" element={<BatchesPage />} />
+          <Route path="orders" element={<OrdersPage />} />
+          <Route path="adjustments" element={<AdjustmentsPage />} />
+          <Route path="reports" element={<ReportsPage />} />
+          <Route path="import-export" element={<ImportExportPage />} />
+          <Route path="profile" element={<ProfilePage />} />
+          <Route path="stock-history" element={<StockHistoryPage />} />
           <Route element={<ProtectedRoute adminOnly />}>
-            <Route path="users" element={<SimplePage title="Users" endpoint="/users" />} />
-            <Route path="activity-log" element={<SimplePage title="Activity Log" endpoint="/activity-logs" />} />
-            <Route path="reason-codes" element={<SimplePage title="Reason Codes" endpoint="/reason-codes" />} />
+            <Route path="users" element={<UsersPage />} />
+            <Route path="activity-log" element={<ActivityLogPage />} />
+            <Route path="reason-codes" element={<ReasonCodesPage />} />
           </Route>
         </Route>
       </Route>

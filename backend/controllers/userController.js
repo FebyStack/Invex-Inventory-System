@@ -1,8 +1,26 @@
 const userModel = require('../models/userModel');
 const { logActivity } = require('../src/utils/logger');
 const { validatePassword } = require('../src/utils/passwordPolicy');
+const supabaseAuth = require('../services/supabaseAuthService');
 
 const VALID_ROLES = ['super_admin', 'sub_admin', 'staff'];
+
+/**
+ * Supabase sign-in mode: bring a user's Supabase account in line with their invex.users row after an admin edit.
+ * Creates the account when the user has none yet and the admin set a password.
+ */
+async function syncSignIn(user, password) {
+  const account = await supabaseAuth.findByInvexId(user.id);
+  if (!account) {
+    if (password && user.email) await supabaseAuth.createLinkedUser({ email: user.email, password, invexId: user.id });
+    return;
+  }
+  const changes = {
+    ...(password && { password }),
+    ...(user.email && user.email.toLowerCase() !== (account.email || '').toLowerCase() && { email: user.email, email_confirm: true }),
+  };
+  if (Object.keys(changes).length) await supabaseAuth.updateUser(account.id, changes);
+}
 const ROLES_REQUIRING_LOCATION = ['sub_admin', 'staff'];
 
 /**
@@ -100,7 +118,21 @@ exports.createUser = async (req, res, next) => {
       });
     }
 
+    const supabaseOn = supabaseAuth.isSupabaseAuthConfigured();
+    if (supabaseOn && !email) {
+      return res.status(400).json({ success: false, message: 'email is required: it is the sign-in for this user.' });
+    }
+
     const user = await userModel.createUser({ username, full_name, email, password, role, location_id });
+    if (supabaseOn) {
+      // No DB connection is held while Supabase answers; if the sign-in cannot be made, the new row is removed.
+      try {
+        await supabaseAuth.createLinkedUser({ email, password, invexId: user.id });
+      } catch (err) {
+        await userModel.deleteNewUser(user.id);
+        throw err;
+      }
+    }
 
     // Log activity (fire-and-forget)
     void logActivity(req.user.id, 'CREATE_USER', 'users', user.id, {
@@ -111,6 +143,10 @@ exports.createUser = async (req, res, next) => {
 
     return res.status(201).json({ success: true, data: user });
   } catch (err) {
+    if (err.statusCode === 409) {
+      return res.status(409).json({ success: false, message: 'That email already has a sign-in account.' });
+    }
+    if (err.statusCode) return res.status(err.statusCode).json({ success: false, message: err.message });
     // Handle unique constraint violation (duplicate username or email)
     if (err.code === '23505') {
       return res.status(409).json({
@@ -211,8 +247,26 @@ exports.updateUser = async (req, res, next) => {
       updatedFields: Object.keys(req.body),
     });
 
+    // Password or email changes reach the Supabase sign-in too. Done after the save, holding no DB connection; the
+    // sync is idempotent, so if it fails the admin saves again.
+    const newPassword = password || undefined;
+    if (supabaseAuth.isSupabaseAuthConfigured() && (newPassword || email !== undefined)) {
+      try {
+        await syncSignIn(updated, newPassword);
+      } catch (e) {
+        return res.status(e.statusCode === 409 ? 409 : 502).json({
+          success: false,
+          message: `Saved, but the sign-in was not updated (${e.statusCode === 409 ? 'that email already has a sign-in account' : e.message}). Save again to retry.`,
+        });
+      }
+    }
+
     return res.json({ success: true, data: updated });
   } catch (err) {
+    if (err.statusCode === 409) {
+      return res.status(409).json({ success: false, message: 'That email already has a sign-in account.' });
+    }
+    if (err.statusCode) return res.status(err.statusCode).json({ success: false, message: err.message });
     if (err.code === '23505') {
       return res.status(409).json({
         success: false,
@@ -247,6 +301,17 @@ exports.deleteUser = async (req, res, next) => {
 
     if (!deleted) {
       return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    // Supabase sign-in mode: remove the sign-in too. Even if this fails, the user has no access: requests need an
+    // active invex.users row.
+    if (supabaseAuth.isSupabaseAuthConfigured()) {
+      try {
+        const account = await supabaseAuth.findByInvexId(deleted.id);
+        if (account) await supabaseAuth.deleteUser(account.id);
+      } catch (e) {
+        console.error('[users] Supabase account not removed:', e.message);
+      }
     }
 
     // Log activity (fire-and-forget)

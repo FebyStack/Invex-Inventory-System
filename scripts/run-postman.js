@@ -2,7 +2,9 @@
 /**
  * Run postman/Invex_Collection.json from the terminal, with no extra packages, and report every check.
  *
- *   INVEX_URL=http://localhost:3100/api INVEX_USER=<super admin> INVEX_PASS=<password> node scripts/run-postman.js
+ *   INVEX_URL=http://localhost:3100/api INVEX_USER=<super admin> INVEX_PASS=<password> \
+ *   INVEX_STAFF_PASS=<pw> INVEX_STAFF_PASS_NEW=<pw> INVEX_USER_PASS=<pw> node scripts/run-postman.js
+ * The last three are passwords for the throwaway accounts the collection creates; pick any that meet the policy.
  *
  * Optional: --json <file> writes the results (no credentials) for the test sheet or the proposal.
  * Supports the parts of Postman the collection uses: {{variables}}, bearer auth, raw JSON and file uploads,
@@ -21,6 +23,13 @@ env.adminUsername = process.env.INVEX_USER || env.adminUsername;
 env.adminPassword = process.env.INVEX_PASS || env.adminPassword;
 if (!env.adminUsername || !env.adminPassword) {
   console.error('Set INVEX_USER and INVEX_PASS (a super admin account).');
+  process.exit(2);
+}
+const testPasswords = { staffPassword: 'INVEX_STAFF_PASS', staffPasswordNew: 'INVEX_STAFF_PASS_NEW', userPassword: 'INVEX_USER_PASS' };
+for (const [key, name] of Object.entries(testPasswords)) env[key] = process.env[name] || env[key];
+const missing = Object.entries(testPasswords).filter(([key]) => !env[key]).map(([, name]) => name);
+if (missing.length) {
+  console.error(`Set ${missing.join(', ')} (passwords for the test accounts the collection creates).`);
   process.exit(2);
 }
 const jsonOut = process.argv.includes('--json') ? process.argv[process.argv.indexOf('--json') + 1] : null;

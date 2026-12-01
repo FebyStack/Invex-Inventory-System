@@ -23,6 +23,8 @@ const activityLogRoutes = require('../routes/activityLogRoute');
 
 // Import middleware
 const { errorHandler, asyncHandler } = require('../middleware/errorMiddleware');
+const { authenticate } = require('../middleware/authMiddleware');
+const { requireAssignedLocation } = require('../middleware/roleMiddleware');
 
 const app = express();
 
@@ -55,6 +57,17 @@ const dashboardRoutes = require('../routes/dashboardRoute');
 // API Routes
 // ---------------------
 app.use('/api/auth', authRoutes);
+
+// Staff and sub-admins can sign in before a super admin assigns their location, but use nothing else until then
+// (403 NO_LOCATION_ASSIGNMENT; the React app shows a blocking pop-up). /api/auth above stays open for them.
+app.use(
+  ['/api/products', '/api/categories', '/api/suppliers', '/api/orders', '/api/batches', '/api/adjustments',
+    '/api/transfers', '/api/locations', '/api/reports', '/api/import', '/api/export', '/api/users',
+    '/api/reason-codes', '/api/notifications', '/api/dashboard', '/api/activity-logs'],
+  authenticate,
+  requireAssignedLocation
+);
+
 app.use('/api/products', productRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/suppliers', supplierRoutes);
@@ -103,5 +116,3 @@ app.get('*', (req, res, next) => {
 app.use(errorHandler);
 
 module.exports = app;
-
-// SPA fallback for React Router (after API routes, before error handler would catch? place before error handler)

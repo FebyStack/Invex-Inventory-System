@@ -8,7 +8,7 @@ body:
   content: |-
     {
       "username": "admin",
-      "password": "admin123"
+      "password": "{{adminPassword}}"
     }
 scripts:
   - type: afterResponse

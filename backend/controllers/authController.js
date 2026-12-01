@@ -6,43 +6,87 @@ const { logActivity } = require('../src/utils/logger');
 const { validatePassword } = require('../src/utils/passwordPolicy');
 const supabaseAuth = require('../services/supabaseAuthService');
 
+// Two sign-in modes. With SUPABASE_URL + SUPABASE_SECRET_KEY set, Supabase Auth checks passwords and issues the
+// tokens (see services/supabaseAuthService.js). Without them, the backend checks the bcrypt hash and signs its own JWT
+// (local development and the test scripts).
+
 const signToken = (user) =>
-  jwt.sign({ id: user.id, username: user.username, role: user.role, location_id: user.location_id ?? null }, config.jwt.secret, { expiresIn: config.jwt.expiresIn || '8h' });
+  jwt.sign(
+    // `location_id` is on the token so the role middleware can scope queries without a DB lookup per request.
+    { id: user.id, username: user.username, role: user.role, location_id: user.location_id ?? null },
+    config.jwt.secret,
+    { expiresIn: '8h' }
+  );
 
-const safeUser = (user) => ({ id: user.id, username: user.username, full_name: user.full_name, email: user.email, role: user.role, location_id: user.location_id ?? null });
-
-const syntheticUserFromSupabase = (supaUser) => ({
-  id: 0,
-  username: supaUser.user_metadata?.username || (supaUser.email || 'user').split('@')[0],
-  full_name: supaUser.user_metadata?.full_name || supaUser.user_metadata?.name || (supaUser.email || 'User'),
-  email: supaUser.email || '',
-  role: supaUser.app_metadata?.role || supaUser.user_metadata?.role || 'super_admin',
-  location_id: null,
+const safeUser = (user) => ({
+  id: user.id,
+  username: user.username,
+  full_name: user.full_name,
+  email: user.email,
+  role: user.role,
+  location_id: user.location_id ?? null,
 });
+
+/**
+ * Public sign-up is open only with the backend's own JWT login (local development and the test scripts). With
+ * Supabase Auth, super admins create every account (POST /api/users), so nobody can claim someone else's email.
+ */
+const registrationOpen = () => !supabaseAuth.isSupabaseAuthConfigured();
+
+/** GET /api/auth/options — what the sign-in pages should offer. */
+exports.options = (req, res) => res.json({ success: true, registration_open: registrationOpen() });
 
 exports.register = async (req, res, next) => {
   try {
+    if (!registrationOpen()) {
+      return res.status(403).json({
+        success: false,
+        code: 'REGISTRATION_CLOSED',
+        message: 'Accounts are created by a super admin. Ask one to add you.',
+      });
+    }
+
     const { username, password, full_name, email, role: requestedRole } = req.body;
-    const role = 'staff';
-    if (!username || !password || !full_name || !email) return res.status(400).json({ success: false, message: 'Username, password, full name, and email are required.' });
-    if (requestedRole && requestedRole !== 'staff') return res.status(403).json({ success: false, message: 'Registration with privileged roles is not allowed. Please contact an administrator.' });
+    const role = 'staff'; // Public registration is always staff, with no location until a super admin assigns one.
+
+    if (!username || !password || !full_name || !email) {
+      return res.status(400).json({ success: false, message: 'Username, password, full name, and email are required.' });
+    }
+
+    // Security: block explicit attempts to register with privileged roles
+    if (requestedRole && requestedRole !== 'staff') {
+      void logActivity(0, 'SECURITY_VIOLATION', 'auth', null, {
+        username,
+        email,
+        attemptedRole: requestedRole,
+        message: 'Unauthorized attempt to register with privileged role via public endpoint.',
+      });
+      return res.status(403).json({
+        success: false,
+        message: 'Registration with privileged roles is not allowed. Please contact an administrator.',
+      });
+    }
+
     const pwCheck = validatePassword(password);
     if (!pwCheck.ok) return res.status(400).json({ success: false, code: 'WEAK_PASSWORD', message: pwCheck.message });
 
-    if (supabaseAuth.isSupabaseAuthConfigured()) {
-      try {
-        const sb = await supabaseAuth.signUp({ email, password, options: { data: { full_name, username } } });
-        let newUser = null;
-        try { newUser = await userModel.createWithHashedPassword({ username, password: await bcrypt.hash(password, 10), full_name, email, role }); } catch {}
-        return res.status(201).json({ success: true, message: sb?.session ? 'User registered successfully.' : 'User registered. Check email for confirmation before signing in.', user: newUser || { username, full_name, email, role }, supabase: { email_confirmation_required: !sb?.session } });
-      } catch (e) { return res.status(e.statusCode || 400).json({ success: false, message: e.message || 'Registration failed.' }); }
+    if (await userModel.usernameExists(username)) {
+      return res.status(400).json({ success: false, message: 'Username is already taken.' });
     }
 
-    if (await userModel.usernameExists(username)) return res.status(400).json({ success: false, message: 'Username is already taken.' });
     const hashedPassword = await bcrypt.hash(password, 10);
     const newUser = await userModel.createWithHashedPassword({ username, password: hashedPassword, full_name, email, role });
+
+    void logActivity(newUser.id, 'REGISTER', 'users', newUser.id, {
+      username: newUser.username,
+      full_name: newUser.full_name,
+      message: 'New user registered successfully.',
+    });
+
     return res.status(201).json({ success: true, message: 'User registered successfully.', user: newUser });
-  } catch (error) { return next(error); }
+  } catch (error) {
+    return next(error);
+  }
 };
 
 exports.login = async (req, res, next) => {
@@ -50,51 +94,151 @@ exports.login = async (req, res, next) => {
     const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
     const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
     const password = typeof req.body.password === 'string' ? req.body.password : '';
-    if ((!email && !username) || !password) return res.status(400).json({ success: false, message: 'Email/username and password are required.' });
 
-    if (supabaseAuth.isSupabaseAuthConfigured()) {
-      let loginEmail = email;
-      if (!loginEmail && username) {
-        try { const byUsername = await userModel.findByUsernameWithPassword(username); loginEmail = byUsername?.email || ''; } catch {}
-        if (!loginEmail) loginEmail = username.includes('@') ? username : '';
-        if (!loginEmail) return res.status(400).json({ success: false, message: 'Please sign in with your email when using Supabase Auth.' });
-      }
-      const data = await supabaseAuth.signInWithPassword(loginEmail, password);
-      const supaUser = data.user;
-      let localUser = null;
-      try { localUser = await userModel.getByEmail(supaUser.email); } catch {}
-      const user = localUser ? safeUser(localUser) : syntheticUserFromSupabase(supaUser);
-      try { if (localUser) void logActivity(localUser.id, 'LOGIN', 'users', localUser.id, { username: localUser.username, auth: 'supabase' }); } catch {}
-      return res.json({ success: true, message: 'Login successful.', token: data.session.access_token, refresh_token: data.session.refresh_token, expires_at: data.session.expires_at, user });
+    if ((!email && !username) || !password) {
+      return res.status(400).json({ success: false, message: 'Email or username, and password, are required.' });
     }
 
-    if (!username) return res.status(400).json({ success: false, message: 'Username and password are required.' });
+    if (supabaseAuth.isSupabaseAuthConfigured()) {
+      const loginEmail = email || (await userModel.findByUsernameWithPassword(username))?.email;
+      const invalid = () => res.status(401).json({ success: false, message: 'Invalid email/username or password.' });
+      if (!loginEmail) return invalid();
+
+      let data;
+      try {
+        data = await supabaseAuth.signInWithPassword(loginEmail, password);
+      } catch (err) {
+        if (err.statusCode === 503) return res.status(503).json({ success: false, message: err.message });
+        return invalid();
+      }
+
+      const invexId = supabaseAuth.invexUserId(data.user);
+      const user = invexId && await userModel.getUserById(invexId);
+      if (!user) {
+        void supabaseAuth.signOut(data.session.access_token);
+        return res.status(403).json({ success: false, code: 'NO_PROFILE', message: 'This sign-in has no Invex account. Ask a super admin.' });
+      }
+
+      void logActivity(user.id, 'LOGIN', 'users', user.id, {
+        username: user.username,
+        full_name: user.full_name,
+        message: 'User logged in successfully.',
+      });
+      return res.json({
+        success: true,
+        message: 'Login successful.',
+        token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+        expires_at: data.session.expires_at,
+        user: safeUser(user),
+      });
+    }
+
+    if (!username) return res.status(400).json({ success: false, message: 'Sign in with your username.' });
     const user = await userModel.findByUsernameWithPassword(username);
-    if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ success: false, message: 'Invalid username or password.' });
-    const token = signToken(user);
-    return res.json({ success: true, message: 'Login successful.', token, user: safeUser(user) });
-  } catch (error) { return next(error); }
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+      return res.status(401).json({ success: false, message: 'Invalid username or password.' });
+    }
+
+    void logActivity(user.id, 'LOGIN', 'users', user.id, {
+      username: user.username,
+      full_name: user.full_name,
+      message: 'User logged in successfully.',
+    });
+    return res.json({ success: true, message: 'Login successful.', token: signToken(user), user: safeUser(user) });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/** POST /api/auth/refresh — trades a Supabase refresh token for a new access token (Supabase mode only). */
+exports.refresh = async (req, res, next) => {
+  try {
+    if (!supabaseAuth.isSupabaseAuthConfigured()) {
+      return res.status(400).json({ success: false, message: 'Token refresh is not used with this sign-in mode.' });
+    }
+    const refreshToken = typeof req.body.refresh_token === 'string' ? req.body.refresh_token : '';
+    if (!refreshToken) return res.status(400).json({ success: false, message: 'refresh_token is required.' });
+
+    let session;
+    try {
+      session = await supabaseAuth.refreshSession(refreshToken);
+    } catch (err) {
+      if (err.statusCode === 503) return res.status(503).json({ success: false, message: err.message });
+      return res.status(401).json({ success: false, code: 'TOKEN_EXPIRED', message: 'Session expired. Please sign in again.' });
+    }
+    return res.json({
+      success: true,
+      token: session.access_token,
+      refresh_token: session.refresh_token,
+      expires_at: session.expires_at,
+    });
+  } catch (error) {
+    return next(error);
+  }
 };
 
 exports.logout = async (req, res, next) => {
   try {
-    const token = (req.headers.authorization || '').startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : null;
-    if (supabaseAuth.isSupabaseAuthConfigured() && token) await supabaseAuth.signOut(token).catch(() => {});
+    if (supabaseAuth.isSupabaseAuthConfigured()) await supabaseAuth.signOut(req.authToken);
+    void logActivity(req.user.id, 'LOGOUT', 'users', req.user.id, {
+      username: req.user.username,
+      message: 'User logged out successfully.',
+    });
     return res.json({ success: true, message: 'Logout successful.' });
-  } catch (error) { return next(error); }
+  } catch (error) {
+    return next(error);
+  }
 };
 
 exports.getMe = async (req, res, next) => {
   try {
-    if (req.user?.id === 0) return res.json({ success: true, user: req.user });
     const user = await userModel.getUserById(req.user.id);
     if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
-    return res.json({ success: true, user });
-  } catch (error) { return next(error); }
+
+    // The backend's own JWT carries role and location, so after an admin changes either, hand back a token that
+    // matches the database. Supabase tokens need nothing: role and location are read per request.
+    const changed = user.role !== req.user.role || (user.location_id ?? null) !== req.user.location_id;
+    const token = !supabaseAuth.isSupabaseAuthConfigured() && changed ? signToken(user) : undefined;
+    return res.json({ success: true, user, ...(token && { token }) });
+  } catch (error) {
+    return next(error);
+  }
 };
 
 exports.changePassword = async (req, res, next) => {
   try {
-    return res.status(501).json({ success: false, message: 'Password change through this endpoint is not configured for Supabase-only auth yet.' });
-  } catch (error) { return next(error); }
+    const { current_password, new_password } = req.body;
+    if (!current_password || !new_password) {
+      return res.status(400).json({ success: false, message: 'Current password and new password are required.' });
+    }
+
+    const pwCheck = validatePassword(new_password);
+    if (!pwCheck.ok) return res.status(400).json({ success: false, code: 'WEAK_PASSWORD', message: pwCheck.message });
+
+    if (supabaseAuth.isSupabaseAuthConfigured()) {
+      let check;
+      try {
+        check = await supabaseAuth.signInWithPassword(req.user.email, current_password);
+      } catch (err) {
+        if (err.statusCode === 503) return res.status(503).json({ success: false, message: err.message });
+        return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
+      }
+      void supabaseAuth.signOut(check.session.access_token); // that sign-in was only a password check
+      await supabaseAuth.updateUser(req.user.supabase_id, { password: new_password });
+    } else {
+      const user = await userModel.getUserWithPasswordById(req.user.id);
+      if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+      if (!(await bcrypt.compare(current_password, user.password))) {
+        return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
+      }
+    }
+
+    // Kept in sync in both modes, so switching modes never strands a user.
+    await userModel.updatePasswordHash(req.user.id, await bcrypt.hash(new_password, 10));
+    void logActivity(req.user.id, 'CHANGE_PASSWORD', 'users', req.user.id);
+    return res.json({ success: true, message: 'Password changed successfully.' });
+  } catch (error) {
+    return next(error);
+  }
 };

@@ -1,0 +1,67 @@
+// Throwaway database for the database tests. Every run rebuilds `invex_test` from the repo files
+// (database/database.sql, then every database/migrations/0*.sql in name order), so the tests always run
+// against what a fresh build gives. It never touches Supabase, `inventory_db` or `invex`.
+//
+// Needs a local PostgreSQL and the psql / createdb / dropdb commands. Defaults fit macOS (socket in /tmp,
+// user postgres, no password); elsewhere set TEST_DB_HOST=localhost and TEST_DB_PASSWORD.
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { Client } = require('pg');
+
+const root = path.resolve(__dirname, '../..');
+const DB = {
+  host: process.env.TEST_DB_HOST || '/tmp',
+  port: Number(process.env.TEST_DB_PORT) || 5432,
+  user: process.env.TEST_DB_USER || 'postgres',
+  password: process.env.TEST_DB_PASSWORD || '',
+  database: 'invex_test',
+};
+if (!/^(\/|localhost$|127\.0\.0\.1$)/.test(DB.host)) {
+  throw new Error(`Refusing to run database tests against ${DB.host}: local PostgreSQL only.`);
+}
+
+function rebuild() {
+  const run = (cmd, args) => execFileSync(cmd, ['-h', DB.host, '-p', String(DB.port), '-U', DB.user, ...args], {
+    env: { ...process.env, PGPASSWORD: DB.password },
+  });
+  run('dropdb', ['--if-exists', DB.database]);
+  run('createdb', [DB.database]);
+  // database.sql is three versions pasted together; its "already exists" errors are expected (PROJECT.md).
+  run('psql', ['-q', '-d', DB.database, '-f', path.join(root, 'database/database.sql')]);
+  const dir = path.join(root, 'database/migrations');
+  for (const file of fs.readdirSync(dir).filter((f) => /^0.*\.sql$/.test(f)).sort()) {
+    run('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-d', DB.database, '-f', path.join(dir, file)]);
+  }
+}
+
+// Rows every test starts from: two stores, three products, one batch.
+async function seed(db) {
+  const id = async (sql, params) => (await db.query(`${sql} RETURNING id`, params)).rows[0].id;
+  const user = await id(`INSERT INTO invex.users (username, password, full_name, role)
+                         VALUES ('tester', 'x', 'Test User', 'super_admin')`);
+  const category = await id(`INSERT INTO invex.categories (name) VALUES ('Test')`);
+  const storeA = await id(`INSERT INTO invex.locations (name, code, type) VALUES ('Store A', 'A', 'store')`);
+  const storeB = await id(`INSERT INTO invex.locations (name, code, type) VALUES ('Store B', 'B', 'store')`);
+  // The seed-stock trigger gives every new product a 0 row at each location.
+  const product = (name) => id(`INSERT INTO invex.products (name, sku, category_id, unit_price)
+                                VALUES ($1, $1, $2, 10)`, [name, category]);
+  const widget = await product('WIDGET');
+  const gadget = await product('GADGET');
+  const empty = await product('EMPTY');
+  const setStock = (p, l, q) => db.query(
+    'UPDATE invex.product_stock SET quantity = $3 WHERE product_id = $1 AND location_id = $2', [p, l, q]);
+  await setStock(widget, storeA, 10);
+  await setStock(gadget, storeA, 5);
+  const batch = await id(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
+                          VALUES ($1, $2, 'LOT-1', 4, '2027-01-31')`, [widget, storeA]);
+  return { user, storeA, storeB, widget, gadget, empty, batch };
+}
+
+async function connect() {
+  const db = new Client(DB);
+  await db.connect();
+  return db;
+}
+
+module.exports = { DB, rebuild, seed, connect };

@@ -18,6 +18,24 @@
       "enabled": true
     },
     {
+      "key": "staffPassword",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "staffPasswordNew",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "userPassword",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
       "key": "adminToken",
       "value": "",
       "enabled": true

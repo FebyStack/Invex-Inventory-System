@@ -1,0 +1,23 @@
+# Template for a Postman environment. Copy to "<name>.environment.yaml" (gitignored) and fill the values in Postman.
+# The password keys match what scripts/run-postman.js reads from INVEX_PASS, INVEX_STAFF_PASS, INVEX_STAFF_PASS_NEW
+# and INVEX_USER_PASS. Never commit real values.
+name: Invex Example
+values:
+  - key: baseUrl
+    value: http://localhost:3000/api
+    enabled: true
+  - key: adminUsername
+    value: ''
+    enabled: true
+  - key: adminPassword
+    value: ''
+    enabled: true
+  - key: staffPassword
+    value: ''
+    enabled: true
+  - key: staffPasswordNew
+    value: ''
+    enabled: true
+  - key: userPassword
+    value: ''
+    enabled: true

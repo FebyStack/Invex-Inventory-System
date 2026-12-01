@@ -16,7 +16,12 @@ template's sample calendar, unconfirmed).
 npm install
 npm start            # node server.js, port 3000 (PORT in backend/.env)
 INVEX_PASS=<admin password> ./scripts/smoke-test.sh   # needs curl + jq, server running
+npm test             # database tests (node:test); needs local Postgres + psql, no server
 ```
+
+`npm test` drops and rebuilds `invex_test` from `database/database.sql` + every migration on each run, seeds its
+own rows (`database/tests/setup.js`), and refuses any non-local host, so it never touches Supabase or `inventory_db`.
+Defaults are macOS (`/tmp` socket, user `postgres`); elsewhere set `TEST_DB_HOST=localhost TEST_DB_PASSWORD=...`.
 
 Safe test run without touching real data (verified 2026-11-25): copy the database
 (`createdb -U postgres invex_smoke && pg_dump -U postgres -d inventory_db --no-owner --no-privileges | psql -U postgres -d invex_smoke`),
@@ -26,7 +31,8 @@ start a second server on it (`PORT=3100 DB_NAME=invex_smoke NOTIF_SCAN_INTERVAL_
 Since 2026-11-27 `backend/.env` points at Supabase, so `DB_NAME` alone is NOT enough: start the test server with
 `PORT=3100 DB_HOST=/tmp DB_PORT=5432 DB_NAME=invex_smoke DB_USER=postgres DB_SSL=false NOTIF_SCAN_INTERVAL_MS=0 node server.js`
 (`/tmp` is the local Postgres socket, no password needed). Three checks to run on it: `scripts/smoke-test.sh` (39),
-`node scripts/run-postman.js` (96, `INVEX_URL=http://localhost:3100/api`), and
+`node scripts/run-postman.js` (96, `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
+`INVEX_STAFF_PASS`/`INVEX_STAFF_PASS_NEW`/`INVEX_USER_PASS`, any policy-valid throwaway values; see `.env.example`), and
 `node scripts/stock-behaviour-check.js` (64 steps; run before and after a change to stock code and diff the output).
 
 Database: PostgreSQL, schema `invex`. From 2026-11-27 the team uses one shared Supabase database (`invex-sg`, see State;
@@ -45,7 +51,7 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
   Controllers validate and send 4xx replies first, then call it; inside, stop early with `throw new HttpError(status, message)`
   (the error handler replies `{ success: false, message }`, no stack). Never call `res` or use the shared pool inside it.
   Why: hand-written transactions leaked an open one (`set-stock` 403) and held a connection during validation; the
-  Supabase pool is 3. The planned `callProcedure.js` should build on it.
+  Supabase pool is 3. `callProcedure.js` builds on it.
 - **Stock movements**: `stockModel.MOVEMENTS` is the one table of what IN / OUT / INCREASE / DECREASE / TRANSFER do to
   stock; `stockModel.applyMovement(client, type, { productId, from, to, qty }, { reverse })` applies or undoes one.
   Mirror this table when writing the PL/pgSQL procedures.
@@ -125,7 +131,7 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
 
 - `docs/` is never pushed (Febriel, 2026-11-27): it is gitignored and lives only on Febriel's disk. Teammates get
   `docs/TEAM-SETUP.md` privately. The earlier docs commit 46a304e was dropped from main. Commits never credit Claude.
-- 2026-11-27 (state machines + dead code, on branch `febriel`, pushed to origin 2026-11-27 as bd0f039 + e5977b2, not merged to main): the 10 hand-written transactions in 6 controllers now go
+- 2026-11-27 (state machines + dead code, on branch `febriel`, merged into main 2026-11-27 as a3d7d3d, PR #4): the 10 hand-written transactions in 6 controllers now go
   through `withTransaction`; stock effects go through `stockModel.applyMovement`; scanner is single-flight; session end
   is one function; the bell refetches after its socket reconnects. Checked on a local copy: 62 of 64 snapshot steps
   identical before/after, the 2 that differ are intended (`order_type` outside IN/OUT/TRANSFER is now 400 instead of a
@@ -133,6 +139,27 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
   browser check of login, logout, wrong-password 401 and rejected-token redirect. `scripts/stock-behaviour-check.js`
   was parameterized after that run and only syntax-checked since. Teammates need `npm install` after pulling (4
   packages removed). Not tested against Supabase.
+- 2026-11-29 (merged into main: `callProcedure.js` as PR #5 f2eb40e, the rest as PR #6 f7837bb): `database/migrations/007_procedures.sql`
+  (all 5 procedures) and `backend/src/utils/callProcedure.js` written test-first; 26 tests in `database/tests/` pass
+  (`npm test`). `sp_transfer_stock` is token-identical to proposal 5.4. `callProcedure` throws `HttpError`: P0001 and
+  CHECK (23514) → 400, foreign key (23503) → 409. `sp_process_stock_out` checks stock inline (`WHERE quantity >= n`)
+  because Aaron's `006_functions` is not on main; swap in `fn_validate_stock_out` at the TODO when it lands (tests
+  unchanged). Audit `changed_by` tests wait for Leo's `005_audit_logs` (also not on main). 007 applied to
+  `inventory_db` 2026-11-29 (a transfer checked inside BEGIN/ROLLBACK) and to Supabase `invex-sg` the same day
+  (MCP `execute_sql`, one transaction; source md5 of all 5 identical to `inventory_db`; not SECURITY DEFINER;
+  anon/authenticated still have no USAGE on `invex`). Security advisor: "Function Search Path Mutable" WARN on the
+  5 procedures and the 7 older trigger functions; low risk (invoker rights, every object schema-qualified); fix
+  would be `SET search_path = ''` in a new migration. No controller calls the procedures yet.
+  Local `main` is stale (1841af4) and a remote named `main` also exists, so plain `main` is ambiguous: use
+  `origin/main`.
+
+- 2026-11-29 (forecasting, designed and planned, **nothing built**): a Forecast page with usage per day, days left,
+  run-out date and suggested reorder per product and location, plus a Groq-written summary on request. Design
+  (approved): `docs/superpowers/specs/2026-11-29-ai-forecasting-design.md`; plan (7 tasks):
+  `docs/superpowers/plans/2026-11-29-ai-forecasting.md`; copies in Obsidian as `Invex AI Forecasting Design` and
+  `Invex AI Forecasting Implementation Plan`. Migration will be `010_forecast.sql`. Waiting on: PR 7 merged, Febriel's
+  free Groq key in `backend/.env` (`GROQ_API_KEY`), and a choice of how to run the plan. The proposal's Limitations
+  line ("No demand forecasting") is Febriel's to change.
 
 ## Secrets in git history (found 2026-11-27, not rewritten)
 
@@ -141,7 +168,11 @@ removed in a1305bd (all on origin/main), so the old files are readable in histor
 `JWT_SECRET`. The password and JWT secret in 9864ddc match the current local `backend/.env`. Nothing else tracked
 holds a secret (grep of tracked files: only env-var names). To do: never reuse the local postgres password for
 Supabase; rotate `JWT_SECRET` (and the local postgres password) and treat the old values as public. Rewriting
-history was not done. `backend/.DS_Store` and `frontend/.DS_Store` are still tracked (harmless; `git rm --cached` when convenient).
+history was not done. 2026-11-30: literal passwords also sat in the Postman YAML collections (`postman/collections/…`,
+`postman/postman/collections/…`, incl. the admin login) and three negative checks in `scripts/smoke-test.sh`; the
+YAMLs now use `{{adminPassword}}`/`{{staffPassword}}`/`{{userPassword}}` (template: `postman/environments/Invex.example.yaml`),
+the smoke test generates throwaway values per run. Old values stay in history: rotate the admin password and treat
+the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` are still tracked (harmless; `git rm --cached` when convenient).
 
 ## Known rough edges
 
@@ -168,7 +199,7 @@ history was not done. `backend/.DS_Store` and `frontend/.DS_Store` are still tra
 - Still implicit (found 2026-11-27, not changed): the import page's steps (file chosen → parsed → review → saved) and
   the add/edit/delete modal modes are tracked by DOM visibility plus loose variables per page; batch status
   (expired / expiring) is derived separately in `batches.js`, `reports.js`, `notificationService.js` and `reportModel.js`
-  with different day limits (2, 7, 30). No README, no automated tests beyond the three scripts above.
+  with different day limits (2, 7, 30). No README. Automated tests: `npm test` (database only) plus the three scripts above.
 - `DELETE /api/adjustments/:id` answers 500 when the stock can no longer be reversed (orders answer 400).
   `POST /api/locations/import-stock` with an unknown location and `POST /api/products` with an unknown category answer
   500 from the foreign key.
@@ -182,5 +213,8 @@ history was not done. `backend/.DS_Store` and `frontend/.DS_Store` are still tra
 - 2026-11-23: moved from `~/Desktop/Invex` to `~/Developer/Invex` because iCloud kept offloading the Desktop copy.
 - 2026-11-23: for the Advanced Database project only the five stock operations move into PL/pgSQL procedures; audit
   goes to a new trigger-written `audit_logs` table and `activity_logs` stays for app events. Reasons are in the plan.
+- 2026-11-29: forecasting counts only OUT orders as demand (not adjustments, transfers or Products-page edits); the
+  maths lives in the database (function + view), Groq's free tier only writes the summary text, and demo history is
+  seeded into a local copy only, never Supabase. No Anthropic API key or paid usage.
 
-last Claude session: 2026-11-27
+last Claude session: 2026-11-29 (forecast design + plan)

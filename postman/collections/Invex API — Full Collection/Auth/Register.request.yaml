@@ -8,7 +8,7 @@ body:
   content: |-
     {
       "username": "teststaff",
-      "password": "staff123",
+      "password": "{{staffPassword}}",
       "full_name": "Test Staff",
       "email": "teststaff@invex.com",
       "role": "staff"

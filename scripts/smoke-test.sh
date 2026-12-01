@@ -8,7 +8,7 @@
 # Usage:
 #   INVEX_URL=http://localhost:3000 \
 #   INVEX_USER=admin \
-#   INVEX_PASS=YourAdminPass \
+#   INVEX_PASS=<admin password> \
 #   ./scripts/smoke-test.sh
 #
 # Optional: set CLEANUP=1 to roll back the test data we create.
@@ -30,6 +30,9 @@ fi
 for bin in curl jq; do
   command -v "$bin" >/dev/null || { echo "Missing $bin" >&2; exit 2; }
 done
+
+# Throwaway passwords for the negative checks (wrong, weak), new each run so none lives in the repo.
+rand_pw() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$1"; }
 
 PASS=0
 FAIL=0
@@ -92,7 +95,7 @@ last "$(api GET /api/health)"
 [[ "$STATUS" == "200" ]] && ok "GET /api/health" || fail "GET /api/health" "HTTP $STATUS"
 
 # Bad credentials → 401
-last "$(api POST /api/auth/login '{"username":"definitely-not-real","password":"wrong-pass-123"}')"
+last "$(api POST /api/auth/login "$(jq -n --arg p "$(rand_pw 20)" '{username:"definitely-not-real",password:$p}')")"
 expect_status "POST /api/auth/login (bad creds → 401)" "401"
 
 # Real login
@@ -110,7 +113,7 @@ last "$(api GET /api/auth/me)" '.user.role'
 if [[ "$VAL" == "super_admin" ]]; then ok "GET /api/auth/me (role=super_admin)"; else fail "GET /api/auth/me" "role=$VAL"; fi
 
 # Password policy: weak password should be rejected on change-password
-last "$(api PUT /api/auth/change-password '{"current_password":"placeholder","new_password":"short"}')"
+last "$(api PUT /api/auth/change-password "$(jq -n --arg c "$(rand_pw 20)" --arg n "$(rand_pw 4)" '{current_password:$c,new_password:$n}')")"
 expect_status "PUT /api/auth/change-password (weak pw → 400)" "400"
 
 # ── 2. Token error branches ─────────────────────────────────────────────
@@ -127,7 +130,7 @@ fi
 TOKEN="$SAVED_TOKEN"
 
 # Public register may NOT escalate to admin
-last "$(api POST /api/auth/register '{"username":"never-created","password":"Password123!","full_name":"x","email":"x@x.x","role":"admin"}')"
+last "$(api POST /api/auth/register "$(jq -n --arg p "$(rand_pw 20)" '{username:"never-created",password:$p,full_name:"x",email:"x@x.x",role:"admin"}')")"
 expect_status "POST /api/auth/register role=admin (→ 403)" "403"
 
 # ── 3. Read endpoints reach the DB ──────────────────────────────────────

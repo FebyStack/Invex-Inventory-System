@@ -173,6 +173,14 @@ const updatePasswordHash = async (id, hashedPassword) => {
 };
 
 /**
+ * Hard-delete a row created moments ago whose sign-in account could not be made (nothing references it yet).
+ * Everything else uses softDeleteUser.
+ */
+const deleteNewUser = async (id) => {
+  await query('DELETE FROM invex.users WHERE id = $1', [id]);
+};
+
+/**
  * Soft-delete a user by setting is_deleted = TRUE.
  * The deleted_at timestamp is set automatically by the database trigger.
  */
@@ -193,6 +201,7 @@ module.exports = {
   createUser,
   updateUser,
   softDeleteUser,
+  deleteNewUser,
   findByUsernameWithPassword,
   usernameExists,
   createWithHashedPassword,

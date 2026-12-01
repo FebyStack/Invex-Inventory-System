@@ -13,13 +13,15 @@ template's sample calendar, unconfirmed).
 ## Run
 
 ```
-npm install
-npm start            # node server.js, port 3000 (PORT in backend/.env)
+pnpm install         # root + frontend/ (pnpm workspace); the project uses pnpm since 2026-12-01
+pnpm --dir frontend build   # React app → frontend/dist, which server.js serves
+pnpm start           # node server.js, port 3000 (PORT in backend/.env)
+pnpm --dir frontend dev     # Vite on :5173, proxies /api and /ws to :3000
 INVEX_PASS=<admin password> ./scripts/smoke-test.sh   # needs curl + jq, server running
-npm test             # database tests (node:test); needs local Postgres + psql, no server
+pnpm test            # database tests (node:test); needs local Postgres + psql, no server
 ```
 
-`npm test` drops and rebuilds `invex_test` from `database/database.sql` + every migration on each run, seeds its
+`pnpm test` drops and rebuilds `invex_test` from `database/database.sql` + every migration on each run, seeds its
 own rows (`database/tests/setup.js`), and refuses any non-local host, so it never touches Supabase or `inventory_db`.
 Defaults are macOS (`/tmp` socket, user `postgres`); elsewhere set `TEST_DB_HOST=localhost TEST_DB_PASSWORD=...`.
 
@@ -29,8 +31,8 @@ start a second server on it (`PORT=3100 DB_NAME=invex_smoke NOTIF_SCAN_INTERVAL_
 `backend/.env`), register a user, promote it to `super_admin` in SQL, then
 `INVEX_URL=http://localhost:3100 INVEX_USER=<user> INVEX_PASS=<pw> ./scripts/smoke-test.sh`. Drop `invex_smoke` after.
 Since 2026-11-27 `backend/.env` points at Supabase, so `DB_NAME` alone is NOT enough: start the test server with
-`PORT=3100 DB_HOST=/tmp DB_PORT=5432 DB_NAME=invex_smoke DB_USER=postgres DB_SSL=false NOTIF_SCAN_INTERVAL_MS=0 node server.js`
-(`/tmp` is the local Postgres socket, no password needed). Three checks to run on it: `scripts/smoke-test.sh` (39),
+`PORT=3100 DB_HOST=/tmp DB_PORT=5432 DB_NAME=invex_smoke DB_USER=postgres DB_SSL=false DB_SSL_CA= SUPABASE_URL= SUPABASE_SECRET_KEY= NOTIF_SCAN_INTERVAL_MS=0 node server.js`
+(`/tmp` is the local Postgres socket, no password needed; the empty `SUPABASE_*` keep the test scripts on JWT sign-in). Three checks to run on it: `scripts/smoke-test.sh` (39),
 `node scripts/run-postman.js` (96, `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
 `INVEX_STAFF_PASS`/`INVEX_STAFF_PASS_NEW`/`INVEX_USER_PASS`, any policy-valid throwaway values; see `.env.example`), and
 `node scripts/stock-behaviour-check.js` (64 steps; run before and after a change to stock code and diff the output).
@@ -43,10 +45,25 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
 
 ## Architecture (and why)
 
-- **One Node process** (`server.js`) serves the Express API under `/api` and the static frontend, plus a WebSocket at
-  `/ws` for notification pushes. No build step.
+- **One Node process** (`server.js`) serves the Express API under `/api` and the built React app (`frontend/dist`,
+  SPA fallback), plus a WebSocket at `/ws` for notification pushes.
 - **Backend**: `backend/routes` → `backend/controllers` → `backend/models` → `pg` pool (`backend/src/config/db.js`,
-  `search_path=invex`). Auth is a JWT in the `Authorization` header (`backend/middleware/authMiddleware.js`).
+  `search_path=invex`).
+- **Sign-in, two modes** (`backend/middleware/authMiddleware.js` `resolveToken`, used by HTTP and `/ws`): with
+  `SUPABASE_URL` + `SUPABASE_SECRET_KEY` set, Supabase Auth holds passwords and issues tokens (refresh via
+  `POST /api/auth/refresh`); without them, the backend's own JWT (local dev, test scripts). Supabase accounts link to
+  `invex.users` by `app_metadata.invex_user_id` (server-only), never by email: `users.email` is nullable and not unique.
+  Role and location are read from `invex.users` on every Supabase request. A Supabase account with no linked active
+  row gets 403 `NO_PROFILE`. Register and admin create insert the row, then `admin.createUser` (already confirmed, no
+  email round-trip: the location assignment is the approval step; it refuses an email Supabase already has) and
+  delete the new row if that fails; no DB connection is held during Supabase calls. Admin edits sync password/email
+  after saving (idempotent; "Save again to retry" on failure); admin delete removes the sign-in. Supabase down, slow
+  (10 s timeout) or rate-limiting answers 503 and never signs anyone out (`backend/services/supabaseAuthService.js`). Existing users move with `pnpm users:import:supabase`
+  (`scripts/import-users-to-supabase.js`: copies the bcrypt hash, so passwords stay the same; `--dry-run` first; safe
+  to re-run; users with no email are skipped and cannot sign in until they get one).
+- **No location, no inventory**: `backend/src/app.js` puts `authenticate` + `requireAssignedLocation` in front of every
+  `/api` route except `/api/auth` and `/api/health`, so staff/sub-admins without a location get 403
+  `NO_LOCATION_ASSIGNMENT`. Public registration always makes such a user (staff, no location).
 - **Transactions**: only `withTransaction(work)` in `backend/src/utils/transaction.js` issues BEGIN/COMMIT/ROLLBACK.
   Controllers validate and send 4xx replies first, then call it; inside, stop early with `throw new HttpError(status, message)`
   (the error handler replies `{ success: false, message }`, no stack). Never call `res` or use the shared pool inside it.
@@ -57,11 +74,12 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
   Mirror this table when writing the PL/pgSQL procedures.
 - **Notification scans**: stock writes call `notificationService.requestScan()` (never throws). `runScan` runs one scan
   at a time and queues at most one rerun.
-- **Frontend**: plain HTML pages in `frontend/public`, one script per page in `frontend/js`, each using `fetch` directly.
-  Token and user live in `sessionStorage`. `frontend/js/role-guard.js` (in every signed-in page's `<head>`) wraps
-  `window.fetch`: 403 shows the permission popup, 401 with a `TOKEN_*` / `AUTH_FAILED` code calls
-  `Invex.endSession('expired')`. `Invex.endSession()` is the only code that clears the session and goes to the login
-  page (logout and the sidebar guard use it too; it is idempotent so a second redirect cannot drop the notice).
+- **Frontend**: React + Vite + TypeScript in `frontend/src` (Leo, 2026-11-30; the old HTML pages are kept untouched in
+  `frontend-legacy/`). Token, refresh token and user live in `sessionStorage` (`src/lib/session.ts`). Every call goes
+  through `src/lib/api.ts`: a 401 `TOKEN_*`/`AUTH_FAILED` refreshes once (one refresh at a time) and retries, else ends
+  the session; 403 `NO_LOCATION_ASSIGNMENT` raises the blocking pop-up (`src/components/NoLocationDialog.tsx`, shown
+  by `AppLayout` with the page unmounted and the layout `inert`; Check again re-reads `/api/auth/me`).
+  Most pages are still read-only tables (`SimplePage.tsx`).
 - **Soft deletes everywhere**: `is_deleted` + `deleted_at`, set by `trg_*_soft_delete` triggers; `active_*` views hide
   deleted rows.
 - **Notifications**: `backend/services/notificationService.js` scans every 15 minutes for low stock and expiring
@@ -199,7 +217,7 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
 - Still implicit (found 2026-11-27, not changed): the import page's steps (file chosen → parsed → review → saved) and
   the add/edit/delete modal modes are tracked by DOM visibility plus loose variables per page; batch status
   (expired / expiring) is derived separately in `batches.js`, `reports.js`, `notificationService.js` and `reportModel.js`
-  with different day limits (2, 7, 30). No README. Automated tests: `npm test` (database only) plus the three scripts above.
+  with different day limits (2, 7, 30). No README. Automated tests: `pnpm test` (database only) plus the three scripts above.
 - `DELETE /api/adjustments/:id` answers 500 when the stock can no longer be reversed (orders answer 400).
   `POST /api/locations/import-stock` with an unknown location and `POST /api/products` with an unknown category answer
   500 from the foreign key.
@@ -217,4 +235,9 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   maths lives in the database (function + view), Groq's free tier only writes the summary text, and demo history is
   seeded into a local copy only, never Supabase. No Anthropic API key or paid usage.
 
-last Claude session: 2026-11-29 (forecast design + plan)
+- 2026-12-01: Leo's React frontend + Supabase Auth (PR #8, branch `leo`) is kept; Febriel chose to finish Supabase
+  Auth rather than fall back to the JWT login, and to import existing users into Supabase. Fixes live on branch
+  `leo-fixes` (PR into `leo`): pool export, no super_admin fallback, id-based account link, safe register, refresh,
+  `/ws`, change password, admin user sync, server-side location gate, no-location pop-up, pnpm workspace.
+
+last Claude session: 2026-12-01 (leo-fixes: Supabase Auth fixes + no-location pop-up)

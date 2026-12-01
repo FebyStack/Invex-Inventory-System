@@ -26,7 +26,7 @@ module.exports = {
     connectionString: databaseUrl || undefined,
     host: process.env.DB_HOST || 'localhost',
     port: parseInt(process.env.DB_PORT, 10) || 5432,
-    database: process.env.DB_NAME || 'postgres',
+    database: process.env.DB_NAME || 'invex',
     user: process.env.DB_USER || 'postgres',
     password: process.env.DB_PASSWORD || '',
     // Supabase and other hosted databases need SSL: set DB_SSL=true. For Supabase, keep DB_SSL_CA=certs/supabase-ca.crt.
@@ -49,7 +49,6 @@ module.exports = {
     url: process.env.SUPABASE_URL || '',
     publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || '',
     secretKey: process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '',
-    jwksUrl: process.env.SUPABASE_JWKS_URL || '',
   },
 
   upload: {

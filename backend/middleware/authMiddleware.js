@@ -3,53 +3,51 @@ const config = require('../src/config/env');
 const supabaseAuth = require('../services/supabaseAuthService');
 const userModel = require('../models/userModel');
 
-function mapSupabaseUserToLocal(supaUser, localUser) {
-  return { id: localUser.id, username: localUser.username, role: localUser.role, location_id: localUser.location_id ?? null, email: localUser.email || supaUser.email, auth_provider: 'supabase' };
-}
+const authError = (statusCode, code, message) => Object.assign(new Error(message), { statusCode, code, isAuthError: true });
 
-function syntheticUser(supaUser) {
-  return {
-    id: 0,
-    username: supaUser.user_metadata?.username || (supaUser.email || 'user').split('@')[0],
-    role: supaUser.app_metadata?.role || supaUser.user_metadata?.role || 'super_admin',
-    location_id: null,
-    email: supaUser.email || '',
-    auth_provider: 'supabase',
-  };
-}
-
-async function authenticateSupabaseToken(token, req, res, next) {
-  try {
-    const supaUser = await supabaseAuth.getUser(token);
-    let localUser = null;
-    try { if (supaUser.email) localUser = await userModel.getByEmail(supaUser.email); } catch {}
-    req.user = localUser ? mapSupabaseUserToLocal(supaUser, localUser) : syntheticUser(supaUser);
-    req.authToken = token;
-    return next();
-  } catch (error) {
-    const status = error.statusCode || 401;
-    return res.status(status).json({ success: false, code: 'AUTH_FAILED', message: error.message || 'Authentication failed.' });
-  }
-}
-
-const authenticate = async (req, res, next) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return res.status(401).json({ success: false, message: 'Access denied. No token provided.' });
-  const token = authHeader.slice(7).trim();
-  if (!token) return res.status(401).json({ success: false, message: 'Access denied. No token provided.' });
-
+/**
+ * Turns a bearer token into the signed-in user: { id, username, role, location_id, email?, supabase_id? }.
+ * With Supabase Auth configured, the token is a Supabase access token and role/location come from invex.users on
+ * every request, so admin changes apply at once. Otherwise it is the backend's own JWT.
+ * Throws an error with statusCode and code; used by the HTTP middleware and the /ws handshake.
+ */
+async function resolveToken(token) {
   if (supabaseAuth.isSupabaseAuthConfigured()) {
-    return authenticateSupabaseToken(token, req, res, next);
+    const supaUser = await supabaseAuth.getUser(token).catch((err) => {
+      if (err.statusCode === 503) throw err; // Supabase unavailable: a 503, never a sign-out
+      throw authError(401, 'AUTH_FAILED', 'Session expired or invalid. Please sign in again.');
+    });
+    const invexId = supabaseAuth.invexUserId(supaUser);
+    const user = invexId && await userModel.getUserById(invexId); // a database error propagates as a 500
+    if (!user) throw authError(403, 'NO_PROFILE', 'This sign-in has no Invex account. Ask a super admin.');
+    return { id: user.id, username: user.username, role: user.role, location_id: user.location_id ?? null, email: supaUser.email, supabase_id: supaUser.id };
   }
 
   try {
     const decoded = jwt.verify(token, config.jwt.secret);
-    req.user = { id: decoded.id, username: decoded.username, role: decoded.role, location_id: decoded.location_id ?? null };
+    return { id: decoded.id, username: decoded.username, role: decoded.role, location_id: decoded.location_id ?? null };
+  } catch (error) {
+    if (error.name === 'TokenExpiredError') throw authError(401, 'TOKEN_EXPIRED', 'Session expired. Please sign in again.');
+    if (error.name === 'JsonWebTokenError') throw authError(401, 'TOKEN_INVALID', 'Invalid authentication token.');
+    if (error.name === 'NotBeforeError') throw authError(401, 'TOKEN_NOT_ACTIVE', 'Token is not yet active.');
+    throw authError(401, 'AUTH_FAILED', 'Authentication failed.');
+  }
+}
+
+const authenticate = async (req, res, next) => {
+  if (req.user) return next(); // already resolved earlier in this request (app.js gate, then the route's own check)
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) return res.status(401).json({ success: false, message: 'Access denied. No token provided.' });
+
+  try {
+    req.user = await resolveToken(token);
+    req.authToken = token;
     return next();
   } catch (error) {
-    if (error.name === 'TokenExpiredError') return res.status(401).json({ success: false, code: 'TOKEN_EXPIRED', message: 'Session expired. Please sign in again.' });
-    return res.status(401).json({ success: false, code: 'AUTH_FAILED', message: 'Authentication failed.' });
+    if (!error.isAuthError) return next(error); // e.g. the database is down: a 500, never a sign-out
+    return res.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
   }
 };
 
-module.exports = { authenticate };
+module.exports = { authenticate, resolveToken };

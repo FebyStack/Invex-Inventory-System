@@ -10,6 +10,9 @@ router.post('/register', asyncHandler(authController.register));
 // POST /api/auth/login
 router.post('/login', asyncHandler(authController.login));
 
+// POST /api/auth/refresh (Supabase sign-in mode)
+router.post('/refresh', asyncHandler(authController.refresh));
+
 // POST /api/auth/logout
 router.post('/logout', authenticate, asyncHandler(authController.logout));
 

@@ -21,7 +21,7 @@ export default function LoginPage() {
       const isEmail = identifier.includes('@');
       const body = isEmail ? { email: identifier.trim(), password } : { username: identifier.trim(), password };
       const data = await apiJson<any>('/auth/login', { method: 'POST', body: JSON.stringify(body) });
-      setSession(data.token, data.user);
+      setSession(data.token, data.user, data.refresh_token);
       navigate('/dashboard', { replace: true });
     } catch (err: any) { setError(err.message || 'Sign-in failed. Please try again.'); }
     finally { setLoading(false); }

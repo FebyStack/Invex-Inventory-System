@@ -1,10 +1,13 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 /**
  * Centered dialog using the app's `.modal` styles. Escape and a click on the backdrop close it.
  * Put a `<form>` or `<div className="modal-body">` as children, then a `<div className="modal-footer">`.
  */
 export function Modal({ title, onClose, children, width }: { title: string; onClose: () => void; children: ReactNode; width?: number }) {
+  // Close only when the press also started on the backdrop: selecting text in a field and releasing outside the
+  // dialog must not throw away what was typed.
+  const pressedBackdrop = useRef(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', onKey);
@@ -12,7 +15,8 @@ export function Modal({ title, onClose, children, width }: { title: string; onCl
   }, [onClose]);
   return (
     <div className="modal" style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label={title}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      onMouseDown={(e) => { pressedBackdrop.current = e.target === e.currentTarget; }}
+      onClick={(e) => { if (pressedBackdrop.current && e.target === e.currentTarget) onClose(); }}>
       <div className="modal-content" style={width ? { maxWidth: width } : undefined}>
         <div className="modal-header"><h2>{title}</h2></div>
         {children}

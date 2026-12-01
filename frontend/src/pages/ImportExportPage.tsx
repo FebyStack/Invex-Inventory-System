@@ -258,8 +258,8 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
   );
 
   return (
-    <div className="modal" style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label="Review imported products"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    // No close on a backdrop click: this dialog holds edited rows, and a stray click must not discard them.
+    <div className="modal" style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label="Review imported products">
       <div className="modal-content" style={{ maxWidth: 1080 }}>
         <div className="modal-header">
           <h2>Review imported products</h2>

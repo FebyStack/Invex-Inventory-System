@@ -199,7 +199,9 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
   const pickerRef = useRef<HTMLDivElement>(null);
 
   const [y, m, d] = (product?.initial_expiry_date || '').split('T')[0].split('-');
-  const unit0 = product ? (UNITS.find((u) => u.v === product.unit_of_measure) ?? UNITS[0]) : null;
+  // A unit outside the list (CSV import allows free text) is kept as it is, never silently replaced.
+  const unit0 = product ? (UNITS.find((u) => u.v === product.unit_of_measure)
+    ?? (product.unit_of_measure ? { v: product.unit_of_measure, l: product.unit_of_measure } : UNITS[0])) : null;
   const [f, setF] = useState({
     name: product?.name ?? '', category_id: product ? String(product.category_id) : '', supplier_id: product?.supplier_id ? String(product.supplier_id) : '',
     unit_price: product?.unit_price ?? '', reorder_level: product ? String(product.reorder_level) : '', initial_quantity: '0',

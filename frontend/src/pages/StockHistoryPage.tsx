@@ -27,8 +27,8 @@ export default function StockHistoryPage() {
   const productId = params.get('product_id');
   const navigate = useNavigate();
   const [type, setType] = useState('');
-  const product = useLoad(() => (productId ? apiJson<any>(`/products/${productId}`).then((r) => r.data) : Promise.resolve(null)), [productId]);
-  const history = useLoad(() => (productId ? apiJson<any>(`/products/${productId}/history`).then((r) => (r.data ?? []) as Movement[]) : Promise.resolve([])), [productId]);
+  const product = useLoad(() => (productId ? apiJson<any>(`/products/${encodeURIComponent(productId)}`).then((r) => r.data) : Promise.resolve(null)), [productId]);
+  const history = useLoad(() => (productId ? apiJson<any>(`/products/${encodeURIComponent(productId)}/history`).then((r) => (r.data ?? []) as Movement[]) : Promise.resolve([])), [productId]);
 
   const shown = (history.data ?? []).filter((m) => !type || matchesType(type, (m.source_type || '').toUpperCase()));
   const status = !productId ? 'No product specified. Go back and click "View History" on a product.'

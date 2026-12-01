@@ -53,9 +53,10 @@ const rowStyle: CSSProperties = { display: 'flex', justifyContent: 'space-betwee
 export default function LocationsPage() {
   const nav = useNavigate();
   const superAdmin = isSuperAdmin(); // the server allows create, delete and stock import for super admins only
-  const [params] = useSearchParams();
-  // `?location_id=` (from a notification) opens that location; an unknown id falls back to all locations.
-  const [active, setActive] = useState<number | 'all'>(() => Number(params.get('location_id')) || 'all');
+  // The open location lives in the URL (`?location_id=`), so a notification link works even while this page is
+  // open, and Back/Forward step between locations. An unknown id falls back to all locations.
+  const [params, setParams] = useSearchParams();
+  const active: number | 'all' = Number(params.get('location_id')) || 'all';
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -70,7 +71,7 @@ export default function LocationsPage() {
   const isAll = idx < 0;
   const loc: LocStat | undefined = isAll ? summary?.global : summary?.locations[idx];
 
-  const select = (id: number | 'all') => { setActive(id); setSearch(''); };
+  const select = (id: number | 'all') => { setParams(id === 'all' ? {} : { location_id: String(id) }); setSearch(''); };
   const openImport = () => {
     if (!data?.products.length) return setNotice('Add a product before importing stock.');
     setNotice(''); setImporting(true);

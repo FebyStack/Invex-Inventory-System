@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
+import { getUser, isSuperAdmin } from '@/lib/session';
 import { fmtDate } from '@/lib/format';
 import { ErrorText, Modal } from '@/components/Modal';
 
@@ -156,9 +157,12 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
   const dst = showDest ? dest : '';
   // SKUs are location-specific: list products as the order's location holds them (the destination for stock in).
   const skuLocation = type === 'IN' ? dst : src || dst;
-  const scoped = useLoad(() => skuLocation
+  // Only super admins may read another location's products; for anyone else that list stays the full one (as before).
+  const user = getUser();
+  const canScope = !!skuLocation && (isSuperAdmin(user) || skuLocation === String(user?.location_id));
+  const scoped = useLoad(() => canScope
     ? apiJson<{ data: Product[] }>(`/products?location_id=${encodeURIComponent(skuLocation)}`).then((r) => r.data || [])
-    : Promise.resolve(null), [skuLocation]);
+    : Promise.resolve(null), [skuLocation, canScope]);
   // Outbound and transfers can only move what the location has on hand.
   const options = scoped.error || !scoped.data ? products
     : type === 'IN' ? scoped.data : scoped.data.filter((p) => Number(p.location_stock || 0) > 0);

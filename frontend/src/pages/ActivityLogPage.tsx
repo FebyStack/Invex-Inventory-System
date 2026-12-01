@@ -1,6 +1,245 @@
-import SimplePage from '@/pages/SimplePage';
+import { useEffect, useState, type ReactNode } from 'react';
+import { apiJson } from '@/lib/api';
+import { useLoad } from '@/lib/useLoad';
 
-// Placeholder: to be replaced by the React port of frontend-legacy/public/*.html.
+type Log = {
+  id: number; user_id: number | null; username: string | null; full_name: string | null; role: string | null;
+  action: string; entity_type: string | null; entity_id: number | string | null; details: unknown;
+  location_name: string | null; location_code: string | null; created_at: string;
+};
+type Filters = { user_id: string; action: string; entity_type: string; start_date: string; end_date: string };
+
+const PAGE_SIZE = 50;
+const noFilters: Filters = { user_id: '', action: '', entity_type: '', start_date: '', end_date: '' };
+const muted = { color: 'var(--fg-4)' };
+
+function parseDetails(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw;
+  try { return JSON.parse(raw); } catch { return raw; }
+}
+
+/** Turns a log entry's details into a readable sentence. */
+function details(raw: unknown, action: string): ReactNode {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  const parsed = parseDetails(raw);
+  if (parsed === null) return '—';
+  if (typeof parsed !== 'object') return String(parsed);
+  const p = parsed as Record<string, any>;
+  const v = (k: string, fallback = '—') => String(p[k] || fallback);
+  const b = (k: string, fallback = '—') => <strong>{v(k, fallback)}</strong>;
+
+  switch (action) {
+    case 'LOGIN': return 'Successfully logged into the system.';
+    case 'LOGOUT': return 'Logged out of the session.';
+    case 'CREATE_IN_ORDER': return <>Created stock-in order {b('reference_no')} with {p.itemCount || 0} item(s).</>;
+    case 'CREATE_OUT_ORDER': return <>Created stock-out order {b('reference_no')} with {p.itemCount || 0} item(s).</>;
+    case 'CREATE_TRANSFER_ORDER': return <>Created internal transfer {b('reference_no')} moving {p.itemCount || 0} item(s).</>;
+    case 'UPDATE_ORDER': return <>Updated order details for {b('reference_no')}.</>;
+    case 'DELETE_ORDER': return 'Deleted order and reversed stock movements.';
+    case 'CREATE_PRODUCT': return <>Registered new product: {b('name')} ({v('sku')}).</>;
+    case 'UPDATE_PRODUCT': return <>Modified product details for {b('name')}.</>;
+    case 'DELETE_PRODUCT': return 'Removed product from catalog.';
+    case 'CREATE_CATEGORY': return <>Created new category: {b('name')}.</>;
+    case 'UPDATE_CATEGORY': return <>Updated category details for {b('name')}.</>;
+    case 'DELETE_CATEGORY': return 'Removed category from the system.';
+    case 'CREATE_SUPPLIER': return <>Added new supplier: {b('name')}.</>;
+    case 'UPDATE_SUPPLIER': return <>Updated supplier info for {b('name')}.</>;
+    case 'DELETE_SUPPLIER': return 'Removed supplier record.';
+    case 'CREATE_LOCATION': return <>Created new location: {b('name')} ({v('code')}).</>;
+    case 'UPDATE_LOCATION': return <>Modified location details for {b('name')}.</>;
+    case 'DELETE_LOCATION': return 'Removed location from the system.';
+    case 'STOCK_INCREASE':
+    case 'STOCK_DECREASE':
+    case 'STOCK_ADJUSTMENT': {
+      const direction = p.adjustment_type === 'INCREASE' || action === 'STOCK_INCREASE' ? 'Added' : 'Removed';
+      return <>{direction} {String(p.quantity_change || p.quantity)} unit(s) of <strong>{String(p.product_name || `product #${p.product_id}`)}</strong> due to {v('reason', 'manual adjustment')}.</>;
+    }
+    case 'STOCK_TRANSFER':
+      return <>Transferred {String(p.quantity_change)} unit(s) of <strong>{String(p.product_name || `product #${p.product_id}`)}</strong> between locations.</>;
+    case 'CREATE_BATCH': return <>Created new batch {b('batch_no')} for {b('product_name', 'product')}.</>;
+    case 'UPDATE_BATCH': return <>Updated batch details for {b('batch_no')}.</>;
+    case 'DELETE_BATCH': return 'Removed product batch from the system.';
+    case 'CREATE_USER': return <>Created new user account: {b('username')} with role {b('role', 'staff')}.</>;
+    case 'UPDATE_USER': return <>Updated account details for {b('username')}.</>;
+    case 'DELETE_USER': return 'Deactivated user account.';
+    case 'CHANGE_PASSWORD': return 'Successfully changed account password.';
+    case 'REGISTER': return <>New user account registered: {b('username')}.</>;
+    case 'SECURITY_VIOLATION': return <span style={{ color: 'var(--danger)' }}>Security alert: {v('message', 'Suspicious activity detected')}.</span>;
+    case 'CREATE_REASON_CODE': return <>Added new reason code: {b('code')}.</>;
+    case 'DELETE_REASON_CODE': return 'Removed reason code from the system.';
+    case 'DELETE_TRANSFER': return 'Deleted transfer record and reversed stock movements.';
+    case 'DELETE_ADJUSTMENT': return 'Deleted manual stock adjustment.';
+    case 'ADJUST_STOCK_BATCH':
+      return <>Applied a batch of stock adjustments to {b('product_name', 'product')} across {Array.isArray(p.applied) ? p.applied.length : 0} location(s).</>;
+    case 'IMPORT_PRODUCTS': return <>Bulk imported <strong>{String(p.count || 0)}</strong> new product(s) into the catalog.</>;
+    case 'IMPORT_STOCK':
+      return <>Bulk imported <strong>{String(p.total_units || p.count || 0)}</strong> unit(s) across <strong>{String(p.location_count || 1)}</strong> location(s).</>;
+    case 'EXPORT_PRODUCTS': return 'Generated product export file.';
+  }
+  const name = p.name || p.full_name || p.username || p.reference_no || p.code;
+  if (action.startsWith('CREATE')) return <>Created new entry{name ? <>: <strong>{String(name)}</strong></> : null}.</>;
+  if (action.startsWith('UPDATE')) return <>Updated details for {name ? <strong>{String(name)}</strong> : 'an entry'}.</>;
+  if (action.startsWith('DELETE')) return 'Deleted entry from the system.';
+  const json = JSON.stringify(parsed);
+  return <span style={{ color: 'var(--fg-4)', fontFamily: "'DM Mono', monospace", fontSize: 11 }}>{json.slice(0, 80)}{json.length > 80 ? '...' : ''}</span>;
+}
+
+function entity(r: Log): ReactNode {
+  if (!r.entity_id) return r.entity_type || '—';
+  const p = parseDetails(r.details) as Record<string, any> | null;
+  const name = p && typeof p === 'object' ? p.reference_no || p.full_name || p.name || p.username || p.code : null;
+  if (name) return <><strong>{String(name)}</strong> <span style={{ ...muted, fontSize: 10 }}>({r.entity_type})</span></>;
+  return <>{r.entity_type || '—'} <span style={muted}>#{r.entity_id}</span></>;
+}
+
+function when(d: string) {
+  const dt = new Date(d);
+  return `${dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })} · ${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+const initials = (s: string) => s.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+
+// Chip color by kind of action.
+function actionTone(action: string) {
+  if (!action) return 'tone-neutral';
+  if (action.startsWith('LOGIN') || action.startsWith('CREATE') || action.startsWith('REGISTER')) return 'tone-positive';
+  if (action.startsWith('DELETE') || action.startsWith('LOGOUT')) return 'tone-negative';
+  if (action.startsWith('UPDATE') || action.includes('STOCK') || action.includes('CHANGE')) return 'tone-warning';
+  return 'tone-neutral';
+}
+
+/** Super-admin audit trail: every action in the workspace, filterable and paged. */
 export default function ActivityLogPage() {
-  return <SimplePage title="Activity Log" endpoint="/activity-logs" />;
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState<Filters>(noFilters);
+  const [page, setPage] = useState(0);
+
+  useEffect(() => {
+    const t = setTimeout(() => { setSearch(searchInput.trim()); setPage(0); }, 250);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const facets = useLoad(() => Promise.all([apiJson<any>('/users'), apiJson<any>('/activity-logs/facets')])
+    .then(([u, f]) => ({
+      users: (u.data ?? []) as { id: number; username: string; full_name: string | null }[],
+      actions: (f.data?.actions ?? []) as string[],
+      entities: (f.data?.entity_types ?? []) as string[],
+    })), []);
+
+  const logs = useLoad(() => {
+    const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) });
+    Object.entries({ search, ...filters }).forEach(([k, val]) => { if (val) qs.set(k, val); });
+    return apiJson<any>(`/activity-logs?${qs}`).then((r) => (r.data ?? []) as Log[]);
+  }, [search, filters, page]);
+
+  const setFilter = (k: keyof Filters) => (e: { target: { value: string } }) => {
+    setFilters((f) => ({ ...f, [k]: e.target.value }));
+    setPage(0);
+  };
+
+  const rows = logs.data ?? [];
+  const count = logs.loading ? 'Loading…' : logs.error ? '' : rows.length === 0
+    ? (page === 0 ? 'No matching activity.' : 'No more entries on this page.')
+    : `Showing ${rows.length} entr${rows.length === 1 ? 'y' : 'ies'} (page ${page + 1}).`;
+
+  return (
+    <>
+      <header className="top-header">
+        <div className="header-title">
+          <div className="header-eyebrow"><span className="he-num">11</span><span>Audit &middot; Trail</span></div>
+          <h1>Activity Log</h1>
+          <p>Every action performed in this workspace — logins, edits, deletes, stock movements</p>
+        </div>
+        <div className="header-actions">
+          <button className="btn btn-ghost" onClick={logs.reload}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
+            Refresh
+          </button>
+        </div>
+      </header>
+
+      <section className="page-shell" style={{ paddingTop: 32 }}>
+        <div className="list-toolbar" style={{ margin: '0 32px 16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+          <input type="text" className="form-control" placeholder="Search action, user, details…" aria-label="Search"
+            value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
+          <select className="form-control" aria-label="User" value={filters.user_id} onChange={setFilter('user_id')}>
+            <option value="">All users</option>
+            {facets.data?.users.map((u) => <option key={u.id} value={u.id}>{`${u.full_name || u.username} (@${u.username})`}</option>)}
+          </select>
+          <select className="form-control" aria-label="Action" value={filters.action} onChange={setFilter('action')}>
+            <option value="">All actions</option>
+            {facets.data?.actions.map((a) => <option key={a} value={a}>{a}</option>)}
+          </select>
+          <select className="form-control" aria-label="Entity" value={filters.entity_type} onChange={setFilter('entity_type')}>
+            <option value="">All entities</option>
+            {facets.data?.entities.map((e) => <option key={e} value={e}>{e}</option>)}
+          </select>
+          <input type="date" className="form-control" title="Start date" aria-label="Start date" value={filters.start_date} onChange={setFilter('start_date')} />
+          <input type="date" className="form-control" title="End date" aria-label="End date" value={filters.end_date} onChange={setFilter('end_date')} />
+        </div>
+
+        <div className="section-head">
+          <div><div className="title">Recent activity</div><div className="sub">{count}</div></div>
+        </div>
+
+        <div className="list-wrap" style={{ margin: '0 32px' }}>
+          <div className="table-container">
+          <table className="list-table">
+            <thead>
+              <tr>
+                <th style={{ width: 140 }}>When</th><th style={{ width: 160 }}>User</th><th style={{ width: 180 }}>Action</th>
+                <th style={{ width: 120 }}>Entity</th><th>Details</th><th style={{ width: 120 }}>Location</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.loading ? <tr><td colSpan={6} className="list-loading">Loading activity…</td></tr>
+                : logs.error ? <tr><td colSpan={6} className="list-loading">{logs.error}</td></tr>
+                : rows.map((r) => {
+                  const userLabel = r.full_name || r.username || `User #${r.user_id}`;
+                  return (
+                    <tr key={r.id}>
+                      <td className="mono" style={{ color: 'var(--fg-3)', fontSize: 11 }}>{r.created_at ? when(r.created_at) : '—'}</td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div className="avatar-circle sm">{initials(userLabel)}</div>
+                          <div>
+                            <div style={{ fontSize: 13, color: 'var(--fg-1)' }}>{userLabel}</div>
+                            <div style={{ fontSize: 11, color: 'var(--fg-4)' }}>{r.role || ''}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td><span className={`status-badge ${actionTone(r.action)}`}>{r.action || '—'}</span></td>
+                      <td style={{ color: 'var(--fg-2)', fontSize: 12 }}>{entity(r)}</td>
+                      <td style={{ color: 'var(--fg-2)', fontSize: 12 }}>{details(r.details, r.action || '')}</td>
+                      <td>
+                        {r.location_name
+                          ? <><span className="mono" style={{ fontSize: 11, color: 'var(--fg-3)' }}>{r.location_code || '—'}</span> <span style={{ color: 'var(--fg-2)', fontSize: 12 }}>{r.location_name}</span></>
+                          : <span style={muted}>—</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+            </tbody>
+          </table>
+          </div>
+        </div>
+
+        {!logs.loading && !logs.error && rows.length === 0 && page === 0 && (
+          <div className="list-empty" style={{ margin: '24px 32px' }}>
+            <div className="title">No activity yet</div>
+            <div>Once people start using the system, their actions will appear here.</div>
+          </div>
+        )}
+
+        <div style={{ margin: '16px 32px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ color: 'var(--fg-4)', fontSize: 12 }}>Page {page + 1}</div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="btn btn-ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</button>
+            <button className="btn btn-ghost" disabled={rows.length < PAGE_SIZE} onClick={() => setPage((p) => p + 1)}>Next</button>
+          </div>
+        </div>
+      </section>
+    </>
+  );
 }

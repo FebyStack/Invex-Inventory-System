@@ -3,6 +3,7 @@ import { clearSession, getUser, needsLocation } from '@/lib/session';
 import { apiFetch, NO_LOCATION_EVENT } from '@/lib/api';
 import { useEffect, useState } from 'react';
 import NoLocationDialog from '@/components/NoLocationDialog';
+import NotificationsBell from '@/components/NotificationsBell';
 
 const nav = [
   ['Dashboard','/dashboard','M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z'],
@@ -86,7 +87,7 @@ export default function AppLayout() {
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <Outlet />}</main>
+      <main className="main-content">{noLocation ? null : <><NotificationsBell /><Outlet /></>}</main>
     </div>
     {noLocation && <NoLocationDialog onSignOut={logout} />}
     </>

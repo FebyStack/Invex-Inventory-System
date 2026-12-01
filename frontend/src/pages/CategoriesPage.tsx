@@ -1,6 +1,179 @@
-import SimplePage from '@/pages/SimplePage';
+import { useState, type FormEvent } from 'react';
+import { apiJson } from '@/lib/api';
+import { useLoad } from '@/lib/useLoad';
+import { isSuperAdmin } from '@/lib/session';
+import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 
-// Placeholder: to be replaced by the React port of frontend-legacy/public/*.html.
+// GET /api/categories returns each category with product_count and total_value.
+type Category = { id: number; name: string; description: string | null; color: string | null; product_count: number | string | null; total_value: number | string | null };
+
+const PALETTE = ['#7C7CFF', '#5EEAD4', '#FBBF24', '#F472B6', '#A78BFA', '#F87171', '#4ADE80', '#60A5FA'];
+const isHex = (c: unknown): c is string => typeof c === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
+
+/** The saved color, or a palette pick keyed off the name so rows without one still look right. */
+function colorFor(cat: Category) {
+  if (isHex(cat.color)) return cat.color;
+  let h = 0;
+  for (const ch of cat.name || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+const skuFor = (name: string) => 'CAT-' + (name.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2) || 'XX'); // "Electronics" → "CAT-EL"
+function formatValue(v: unknown) {
+  const n = Number(v) || 0;
+  if (!n) return '₱0';
+  return n >= 1000 ? '₱' + Math.round(n).toLocaleString() : '₱' + n.toFixed(0);
+}
+const TagIcon = ({ size }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor"><path d="M21.41 11.58l-9-9C12.05 2.22 11.55 2 11 2H4c-1.1 0-2 .9-2 2v7c0 .55.22 1.05.59 1.42l9 9c.36.36.86.58 1.41.58.55 0 1.05-.22 1.41-.59l7-7c.37-.36.59-.86.59-1.41 0-.55-.23-1.06-.59-1.42zM5.5 7C4.67 7 4 6.33 4 5.5S4.67 4 5.5 4 7 4.67 7 5.5 6.33 7 5.5 7z" /></svg>
+);
+const PlusIcon = ({ size }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+);
+
 export default function CategoriesPage() {
-  return <SimplePage title="Categories" endpoint="/categories" />;
+  const canEdit = isSuperAdmin(); // the server allows create, edit and delete for super admins only
+  const [search, setSearch] = useState('');
+  const [editing, setEditing] = useState<Category | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<Category | null>(null);
+  const { data: cats, error, reload } = useLoad(() => apiJson<any>('/categories').then((r) => (r.categories || r.data || []) as Category[]), []);
+
+  const q = search.toLowerCase().trim();
+  const filtered = (cats || []).filter((c) => !q || c.name.toLowerCase().includes(q) || (c.description || '').toLowerCase().includes(q));
+
+  return (
+    <>
+      <header className="top-header">
+        <div className="header-title">
+          <div className="header-eyebrow"><span className="he-num">02</span><span>Catalog &middot; Taxonomy</span></div>
+          <h1>Categories</h1>
+          <p>Group SKUs by family for quicker location and reporting</p>
+        </div>
+        <div className="header-actions">
+          {canEdit && <button className="btn btn-primary" onClick={() => setEditing('new')}><PlusIcon size={13} />New category</button>}
+        </div>
+      </header>
+
+      <section className="cat-shell categories-page">
+        <div className="cat-toolbar">
+          <div className="search">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+            <input type="text" placeholder="Search categories…" aria-label="Search categories" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          <div className="spacer" />
+          <span className="count"><strong>{filtered.length}</strong> categories</span>
+        </div>
+
+        {!cats ? (
+          <div className="cat-loading" role={error ? 'alert' : undefined}>{error ? `Failed to load categories. ${error}` : 'Loading categories…'}</div>
+        ) : (
+          <>
+            <ErrorText message={error} />
+            {cats.length === 0 ? (
+              <div className="cat-empty">
+                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round"><path d="M21.41 11.58l-9-9C12.05 2.22 11.55 2 11 2H4c-1.1 0-2 .9-2 2v7c0 .55.22 1.05.59 1.42l9 9c.36.36.86.58 1.41.58.55 0 1.05-.22 1.41-.59l7-7c.37-.36.59-.86.59-1.41 0-.55-.23-1.06-.59-1.42z" /></svg>
+                <div className="title">No categories yet</div>
+                <div>Create your first category to organize products.</div>
+              </div>
+            ) : (
+              <div className="cat-grid">
+                {filtered.map((c) => {
+                  const color = colorFor(c);
+                  return (
+                    <div key={c.id} className="cat-card" onClick={canEdit ? () => setEditing(c) : undefined} style={canEdit ? undefined : { cursor: 'default' }}>
+                      {canEdit && (
+                        <div className="cat-actions">
+                          <button type="button" className="action-btn edit-btn" title="Edit category" aria-label={`Edit ${c.name}`} onClick={(e) => { e.stopPropagation(); setEditing(c); }}>
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                          </button>
+                          <button type="button" className="action-btn danger delete-btn" title="Delete category" aria-label={`Delete ${c.name}`} onClick={(e) => { e.stopPropagation(); setDeleting(c); }}>
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                          </button>
+                        </div>
+                      )}
+                      <div className="cat-card-head">
+                        <div className="cat-icon" style={{ background: `${color}22`, color }}><TagIcon /></div>
+                        <span className="cat-sku">{skuFor(c.name)}</span>
+                      </div>
+                      <div className="cat-name">{c.name}</div>
+                      <div className="cat-desc">{c.description || '—'}</div>
+                      <div className="cat-stats">
+                        <div className="cat-stat"><div className="cat-stat-label">Items</div><div className="cat-stat-value">{Number(c.product_count ?? 0)}</div></div>
+                        <div className="cat-stat right"><div className="cat-stat-label">Value</div><div className="cat-stat-value">{formatValue(c.total_value)}</div></div>
+                      </div>
+                    </div>
+                  );
+                })}
+                {canEdit && (
+                  <div className="cat-card add" role="button" tabIndex={0} onClick={() => setEditing('new')} onKeyDown={(e) => { if (e.key === 'Enter') setEditing('new'); }}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+                    <div className="label">New category</div>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {editing && <CategoryDialog cat={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
+        {deleting && (
+          <ConfirmDialog title="Delete Category" danger confirmLabel="Delete"
+            text="Are you sure you want to delete this category? This action cannot be undone."
+            onConfirm={async () => { await apiJson(`/categories/${deleting.id}`, { method: 'DELETE' }); reload(); }}
+            onClose={() => setDeleting(null)} />
+        )}
+      </section>
+    </>
+  );
+}
+
+function CategoryDialog({ cat, onClose, onSaved }: { cat: Category | null; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState(cat?.name ?? '');
+  const [description, setDescription] = useState(cat?.description ?? '');
+  const [color, setColor] = useState(() => (cat ? colorFor(cat) : PALETTE[Math.floor(Math.random() * PALETTE.length)]));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  // Keep a saved color outside the palette selectable.
+  const colors = cat && !PALETTE.includes(colorFor(cat)) ? [...PALETTE, colorFor(cat)] : PALETTE;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const payload = { name: name.trim(), description: description.trim() || null, color };
+    if (!payload.name) return;
+    setSaving(true); setError('');
+    try {
+      await apiJson(cat ? `/categories/${cat.id}` : '/categories', { method: cat ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      onSaved();
+    } catch (err: any) { setError(err.message || 'Could not save category.'); setSaving(false); }
+  }
+
+  return (
+    <Modal title={cat ? 'Edit category' : 'New category'} onClose={onClose} width={460}>
+      <form onSubmit={submit}>
+        <div className="modal-body">
+          <ErrorText message={error} />
+          <div className="form-group">
+            <label htmlFor="cat-name">Category name</label>
+            <input type="text" id="cat-name" className="form-control" required maxLength={80} placeholder="e.g. Electronics, Furniture, Office" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="form-group">
+            <label htmlFor="cat-description">Description <span style={{ color: 'var(--fg-4)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></label>
+            <textarea id="cat-description" className="form-control" rows={3} placeholder="Devices, peripherals, cables…" value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+          <div className="form-group">
+            <label>Color</label>
+            <div className="color-picker">
+              {colors.map((c) => (
+                <button key={c} type="button" className={`swatch${c === color ? ' selected' : ''}`} style={{ background: c }}
+                  aria-label={`Color ${c}`} aria-pressed={c === color} onClick={() => setColor(c)} />
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
 }

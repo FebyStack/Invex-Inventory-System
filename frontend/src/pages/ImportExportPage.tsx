@@ -1,6 +1,325 @@
-import SimplePage from '@/pages/SimplePage';
+import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import { apiJson } from '@/lib/api';
+import { downloadFile } from '@/lib/download';
+import { isSuperAdmin } from '@/lib/session';
+import { ErrorText } from '@/components/Modal';
 
-// Placeholder: to be replaced by the React port of frontend-legacy/public/*.html.
+type Ref = { id: number; name: string };
+type Refs = { locations: Ref[]; categories: Ref[]; suppliers: Ref[] };
+type RowError = { row: number; errors?: string[] };
+/** A parsed row as edited in the review dialog; inputs keep their text and the picks their option value ('' = none). */
+type Row = {
+  name: string; initial_quantity: number | string; unit_of_measure: string; reorder_level: number | string;
+  unit_price: number | string; expiry_date: string | null; location_id: string; category_id: string; supplier_id: string;
+};
+type Result = { ok: true; message: string } | { ok: false; message: string; errors?: RowError[] };
+
+const TEMPLATE_FIELDS = ['name', 'initial_quantity', 'unit_of_measure', 'reorder_level', 'unit_price', 'expiry_date'];
+const TEMPLATE_ROWS = [
+  ['Sample Product', '50', 'pcs', '10', '25.50', ''],
+  ['Expiry Tracked Item', '20', 'box', '5', '150.00', '2026-12-31'],
+];
+const EXPORTS = [
+  ['products', 'Products catalog', 'All active products with categories and suppliers'],
+  ['stock-report', 'Stock report', 'Current stock levels by product and location'],
+  ['movement-log', 'Movement log', 'Stock in / out · last 30 days'],
+] as const;
+const PICKS = [['location_id', 'Location…', 'locations'], ['category_id', 'Category…', 'categories'], ['supplier_id', 'Supplier (optional)…', 'suppliers']] as const;
+
+const int = (v: number | string) => (v === '' ? 0 : parseInt(String(v), 10));
+const float = (v: number | string) => (v === '' ? 0 : parseFloat(String(v)));
+const id = (v: string) => (v === '' ? null : parseInt(v, 10));
+
+const DownloadIcon = () => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
+);
+
+function downloadTemplate(e: MouseEvent) {
+  e.preventDefault();
+  const csv = [TEMPLATE_FIELDS, ...TEMPLATE_ROWS].map((r) => r.join(',')).join('\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'invex_product_template.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Two-step product import (upload → review → commit; super admins only) and bulk exports. */
 export default function ImportExportPage() {
-  return <SimplePage title="Import / Export" endpoint="/products" />;
+  const canImport = isSuperAdmin();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+  const [parsing, setParsing] = useState(false);
+  const [result, setResult] = useState<Result | null>(null);
+  const [review, setReview] = useState<{ rows: Row[]; refs: Refs } | null>(null);
+  const [exportError, setExportError] = useState('');
+
+  function selectFile(f: File) {
+    setFileError('');
+    const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
+    if (!['csv', 'xlsx'].includes(ext)) return setFileError('Only .csv and .xlsx files are accepted.');
+    if (f.size > 5 * 1024 * 1024) return setFileError('File exceeds 5MB limit.');
+    setFile(f);
+    setResult(null);
+  }
+
+  function clearFile() {
+    setFile(null);
+    setResult(null);
+    if (inputRef.current) inputRef.current.value = '';
+  }
+
+  function onDrag(e: DragEvent, over: boolean) {
+    e.preventDefault();
+    setDragOver(over);
+  }
+
+  async function upload() {
+    if (!file) return;
+    setParsing(true);
+    setResult(null);
+    const body = new FormData();
+    body.append('file', file);
+    try {
+      const parsed = await apiJson<any>('/import/products', { method: 'POST', body });
+      const [l, c, s] = await Promise.all(['/locations', '/categories', '/suppliers'].map((p) => apiJson<any>(p)));
+      const rows: Row[] = (parsed.data ?? []).map((r: Row) => ({ ...r, location_id: '', category_id: '', supplier_id: '' }));
+      setReview({ rows, refs: { locations: l.data ?? [], categories: c.data ?? [], suppliers: s.data ?? [] } });
+    } catch (e: any) {
+      setResult({ ok: false, message: e.message || 'Network error — could not connect.', errors: e.data?.errors });
+    } finally {
+      setParsing(false);
+    }
+  }
+
+  function exportData(type: string) {
+    setExportError('');
+    downloadFile(`/export/${type}?format=csv`, `${type}.csv`).catch((e) => setExportError(e.message || 'Export failed. Please try again.'));
+  }
+
+  return (
+    <>
+      <header className="top-header">
+        <div className="header-title">
+          <div className="header-eyebrow"><span className="he-num">09</span><span>Data &middot; Bulk transfer</span></div>
+          <h1>Import / Export</h1>
+          <p>Move catalog, stock, and movement data in bulk</p>
+        </div>
+      </header>
+
+      <section className="page-shell" style={{ padding: 32, width: '100%', boxSizing: 'border-box' }}>
+        <div className="ie-row">
+          <div>
+            <div className="section-head" style={{ padding: 0 }}>
+              <div><div className="title">Import data</div><div className="sub">Upload a CSV to add or update products in bulk</div></div>
+            </div>
+
+            {canImport ? (
+              <>
+                <div className={`ie-drop ${dragOver ? 'dragover' : ''}`} role="button" tabIndex={0}
+                  onClick={() => inputRef.current?.click()}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.click(); } }}
+                  onDragEnter={(e) => onDrag(e, true)} onDragOver={(e) => onDrag(e, true)} onDragLeave={() => setDragOver(false)}
+                  onDrop={(e) => { onDrag(e, false); if (e.dataTransfer.files.length) selectFile(e.dataTransfer.files[0]); }}>
+                  <div className="ie-drop-icon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
+                  </div>
+                  <div className="ie-drop-title">Drop CSV file here</div>
+                  <div className="ie-drop-sub">or click to browse · max 5MB</div>
+                  <button type="button" className="btn btn-secondary btn-sm" tabIndex={-1}>Choose file</button>
+                </div>
+                {/* Outside the drop zone so its click doesn't bubble back into the zone's handler. */}
+                <input ref={inputRef} type="file" accept=".csv,.xlsx" style={{ display: 'none' }}
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) selectFile(f); }} />
+
+                <div className="ie-template-link">
+                  <span style={{ color: 'var(--fg-2)' }}>Need a template?</span>{' '}
+                  <a href="#" onClick={downloadTemplate}>products.csv</a>
+                </div>
+                {fileError && <div style={{ marginTop: 12 }}><ErrorText message={fileError} /></div>}
+
+                {file && (
+                  <>
+                    <div className="ie-file-preview">
+                      <div className="file-name">{file.name}</div>
+                      <button className="btn btn-ghost btn-sm" onClick={clearFile} aria-label="Remove file">✕</button>
+                    </div>
+                    <button className="btn btn-primary" style={{ width: '100%', marginTop: 12 }} disabled={parsing} onClick={upload}>
+                      {parsing ? 'Parsing…' : 'Upload & import'}
+                    </button>
+                  </>
+                )}
+
+                {result && (
+                  <div style={{ marginTop: 16 }}>
+                    {result.ok ? <div className="import-success">✓ {result.message}</div> : (
+                      <div className="import-errors">
+                        <h4>Import failed</h4>
+                        <p style={{ color: 'var(--fg-2)', fontSize: 12, marginBottom: 8 }}>{result.message}</p>
+                        {!!result.errors?.length && (
+                          <ul>{result.errors.map((e) => <li key={e.row}>Row {e.row}: {(e.errors ?? []).join(', ')}</li>)}</ul>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="ie-drop" style={{ cursor: 'default' }}>
+                <div className="ie-drop-title">Super admins only</div>
+                <div className="ie-drop-sub" style={{ marginBottom: 0 }}>Importing products is restricted to super administrators. You can still export from this page.</div>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div className="section-head" style={{ padding: 0 }}>
+              <div><div className="title">Export data</div><div className="sub">Generate snapshots and reports</div></div>
+            </div>
+            <div className="ie-export-list">
+              {EXPORTS.map(([type, title, sub]) => (
+                <div key={type} className="ie-export-item" role="button" tabIndex={0} onClick={() => exportData(type)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); exportData(type); } }}>
+                  <div className="ie-icon-tile"><DownloadIcon /></div>
+                  <div style={{ flex: 1 }}><div className="ie-export-title">{title}</div><div className="ie-export-sub">{sub}</div></div>
+                  <span className="ie-format">CSV</span>
+                </div>
+              ))}
+            </div>
+            {exportError && <div style={{ marginTop: 12 }}><ErrorText message={exportError} /></div>}
+          </div>
+        </div>
+      </section>
+
+      {review && (
+        <ReviewDialog initial={review.rows} refs={review.refs} onClose={() => setReview(null)}
+          onImported={(message) => { setReview(null); clearFile(); setResult({ ok: true, message }); }} />
+      )}
+    </>
+  );
+}
+
+function ReviewDialog({ initial, refs, onClose, onImported }: {
+  initial: Row[]; refs: Refs; onClose: () => void; onImported: (message: string) => void;
+}) {
+  const [rows, setRows] = useState(initial);
+  const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
+  const [bulk, setBulk] = useState({ location_id: '', category_id: '', supplier_id: '' });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  function edit(i: number, field: keyof Row, value: string) {
+    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
+    setRowErrors((prev) => { const next = { ...prev }; delete next[i]; return next; });
+  }
+
+  function applyBulk() {
+    setRows((rs) => rs.map((r) => ({
+      ...r,
+      location_id: bulk.location_id || r.location_id,
+      category_id: bulk.category_id || r.category_id,
+      supplier_id: bulk.supplier_id || r.supplier_id,
+    })));
+  }
+
+  async function confirm() {
+    const missing = rows.flatMap((r, i) => (!r.location_id || !r.category_id ? [i] : []));
+    if (missing.length) {
+      setRowErrors((prev) => ({ ...prev, ...Object.fromEntries(missing.map((i) => [i, 'Location and category are required'])) }));
+      return;
+    }
+    setSaving(true);
+    setError('');
+    const payload = rows.map((r) => ({
+      ...r,
+      initial_quantity: int(r.initial_quantity), reorder_level: int(r.reorder_level), unit_price: float(r.unit_price),
+      location_id: id(r.location_id), category_id: id(r.category_id), supplier_id: id(r.supplier_id),
+    }));
+    try {
+      const res = await apiJson<any>('/import/products/commit', { method: 'POST', body: JSON.stringify({ rows: payload }) });
+      onImported(res.message);
+    } catch (e: any) {
+      // The server numbers rows from 1.
+      const errs: RowError[] = Array.isArray(e.data?.errors) ? e.data.errors : [];
+      if (errs.length) {
+        setRowErrors((prev) => ({ ...prev, ...Object.fromEntries(errs.map((x) => [(x.row | 0) - 1, (x.errors ?? []).join(', ')])) }));
+      }
+      setError(e.message || 'Some rows are missing required fields.');
+      setSaving(false);
+    }
+  }
+
+  const options = (items: Ref[]) => [<option key="" value="">—</option>, ...items.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)];
+  const input = (i: number, field: keyof Row, props: { type?: string; min?: string; step?: string } = {}) => (
+    <input className="form-control" {...props} value={rows[i][field] ?? ''} onChange={(e) => edit(i, field, e.target.value)} aria-label={field} />
+  );
+
+  return (
+    <div className="modal" style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label="Review imported products"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal-content" style={{ maxWidth: 1080 }}>
+        <div className="modal-header">
+          <h2>Review imported products</h2>
+          <p style={{ fontSize: 12, color: 'var(--fg-3)', marginTop: 4 }}>
+            Pick a location, category, and (optionally) supplier for each row. SKUs are auto-generated on save.
+          </p>
+        </div>
+        <div className="modal-body" style={{ padding: 0 }}>
+          <div className="bulk-apply">
+            <div className="bulk-title">Apply to all</div>
+            <div className="bulk-controls">
+              {PICKS.map(([field, placeholder, list]) => (
+                <select key={field} className="form-control" aria-label={placeholder} value={bulk[field]}
+                  onChange={(e) => setBulk((b) => ({ ...b, [field]: e.target.value }))}>
+                  <option value="">{placeholder}</option>
+                  {refs[list].map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                </select>
+              ))}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={applyBulk}>Apply</button>
+            </div>
+          </div>
+          {error && <div style={{ padding: '12px 24px 0' }}><ErrorText message={error} /></div>}
+          <div className="review-table-wrap">
+            <table className="review-table">
+              <thead>
+                <tr>
+                  <th>Name</th><th className="num">Qty</th><th>UoM</th><th className="num">Reorder</th><th className="num">Unit price</th>
+                  <th>Expiry</th><th>Location</th><th>Category</th><th>Supplier</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={i} className={rowErrors[i] ? 'row-error' : ''}>
+                    <td className="name-cell">
+                      {input(i, 'name', { type: 'text' })}
+                      {rowErrors[i] && <div className="row-error-msg">{rowErrors[i]}</div>}
+                    </td>
+                    <td className="num num-cell">{input(i, 'initial_quantity', { type: 'number', min: '0' })}</td>
+                    <td className="uom-cell">{input(i, 'unit_of_measure', { type: 'text' })}</td>
+                    <td className="num num-cell">{input(i, 'reorder_level', { type: 'number', min: '0' })}</td>
+                    <td className="num num-cell">{input(i, 'unit_price', { type: 'number', min: '0', step: '0.01' })}</td>
+                    <td className="date-cell">{input(i, 'expiry_date', { type: 'date' })}</td>
+                    {PICKS.map(([field, , list]) => (
+                      <td key={field} className="pick-cell">
+                        <select className="form-control" aria-label={field} value={r[field]} onChange={(e) => edit(i, field, e.target.value)}>
+                          {options(refs[list])}
+                        </select>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={confirm} disabled={saving}>{saving ? 'Importing…' : 'Import'}</button>
+        </div>
+      </div>
+    </div>
+  );
 }

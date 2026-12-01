@@ -1,5 +1,5 @@
-.tabs { display:flex; gap:0; border-bottom:1px solid var(--border); margin-bottom:0; }
-.tab-btn { padding:10px 20px; background:transparent; border:none; color:var(--fg-3); font-size:13px; font-weight:500; cursor:pointer; position:relative; transition:color 150ms ease; }
+.tabs { display:flex; gap:0; border-bottom:1px solid var(--border); margin-bottom:0; overflow-x:auto; }
+.tab-btn { white-space:nowrap; padding:10px 20px; background:transparent; border:none; color:var(--fg-3); font-size:13px; font-weight:500; cursor:pointer; position:relative; transition:color 150ms ease; }
 .tab-btn:hover { color:var(--fg-1); }
 .tab-btn.active { color:var(--fg-1); }
 .tab-btn.active::after { content:''; position:absolute; bottom:-1px; left:0; right:0; height:2px; background:var(--fg-1); border-radius:2px 2px 0 0; }
@@ -19,7 +19,8 @@
 .badge-ok { color:var(--success); } .badge-ok::before { background:var(--success); }
 .badge-expired { color:var(--danger); } .badge-expired::before { background:var(--danger); }
 .badge-soon { color:var(--warning); } .badge-soon::before { background:var(--warning); }
-.empty-state { text-align:center; padding:60px 20px; color:var(--fg-4); font-size:13px; }
+/* Scoped to the page: .empty-state and .cat-name are also defined by other page stylesheets. */
+.reports-page .empty-state { text-align:center; padding:60px 20px; color:var(--fg-4); font-size:13px; }
 
 /* ── Overview: Stock by category + Inventory value ── */
 .reports-overview {
@@ -53,7 +54,7 @@
   align-items: baseline;
   font-size: 13px;
 }
-.cat-name { color: var(--fg-1); font-weight: 500; }
+.reports-page .cat-name { color: var(--fg-1); font-weight: 500; }
 .cat-meta {
   font-family: 'DM Mono', monospace;
   font-size: 12px;

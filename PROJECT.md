@@ -82,8 +82,11 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
   through `src/lib/api.ts`: a 401 `TOKEN_*`/`AUTH_FAILED` refreshes once (one refresh at a time) and retries, else ends
   the session; 403 `NO_LOCATION_ASSIGNMENT` raises the blocking pop-up (`src/components/NoLocationDialog.tsx`, shown
   by `AppLayout` with the page unmounted and the layout `inert`; Check again re-reads `/api/auth/me`).
-  `src/pages/UsersPage.tsx` (super admins) creates, edits, assigns locations to and deletes users. Most other pages are
-  still read-only tables (`SimplePage.tsx`). The Vite build puts every stylesheet in one bundle, so page styles must
+  `src/pages/UsersPage.tsx` (super admins) creates, edits, assigns locations to and deletes users. Every other page is
+  a React port of its `frontend-legacy` page with the same features (2026-12-01, PR #11); shared pieces are
+  `src/components/Modal.tsx` (Modal/ConfirmDialog/ErrorText), `src/lib/useLoad.ts` (drops stale responses),
+  `src/lib/download.ts` (exports send the token) and role helpers in `src/lib/session.ts`. The notifications bell
+  (`src/components/NotificationsBell.tsx`) uses `/ws?token=` plus a 5-minute poll. The Vite build puts every stylesheet in one bundle, so page styles must
   be scoped: `login.css`/`register.css` rules sit under `.auth-page` (unscoped, their `.btn`, `h1` and `.form-group`
   restyled the whole app).
 - **Soft deletes everywhere**: `is_deleted` + `deleted_at`, set by `trg_*_soft_delete` triggers; `active_*` views hide

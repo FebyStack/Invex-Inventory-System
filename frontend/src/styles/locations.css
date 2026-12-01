@@ -331,18 +331,18 @@
 }
 
 /* Modal additions */
-.form-grid {
+.locations-page .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
 }
-.form-grid .span-2 { grid-column: 1 / -1; }
+.locations-page .form-grid .span-2 { grid-column: 1 / -1; }
 
-.color-picker {
+.locations-page .color-picker {
   display: flex;
   gap: 8px;
 }
-.color-picker .swatch {
+.locations-page .color-picker .swatch {
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -351,7 +351,7 @@
   outline: none;
   box-shadow: none;
 }
-.color-picker .swatch.selected {
+.locations-page .color-picker .swatch.selected {
   border-color: var(--fg-1);
   outline: 1px solid var(--border);
 }
@@ -472,7 +472,7 @@
   margin-top: 4px;
 }
 
-.empty-state {
+.locations-page .empty-state {
   text-align: center;
   padding: 60px 20px;
   color: var(--fg-4);

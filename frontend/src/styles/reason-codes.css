@@ -1,4 +1,5 @@
-.empty-state {
+/* Scoped: .empty-state is also defined by other page stylesheets bundled with this one. */
+.reason-codes-page .empty-state {
   text-align: center;
   padding: 60px 20px;
   color: var(--fg-4);

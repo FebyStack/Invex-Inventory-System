@@ -1,0 +1,404 @@
+import { useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { apiJson } from '@/lib/api';
+import { useLoad } from '@/lib/useLoad';
+import { ErrorText, Modal } from '@/components/Modal';
+
+// Field names follow GET /api/adjustments, /api/locations/inventory-matrix and /api/reason-codes
+// (same as frontend-legacy/js/adjustments.js).
+type AdjType = 'INCREASE' | 'DECREASE' | 'TRANSFER';
+type Adjustment = {
+  id: number; adjustment_type: AdjType; quantity_change: number | null; adjustment_date: string | null;
+  product_name: string | null; sku: string | null; location_name: string | null;
+  reason_code: string | null; reason_description: string | null; adjusted_by: string | null;
+};
+// by_location: stock per location id; by_location_sku: the SKU each location holds the product under
+// (it can differ from the base SKU after transfers).
+type CatalogItem = { id: number; name: string; sku: string; by_location: Record<string, number>; by_location_sku: Record<string, string> };
+type Location = { id: number; name: string };
+type ReasonCode = { id: number; code: string; description: string };
+
+const LAST_LOCATION_KEY = 'invex.adjustments.lastLocation';
+const MAX_OPTIONS = 50;
+const grid2: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
+
+const initials = (name: string | null) => String(name || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+function fmtWhen(d: string | null) {
+  if (!d) return '—';
+  const dt = new Date(d);
+  return `${dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })} · ${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+const skuAt = (p: CatalogItem, loc: string) => (loc && p.by_location_sku[loc]) || p.sku;
+// Decrease and transfer need stock at the chosen location; increase can seed stock anywhere.
+const eligible = (catalog: CatalogItem[], type: AdjType, loc: string) =>
+  type !== 'INCREASE' && loc ? catalog.filter((p) => Number(p.by_location[loc] || 0) > 0) : catalog;
+
+function score(p: CatalogItem, q: string) {
+  if (!q) return 1;
+  const name = p.name.toLowerCase();
+  const sku = p.sku.toLowerCase();
+  if (name.startsWith(q)) return 100;
+  if (name.split(/\s+/).some((w) => w.startsWith(q))) return 80;
+  if (sku.startsWith(q)) return 70;
+  if (name.includes(q)) return 50;
+  if (sku.includes(q)) return 30;
+  return 0;
+}
+
+function highlight(text: string, q: string): ReactNode {
+  const i = q ? text.toLowerCase().indexOf(q) : -1;
+  if (i < 0) return text;
+  return <>{text.slice(0, i)}<mark>{text.slice(i, i + q.length)}</mark>{text.slice(i + q.length)}</>;
+}
+
+function summarize(rows: Adjustment[]) {
+  const now = new Date();
+  const month = rows.filter((a) => {
+    const d = new Date(a.adjustment_date || '');
+    return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  }).length;
+  const net = rows.reduce((sum, a) => sum + (a.adjustment_type === 'DECREASE' ? -1 : 1) * Number(a.quantity_change || 0), 0);
+  const skus = new Set(rows.map((a) => a.sku).filter(Boolean)).size;
+  let largest: Adjustment | null = null;
+  let size = 0;
+  for (const a of rows) {
+    const v = Math.abs(Number(a.quantity_change || 0));
+    if (v > size) { size = v; largest = a; }
+  }
+  return { month, net, skus, largest, size };
+}
+
+export default function AdjustmentsPage() {
+  const [creating, setCreating] = useState(false);
+  const list = useLoad(() => apiJson<{ data: Adjustment[] }>('/adjustments').then((r) => r.data || []), []);
+  const lookups = useLoad(() => Promise.all([
+    apiJson<{ data: CatalogItem[] }>('/locations/inventory-matrix'),
+    apiJson<{ data: Location[] }>('/locations'),
+  ]).then(([m, l]) => ({
+    catalog: (m.data || []).map((p) => ({ ...p, sku: p.sku || '', by_location: p.by_location || {}, by_location_sku: p.by_location_sku || {} })),
+    locations: l.data || [],
+  })), []);
+
+  const rows = list.data;
+  const s = rows && summarize(rows);
+  const largest = s?.largest;
+
+  return (
+    <>
+      <header className="top-header">
+        <div className="header-title">
+          <div className="header-eyebrow"><span className="he-num">07</span><span>Movement &middot; Corrections</span></div>
+          <h1>Adjustments</h1>
+          <p>Manual count corrections, transfers, and write-offs</p>
+        </div>
+        <div className="header-actions">
+          <button className="btn btn-accent" onClick={() => setCreating(true)}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+            New adjustment
+          </button>
+        </div>
+      </header>
+
+      <section className="page-shell adjustments-page" style={{ paddingTop: 32 }}>
+        <div style={{ margin: '0 32px' }}><ErrorText message={(rows && list.error) || lookups.error} /></div>
+
+        <div className="stats-strip cols-3" style={{ margin: '0 32px 32px' }}>
+          <div className="stat" data-tag="amber">
+            <div className="stat-label">Adjustments this month</div>
+            <div className="stat-value">{s ? s.month : '—'}</div>
+            <div className="stat-hint">{rows ? `${rows.length} all time` : 'all time'}</div>
+          </div>
+          <div className="stat" data-tag="steel">
+            <div className="stat-label">Net unit change</div>
+            <div className={`stat-value${s && s.net > 0 ? ' success' : s && s.net < 0 ? ' danger' : ''}`}>{s ? `${s.net > 0 ? '+' : ''}${s.net}` : '—'}</div>
+            <div className="stat-hint">{s ? `across ${s.skus} SKUs` : 'across SKUs'}</div>
+          </div>
+          <div className="stat" data-tag="rose">
+            <div className="stat-label">Largest adjustment</div>
+            <div className="stat-value">{largest ? `${largest.adjustment_type === 'DECREASE' ? '-' : '+'}${s?.size}` : '—'}</div>
+            <div className="stat-hint">
+              {!s ? 'single change' : largest
+                ? `${largest.product_name || ''} · ${(largest.reason_description || largest.reason_code || '').toLowerCase()}`.trim()
+                : 'no adjustments yet'}
+            </div>
+          </div>
+        </div>
+
+        <div className="section-head">
+          <div>
+            <div className="title">Recent adjustments</div>
+            <div className="sub">Manual changes to stock levels — every adjustment is logged</div>
+          </div>
+        </div>
+
+        <div className="bordered-list" id="adjustments-list">
+          {!rows && <div className="list-loading">{list.error || 'Loading adjustments…'}</div>}
+          {rows?.length === 0 && (
+            <div className="list-empty">
+              <div className="title">No adjustments yet</div>
+              <div>Create your first adjustment to track stock corrections.</div>
+            </div>
+          )}
+          {rows?.map((a) => {
+            const sign = a.adjustment_type === 'DECREASE' ? '-' : a.adjustment_type === 'TRANSFER' ? '→' : '+';
+            const color = a.adjustment_type === 'INCREASE' ? 'var(--success)' : a.adjustment_type === 'DECREASE' ? 'var(--danger)' : 'var(--warning)';
+            return (
+              <div key={a.id} className="row adj-row" style={{ gridTemplateColumns: '120px 1fr 80px 1fr 140px 60px' }}>
+                <div className="mono" style={{ color: 'var(--fg-4)', fontSize: 11 }}>{fmtWhen(a.adjustment_date)}</div>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--fg-1)' }}>{a.product_name || 'Unknown'}</div>
+                  <div className="sub">{a.sku || ''}</div>
+                </div>
+                <div className="mono" style={{ color, fontWeight: 500, fontSize: 14 }}>{sign}{a.quantity_change ?? 0}</div>
+                <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>{a.reason_description || a.reason_code || '—'}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div className="avatar-circle sm">{initials(a.adjusted_by)}</div>
+                  <span style={{ color: 'var(--fg-3)', fontSize: 12 }}>{a.adjusted_by || 'System'}</span>
+                </div>
+                <div className="mono" style={{ color: 'var(--fg-4)', fontSize: 10, textAlign: 'right' }}>{(a.location_name || '—').slice(0, 6).toUpperCase()}</div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Inside the section so the adjustments-page scoped combobox styles apply. */}
+        {creating && (
+          <AdjustmentDialog
+            catalog={lookups.data?.catalog ?? []} locations={lookups.data?.locations ?? []}
+            onClose={() => setCreating(false)}
+            onSaved={() => { setCreating(false); list.reload(); lookups.reload(); }}
+          />
+        )}
+      </section>
+    </>
+  );
+}
+
+function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
+  catalog: CatalogItem[]; locations: Location[]; onClose: () => void; onSaved: () => void;
+}) {
+  const [productId, setProductId] = useState('');
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const [location, setLocation] = useState(() => {
+    try {
+      const last = localStorage.getItem(LAST_LOCATION_KEY) || '';
+      return locations.some((l) => String(l.id) === last) ? last : '';
+    } catch { return ''; }
+  });
+  const [type, setType] = useState<AdjType>('INCREASE');
+  const [toLocation, setToLocation] = useState('');
+  const [quantity, setQuantity] = useState('');
+  const [reasonId, setReasonId] = useState('');
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // The server returns the codes allowed for this type (plus those allowing both).
+  const reasons = useLoad(() => apiJson<{ data: ReasonCode[] }>(`/reason-codes?type=${type}`).then((r) => r.data || []), [type]);
+
+  const isTransfer = type === 'TRANSFER';
+  const pool = eligible(catalog, type, location);
+  const q = query.trim().toLowerCase();
+  const shown = pool
+    .map((p) => ({ p, s: score(p, q) }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s || a.p.name.localeCompare(b.p.name))
+    .slice(0, MAX_OPTIONS)
+    .map((x) => x.p);
+  const product = catalog.find((p) => String(p.id) === productId);
+
+  // Says what the picker is filtered by, so a missing product is never a mystery.
+  const locName = locations.find((l) => String(l.id) === location)?.name || '';
+  const hint = type === 'INCREASE' ? null
+    : !location ? { warn: true, text: isTransfer ? 'Pick a source location below to see its products.' : 'Pick a location below to see its products.' }
+    : { warn: false, text: `Showing products in stock at ${locName}.` };
+
+  // The destination keeps its own location SKU (created on first arrival), so say which SKU the product will have there.
+  const toName = locations.find((l) => String(l.id) === toLocation)?.name || 'destination';
+  const destSku = product && toLocation ? product.by_location_sku[toLocation] : undefined;
+  const transferHint = !isTransfer || !product || !toLocation ? ''
+    : destSku ? `At ${toName} this product is tracked as SKU ${destSku}.`
+    : `${toName} will assign a new SKU on first arrival (location-specific).`;
+
+  const reason = reasons.data?.find((r) => String(r.id) === reasonId);
+  const needsNotes = !!reason && `${reason.code} — ${reason.description}`.includes('OTHER');
+
+  function pick(p: CatalogItem) {
+    setProductId(String(p.id));
+    setQuery(`${p.name} (${skuAt(p, location)})`);
+    setOpen(false);
+  }
+  function openList() { setOpen(true); setActive(0); }
+  // After the type or location changes, keep the picked product only if it is still eligible.
+  function recheckProduct(nextType: AdjType, nextLoc: string) {
+    if (!product) return;
+    if (eligible(catalog, nextType, nextLoc).includes(product)) {
+      setQuery(`${product.name} (${skuAt(product, nextLoc)})`);
+    } else {
+      setProductId(''); setQuery(''); setOpen(false);
+    }
+  }
+
+  function changeType(next: AdjType) {
+    setType(next);
+    setReasonId('');
+    recheckProduct(next, location);
+  }
+  function changeLocation(next: string) {
+    setLocation(next);
+    if (next) {
+      try { localStorage.setItem(LAST_LOCATION_KEY, next); } catch { /* storage unavailable */ }
+    }
+    if (toLocation === next) setToLocation(''); // source and destination must differ
+    recheckProduct(type, next);
+  }
+
+  function onSearchKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (!open) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); openList(); }
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = e.key === 'ArrowDown' ? Math.min(active + 1, shown.length - 1) : Math.max(active - 1, 0);
+      setActive(next);
+      panelRef.current?.children[next]?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && shown[active]) {
+      e.preventDefault();
+      pick(shown[active]);
+    } else if (e.key === 'Escape') {
+      e.stopPropagation(); // close the list, not the dialog
+      setOpen(false);
+    }
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!productId) {
+      setError('Please pick a product from the search list.');
+      searchRef.current?.focus();
+      return;
+    }
+    setSaving(true); setError('');
+    try {
+      await apiJson('/adjustments', {
+        method: 'POST',
+        body: JSON.stringify({
+          product_id: Number(productId),
+          location_id: Number(location),
+          to_location_id: isTransfer ? Number(toLocation) : null,
+          adjustment_type: type,
+          quantity_change: Number(quantity),
+          reason_code_id: Number(reasonId),
+          notes: needsNotes ? notes : null,
+        }),
+      });
+      onSaved();
+    } catch (err: any) { setError(err.message || 'Could not save adjustment.'); setSaving(false); }
+  }
+
+  return (
+    <Modal title="New adjustment" onClose={onClose}>
+      <form onSubmit={submit}>
+        <div className="modal-body">
+          <ErrorText message={error || reasons.error} />
+          <div className="form-group">
+            <label htmlFor="product_search">Product</label>
+            <div className="combobox" id="product-combobox">
+              <input
+                ref={searchRef} type="text" id="product_search" className="form-control"
+                placeholder="Search product by name or SKU…" autoComplete="off" spellCheck={false}
+                role="combobox" aria-expanded={open} aria-controls="product-suggestions" aria-autocomplete="list"
+                value={query}
+                onChange={(e) => { setQuery(e.target.value); setProductId(''); openList(); }}
+                onFocus={openList} onBlur={() => setOpen(false)} onKeyDown={onSearchKey}
+              />
+              {open && (
+                // preventDefault keeps focus in the input, so picking an option doesn't blur-close the list first.
+                <div className="combobox-panel" id="product-suggestions" role="listbox" ref={panelRef} onMouseDown={(e) => e.preventDefault()}>
+                  {shown.length === 0 ? (
+                    <div className="combobox-empty">{pool.length === 0 ? 'No products available for this location.' : 'No matches.'}</div>
+                  ) : shown.map((p, i) => {
+                    const top = i === 0 && q.length > 0;
+                    return (
+                      <div key={p.id} role="option" aria-selected={i === active}
+                        className={`combobox-option${i === active ? ' active' : ''}${top ? ' recommended' : ''}`}
+                        onMouseDown={() => pick(p)}>
+                        <div className="opt-main">
+                          <span className="opt-name">{top && <span className="opt-tag">Top match</span>}{highlight(p.name, q)}</span>
+                          <span className="opt-sku">
+                            {highlight(skuAt(p, location), q)}{' '}
+                            {location && <span className="opt-tag" style={{ background: 'var(--bg-3)', color: 'var(--fg-2)' }}>{Number(p.by_location[location] || 0)} on hand</span>}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {open && hint && <div className={`combobox-hint${hint.warn ? ' warn' : ''}`}>{hint.text}</div>}
+            </div>
+          </div>
+
+          <div style={grid2}>
+            <div className="form-group">
+              <label htmlFor="location_id">{isTransfer ? 'Source location' : 'Location'}</label>
+              <select id="location_id" className="form-control" required value={location} onChange={(e) => changeLocation(e.target.value)}>
+                <option value="">Select a location…</option>
+                {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label htmlFor="adjustment_type">Type</label>
+              <select id="adjustment_type" className="form-control" required value={type} onChange={(e) => changeType(e.target.value as AdjType)}>
+                <option value="INCREASE">Increase (+)</option>
+                <option value="DECREASE">Decrease (−)</option>
+                <option value="TRANSFER">Transfer (→)</option>
+              </select>
+            </div>
+          </div>
+
+          {isTransfer && (
+            <div className="form-group" id="to-location-group">
+              <label htmlFor="to_location_id">Destination location</label>
+              <select id="to_location_id" className="form-control" required value={toLocation} onChange={(e) => setToLocation(e.target.value)}>
+                <option value="">Select destination…</option>
+                {locations.filter((l) => String(l.id) !== location).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </select>
+              {transferHint && <div id="transfer-sku-hint" className="combobox-hint" style={{ marginTop: 4, fontSize: 11, color: 'var(--fg-4)' }}>{transferHint}</div>}
+            </div>
+          )}
+
+          <div style={grid2}>
+            <div className="form-group">
+              <label htmlFor="quantity_change">Quantity</label>
+              <input type="number" id="quantity_change" className="form-control" min={1} required placeholder="10" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+            </div>
+            <div className="form-group">
+              <label htmlFor="reason_code_id">Reason</label>
+              <select id="reason_code_id" className="form-control" required value={reasonId} onChange={(e) => setReasonId(e.target.value)}>
+                <option value="">Select a reason…</option>
+                {(reasons.data || []).map((r) => <option key={r.id} value={r.id}>{`${r.code} — ${r.description}`}</option>)}
+              </select>
+            </div>
+          </div>
+
+          {needsNotes && (
+            <div className="form-group" id="notes-group">
+              <label htmlFor="notes">Notes</label>
+              <textarea id="notes" className="form-control" rows={2} placeholder="Describe the reason..." required autoFocus value={notes} onChange={(e) => setNotes(e.target.value)} />
+            </div>
+          )}
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save adjustment'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

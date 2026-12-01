@@ -1,4 +1,5 @@
-.modal-content {
+/* Scoped: an unscoped .modal-content would widen every dialog in the app. */
+.orders-page .modal-content {
   max-width: 720px !important;
 }
 

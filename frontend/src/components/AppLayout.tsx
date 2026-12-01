@@ -3,6 +3,7 @@ import { clearSession, getUser, needsLocation } from '@/lib/session';
 import { apiFetch, NO_LOCATION_EVENT } from '@/lib/api';
 import { useEffect, useState } from 'react';
 import NoLocationDialog from '@/components/NoLocationDialog';
+import NotificationsBell from '@/components/NotificationsBell';
 
 const nav = [
   ['Dashboard','/dashboard','M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z'],
@@ -39,6 +40,10 @@ export default function AppLayout() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [mobileOpen]);
+  // While the sidebar is hovered open, `body.sidebar-expanded` makes the page give it room (style.css), as the old
+  // sidebar.js did, instead of the sidebar covering the content. Cleared when the layout goes away (sign-out).
+  const setExpanded = (on: boolean) => document.body.classList.toggle('sidebar-expanded', on);
+  useEffect(() => () => { document.body.classList.remove('sidebar-expanded'); }, []);
 
   async function logout() {
     try { await apiFetch('/auth/logout', { method:'POST' }); } catch {}
@@ -56,7 +61,7 @@ export default function AppLayout() {
         <div className="mobile-brand"><img src="/assets/logo.png" alt="Invex" /><span>Invex</span></div>
       </div>
       <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
-      <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
+      <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`} onMouseEnter={() => setExpanded(true)} onMouseLeave={() => setExpanded(false)}>
         <div className="sidebar-header">
           <button className="mobile-close-btn" onClick={()=>setMobileOpen(false)} aria-label="Close menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
           <div className="logo-container"><img src="/assets/logo.png" alt="Invex Logo" className="logo-image" /><div className="logo-text-wrapper"><span className="logo-text">Invex</span><span className="logo-subtitle">Inventory</span></div></div>
@@ -86,7 +91,7 @@ export default function AppLayout() {
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <Outlet />}</main>
+      <main className="main-content">{noLocation ? null : <><NotificationsBell /><Outlet /></>}</main>
     </div>
     {noLocation && <NoLocationDialog onSignOut={logout} />}
     </>

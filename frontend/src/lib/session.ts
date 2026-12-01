@@ -20,5 +20,10 @@ export const setSession = (token: string, user: InvexUser, refreshToken?: string
 };
 export const clearSession = () => [TOKEN_KEY, REFRESH_KEY, USER_KEY].forEach((k) => sessionStorage.removeItem(k));
 
+/** Roles (same rules as backend/middleware/roleMiddleware.js): super_admin sees every location; sub_admin and staff
+ *  are scoped to their own location. "Admin tier" = super_admin or sub_admin. */
+export const isSuperAdmin = (user: InvexUser | null = getUser()) => user?.role === 'super_admin';
+export const isAdminTier = (user: InvexUser | null = getUser()) => user?.role === 'super_admin' || user?.role === 'sub_admin';
+
 /** Staff and sub-admins can use the inventory only once a super admin assigns them a location. */
 export const needsLocation = (user: InvexUser | null) => !!user && user.role !== 'super_admin' && user.location_id == null;

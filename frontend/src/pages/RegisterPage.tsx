@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
+import { useRegistrationOpen } from '@/lib/registration';
 import '@/styles/register.css';
 
 export default function RegisterPage() {
@@ -8,6 +9,7 @@ export default function RegisterPage() {
   const [error, setError] = useState(''); const [success, setSuccess] = useState(''); const [loading, setLoading] = useState(false);
   const nav = useNavigate();
   const set = (k:string) => (e:any) => setF(s=>({...s,[k]:e.target.value}));
+  const registrationOpen = useRegistrationOpen();
 
   async function submit(e: FormEvent) {
     e.preventDefault(); setError(''); setSuccess('');
@@ -26,6 +28,9 @@ export default function RegisterPage() {
       <div className="card">
         <div className="brand"><img src="/assets/logo.png" alt="Invex Logo" className="brand-logo"/><span>Invex</span></div>
         <h1>Create account</h1><p className="sub">Join the Invex Inventory System</p>
+        {registrationOpen === false ? (
+          <div className="alert" role="status" style={{display:'block'}}>Accounts are created by a super admin. Ask one to add you, then sign in with the email they used.</div>
+        ) : <>
         {error && <div className="alert" style={{display:'block'}}>{error}</div>}
         {success && <div className="alert" style={{display:'block'}}>{success}</div>}
         <form onSubmit={submit}>
@@ -38,6 +43,7 @@ export default function RegisterPage() {
           </div>
           <button type="submit" className="btn" disabled={loading}><span>{loading ? 'Creating…' : 'Create account'}</span></button>
         </form>
+        </>}
         <div className="footer">Already have an account? <Link to="/login">Sign in</Link></div>
       </div>
     </div>

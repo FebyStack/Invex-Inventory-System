@@ -5,6 +5,7 @@ import LoginPage from '@/pages/LoginPage';
 import RegisterPage from '@/pages/RegisterPage';
 import DashboardPage from '@/pages/DashboardPage';
 import SimplePage from '@/pages/SimplePage';
+import UsersPage from '@/pages/UsersPage';
 
 export default function App() {
   return (
@@ -27,7 +28,7 @@ export default function App() {
           <Route path="profile" element={<SimplePage title="Profile" endpoint="/auth/me" />} />
           <Route path="stock-history" element={<SimplePage title="Stock History" endpoint="/reports/movement-log" />} />
           <Route element={<ProtectedRoute adminOnly />}>
-            <Route path="users" element={<SimplePage title="Users" endpoint="/users" />} />
+            <Route path="users" element={<UsersPage />} />
             <Route path="activity-log" element={<SimplePage title="Activity Log" endpoint="/activity-logs" />} />
             <Route path="reason-codes" element={<SimplePage title="Reason Codes" endpoint="/reason-codes" />} />
           </Route>

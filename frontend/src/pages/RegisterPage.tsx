@@ -41,7 +41,7 @@ export default function RegisterPage() {
             <div className="form-group"><label>Password</label><input type="password" className="form-control" value={f.password} onChange={set('password')} required minLength={6} placeholder="••••••••"/></div>
             <div className="form-group"><label>Confirm</label><input type="password" className="form-control" value={f.confirm_password} onChange={set('confirm_password')} required minLength={6} placeholder="••••••••"/></div>
           </div>
-          <button type="submit" className="btn" disabled={loading}><span>{loading ? 'Creating…' : 'Create account'}</span></button>
+          <button type="submit" className="btn btn-primary" disabled={loading}><span>{loading ? 'Creating…' : 'Create account'}</span></button>
         </form>
         </>}
         <div className="footer">Already have an account? <Link to="/login">Sign in</Link></div>

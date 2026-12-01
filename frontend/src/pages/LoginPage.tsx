@@ -48,7 +48,7 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
-          <button type="submit" className="btn" disabled={loading}><span>{loading ? 'Signing in…' : 'Sign in'}</span></button>
+          <button type="submit" className="btn btn-primary" disabled={loading}><span>{loading ? 'Signing in…' : 'Sign in'}</span></button>
         </form>
         {registrationOpen === true && <div className="footer">Don't have an account? <Link to="/register">Create one</Link></div>}
         {registrationOpen === false && <div className="footer">Need an account? Ask a super admin to add you.</div>}

@@ -27,8 +27,25 @@ const safeUser = (user) => ({
   location_id: user.location_id ?? null,
 });
 
+/**
+ * Public sign-up is open only with the backend's own JWT login (local development and the test scripts). With
+ * Supabase Auth, super admins create every account (POST /api/users), so nobody can claim someone else's email.
+ */
+const registrationOpen = () => !supabaseAuth.isSupabaseAuthConfigured();
+
+/** GET /api/auth/options — what the sign-in pages should offer. */
+exports.options = (req, res) => res.json({ success: true, registration_open: registrationOpen() });
+
 exports.register = async (req, res, next) => {
   try {
+    if (!registrationOpen()) {
+      return res.status(403).json({
+        success: false,
+        code: 'REGISTRATION_CLOSED',
+        message: 'Accounts are created by a super admin. Ask one to add you.',
+      });
+    }
+
     const { username, password, full_name, email, role: requestedRole } = req.body;
     const role = 'staff'; // Public registration is always staff, with no location until a super admin assigns one.
 
@@ -57,27 +74,8 @@ exports.register = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Username is already taken.' });
     }
 
-    const supabaseOn = supabaseAuth.isSupabaseAuthConfigured();
-    if (supabaseOn && await userModel.getByEmail(email)) {
-      return res.status(400).json({ success: false, message: 'Email is already registered.' });
-    }
-
     const hashedPassword = await bcrypt.hash(password, 10);
     const newUser = await userModel.createWithHashedPassword({ username, password: hashedPassword, full_name, email, role });
-
-    if (supabaseOn) {
-      // The new account has no location, so it can do nothing until a super admin assigns one: that assignment is the
-      // approval step, and the sign-in is created already confirmed (no email round-trip). createLinkedUser refuses an
-      // email Supabase already has, so an existing account is never taken over. If it fails, the new row is removed.
-      try {
-        await supabaseAuth.createLinkedUser({ email, password, invexId: newUser.id, user_metadata: { full_name, username } });
-      } catch (err) {
-        await userModel.deleteNewUser(newUser.id);
-        const status = err.statusCode === 409 ? 400 : err.statusCode || 500;
-        const message = err.statusCode === 409 ? 'Email is already registered.' : err.message;
-        return res.status(status).json({ success: false, message });
-      }
-    }
 
     void logActivity(newUser.id, 'REGISTER', 'users', newUser.id, {
       username: newUser.username,

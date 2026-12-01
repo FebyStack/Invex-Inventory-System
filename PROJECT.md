@@ -54,16 +54,19 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
   `POST /api/auth/refresh`); without them, the backend's own JWT (local dev, test scripts). Supabase accounts link to
   `invex.users` by `app_metadata.invex_user_id` (server-only), never by email: `users.email` is nullable and not unique.
   Role and location are read from `invex.users` on every Supabase request. A Supabase account with no linked active
-  row gets 403 `NO_PROFILE`. Register and admin create insert the row, then `admin.createUser` (already confirmed, no
-  email round-trip: the location assignment is the approval step; it refuses an email Supabase already has) and
-  delete the new row if that fails; no DB connection is held during Supabase calls. Admin edits sync password/email
+  row gets 403 `NO_PROFILE`. **Public sign-up is closed in Supabase mode** (2026-12-01, Febriel: so nobody can claim a
+  coworker's email): `POST /api/auth/register` answers 403 `REGISTRATION_CLOSED`, `GET /api/auth/options` tells the
+  React sign-in pages, and super admins create accounts in Users. Register stays open in JWT mode (test scripts).
+  Admin create inserts the row, then `admin.createUser` (already confirmed; refuses an email Supabase already has) and
+  deletes the new row if that fails; no DB connection is held during Supabase calls. Admin edits sync password/email
   after saving (idempotent; "Save again to retry" on failure); admin delete removes the sign-in. Supabase down, slow
   (10 s timeout) or rate-limiting answers 503 and never signs anyone out (`backend/services/supabaseAuthService.js`). Existing users move with `pnpm users:import:supabase`
   (`scripts/import-users-to-supabase.js`: copies the bcrypt hash, so passwords stay the same; `--dry-run` first; safe
   to re-run; users with no email are skipped and cannot sign in until they get one).
 - **No location, no inventory**: `backend/src/app.js` puts `authenticate` + `requireAssignedLocation` in front of every
   `/api` route except `/api/auth` and `/api/health`, so staff/sub-admins without a location get 403
-  `NO_LOCATION_ASSIGNMENT`. Public registration always makes such a user (staff, no location).
+  `NO_LOCATION_ASSIGNMENT`. Such users come from JWT-mode self-registration and from imported old accounts; the
+  Users page flags them ("No location" / Assign).
 - **Transactions**: only `withTransaction(work)` in `backend/src/utils/transaction.js` issues BEGIN/COMMIT/ROLLBACK.
   Controllers validate and send 4xx replies first, then call it; inside, stop early with `throw new HttpError(status, message)`
   (the error handler replies `{ success: false, message }`, no stack). Never call `res` or use the shared pool inside it.
@@ -79,7 +82,13 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
   through `src/lib/api.ts`: a 401 `TOKEN_*`/`AUTH_FAILED` refreshes once (one refresh at a time) and retries, else ends
   the session; 403 `NO_LOCATION_ASSIGNMENT` raises the blocking pop-up (`src/components/NoLocationDialog.tsx`, shown
   by `AppLayout` with the page unmounted and the layout `inert`; Check again re-reads `/api/auth/me`).
-  Most pages are still read-only tables (`SimplePage.tsx`).
+  `src/pages/UsersPage.tsx` (super admins) creates, edits, assigns locations to and deletes users. Every other page is
+  a React port of its `frontend-legacy` page with the same features (2026-12-01, PR #11); shared pieces are
+  `src/components/Modal.tsx` (Modal/ConfirmDialog/ErrorText), `src/lib/useLoad.ts` (drops stale responses),
+  `src/lib/download.ts` (exports send the token) and role helpers in `src/lib/session.ts`. The notifications bell
+  (`src/components/NotificationsBell.tsx`) uses `/ws?token=` plus a 5-minute poll. The Vite build puts every stylesheet in one bundle, so page styles must
+  be scoped: `login.css`/`register.css` rules sit under `.auth-page` (unscoped, their `.btn`, `h1` and `.form-group`
+  restyled the whole app).
 - **Soft deletes everywhere**: `is_deleted` + `deleted_at`, set by `trg_*_soft_delete` triggers; `active_*` views hide
   deleted rows.
 - **Notifications**: `backend/services/notificationService.js` scans every 15 minutes for low stock and expiring
@@ -240,4 +249,4 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   `leo-fixes` (PR into `leo`): pool export, no super_admin fallback, id-based account link, safe register, refresh,
   `/ws`, change password, admin user sync, server-side location gate, no-location pop-up, pnpm workspace.
 
-last Claude session: 2026-12-01 (leo-fixes: Supabase Auth fixes + no-location pop-up)
+last Claude session: 2026-12-01 (leo-fixes, then admin-only-accounts: sign-up closed in Supabase mode + Users page)

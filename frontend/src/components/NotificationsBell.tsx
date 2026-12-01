@@ -1,0 +1,134 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { apiJson } from '@/lib/api';
+import { WS_BASE } from '@/lib/env';
+import { getToken } from '@/lib/session';
+import { timeAgo } from '@/lib/format';
+
+type Notification = { id: number; type: string; severity: string | null; title: string; body: string; link: string | null; created_at: string };
+
+// The WebSocket carries the real signal; the slow poll is a safety net in case it can't connect.
+const POLL_MS = 5 * 60_000;
+const REFRESH_ON = ['notification:new', 'notification:read', 'notification:read-all'];
+const TYPE_LABEL: Record<string, string> = {
+  LOW_STOCK: 'Low stock',
+  OUT_OF_STOCK: 'Out of stock',
+  EXPIRING_BATCH: 'Expiring batch',
+  EXPIRED_BATCH: 'Expired batch',
+};
+
+// Alerts link to the old pages (/reports.html#low-stock); the app's routes drop the extension.
+const toRoute = (link: string) => link.replace(/\.html(?=$|[?#])/, '');
+
+/** Header bell with low-stock and expiring-batch alerts, updated live over the /ws socket. */
+export default function NotificationsBell() {
+  const [items, setItems] = useState<Notification[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const navigate = useNavigate();
+
+  // A failed fetch keeps the last good list.
+  const refresh = useCallback(() => {
+    apiJson<any>('/notifications').then((r) => setItems(r.data ?? [])).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failed = 0; // connects since the socket was last open: sets the backoff, and means alerts may have been missed
+    let stopped = false;
+
+    function reconnect() {
+      if (stopped || timer) return;
+      // Capped exponential backoff (1s, 2s, 4s … 30s) so a downed server isn't hammered.
+      const delay = Math.min(1000 * 2 ** failed, 30_000);
+      failed += 1;
+      timer = setTimeout(() => { timer = undefined; connect(); }, delay);
+    }
+
+    function connect() {
+      const token = getToken();
+      if (stopped || !token) return;
+      try {
+        ws = new WebSocket(`${WS_BASE}?token=${encodeURIComponent(token)}`);
+      } catch {
+        reconnect();
+        return;
+      }
+      ws.onopen = () => { if (failed > 0) refresh(); failed = 0; };
+      ws.onmessage = (e) => {
+        try { if (REFRESH_ON.includes(JSON.parse(e.data)?.type)) refresh(); } catch { /* not JSON */ }
+      };
+      ws.onclose = reconnect;
+    }
+
+    refresh();
+    connect();
+    const poll = setInterval(refresh, POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(poll);
+      clearTimeout(timer);
+      ws?.close();
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onClick = (e: MouseEvent) => { if (!anchorRef.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('click', onClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('click', onClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  function markAllRead() {
+    apiJson('/notifications/read-all', { method: 'POST' }).then(() => setItems([])).catch(() => {});
+  }
+
+  async function openItem(n: Notification) {
+    setOpen(false);
+    try { await apiJson(`/notifications/${n.id}/read`, { method: 'POST' }); } catch { /* still navigate */ }
+    setItems((list) => list?.filter((x) => x.id !== n.id) ?? list);
+    if (n.link) navigate(toRoute(n.link));
+  }
+
+  const unread = !!items?.length;
+
+  return (
+    <div className="notif-dock">
+      <span className="notif-anchor" ref={anchorRef}>
+        <button type="button" className={`icon-btn ${unread ? 'has-unread' : ''}`} title="Notifications" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+          <span className="dot" />
+        </button>
+        <div className={`notif-panel ${open ? 'open' : ''}`} inert={!open}>
+          <div className="notif-header">
+            <span className="title">Notifications</span>
+            <button className="clear-btn" type="button" disabled={!unread} onClick={markAllRead}>Mark all read</button>
+          </div>
+          <div className="notif-list">
+            {!items ? <div className="notif-loading">Loading…</div>
+              : items.length === 0 ? <div className="notif-empty">No alerts. Stock levels look healthy.</div>
+              : items.map((n) => (
+                <div key={n.id} className={`notif-item severity-${n.severity || 'warning'}`} role="button" tabIndex={0}
+                  onClick={() => openItem(n)} onKeyDown={(e) => { if (e.key === 'Enter') openItem(n); }}>
+                  <span className="severity-dot" />
+                  <div className="body">
+                    <div className="item-title">{n.title}</div>
+                    <div className="item-body">{n.body}</div>
+                    <div className="item-meta">{TYPE_LABEL[n.type] || n.type} · {timeAgo(n.created_at)}</div>
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
+      </span>
+    </div>
+  );
+}

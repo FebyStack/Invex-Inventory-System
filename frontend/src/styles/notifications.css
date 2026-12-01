@@ -154,3 +154,25 @@ body.light .notif-panel { box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12); }
 
 /* Hide the bell's static red dot — JS toggles .has-unread for live state. */
 .icon-btn:not(.has-unread) .dot { display: none; }
+
+/* The bell is mounted once by AppLayout (NotificationsBell) and sits at the right end of every page header,
+   where the old pages had it. The header is at most 1400px wide and centered in .main-content. */
+.main-content > .notif-dock {
+  position: absolute;
+  top: calc((var(--header-height) - 32px) / 2);
+  right: calc(max(0px, (100% - 1400px) / 2) + var(--content-pad));
+  z-index: 50;
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+/* Keep page header buttons clear of the bell (32px + the 10px header gap). */
+.top-header .header-actions { margin-right: 42px; }
+@media (max-width: 768px) {
+  /* Below the fixed mobile top bar; the header actions wrap to their own row there, so the title makes room instead. */
+  .main-content > .notif-dock { top: calc(56px + 12px); }
+  .top-header .header-actions { margin-right: 0; }
+  .top-header .header-title { padding-right: 42px; }
+  .notif-panel { max-width: calc(100vw - 32px); }
+}

@@ -74,9 +74,9 @@ const invexUserId = (supaUser) => {
  * Fails with 409 if Supabase already has an account with that email (confirmed or not), so an existing account and
  * its password are never taken over.
  */
-async function createLinkedUser({ email, password, password_hash, invexId, user_metadata }) {
+async function createLinkedUser({ email, password, password_hash, invexId }) {
   const { data, error } = await auth().admin.createUser({
-    email, password, password_hash, user_metadata, email_confirm: true, app_metadata: { invex_user_id: invexId },
+    email, password, password_hash, email_confirm: true, app_metadata: { invex_user_id: invexId },
   });
   if (error) throw fail(error, ['email_exists', 'user_already_exists'].includes(error.code) ? 409 : undefined);
   return data.user;

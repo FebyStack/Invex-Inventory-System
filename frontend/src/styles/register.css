@@ -1,6 +1,4 @@
-/* Create-account page. Shares the card, fields and button with login.css (both scoped under .auth-page). */
-@import './login.css';
-
+/* Create-account page. The frame, fields and button live in login.css (loaded by AuthFrame). */
 .auth-page .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 480px) {
   .auth-page .form-row { grid-template-columns: 1fr; gap: 0; }

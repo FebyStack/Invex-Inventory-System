@@ -58,6 +58,30 @@ test('sends model, messages, temperature and max_tokens', async () => {
   assert.ok(init.signal);
 });
 
+test('asks gpt-oss models for low reasoning effort, other models not', async () => {
+  const savedModel = config.groq.model;
+  try {
+    config.groq.model = 'openai/gpt-oss-120b';
+    stub(async () => ok({ content: 'x' }));
+    await chat(args);
+    assert.equal(sentBody().reasoning_effort, 'low');
+    mock.restoreAll();
+    config.groq.model = 'other/model';
+    stub(async () => ok({ content: 'x' }));
+    await chat(args);
+    assert.equal('reasoning_effort' in sentBody(), false);
+  } finally {
+    config.groq.model = savedModel;
+  }
+});
+
+test('a reply with a reasoning field returns only content', async () => {
+  stub(async () => ok({ content: 'answer', reasoning: 'secret thoughts' }));
+  const r = await chat(args);
+  assert.equal(r.content, 'answer');
+  assert.ok(!JSON.stringify(r).includes('secret thoughts'));
+});
+
 test('omits tools and tool_choice when none are given', async () => {
   stub(async () => ok({ content: 'x' }));
   await chat(args);

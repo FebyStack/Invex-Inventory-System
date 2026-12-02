@@ -31,6 +31,8 @@ const chat = async ({ messages, tools, tool_choice, max_tokens, temperature }) =
   }
   const model = groq.model;
   const body = { model, messages, max_tokens, temperature };
+  // gpt-oss is a reasoning model: low effort keeps it fast and leaves max_tokens for the answer.
+  if (model.startsWith('openai/gpt-oss')) body.reasoning_effort = 'low';
   if (tools) body.tools = tools;
   if (tool_choice) body.tool_choice = tool_choice;
 

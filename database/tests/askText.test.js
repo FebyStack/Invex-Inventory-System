@@ -99,6 +99,8 @@ test('the clarify line and choice labels, in both languages', () => {
   assert.equal(choiceLabel('en', 'orders', { type: 'TRANSFER', days: 30 }), 'Transfers in the last 30 days');
   assert.equal(choiceLabel('en', 'expiring_batches', { days: 7 }), 'Expiring batches within 7 days');
   assert.equal(choiceLabel('en', 'open_page', { page: 'stock-history' }), 'Open Stock History');
+  assert.equal(choiceLabel('en', 'query_data', {}), 'Custom question');
+  assert.equal(choiceLabel('ceb', 'query_data', {}), 'Lain nga pangutana');
 });
 
 test('reviewSystem shows the first pick and keeps the choosing rules', () => {

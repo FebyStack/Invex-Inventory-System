@@ -670,7 +670,8 @@ test('when the review disagrees, nothing runs and the user is asked which', asyn
   groq(tool('low_stock', { location: 'Store A' }), tool('orders', { type: 'OUT', days: 30 }));
   const ceb = await run(staff(), 'unsay sitwasyon sa Store A?');
   assert.equal(ceb.answer, 'Unsa imong buot ipasabot?');
-  assert.deepEqual(ceb.choices.map((c) => c.label), ['Low stock sa Store A', 'Order nga nigawas sulod sa 30 ka adlaw']);
+  // The question names Store A, so both readings carry it.
+  assert.deepEqual(ceb.choices.map((c) => c.label), ['Low stock sa Store A', 'Order nga nigawas sa Store A sulod sa 30 ka adlaw']);
 });
 
 test('a review that fails runs the first pick, unchecked and not remembered', async () => {
@@ -811,7 +812,7 @@ const STOCK_SQL = 'SELECT product, on_hand FROM invex.ask_v_stock WHERE on_hand 
 const PEOPLE = ['Stacy Staffer', 'Test User', 'Sub Admin A', 'staffa', 'tester', 'secret-note'];
 
 test('query_data: pick, write, review, then a sentence checked against the rows', async () => {
-  groq(tool('query_data', {}), sqlCall(STOCK_SQL), sqlCall(STOCK_SQL), text('GADGET has 5 and WIDGET has 10 on hand.'));
+  groq(...agreed('query_data', {}), sqlCall(STOCK_SQL), sqlCall(STOCK_SQL), text('GADGET has 5 and WIDGET has 10 on hand.'));
   const r = await run(staff(), 'which products have stock and how much?');
   assert.equal(r.outcome, 'answered');
   assert.equal(r.via, 'sql');
@@ -821,8 +822,8 @@ test('query_data: pick, write, review, then a sentence checked against the rows'
   assert.deepEqual(r.columns.map((c) => c.key), ['product', 'on_hand']);
   assert.equal(r.sql, STOCK_SQL);
   assert.equal(r.source.tool, 'query_data');
-  assert.equal(bodies.length, 4);
-  const [, write, review, sentence] = bodies;
+  assert.equal(bodies.length, 5);
+  const [, , write, review, sentence] = bodies;
   for (const b of [write, review]) {
     assert.equal(b.tool_choice, 'required');
     assert.equal(b.temperature, 0);
@@ -845,7 +846,7 @@ test('query_data: pick, write, review, then a sentence checked against the rows'
 });
 
 test('query_data: an invented number falls back to the fixed found line', async () => {
-  groq(tool('query_data', {}), sqlCall(STOCK_SQL), sqlCall(STOCK_SQL), text('GADGET has 7 on hand.'));
+  groq(...agreed('query_data', {}), sqlCall(STOCK_SQL), sqlCall(STOCK_SQL), text('GADGET has 7 on hand.'));
   const r = await run(staff(), 'which products have stock and how much?');
   assert.equal(r.answer, line('found', 'en', { n: 2, label: 'Invex data' }));
   assert.equal(r.aiWritten, true);
@@ -853,27 +854,27 @@ test('query_data: an invented number falls back to the fixed found line', async 
 
 test('query_data: the reviewer\'s fix is used only when it passes validation', async () => {
   const fixed = 'SELECT product, on_hand FROM invex.ask_v_stock ORDER BY on_hand DESC LIMIT 50';
-  groq(tool('query_data', {}), sqlCall(STOCK_SQL), sqlCall(fixed), text('WIDGET has the most.'));
+  groq(...agreed('query_data', {}), sqlCall(STOCK_SQL), sqlCall(fixed), text('WIDGET has the most.'));
   assert.equal((await run(staff(), 'what has the most stock?')).sql, fixed);
   await db.query('DELETE FROM invex.ask_history');
-  groq(tool('query_data', {}), sqlCall(STOCK_SQL), sqlCall('SELECT username FROM invex.users'), text('WIDGET has the most.'));
+  groq(...agreed('query_data', {}), sqlCall(STOCK_SQL), sqlCall('SELECT username FROM invex.users'), text('WIDGET has the most.'));
   assert.equal((await run(staff(), 'what has the most stock?')).sql, STOCK_SQL);
   await db.query('DELETE FROM invex.ask_history');
-  groq(tool('query_data', {}), sqlCall(STOCK_SQL), reply(500, {}), text('WIDGET has the most.'));
+  groq(...agreed('query_data', {}), sqlCall(STOCK_SQL), reply(500, {}), text('WIDGET has the most.'));
   assert.equal((await run(staff(), 'what has the most stock?')).sql, STOCK_SQL);
 });
 
 test('query_data: NONE, invalid SQL or a database error mean can\'t answer', async () => {
-  groq(tool('query_data', {}), sqlCall('NONE'));
+  groq(...agreed('query_data', {}), sqlCall('NONE'));
   refused(await run(staff(), 'delete every product please'), 'cant_answer');
-  assert.equal(bodies.length, 2);
+  assert.equal(bodies.length, 3);
   bodies = [];
-  groq(tool('query_data', {}), sqlCall('SELECT * FROM invex.users'));
+  groq(...agreed('query_data', {}), sqlCall('SELECT * FROM invex.users'));
   refused(await run(staff(), 'who are the users?'), 'cant_answer');
-  assert.equal(bodies.length, 2);
+  assert.equal(bodies.length, 3);
   bodies = [];
   const broken = 'SELECT no_such_column FROM invex.ask_v_stock ORDER BY 1';
-  groq(tool('query_data', {}), sqlCall(broken), sqlCall(broken));
+  groq(...agreed('query_data', {}), sqlCall(broken), sqlCall(broken));
   const r = await run(staff(), 'something odd');
   refused(r, 'cant_answer');
   assert.ok(!r.answer.includes('no_such_column'));
@@ -885,13 +886,13 @@ test('query_data: without ASK_DB_USER custom questions are off and no SQL is wri
   const saved = config.askDb.user;
   config.askDb.user = '';
   try {
-    groq(tool('query_data', {}));
+    groq(...agreed('query_data', {}));
     const r = await run(staff(), 'what has the most stock?');
     refused(r, 'cant_answer');
     assert.equal(r.via, 'sql');
     assert.equal(r.sql, undefined);
-    assert.equal(bodies.length, 1);
-    groq(tool('query_data', {}));
+    assert.equal(bodies.length, 2);
+    groq(...agreed('query_data', {}));
     refused(await run(staff(), 'what has the most stock?'), 'cant_answer');
   } finally {
     config.askDb.user = saved;
@@ -902,11 +903,11 @@ test('query_data: without ASK_DB_USER custom questions are off and no SQL is wri
 
 test('query_data: nothing found is a fixed line with no sentence call', async () => {
   const none = "SELECT product FROM invex.ask_v_stock WHERE product = 'NOPE' ORDER BY 1";
-  groq(tool('query_data', {}), sqlCall(none), sqlCall(none));
+  groq(...agreed('query_data', {}), sqlCall(none), sqlCall(none));
   const r = await run(staff(), 'is there any nope?');
   assert.equal(r.outcome, 'no_rows');
   assert.equal(r.answer, line('sql_no_rows', 'en'));
-  assert.equal(bodies.length, 3);
+  assert.equal(bodies.length, 4);
 });
 
 test('money: staff are refused, and their money SQL never runs', async () => {
@@ -923,25 +924,25 @@ test('money: staff are refused, and their money SQL never runs', async () => {
   }
   assert.ok((await system(boss())).includes('Questions about prices, costs or stock value: query_data.'));
   bodies = [];
-  groq(tool('query_data', {}), sqlCall('SELECT sum(stock_value) AS total FROM invex.ask_v_stock_value'));
+  groq(...agreed('query_data', {}), sqlCall('SELECT sum(stock_value) AS total FROM invex.ask_v_stock_value'));
   const r = await run(staff(), 'how much is our stock worth?');
   refused(r, 'cant_answer');
-  assert.equal(bodies.length, 2);
+  assert.equal(bodies.length, 3);
 });
 
 test('money: a super admin may ask, and sees the SQL', async () => {
   const sql = 'SELECT sum(stock_value) AS total_value FROM invex.ask_v_stock_value';
-  groq(tool('query_data', {}), sqlCall(sql), sqlCall(sql), text('All stock is worth 1218.90.'));
+  groq(...agreed('query_data', {}), sqlCall(sql), sqlCall(sql), text('All stock is worth 1218.90.'));
   const r = await run(boss(), 'how much is all our stock worth?');
   assert.equal(r.outcome, 'answered');
   assert.equal(r.answer, 'All stock is worth 1218.90.');
   assert.deepEqual(r.rows, [{ total_value: '1218.90' }]);
   assert.equal(r.sql, sql);
-  assert.ok(JSON.stringify(bodies[1]).includes('ask_v_stock_value'));
+  assert.ok(JSON.stringify(bodies[2]).includes('ask_v_stock_value'));
 });
 
 test('general_help: one free answer that sees no data', async () => {
-  groq(tool('general_help', {}), text('Open Orders and press New order. Pick IN for stock that arrives.'));
+  groq(...agreed('general_help', {}), text('Open Orders and press New order. Pick IN for stock that arrives.'));
   const r = await run(staff(), 'how do I record a delivery?');
   assert.equal(r.outcome, 'answered');
   assert.equal(r.via, 'help');
@@ -949,16 +950,16 @@ test('general_help: one free answer that sees no data', async () => {
   assert.equal(r.answer, 'Open Orders and press New order. Pick IN for stock that arrives.');
   assert.deepEqual(r.rows, []);
   assert.equal(r.sql, undefined);
-  assert.equal(bodies.length, 2);
-  const help = JSON.stringify(bodies[1]);
-  assert.ok(!bodies[1].tools);
+  assert.equal(bodies.length, 3);
+  const help = JSON.stringify(bodies[2]);
+  assert.ok(!bodies[2].tools);
   assert.ok(help.includes('staff'));
   for (const s of ['WIDGET', 'GADGET', 'Store A', 'Store B', 'W-A', 'LOT-', 'ACME', ...PEOPLE]) assert.ok(!help.includes(s), s);
   assert.equal(await historyCount(), 0);
 });
 
 test('general_help: the answer is plain text cut to 1000 characters', async () => {
-  groq(tool('general_help', {}), text(`**Tip:** ${'x'.repeat(2000)}`));
+  groq(...agreed('general_help', {}), text(`**Tip:** ${'x'.repeat(2000)}`));
   const r = await run(staff(), 'give me a long tip');
   assert.equal(r.answer.length, 1000);
   assert.ok(!r.answer.includes('*'));
@@ -968,4 +969,86 @@ test('fixed tools stay unmarked: aiWritten false, no sql', async () => {
   const r = await run(staff(), 'what is low?');
   assert.equal(r.aiWritten, false);
   assert.equal(r.sql, undefined);
+});
+
+// ---- eval fixes: the question's location wins, and query_data / general_help picks are reviewed ----
+
+test('a location named in the question overrides the pick: another branch is forbidden, two ask which', async () => {
+  const add = async (name, code) => (await db.query(
+    `INSERT INTO invex.locations (name, code, type) VALUES ($1, $2, 'store') RETURNING id`, [name, code])).rows[0].id;
+  const lab1 = await add('Laboratory 1', 'LB1');
+  const lab2 = await add('Laboratory 2', 'LB2');
+  const cafe = await add('Cafeteria', 'CF');
+  const [{ id: category }] = (await db.query('SELECT id FROM invex.categories LIMIT 1')).rows;
+  const hotdog = (await db.query(`INSERT INTO invex.products (name, sku, category_id, unit_price)
+                                  VALUES ('Hotdog', 'HOTDOG', $1, 10) RETURNING id`, [category])).rows[0].id;
+  const stock = (location, sku, quantity) => db.query(
+    'UPDATE invex.product_stock SET location_sku = $3, quantity = $4 WHERE product_id = $1 AND location_id = $2',
+    [hotdog, location, sku, quantity]);
+  await stock(lab1, 'HD-L1', 4);
+  await stock(cafe, 'HD-CF', 9);
+  try {
+    const labStaff = { id: ids.staffa, role: 'staff', location_id: lab1 };
+    for (const [question, product] of [['meron pa bang keybord sa cafeteria?', 'keybord'], ['sa lab 2 ilan pa phone natin', 'phone']]) {
+      groq(...agreed('stock_of_product', { product }));
+      const r = await run(labStaff, question);
+      refused(r, 'forbidden_location');
+      assert.ok(r.answer.includes('Laboratory 1'), question);
+    }
+    // Call 1 left the location out and the review named it: both read the question's location, so they agree.
+    groq(tool('stock_of_product', { product: 'hotdog' }), tool('stock_of_product', { product: 'hotdog', location: 'Cafeteria' }));
+    refused(await run(labStaff, 'pila pa ang hotdog sa cafeteria'), 'forbidden_location');
+
+    // Super admin: the rule's pick was marked wrong, the AI leaves the location out; Cafeteria rows only.
+    await db.query('DELETE FROM invex.ask_history');
+    await db.query(`INSERT INTO invex.ask_history (user_id, question_norm, question, tool, params, answer)
+                    VALUES ($1, 'stock sa hotdog sa cafeteria', 'stock sa hotdog sa cafeteria', 'low_stock', '{}', 'x')`, [ids.user]);
+    groq(...agreed('stock_of_product', { product: 'hotdog' }));
+    const r = await ask2(boss(), 'stock sa hotdog sa cafeteria', { retry: true });
+    assert.equal(r.outcome, 'answered');
+    assert.equal(r.locationId, cafe);
+    assert.deepEqual(r.rows.map((row) => row.location_name), ['Cafeteria']);
+    assert.equal(r.source.params.location, 'Cafeteria');
+
+    // A remembered pick without a location is corrected the same way.
+    await db.query(`UPDATE invex.ask_history SET params = '{"product":"hotdog"}' WHERE user_id = $1`, [ids.user]);
+    const again = await run(boss(), 'stock sa hotdog sa cafeteria');
+    assert.equal(again.via, 'memory');
+    assert.equal(again.locationId, cafe);
+
+    groq(...agreed('stock_of_product', { product: 'hotdog' }));
+    refused(await run(boss(), 'hotdog sa cafeteria ug sa lab 1?'), 'which_location');
+  } finally {
+    await db.query('DELETE FROM invex.ask_history');
+    await db.query('DELETE FROM invex.product_stock WHERE location_id = ANY($1) OR product_id = $2', [[lab1, lab2, cafe], hotdog]);
+    await db.query('DELETE FROM invex.products WHERE id = $1', [hotdog]);
+    await db.query('DELETE FROM invex.locations WHERE id = ANY($1)', [[lab1, lab2, cafe]]);
+  }
+});
+
+test('query_data and general_help picks are reviewed: a fixed reading from the review asks which', async () => {
+  groq(tool('query_data', {}), tool('stock_of_product', { product: 'mous pad' }));
+  const r = await run(staff(), 'naa pa ba ang mous pad?');
+  refused(r, 'clarify');
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].tool_choice, 'required');
+  assert.deepEqual(r.choices, [
+    { label: 'Lain nga pangutana', tool: 'query_data', params: {} },
+    { label: 'Stock sa mous pad', tool: 'stock_of_product', params: { product: 'mous pad' } },
+  ]);
+  assert.equal(await historyCount(), 0);
+
+  bodies = [];
+  groq(tool('general_help', {}), tool('stock_of_product', { product: 'extension' }));
+  const tl = await run(staff(), 'ilan na lang yung extension?');
+  refused(tl, 'clarify');
+  assert.deepEqual(tl.choices.map((c) => c.tool), ['general_help', 'stock_of_product']);
+
+  // The review also picks a free tool: call 1's pick runs.
+  bodies = [];
+  groq(tool('general_help', {}), tool('query_data', {}), text('Open Orders and press New order.'));
+  const help = await run(staff(), 'how do I record a delivery?');
+  assert.equal(help.via, 'help');
+  assert.equal(help.answer, 'Open Orders and press New order.');
+  assert.equal(bodies.length, 3);
 });

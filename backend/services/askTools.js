@@ -29,7 +29,7 @@ const tool = (t) => ({ private: false, needsProduct: false, migration: null, ...
 const TOOLS = [
   tool({
     name: 'stock_of_product', label: 'Stock of a product',
-    description: 'How much stock of one product is on hand, and its reorder level. Bisaya: pila pa ang nabilin, naa pay stock, tagpila ang ma-stock.',
+    description: 'How much stock of one product is on hand, and its reorder level. Use it for every question about how many of one product are left or whether it is still in stock. English: how many ... left, do we still have, is there any ... left. Tagalog: ilan pa, ilan na lang, meron pa ba, may natitira pa ba. Bisaya: pila pa ang nabilin, pila nalang, naa pa ba, naa pay stock.',
     parameters: { product: str('Product name or SKU.'), location },
     required: ['product'], roles: ALL, needsProduct: true,
     columns: [...stockColumns, col('on_hand', 'On hand'), col('reorder_level', 'Reorder level')],
@@ -108,7 +108,7 @@ const TOOLS = [
   // Layers 3 and 4 run no fixed query: askService sends them to askSql (an AI-written SELECT over the ask views) and askHelp.
   tool({
     name: 'query_data', label: 'Custom query',
-    description: 'Any other question about the inventory data that the other tools cannot answer: totals, counts, lists, comparisons, categories, products, batches, adjustments, order lines. Bisaya: pila tanan, ilista ang, itandi.',
+    description: 'ONLY when none of the other tools can answer; never for the stock of one product, low stock, expiry, orders, movements or fast/slow sellers. Other questions about the inventory data: totals, counts, lists, comparisons, categories, products, batches, adjustments, order lines. Bisaya: pila tanan, ilista ang, itandi.',
     parameters: {}, roles: ALL, columns: [],
   }),
   tool({

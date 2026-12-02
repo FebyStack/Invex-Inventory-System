@@ -6,15 +6,18 @@ const MAX_ROWS = 51;
 const rowsOf = async (sql, params) => (await query(sql, params)).rows;
 const escapeLike = (text) => text.replace(/[\\%_]/g, '\\$&');
 
-// Levenshtein distance, for near spellings of products and location shorthands.
+// Damerau-Levenshtein distance (two swapped neighbours count as one edit: "hotdgo" -> "Hotdog"),
+// for near spellings of products and location shorthands.
 const editDistance = (a, b) => {
+  let before = [];
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
     const cur = [i];
     for (let j = 1; j <= b.length; j++) {
       cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], before[j - 2] + 1);
     }
-    prev = cur;
+    [before, prev] = [prev, cur];
   }
   return prev[b.length];
 };

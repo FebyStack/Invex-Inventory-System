@@ -64,6 +64,13 @@ test('every description ends with Bisaya trigger phrases', () => {
   for (const t of TOOLS) assert.match(t.description, /Bisaya: .+\.$/, t.name);
 });
 
+test('query_data is the last resort and stock_of_product lists stock phrasings in three languages', () => {
+  assert.ok(getTool('query_data').description.startsWith(
+    'ONLY when none of the other tools can answer; never for the stock of one product, low stock, expiry, orders, movements or fast/slow sellers'));
+  const stock = getTool('stock_of_product').description;
+  for (const p of ['naa pa ba', 'pila nalang', 'ilan na lang', 'ilan pa', 'meron pa ba', 'how many', 'left']) assert.ok(stock.includes(p), p);
+});
+
 test('open_page offers staff no admin page', () => {
   const open = toGroqTools(toolsForRole('staff'), 'staff').find((t) => t.function.name === 'open_page');
   const pages = open.function.parameters.properties.page.enum;

@@ -255,6 +255,13 @@ test('findProducts falls back to near spellings, inside the scope only', async (
   assert.deepEqual(await model.findProducts('zzzzzz', null), []);
 });
 
+test('two swapped letters count as one typo (Damerau-Levenshtein)', async () => {
+  assert.deepEqual((await model.findProducts('gadegt', ids.storeA)).map((r) => r.name), ['GADGET']);
+  assert.deepEqual((await model.findProducts('gadgte', ids.storeA)).map((r) => r.name), ['GADGET']);
+  assert.deepEqual(await model.findProducts('gadgte', ids.storeB), []);
+  assert.deepEqual(await model.findProducts('agdegt', ids.storeA), []);
+});
+
 const withLabs = async (fn) => {
   const add = async (name, code) => (await db.query(
     `INSERT INTO invex.locations (name, code, type) VALUES ($1, $2, 'store') RETURNING id`, [name, code])).rows[0].id;

@@ -99,7 +99,7 @@ const CHOICES = {
   recent_activity: () => ['Recent activity', 'Ulahing activity'],
   audit_changes: () => ['Audit changes', 'Audit sa kausaban'],
   open_page: (a, page) => [`Open ${page}`, `Ablihi ang ${page}`],
-  query_data: () => ['Search the data', 'Pangitaa sa data'],
+  query_data: () => ['Custom question', 'Lain nga pangutana'],
   general_help: () => ['How to use Invex', 'Unsaon paggamit sa Invex'],
 };
 

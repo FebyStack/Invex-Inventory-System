@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 
 // askRules uses askModel.normalizeQuestion; loading askModel must never point a pool at Supabase.
 Object.assign(process.env, { DB_HOST: '/tmp', DB_NAME: 'invex_test', DB_SSL: 'false', NODE_ENV: 'test' });
-const { matchRule } = require('../../backend/services/askRules');
+const { matchRule, mentionedLocations } = require('../../backend/services/askRules');
 
 const locations = ['Laboratory 1', 'Laboratory 2', 'Cafeteria', 'Store A'];
 const rule = (question, role = 'staff') => matchRule(question, { role, locations });
@@ -136,4 +136,16 @@ test('Tagalog and week time words keep the rule', () => {
   assert.deepEqual(rule('orders ngayong linggo'), { tool: 'orders', args: {} });
   assert.deepEqual(rule('mga order noong isang linggo'), { tool: 'orders', args: {} });
   assert.deepEqual(rule('what is expiring in the next 2 weeks'), { tool: 'expiring_batches', args: {} });
+});
+
+test('mentionedLocations: whole names anywhere, shorthands right after any sa/at/in/for', () => {
+  const said = (q) => mentionedLocations(q, locations);
+  assert.deepEqual(said('meron pa bang keybord sa cafeteria?'), ['Cafeteria']);
+  assert.deepEqual(said('sa lab 2 ilan pa phone natin'), ['Laboratory 2']);
+  assert.deepEqual(said('stock sa hotdog sa cafe karon'), ['Cafeteria']);
+  assert.deepEqual(said('how many phones at Store A'), ['Store A']);
+  assert.deepEqual(said('naa pa ba ang mous pad?'), []);
+  assert.deepEqual(said('orders sa miaging semana'), []);
+  assert.deepEqual(said('phone sa lab').sort(), ['Laboratory 1', 'Laboratory 2']);
+  assert.deepEqual(said('hotdog sa cafeteria ug sa lab 1').sort(), ['Cafeteria', 'Laboratory 1']);
 });

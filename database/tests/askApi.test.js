@@ -429,7 +429,7 @@ test('retry over HTTP asks again without the remembered pick, and the log carrie
 test('an AI-written SQL answer: aiWritten and via over HTTP, sql only for a super admin, sql in every log row', async () => {
   const sql = 'SELECT product, on_hand FROM invex.ask_v_stock WHERE on_hand > 0 ORDER BY product LIMIT 50';
   const run = (who) => {
-    groq(tool('query_data', {}), tool('run_sql', { sql }), tool('run_sql', { sql }), text('Here they are.'));
+    groq(tool('query_data', {}), tool('query_data', {}), tool('run_sql', { sql }), tool('run_sql', { sql }), text('Here they are.'));
     return post(who, { question: 'which products have stock?' });
   };
   const s = await run('staff');

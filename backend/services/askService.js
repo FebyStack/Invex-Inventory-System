@@ -9,7 +9,7 @@ const { PAGES, getTool, toolsForRole, toGroqTools, validateArgs, pickColumns } =
 const { detectLang, line, noRowsLine, chooseSystem, reviewSystem, choiceLabel } = require('./askText');
 const askSql = require('./askSql');
 const { answerHelp } = require('./askHelp');
-const { matchRule } = require('./askRules');
+const { matchRule, mentionedLocations } = require('./askRules');
 const { readTime, manilaToday, daysBetween } = require('./askTime');
 const { compose } = require('./askAnswer');
 const { resolveLocationScope, ROLES } = require('../middleware/roleMiddleware');
@@ -21,7 +21,7 @@ const MAX_QUESTION_CHARS = 300;
 const MAX_LOCATION_NAME_CHARS = 60;
 const MISSING_OBJECT = new Set(['42P01', '42883']); // undefined_table, undefined_function
 
-// Layers 3 and 4: picked by call 1 with no review, since the SQL itself is written and reviewed.
+// Layers 3 and 4: run when the review agrees or also picks one of them; a fixed tool from the review asks which.
 const FREE_TOOLS = new Set(['query_data', 'general_help']);
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -122,6 +122,23 @@ async function ask({ user, question, history, choice, retry }) {
     }
   };
 
+  let allNames;
+  const allLocations = async () => (allNames ??= await askModel.listLocationNames(null));
+  // The question's own location wins over the pick's (the AI often leaves it out; call 1 sees only the allowed
+  // names): exactly one mentioned replaces args.location. Returns the mentioned names; more than one = ask which.
+  // The product's own words are skipped, so a product named like a location is not read as one.
+  const placeLocation = async (p) => {
+    if (!p.tool.parameters.location) return [];
+    const text = p.args.product ? ` ${norm} `.replace(` ${askModel.normalizeQuestion(p.args.product)} `, ' ') : norm;
+    const said = mentionedLocations(text, await allLocations());
+    if (said.length === 1) p.args = { ...p.args, location: said[0] };
+    return said;
+  };
+  const whichLocation = async (said) => {
+    const codes = (await Promise.all(said.map((n) => askModel.findLocations(n)))).flat().map((l) => l.code);
+    return reply('which_location', line('which_location', lang, { codes: codes.join(', ') }));
+  };
+
   const scopeNames = async () => (await askModel.listLocationNames(scope.locationId))
     .map((n) => n.replace(/[\r\n]+/g, ' ').slice(0, MAX_LOCATION_NAME_CHARS));
 
@@ -189,7 +206,7 @@ async function ask({ user, question, history, choice, retry }) {
     via = 'memory';
     pick = check({ name: hit.tool, args: hit.params });
   } else {
-    const rule = matchRule(question, { role: user.role, locations: await askModel.listLocationNames(null) });
+    const rule = matchRule(question, { role: user.role, locations: await allLocations() });
     const rulePick = rule && check({ name: rule.tool, args: rule.args });
     const isWrong = (p) => wrong && p.tool.name === wrong.tool && canon(p.args) === canon(wrong.params ?? {});
     if (rulePick && !isWrong(rulePick)) {
@@ -225,7 +242,6 @@ async function ask({ user, question, history, choice, retry }) {
       if (chosen.failed || chosen.toolCalls.length === 0) return cantAnswer();
       pick = check(chosen.toolCalls[0]);
       if (!pick) return cantAnswer();
-      if (FREE_TOOLS.has(pick.tool.name)) return free(pick.tool);
 
       // Call 2 doubts call 1. A failed review never blocks the user: the first pick runs, unchecked.
       let second = null;
@@ -244,9 +260,15 @@ async function ask({ user, question, history, choice, retry }) {
       } catch {
         second = null;
       }
+      // query_data / general_help run unless the review reads the question as a fixed tool.
+      if (FREE_TOOLS.has(pick.tool.name) && (!second || FREE_TOOLS.has(second.tool.name))) return free(pick.tool);
       if (!second) {
         via = 'unchecked';
       } else {
+        for (const p of [pick, second]) {
+          const said = await placeLocation(p);
+          if (said.length > 1) return whichLocation(said);
+        }
         const a = { tool: pick.tool, ...applyTime(pick.tool, pick.args, question, today) };
         const b = { tool: second.tool, ...applyTime(second.tool, second.args, question, today) };
         if (!samePick(a, b)) {
@@ -262,6 +284,8 @@ async function ask({ user, question, history, choice, retry }) {
   }
   if (!pick) return cantAnswer();
   if (FREE_TOOLS.has(pick.tool.name)) return free(pick.tool);
+  const said = await placeLocation(pick);
+  if (said.length > 1) return whichLocation(said);
   const { tool } = pick;
   const { args, window } = applyTime(tool, pick.args, question, today);
 

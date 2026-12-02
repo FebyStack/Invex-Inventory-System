@@ -70,6 +70,28 @@ const findLocations = (q, locations) => {
   return { names, tail: tailOk ? 'ok' : 'other' };
 };
 
+/**
+ * Every location the question mentions, with the rules' matcher: whole names anywhere, plus the longest run of
+ * words (up to 3) right after any "sa/at/in/for" that is a name or a shorthand ("lab 2", "cafe"). askService uses it
+ * to correct the location of a pick, which the AI often leaves out.
+ */
+const mentionedLocations = (question, locations) => {
+  const q = ` ${normalizeQuestion(question)} `;
+  const names = new Set(locations.filter((name) => q.includes(` ${normalizeQuestion(name)} `)));
+  const words = q.trim().split(' ');
+  words.forEach((w, at) => {
+    if (!PREPS.has(w)) return;
+    for (let k = 3; k >= 1; k--) {
+      const found = locationsIn(words.slice(at + 1, at + 1 + k).join(' '), locations);
+      if (found.length > 0) {
+        found.forEach((n) => names.add(n));
+        return;
+      }
+    }
+  });
+  return [...names];
+};
+
 // The product after a stock phrase, from the question as typed, without "?", time words or a trailing location.
 const productOf = (question, q, locations, phrases) => {
   const phrase = phrases.find((p) => q.includes(` ${p} `));
@@ -140,4 +162,4 @@ function matchRule(question, { role, locations = [] }) {
   return { tool, args };
 }
 
-module.exports = { matchRule };
+module.exports = { matchRule, mentionedLocations };

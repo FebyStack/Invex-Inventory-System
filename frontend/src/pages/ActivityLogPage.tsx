@@ -81,7 +81,7 @@ function details(raw: unknown, action: string): ReactNode {
   if (action.startsWith('UPDATE')) return <>Updated details for {name ? <strong>{String(name)}</strong> : 'an entry'}.</>;
   if (action.startsWith('DELETE')) return 'Deleted entry from the system.';
   const json = JSON.stringify(parsed);
-  return <span style={{ color: 'var(--fg-4)', fontFamily: "'DM Mono', monospace", fontSize: 11 }}>{json.slice(0, 80)}{json.length > 80 ? '...' : ''}</span>;
+  return <span style={{ color: 'var(--fg-4)', fontFamily: "var(--font-mono)", fontSize: 11 }}>{json.slice(0, 80)}{json.length > 80 ? '...' : ''}</span>;
 }
 
 function entity(r: Log): ReactNode {

@@ -16,7 +16,7 @@ const avatar: CSSProperties = {
   alignItems: 'center', justifyContent: 'center', fontWeight: 600, color: 'var(--fg-1)', fontSize: 22, marginBottom: 16,
 };
 const roleBadge: CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 500, fontFamily: "'DM Mono',monospace",
+  display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 500, fontFamily: "var(--font-mono)",
   textTransform: 'uppercase', padding: '3px 8px', borderRadius: 4,
 };
 const msgBox: CSSProperties = { marginTop: 12, padding: '10px 14px', borderRadius: 6, fontSize: 13, fontWeight: 500 };

@@ -132,8 +132,8 @@ function CategoryDonut({ categories }: { categories: Category[] }) {
           <div key={d.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
             <span style={{ width: 10, height: 10, borderRadius: 2, background: PALETTE[i % PALETTE.length], flexShrink: 0 }} />
             <span style={{ flex: 1, color: 'var(--fg-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
-            <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 12, color: 'var(--fg-3)' }}>{fmtNum(d.value)}</span>
-            <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 11, color: 'var(--fg-4)', minWidth: 42, textAlign: 'right' }}>{((d.value / total) * 100).toFixed(1)}%</span>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: 'var(--fg-3)' }}>{fmtNum(d.value)}</span>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: 'var(--fg-4)', minWidth: 42, textAlign: 'right' }}>{((d.value / total) * 100).toFixed(1)}%</span>
           </div>
         ))}
       </div>

@@ -1,6 +1,8 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { motion, useReducedMotion } from 'motion/react';
 import { clearSession, getUser, needsLocation } from '@/lib/session';
 import { apiFetch, NO_LOCATION_EVENT } from '@/lib/api';
+import { useMediaQuery } from '@/lib/useMediaQuery';
 import { useEffect, useState } from 'react';
 import NoLocationDialog from '@/components/NoLocationDialog';
 import NotificationsBell from '@/components/NotificationsBell';
@@ -17,6 +19,9 @@ const nav = [
   ['Reports','/reports','M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z'],
   ['Import/Export','/import-export','M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z'],
 ] as const;
+const OTHER_TITLES: Record<string, string> = {
+  '/users': 'Users', '/activity-log': 'Activity Log', '/profile': 'Profile', '/stock-history': 'Stock History', '/reason-codes': 'Reason Codes',
+};
 
 export default function AppLayout() {
   const user = getUser();
@@ -25,6 +30,18 @@ export default function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [noLocation, setNoLocation] = useState(() => needsLocation(user));
   const isAdmin = user?.role === 'super_admin';
+  const { pathname } = useLocation();
+  const title = nav.find(([, to]) => pathname.startsWith(to))?.[0] ?? OTHER_TITLES[pathname] ?? '';
+  const phone = useMediaQuery('(max-width: 860px)');
+  const reduceMotion = useReducedMotion();
+  // The top bar shows its hairline and inline title once the page's large title has scrolled away.
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 44);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [pathname]);
 
   useEffect(() => {
     const show = () => setNoLocation(true);
@@ -40,10 +57,6 @@ export default function AppLayout() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [mobileOpen]);
-  // While the sidebar is hovered open, `body.sidebar-expanded` makes the page give it room (style.css), as the old
-  // sidebar.js did, instead of the sidebar covering the content. Cleared when the layout goes away (sign-out).
-  const setExpanded = (on: boolean) => document.body.classList.toggle('sidebar-expanded', on);
-  useEffect(() => () => { document.body.classList.remove('sidebar-expanded'); }, []);
 
   async function logout() {
     try { await apiFetch('/auth/logout', { method:'POST' }); } catch {}
@@ -53,15 +66,22 @@ export default function AppLayout() {
 
   return (
     <>
-    <div className="min-h-screen flex" inert={noLocation}>
-      <div className="mobile-topbar">
+    <div className="app-shell" inert={noLocation}>
+      <header className={`app-topbar ${scrolled ? 'scrolled' : ''}`}>
         <button className="mobile-menu-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
         </button>
-        <div className="mobile-brand"><img src="/assets/logo.png" alt="Invex" /><span>Invex</span></div>
-      </div>
+        <div className="topbar-title">{title}</div>
+        <div className="topbar-actions">{!noLocation && <NotificationsBell />}</div>
+      </header>
       <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
-      <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`} onMouseEnter={() => setExpanded(true)} onMouseLeave={() => setExpanded(false)}>
+      {/* On phones the sidebar is a drawer: Motion slides it, and a leftward drag or flick closes it. */}
+      <motion.aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`} initial={false}
+        animate={{ x: phone && !mobileOpen ? '-105%' : 0 }}
+        transition={reduceMotion ? { duration: 0 } : { type: 'spring', bounce: 0, duration: 0.4 }}
+        drag={phone && mobileOpen && !reduceMotion ? 'x' : false} dragConstraints={{ left: 0, right: 0 }}
+        dragElastic={{ left: 1, right: 0.04 }} dragMomentum={false}
+        onDragEnd={(_, info) => { if (info.offset.x + info.velocity.x * 0.1 < -90) setMobileOpen(false); }}>
         <div className="sidebar-header">
           <button className="mobile-close-btn" onClick={()=>setMobileOpen(false)} aria-label="Close menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
           <div className="logo-container"><img src="/assets/logo.png" alt="Invex Logo" className="logo-image" /><div className="logo-text-wrapper"><span className="logo-text">Invex</span><span className="logo-subtitle">Inventory</span></div></div>
@@ -89,9 +109,9 @@ export default function AppLayout() {
           </NavLink>
           <button className="logout-btn" onClick={logout}><svg viewBox="0 0 24 24"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg><span>Logout</span></button>
         </div>
-      </aside>
+      </motion.aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <><NotificationsBell /><Outlet /></>}</main>
+      <main className="main-content">{noLocation ? null : <Outlet />}</main>
     </div>
     {noLocation && <NoLocationDialog onSignOut={logout} />}
     </>

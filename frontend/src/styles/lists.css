@@ -63,7 +63,7 @@
   right: 12px;
   top: 50%;
   transform: translateY(-50%);
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 10px;
   color: var(--fg-4);
   border: 1px solid var(--border);
@@ -109,7 +109,7 @@
 .tab-bar button .count-pill {
   font-size: 10px;
   color: var(--fg-4);
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   letter-spacing: 0.04em;
   padding: 1px 5px;
   border: 1px solid var(--border);
@@ -151,8 +151,8 @@
 .list-table tbody tr:hover { background: var(--hover); }
 
 .list-table td.mono,
-.list-table td .mono { font-family: 'DM Mono', monospace; }
-.list-table td.num { text-align: right; font-family: 'DM Mono', monospace; color: var(--fg-1); }
+.list-table td .mono { font-family: var(--font-mono); }
+.list-table td.num { text-align: right; font-family: var(--font-mono); color: var(--fg-1); }
 .list-table td.muted { color: var(--fg-3); font-size: 12px; }
 .list-table td.dim { color: var(--fg-4); font-size: 12px; }
 .list-table td.right { text-align: right; }
@@ -161,14 +161,14 @@
 .list-table .name { color: var(--fg-1); font-weight: 500; }
 .list-table .sub  {
   font-size: 10px;
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   color: var(--fg-4);
   margin-top: 2px;
   letter-spacing: 0.04em;
 }
 /* Bracketed SKU column variant — apply class to the cell holding the SKU */
 .list-table td.sku {
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-2);
   letter-spacing: 0.04em;
@@ -189,7 +189,7 @@
   left: -2px;
   top: 50%;
   transform: translateY(-50%);
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 9px;
   color: var(--fg-4);
   opacity: 0;
@@ -239,7 +239,7 @@
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   font-weight: 500;
@@ -307,7 +307,7 @@
   padding-left: 14px;
 }
 .stats-strip .stat-value {
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 30px;
   font-weight: 500;
   color: var(--fg-1);
@@ -324,7 +324,7 @@
   color: var(--fg-4);
   margin-top: 8px;
   padding-left: 14px;
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -396,7 +396,7 @@
   border-radius: 6px;
   padding: 10px 14px;
   margin: 4px 0;
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.65;
   color: var(--fg-2);
@@ -432,7 +432,7 @@
   padding: 4px 10px;
   border-radius: 5px;
   font-size: 11px;
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   color: var(--fg-3);
   background: var(--surface);
   border: 1px solid var(--border);

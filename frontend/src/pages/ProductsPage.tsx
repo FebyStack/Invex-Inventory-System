@@ -44,7 +44,7 @@ const ic = { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 
 const BOX = 'M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z';
 const hint = { color: 'var(--fg-4)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 } as const;
 const note = { marginTop: 4, fontSize: 11, color: 'var(--fg-4)' } as const;
-const stateText = { textAlign: 'center', padding: 40, color: 'var(--fg-4)', fontSize: 13 } as const;
+const stateText = { textAlign: 'center', padding: 48, color: 'var(--fg-3)', fontSize: 15 } as const;
 const stockGrid = { display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 80px', gap: 12 } as const;
 
 function expiry(date?: string | null) {
@@ -53,7 +53,7 @@ function expiry(date?: string | null) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const days = Math.floor((d.getTime() - today.getTime()) / 86400000);
   const color = days < 0 ? 'var(--danger)' : days < 30 ? 'var(--warning)' : 'var(--success)';
-  return <span className="mono" style={{ fontSize: 12, color }}>{d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })}</span>;
+  return <span style={{ fontSize: 14, color, whiteSpace: 'nowrap' }}>{d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })}</span>;
 }
 
 function stockBadge(p: Product) {
@@ -150,7 +150,7 @@ export default function ProductsPage() {
                   </div>
                 </td>
                 <td style={{ color: 'var(--fg-3)' }}>{p.category_name || '—'}</td>
-                <td style={{ textAlign: 'right', fontFamily: "'DM Mono', monospace", color: 'var(--fg-2)' }}>₱{Number.parseFloat(p.unit_price).toFixed(2)}</td>
+                <td style={{ textAlign: 'right', color: 'var(--fg-1)' }}>₱{Number.parseFloat(p.unit_price).toFixed(2)}</td>
                 <td>{stockBadge(p)}</td>
                 <td>{expiry(p.earliest_expiry)}</td>
                 <td style={{ textAlign: 'right' }}>
@@ -464,12 +464,12 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
     <Modal title="Adjust stock" onClose={onClose} width={680}>
       <form onSubmit={submit}>
         <div style={{ padding: '0 0 12px', color: 'var(--fg-3)', fontSize: 12 }}>
-          <div style={{ color: 'var(--fg-1)', fontSize: 14, fontWeight: 500 }}>{product.name}</div>
+          <div style={{ color: 'var(--fg-1)', fontSize: 16, fontWeight: 600 }}>{product.name}</div>
           <div className="mono" style={{ marginTop: 2 }}>{product.current_sku || product.sku}</div>
         </div>
 
         <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 4 }}>
-          <div style={{ ...stockGrid, padding: '8px 4px', fontSize: 11, color: 'var(--fg-4)', textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ ...stockGrid, padding: '8px 4px', fontSize: 12, fontWeight: 600, color: 'var(--fg-3)', borderBottom: '1px solid var(--border)' }}>
             <div>Location</div><div style={{ textAlign: 'right' }}>Current</div><div style={{ textAlign: 'right' }}>New total</div><div style={{ textAlign: 'right' }}>Δ</div>
           </div>
           <div>
@@ -501,7 +501,7 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
         </div>
 
         <details style={{ marginTop: 16 }}>
-          <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--fg-3)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '8px 0', userSelect: 'none' }}>
+          <summary style={{ cursor: 'pointer', fontSize: 15, fontWeight: 500, color: 'var(--accent)', padding: '8px 0', userSelect: 'none' }}>
             Add to another location
           </summary>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 12, marginTop: 12, alignItems: 'end' }}>

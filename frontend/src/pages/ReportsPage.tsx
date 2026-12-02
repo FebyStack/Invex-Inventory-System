@@ -16,7 +16,7 @@ const TABS = [['low-stock', 'Low Stock'], ['expiring', 'Expiring Soon'], ['stock
 type Tab = (typeof TABS)[number][0];
 const tabFromHash = (hash: string) => TABS.find(([id]) => `#${id}` === hash)?.[0];
 
-const mono = "'DM Mono',monospace";
+const mono = "var(--font-mono)";
 const nameStyle: CSSProperties = { fontWeight: 500, color: 'var(--fg-1)' };
 const skuStyle: CSSProperties = { fontSize: 11, color: 'var(--fg-4)', fontFamily: mono };
 const num: CSSProperties = { textAlign: 'right', fontFamily: mono };

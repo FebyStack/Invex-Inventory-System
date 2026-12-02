@@ -27,7 +27,7 @@ export default function RegisterPage() {
         <div className="brand"><img src="/assets/logo.png" alt="Invex Logo" className="brand-logo"/><span>Invex</span></div>
         <h1>Create account</h1><p className="sub">Join the Invex Inventory System</p>
         {error && <div className="alert" style={{display:'block'}}>{error}</div>}
-        {success && <div className="alert" style={{display:'block'}}>{success}</div>}
+        {success && <div className="alert alert-success" style={{display:'block'}}>{success}</div>}
         <form onSubmit={submit}>
           <div className="form-group"><label>Full name</label><input value={f.full_name} onChange={set('full_name')} required placeholder="Jane Doe"/></div>
           <div className="form-group"><label>Email</label><input type="email" value={f.email} onChange={set('email')} required placeholder="jane@acme.co"/></div>

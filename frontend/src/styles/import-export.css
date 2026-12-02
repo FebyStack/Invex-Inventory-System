@@ -72,7 +72,7 @@
 }
 .ie-file-preview .file-name {
   font-size: 12px;
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   color: var(--fg-1);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -112,7 +112,7 @@
 }
 .ie-export-title { font-size: 13px; font-weight: 500; color: var(--fg-1); }
 .ie-export-sub   { font-size: 11px; color: var(--fg-4); }
-.ie-format       { font-size: 10px; font-family: 'DM Mono', monospace; color: var(--fg-4); }
+.ie-format       { font-size: 10px; font-family: var(--font-mono); color: var(--fg-4); }
 
 /* ── Result box ── */
 .import-success {
@@ -206,7 +206,7 @@
   white-space: nowrap;
 }
 .review-table th.num,
-.review-table td.num { text-align: right; font-family: 'DM Mono', monospace; }
+.review-table td.num { text-align: right; font-family: var(--font-mono); }
 .review-table tbody td {
   padding: 8px;
   border-bottom: 1px solid var(--border);
@@ -232,7 +232,7 @@
 .review-table tr.row-error .row-error-msg {
   color: var(--danger);
   font-size: 10px;
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   letter-spacing: 0.04em;
   margin-top: 2px;
 }

@@ -106,7 +106,7 @@ function CodeDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         <div className="form-group">
           <label htmlFor="code">Code</label>
           <input type="text" id="code" className="form-control" required placeholder="DAMAGED" autoFocus
-            style={{ textTransform: 'uppercase', fontFamily: "'DM Mono', monospace" }} value={code} onChange={(e) => setCode(e.target.value)} />
+            style={{ textTransform: 'uppercase', fontFamily: "var(--font-mono)" }} value={code} onChange={(e) => setCode(e.target.value)} />
         </div>
         <div className="form-group">
           <label htmlFor="description">Description</label>

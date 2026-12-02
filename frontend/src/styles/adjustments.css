@@ -78,13 +78,13 @@ body.light .adjustments-page .combobox-option.recommended {
   text-overflow: ellipsis;
 }
 .adjustments-page .combobox-option .opt-sku {
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-4);
   letter-spacing: 0.02em;
 }
 .adjustments-page .combobox-option .opt-meta {
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-3);
   white-space: nowrap;

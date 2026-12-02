@@ -11,8 +11,8 @@
 .stat-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:16px; margin-bottom:24px; }
 .stat-card { border:1px solid var(--border); border-radius:8px; padding:16px 20px; }
 .stat-card .label { font-size:11px; color:var(--fg-4); text-transform:uppercase; letter-spacing:0.04em; font-weight:500; }
-.stat-card .value { font-size:22px; font-weight:500; color:var(--fg-1); margin-top:4px; font-family:'DM Mono',monospace; }
-.badge-low,.badge-out,.badge-ok,.badge-expired,.badge-soon { display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:500; font-family:'DM Mono',monospace; }
+.stat-card .value { font-size:22px; font-weight:500; color:var(--fg-1); margin-top:4px; font-family:var(--font-mono); }
+.badge-low,.badge-out,.badge-ok,.badge-expired,.badge-soon { display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:500; font-family:var(--font-mono); }
 .badge-low::before,.badge-out::before,.badge-ok::before,.badge-expired::before,.badge-soon::before { content:''; width:6px; height:6px; border-radius:50%; flex-shrink:0; }
 .badge-low { color:var(--warning); } .badge-low::before { background:var(--warning); }
 .badge-out { color:var(--danger); } .badge-out::before { background:var(--danger); }
@@ -56,7 +56,7 @@
 }
 .reports-page .cat-name { color: var(--fg-1); font-weight: 500; }
 .cat-meta {
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   color: var(--fg-3);
   letter-spacing: 0.02em;
@@ -91,7 +91,7 @@
   line-height: 1;
 }
 .inv-delta {
-  font-family: 'DM Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   letter-spacing: 0.02em;
 }

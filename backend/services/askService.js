@@ -38,12 +38,14 @@ const sanitizeHistory = (raw) => (Array.isArray(raw) ? raw : [])
 
 /** Call 2: one short sentence from the rows. null when Groq fails, says nothing, or names a number not in the data. */
 const word = async ({ question, lang, tool, args, rows }) => {
+  // Column labels ("On hand"), not keys ("current_stock"), so the model does not echo raw keys back.
+  const labelled = rows.map((row) => Object.fromEntries(tool.columns.map((c) => [c.label, row[c.key]])));
   let text;
   try {
     const reply = await groqClient.chat({
       messages: [
         { role: 'system', content: wordSystem(lang) },
-        { role: 'user', content: `${question}\n\n${JSON.stringify({ source: tool.label, params: args, rows })}` },
+        { role: 'user', content: `${question}\n\n${JSON.stringify({ source: tool.label, params: args, count: rows.length, rows: labelled })}` },
       ],
       max_tokens: 250,
       temperature: 0.2,

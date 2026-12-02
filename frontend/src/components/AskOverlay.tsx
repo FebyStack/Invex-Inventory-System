@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { NO_LOCATION_EVENT } from '@/lib/api';
-import { askStore, getAskInfo, send, startThread, type AskResult, type Exchange } from '@/lib/ask';
+import { askStore, choose, getAskInfo, send, startThread, type Exchange } from '@/lib/ask';
 
-const FOCUSABLE = 'input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'input:not([disabled]), button:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])';
 const platform = (navigator as Navigator & { userAgentData?: { platform: string } }).userAgentData?.platform ?? navigator.platform;
 const SHORTCUT = /mac|iphone|ipad/i.test(platform) ? '⌘K' : 'Ctrl+K';
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -26,11 +26,34 @@ export function AskTrigger({ onClick }: { onClick: () => void }) {
   );
 }
 
-function Answer({ result, go }: { result: AskResult; go: (to: string) => void }) {
+/** SQL column names (`total_value`) read as "Total value". */
+const humanise = (label: string) => {
+  const s = label.replace(/_/g, ' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+const NUMERIC = /^[-+]?(\d[\d,]*)?\.?\d+%?$/;
+const cell = (v: unknown) => String(v ?? '');
+
+type AnswerProps = { x: Exchange; asking: boolean; go: (to: string) => void; rerun: (x: Exchange, i?: number) => void };
+
+function Answer({ x, asking, go, rerun }: AnswerProps) {
+  const result = x.result!;
   const { source, columns, rows } = result;
+  const ceb = result.lang === 'ceb';
+  const ran = result.via !== null && (result.outcome === 'answered' || result.outcome === 'no_rows');
+  const help = result.via === 'help' || source?.tool === 'general_help';
+  const numeric = columns.map((c) => rows.some((r) => cell(r[c.key])) && rows.every((r) => !cell(r[c.key]) || NUMERIC.test(cell(r[c.key]))));
   return (
     <>
       <p className="ask-a">{result.answer}</p>
+      {result.outcome === 'clarify' && result.choices && (
+        <div className="ask-choices">
+          {result.choices.map((c, i) => (
+            <button key={i} type="button" className={`ask-choice${x.chosen === i ? ' is-chosen' : ''}`}
+              disabled={asking || x.chosen !== undefined} onClick={() => rerun(x, i)}>{c.label}</button>
+          ))}
+        </div>
+      )}
       {source && result.outcome !== 'navigate' && (
         <div className="ask-card">
           <p className="ask-meta">
@@ -40,9 +63,13 @@ function Answer({ result, go }: { result: AskResult; go: (to: string) => void })
           {rows.length > 0 && (
             <div className="ask-scroll" tabIndex={0} role="region" aria-label={source.label}>
               <table>
-                <thead><tr>{columns.map((c) => <th key={c.key} scope="col">{c.label}</th>)}</tr></thead>
+                <thead><tr>{columns.map((c, j) => <th key={c.key} scope="col" className={numeric[j] ? 'is-num' : undefined}>{humanise(c.label)}</th>)}</tr></thead>
                 <tbody>
-                  {rows.map((row, i) => <tr key={i}>{columns.map((c) => <td key={c.key}>{String(row[c.key] ?? '')}</td>)}</tr>)}
+                  {rows.map((row, i) => (
+                    <tr key={i}>
+                      {columns.map((c) => <td key={c.key} className={NUMERIC.test(cell(row[c.key])) ? 'is-num' : undefined}>{cell(row[c.key])}</td>)}
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -50,8 +77,26 @@ function Answer({ result, go }: { result: AskResult; go: (to: string) => void })
           <p className="ask-foot">
             {result.truncated && <span>first 50 shown</span>}
             {source.private && <span>Wala ni gipadala sa AI.</span>}
-            <a className="ask-open" href={source.link} onClick={(e) => { e.preventDefault(); go(source.link); }}>Open {source.label} →</a>
+            {source.link && (
+              <a className="ask-open" href={source.link} onClick={(e) => { e.preventDefault(); go(source.link!); }}>Open {source.label} →</a>
+            )}
           </p>
+        </div>
+      )}
+      {(result.aiWritten || result.sql || ran) && (
+        <div className="ask-after">
+          {result.aiWritten && (
+            <p className="ask-ai">{ceb ? 'Gisulat sa AI' : 'AI-written'}{!help && (ceb ? ' · tan-awa ang table' : ' · check the table')}</p>
+          )}
+          {result.sql && (
+            <details className="ask-sql">
+              <summary>{ceb ? 'Ipakita ang query' : 'Show query'}</summary>
+              <pre>{result.sql}</pre>
+            </details>
+          )}
+          {ran && (
+            <button type="button" className="ask-retry" disabled={asking} onClick={() => rerun(x)}>{ceb ? 'Dili mao' : 'Not this'}</button>
+          )}
         </div>
       )}
     </>
@@ -127,6 +172,15 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
 
   const go = (to: string) => { onClose(); navigate(to); };
 
+  // A clarify choice (i) or "Not this" (no i): the same question again as the next exchange, with an empty history.
+  // The pressed button turns disabled, so focus goes to the input (read-only while asking), as after a typed question.
+  function rerun(x: Exchange, i?: number) {
+    if (askStore.get().asking) return;
+    inputRef.current?.focus({ preventScroll: true });
+    if (i === undefined) send(x.question, [], { retry: true });
+    else choose(x, i);
+  }
+
   async function ask(question: string, history: Exchange[]) {
     if (!question || askStore.get().asking) return;
     setDraft('');
@@ -187,7 +241,7 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
           {exchanges.map((x, i) => (
             <section key={i} ref={i === exchanges.length - 1 ? lastRef : undefined} className={`ask-entry${i < threadStart ? ' is-dim' : ''}`}>
               <p className="ask-q">{x.question}</p>
-              {x.error ? <p className="ask-a is-error">{x.error}</p> : x.result && <Answer result={x.result} go={go} />}
+              {x.error ? <p className="ask-a is-error">{x.error}</p> : x.result && <Answer x={x} asking={asking} go={go} rerun={rerun} />}
             </section>
           ))}
         </div>

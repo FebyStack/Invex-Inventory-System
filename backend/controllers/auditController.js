@@ -1,0 +1,122 @@
+const { query } = require('../src/config/db');
+
+const ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
+const INT_MAX = 2147483647;
+const WHOLE = /^\d+$/;
+
+const isRealDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
+
+/** Checks the query string. Returns the clean filters, or { error } with the message for a 400. Empty values count as absent. */
+function parseFilters(q) {
+  const out = {};
+  for (const name of ['table_name', 'action', 'changed_by', 'start_date', 'end_date', 'limit', 'offset']) {
+    const v = q[name];
+    if (v !== undefined && typeof v !== 'string') return { error: `${name} must be given once.` };
+    out[name] = v === '' ? undefined : v;
+  }
+
+  if (out.action !== undefined) {
+    out.action = out.action.toUpperCase();
+    if (!ACTIONS.includes(out.action)) return { error: `action must be one of ${ACTIONS.join(', ')}.` };
+  }
+  if (out.changed_by !== undefined) {
+    if (!WHOLE.test(out.changed_by) || Number(out.changed_by) > INT_MAX) return { error: 'changed_by must be a user id (a whole number).' };
+    out.changed_by = Number(out.changed_by);
+  }
+  for (const name of ['start_date', 'end_date']) {
+    if (out[name] !== undefined && !isRealDate(out[name])) return { error: `${name} must be a real date written YYYY-MM-DD.` };
+  }
+
+  const limit = out.limit ?? '25';
+  if (!WHOLE.test(limit) || Number(limit) < 1 || Number(limit) > 100) return { error: 'limit must be a whole number from 1 to 100.' };
+  const offset = out.offset ?? '0';
+  if (!WHOLE.test(offset) || Number(offset) > INT_MAX) return { error: 'offset must be a whole number, 0 or more.' };
+  return { ...out, limit: Number(limit), offset: Number(offset) };
+}
+
+/**
+ * GET /api/audit-logs
+ * Retrieves immutable audit records with filtering, pagination, and JSON state diffs.
+ * Super admin only.
+ */
+exports.getAuditLogs = async (req, res, next) => {
+  try {
+    const filters = parseFilters(req.query);
+    if (filters.error) return res.status(400).json({ success: false, message: filters.error });
+    const { table_name, action, changed_by, start_date, end_date, limit: parsedLimit, offset: parsedOffset } = filters;
+
+    // Build dynamic query
+    const conditions = [];
+    const values = [];
+
+    if (table_name) {
+      values.push(table_name);
+      conditions.push(`table_name = $${values.length}`);
+    }
+
+    if (action) {
+      values.push(action);
+      conditions.push(`action = $${values.length}`);
+    }
+
+    if (changed_by !== undefined) {
+      values.push(changed_by);
+      conditions.push(`changed_by = $${values.length}`);
+    }
+
+    if (start_date) {
+      values.push(start_date);
+      conditions.push(`changed_at >= $${values.length}::timestamp`);
+    }
+
+    if (end_date) {
+      values.push(end_date);
+      conditions.push(`changed_at < $${values.length}::date + 1`);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    // Activity-level events live in /api/activity-logs; this endpoint reads row-level diffs only.
+    const targetSource = 'invex.vw_audit_trail';
+
+    // Total count query for pagination
+    const countQuery = `SELECT COUNT(*) AS total FROM ${targetSource} ${whereClause}`;
+    const countResult = await query(countQuery, values);
+    const totalCount = parseInt(countResult.rows[0]?.total || 0, 10);
+
+    // Data query with ordering and pagination. A transaction stamps all its rows with one changed_at,
+    // so id breaks the tie; without it, tied rows can repeat or vanish between pages.
+    const dataQuery = `
+      SELECT
+        id,
+        changed_at,
+        table_name,
+        record_id,
+        action,
+        changed_by,
+        changed_by_name,
+        old_data,
+        new_data
+      FROM ${targetSource}
+      ${whereClause}
+      ORDER BY changed_at DESC, id DESC
+      LIMIT $${values.length + 1} OFFSET $${values.length + 2}
+    `;
+
+    const dataResult = await query(dataQuery, [...values, parsedLimit, parsedOffset]);
+
+    return res.json({
+      success: true,
+      count: totalCount,
+      limit: parsedLimit,
+      offset: parsedOffset,
+      data: dataResult.rows,
+    });
+  } catch (err) {
+    if (err.code === '42P01') {
+      // undefined_table: migrations 005/009 not applied yet
+      return res.status(503).json({ success: false, message: 'Audit trail not set up. Apply migrations 005_audit_logs.sql and 009_views.sql.' });
+    }
+    return next(err);
+  }
+};

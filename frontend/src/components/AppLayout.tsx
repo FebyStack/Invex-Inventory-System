@@ -4,6 +4,7 @@ import { apiFetch, NO_LOCATION_EVENT } from '@/lib/api';
 import { useEffect, useState } from 'react';
 import NoLocationDialog from '@/components/NoLocationDialog';
 import NotificationsBell from '@/components/NotificationsBell';
+import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
 
 const nav = [
   ['Dashboard','/dashboard','M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z'],
@@ -24,6 +25,7 @@ export default function AppLayout() {
   const [theme, setThemeState] = useState<'dark'|'light'>(() => (document.body.classList.contains('light') ? 'light' : 'dark'));
   const [mobileOpen, setMobileOpen] = useState(false);
   const [noLocation, setNoLocation] = useState(() => needsLocation(user));
+  const [askOpen, setAskOpen] = useState(false);
   const isAdmin = user?.role === 'super_admin';
 
   useEffect(() => {
@@ -40,6 +42,15 @@ export default function AppLayout() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [mobileOpen]);
+  // Ctrl+K / ⌘K opens and closes Ask Invex over any page; not behind the no-location pop-up.
+  useEffect(() => {
+    if (noLocation) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setAskOpen((o) => !o); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [noLocation]);
   // While the sidebar is hovered open, `body.sidebar-expanded` makes the page give it room (style.css), as the old
   // sidebar.js did, instead of the sidebar covering the content. Cleared when the layout goes away (sign-out).
   const setExpanded = (on: boolean) => document.body.classList.toggle('sidebar-expanded', on);
@@ -59,6 +70,7 @@ export default function AppLayout() {
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>
         <div className="mobile-brand"><img src="/assets/logo.png" alt="Invex" /><span>Invex</span></div>
+        {!noLocation && <AskTrigger onClick={() => setAskOpen(true)} />}
       </div>
       <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
       <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`} onMouseEnter={() => setExpanded(true)} onMouseLeave={() => setExpanded(false)}>
@@ -75,6 +87,7 @@ export default function AppLayout() {
           {isAdmin && <><div className="nav-divider" /><div className="nav-section-label">ADMIN</div>
             <NavLink to="/users" onClick={()=>setMobileOpen(false)} className={({isActive})=>`nav-item ${isActive?'active':''}`}><svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg><span className="nav-label">Users</span><span className="admin-pill">ADMIN</span></NavLink>
             <NavLink to="/activity-log" onClick={()=>setMobileOpen(false)} className={({isActive})=>`nav-item ${isActive?'active':''}`}><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7V3zm-1 5v5l4 2 .75-1.23L13.5 12V8H12z"/></svg><span className="nav-label">Activity Log</span><span className="admin-pill">ADMIN</span></NavLink>
+            <NavLink to="/audit-logs" onClick={()=>setMobileOpen(false)} className={({isActive})=>`nav-item ${isActive?'active':''}`}><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7V3zm-1 5v5l4 2 .75-1.23L13.5 12V8H12z"/></svg><span className="nav-label">Audit Logs</span><span className="admin-pill">ADMIN</span></NavLink>
           </>}
         </nav>
         <div className="theme-toggle">
@@ -91,8 +104,9 @@ export default function AppLayout() {
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <><NotificationsBell /><Outlet /></>}</main>
+      <main className="main-content">{noLocation ? null : <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /><Outlet /></>}</main>
     </div>
+    <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
     {noLocation && <NoLocationDialog onSignOut={logout} />}
     </>
   );

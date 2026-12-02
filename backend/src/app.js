@@ -20,6 +20,7 @@ const userRoutes = require('../routes/userRoute');
 const reasonCodeRoutes = require('../routes/reasonCodeRoute');
 const notificationRoutes = require('../routes/notificationRoute');
 const activityLogRoutes = require('../routes/activityLogRoute');
+const auditRoutes = require('../routes/auditRoute');
 
 // Import middleware
 const { errorHandler, asyncHandler } = require('../middleware/errorMiddleware');
@@ -52,6 +53,7 @@ app.use('/assets', express.static(path.join(__dirname, '..', '..', 'frontend', '
 app.use('/assets', express.static(path.join(__dirname, '..', '..', 'frontend-legacy', 'assets')));
 
 const dashboardRoutes = require('../routes/dashboardRoute');
+const askRoutes = require('../routes/askRoute');
 
 // ---------------------
 // API Routes
@@ -63,7 +65,7 @@ app.use('/api/auth', authRoutes);
 app.use(
   ['/api/products', '/api/categories', '/api/suppliers', '/api/orders', '/api/batches', '/api/adjustments',
     '/api/transfers', '/api/locations', '/api/reports', '/api/import', '/api/export', '/api/users',
-    '/api/reason-codes', '/api/notifications', '/api/dashboard', '/api/activity-logs'],
+    '/api/reason-codes', '/api/notifications', '/api/dashboard', '/api/activity-logs', '/api/audit-logs', '/api/ask'],
   authenticate,
   requireAssignedLocation
 );
@@ -83,6 +85,8 @@ app.use('/api/reason-codes', reasonCodeRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
+app.use('/api/audit-logs', auditRoutes);
+app.use('/api/ask', askRoutes);
 
 // ---------------------
 // Health Check

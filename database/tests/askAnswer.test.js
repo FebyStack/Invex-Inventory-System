@@ -75,14 +75,15 @@ test('low stock: one product, and at most two lowest named', () => {
 
 test('expiring: one batch, in days, today, already expired', () => {
   both({ tool: 'expiring_batches', args: { days: 30 }, rows: [batch('Bag', 'ASK-CHECK-1', 3, 12)] },
-    'Usa ka batch ang ma-expire sulod sa 12 ka adlaw: 3 ka Bag, batch ASK-CHECK-1.',
-    'One batch expires in 12 days: 3 Bag, batch ASK-CHECK-1.');
+    'Usa ka batch ang ma-expire sulod sa 12 ka adlaw: 3 ka Bag, batch ASK-CHECK-1 sa Laboratory 1.',
+    'One batch expires in 12 days: 3 Bag, batch ASK-CHECK-1 at Laboratory 1.');
   both({ tool: 'expiring_batches', args: { days: 30 }, rows: [batch('Bag', 'B-1', 3, 0)] },
-    'Usa ka batch ang ma-expire karon: 3 ka Bag, batch B-1.',
-    'One batch expires today: 3 Bag, batch B-1.');
+    'Usa ka batch ang ma-expire karon: 3 ka Bag, batch B-1 sa Laboratory 1.',
+    'One batch expires today: 3 Bag, batch B-1 at Laboratory 1.');
+  // One batch already says it expired, so no "some have expired" note.
   both({ tool: 'expiring_batches', args: { days: 30 }, rows: [batch('Bag', 'B-1', 3, -4)] },
-    'Usa ka batch ang na-expire na 4 ka adlaw ang nilabay: 3 ka Bag, batch B-1. Naay na-expire na.',
-    'One batch expired 4 days ago: 3 Bag, batch B-1. Some have already expired.');
+    'Usa ka batch ang na-expire na 4 ka adlaw ang nilabay: 3 ka Bag, batch B-1 sa Laboratory 1.',
+    'One batch expired 4 days ago: 3 Bag, batch B-1 at Laboratory 1.');
 });
 
 test('expiring: several batches lead with the count, first by days left', () => {
@@ -95,10 +96,10 @@ test('expiring: several batches lead with the count, first by days left', () => 
     '2 batches expire within 7 days. First: Bag, batch B-1, expired 1 days ago. Some have already expired.');
 });
 
-test('expiring: one batch names its location only when rows span locations', () => both(
+test('expiring: one batch always names its own location', () => both(
   { tool: 'expiring_batches', args: { days: 30 }, rows: [batch('Bag', 'B-1', 3, 12, 'Cafeteria')] },
-  'Usa ka batch ang ma-expire sulod sa 12 ka adlaw: 3 ka Bag, batch B-1.',
-  'One batch expires in 12 days: 3 Bag, batch B-1.'));
+  'Usa ka batch ang ma-expire sulod sa 12 ka adlaw: 3 ka Bag, batch B-1 sa Cafeteria.',
+  'One batch expires in 12 days: 3 Bag, batch B-1 at Cafeteria.'));
 
 // ---- product_movements ----
 
@@ -169,8 +170,8 @@ test('slow movers name the slowest, none sold said plainly', () => {
 
 // ---- every number comes from the data ----
 
-// Dates and batch codes are copied text, not numbers.
-const numbers = (s) => (s.replace(/Dec \d+|batch [^\s,.]+/g, '').match(/\d+/g) || []).map(Number);
+// Dates, batch codes and location names are copied text, not numbers.
+const numbers = (s) => (s.replace(/Dec \d+|batch [^\s,.]+|Laboratory \d+/g, '').match(/\d+/g) || []).map(Number);
 
 test('every number in a composed sentence is a cell, a parameter, n, m or a sum', () => {
   const cases = [

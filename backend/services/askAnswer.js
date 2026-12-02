@@ -56,12 +56,15 @@ const SENTENCES = {
     let text;
     if (sorted.length === 1) {
       const qty = int(first.quantity);
-      text = ceb ? `Usa ka batch ang ${phrase}: ${qty} ka ${p}, batch ${b}${at(first)}.` : `One batch ${phrase}: ${qty} ${p}, batch ${b}${at(first)}.`;
+      // One batch always names its own location.
+      const loc = first.location_name ? (ceb ? ` sa ${first.location_name}` : ` at ${first.location_name}`) : '';
+      text = ceb ? `Usa ka batch ang ${phrase}: ${qty} ka ${p}, batch ${b}${loc}.` : `One batch ${phrase}: ${qty} ${p}, batch ${b}${loc}.`;
     } else {
       text = ceb ? `${sorted.length} ka batch ang ma-expire sulod sa ${args.days} ka adlaw${lead}. Pinakauna ang ${p}, batch ${b}, ${phrase}.`
         : `${sorted.length} batches expire within ${args.days} days${lead}. First: ${p}, batch ${b}, ${phrase}.`;
+      // A single batch already says it expired; with several, flag that some have.
+      if (sorted.some((r) => int(r.days_until_expiry) < 0)) text += ceb ? ' Naay na-expire na.' : ' Some have already expired.';
     }
-    if (sorted.some((r) => int(r.days_until_expiry) < 0)) text += ceb ? ' Naay na-expire na.' : ' Some have already expired.';
     return text;
   },
 

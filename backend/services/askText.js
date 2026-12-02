@@ -43,6 +43,26 @@ const line = (key, lang, vars = {}) => {
   return text.replace(/\{(\w+)\}/g, (m, name) => (vars[name] === undefined ? m : String(vars[name])));
 };
 
+// One nothing-found sentence per tool, built from the validated params. loc is set only when exactly one location was queried.
+const NO_ROWS = {
+  stock_of_product: [({ product }, at) => `${product.name} has no stock${at}.`, ({ product }, at) => `Wala nay stock ang ${product.name}${at}.`],
+  low_stock: [(_, at) => `Nothing is below reorder level${at}.`, (_, at) => `Walay produkto nga ubos sa reorder level${at}.`],
+  expiring_batches: [({ args }, at) => `No batch expires in the next ${args.days} days${at}.`, ({ args }, at) => `Walay batch nga ma-expire sulod sa ${args.days} ka adlaw${at}.`],
+  product_movements: [({ args, product }, at) => `No stock movement for ${product.name} in the last ${args.days} days${at}.`,
+    ({ args, product }, at) => `Walay lihok sa stock sa ${product.name} sulod sa ${args.days} ka adlaw${at}.`],
+  orders: [({ args }, at) => `No ${args.type === 'TRANSFER' ? 'transfers' : 'orders'} in the last ${args.days} days${at}.`,
+    ({ args }, at) => `Walay ${args.type === 'TRANSFER' ? 'transfer' : 'order'} sulod sa ${args.days} ka adlaw${at}.`],
+  top_movers: [({ args }, at) => `Nothing sold in the last ${args.days} days${at}.`, ({ args }, at) => `Walay nahalin sulod sa ${args.days} ka adlaw${at}.`],
+  recent_activity: [({ args }, at) => `No activity in the last ${args.days} days${at}.`, ({ args }, at) => `Walay activity sulod sa ${args.days} ka adlaw${at}.`],
+  audit_changes: [({ args }) => `No changes in the last ${args.days} days.`, ({ args }) => `Walay kausaban sulod sa ${args.days} ka adlaw.`],
+};
+
+const noRowsLine = (lang, { tool, args, product, loc, label }) => {
+  const make = NO_ROWS[tool]?.[lang === 'ceb' ? 1 : 0];
+  if (!make) return line('no_rows', lang, { label });
+  return make({ args, product }, loc ? `${lang === 'ceb' ? ' sa ' : ' at '}${loc}` : '');
+};
+
 const chooseSystem = ({ role, today, locationNames, lang }) => [
   'You choose which one Invex inventory query answers the user\'s question.',
   'Call exactly one tool. If no tool fits, reply in one short sentence without calling a tool.',
@@ -101,4 +121,4 @@ const numbersGrounded = (answer, { rows, params, rowCount }) => {
   return digitRuns(answer).every((n) => known.has(n));
 };
 
-module.exports = { detectLang, line, chooseSystem, wordSystem, numbersGrounded };
+module.exports = { detectLang, line, noRowsLine, chooseSystem, wordSystem, numbersGrounded };

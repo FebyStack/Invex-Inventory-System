@@ -279,10 +279,26 @@ test('no rows skips the second call', async () => {
   groq(tool('expiring_batches', { days: 1, location: 'Store B' }));
   const r = await run(boss(), 'what expires tomorrow at Store B?');
   assert.equal(r.outcome, 'no_rows');
-  assert.equal(r.answer, 'Nothing found for Expiring batches.');
+  assert.equal(r.answer, 'No batch expires in the next 1 days at Store B.');
   assert.equal(r.source.tool, 'expiring_batches');
   assert.deepEqual(r.rows, []);
   assert.equal(bodies.length, 1);
+});
+
+test('no rows names the one location, never for all locations, in the asker\'s language', async () => {
+  groq(tool('orders', { type: 'TRANSFER', days: 1, location: 'Store B' }));
+  assert.equal((await run(boss(), 'any transfers at Store B today?')).answer, 'No transfers in the last 1 days at Store B.');
+  groq(tool('orders', { type: 'TRANSFER', days: 1 }));
+  assert.equal((await run(boss(), 'any transfers today?')).answer, 'No transfers in the last 1 days.');
+  groq(tool('orders', { type: 'TRANSFER', days: 1 }));
+  assert.equal((await run(staff(), 'naa bay transfer karon?')).answer, 'Walay transfer sulod sa 1 ka adlaw sa Store A.');
+});
+
+test('no rows for a product uses its database name', async () => {
+  groq(tool('product_movements', { product: 'widget pro', days: 1 }));
+  const r = await run(boss(), 'any movement of widget pro today?');
+  assert.equal(r.outcome, 'no_rows');
+  assert.match(r.answer, /^No stock movement for WIDGET PRO in the last 1 days\.$/i);
 });
 
 test('more than 50 rows are cut and flagged', async () => {

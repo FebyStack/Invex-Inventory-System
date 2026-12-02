@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const groqClient = require('./groqClient');
 const askModel = require('../models/askModel');
 const { PAGES, getTool, toolsForRole, toGroqTools, validateArgs, pickColumns } = require('./askTools');
-const { detectLang, line, chooseSystem, wordSystem, numbersGrounded } = require('./askText');
+const { detectLang, line, noRowsLine, chooseSystem, wordSystem, numbersGrounded } = require('./askText');
 const { resolveLocationScope, ROLES } = require('../middleware/roleMiddleware');
 const { HttpError } = require('../src/utils/transaction');
 
@@ -204,7 +204,8 @@ async function ask({ user, question, history }) {
 
   // Step 8: nothing found, no call 2.
   if (rows.length === 0) {
-    const result = reply('no_rows', line('no_rows', lang, { label: tool.label }), ran);
+    const loc = locationId == null ? null : (await askModel.listLocationNames(locationId))[0];
+    const result = reply('no_rows', noRowsLine(lang, { tool: tool.name, args, product, loc, label: tool.label }), ran);
     await save(tool.name, args, rowsHash, result.answer);
     return result;
   }

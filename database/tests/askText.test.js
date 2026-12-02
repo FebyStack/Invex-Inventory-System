@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { detectLang, line, chooseSystem, wordSystem, numbersGrounded } = require('../../backend/services/askText');
+const { detectLang, line, noRowsLine, chooseSystem, wordSystem, numbersGrounded } = require('../../backend/services/askText');
 
 const KEYS = ['cant_answer', 'cant_answer_admin', 'cant_answer_sub', 'read_only', 'forbidden_location', 'unknown_location', 'which_location', 'product_not_found', 'which_product', 'no_rows', 'found', 'private_activity', 'private_audit', 'navigate', 'needs_migration', 'rate_limited', 'ai_busy', 'ai_unavailable', 'ai_off'];
 const VARS = { loc: 'A', text: 't', codes: 'A, B', list: 'x, y', label: 'l', n: 3, page: 'Orders', file: '011_ask.sql', s: 9 };
@@ -94,4 +94,37 @@ test('numbersGrounded rejects an invented number', () => {
 
 test('numbersGrounded accepts the row count and a parameter', () => {
   assert.equal(numbersGrounded('3 ka produkto sulod sa 7 ka adlaw', { rows: [{}, {}, {}], params: { days: 7 }, rowCount: 3 }), true);
+});
+
+// The nothing-found sentence per tool: [tool, args, ceb, en]; {L} marks where " sa loc" / " at loc" goes.
+const NO_ROWS = [
+  ['stock_of_product', {}, 'Wala nay stock ang Hotdog{L}.', 'Hotdog has no stock{L}.'],
+  ['low_stock', {}, 'Walay produkto nga ubos sa reorder level{L}.', 'Nothing is below reorder level{L}.'],
+  ['expiring_batches', { days: 14 }, 'Walay batch nga ma-expire sulod sa 14 ka adlaw{L}.', 'No batch expires in the next 14 days{L}.'],
+  ['product_movements', { days: 30 }, 'Walay lihok sa stock sa Hotdog sulod sa 30 ka adlaw{L}.', 'No stock movement for Hotdog in the last 30 days{L}.'],
+  ['orders', { days: 7 }, 'Walay order sulod sa 7 ka adlaw{L}.', 'No orders in the last 7 days{L}.'],
+  ['orders', { days: 7, type: 'IN' }, 'Walay order sulod sa 7 ka adlaw{L}.', 'No orders in the last 7 days{L}.'],
+  ['orders', { days: 7, type: 'OUT' }, 'Walay order sulod sa 7 ka adlaw{L}.', 'No orders in the last 7 days{L}.'],
+  ['orders', { days: 30, type: 'TRANSFER' }, 'Walay transfer sulod sa 30 ka adlaw{L}.', 'No transfers in the last 30 days{L}.'],
+  ['top_movers', { days: 30 }, 'Walay nahalin sulod sa 30 ka adlaw{L}.', 'Nothing sold in the last 30 days{L}.'],
+  ['recent_activity', { days: 7 }, 'Walay activity sulod sa 7 ka adlaw{L}.', 'No activity in the last 7 days{L}.'],
+];
+
+for (const [name, args, ceb, en] of NO_ROWS) for (const [lang, want] of [['ceb', ceb], ['en', en]]) {
+  const label = `${name} ${args.type || ''} in ${lang}`;
+  test(`no rows: ${label} with a location`, () => assert.equal(
+    noRowsLine(lang, { tool: name, args, product: { name: 'Hotdog' }, loc: 'Laboratory 1' }),
+    want.replace('{L}', lang === 'ceb' ? ' sa Laboratory 1' : ' at Laboratory 1')));
+  test(`no rows: ${label} without a location`, () => assert.equal(
+    noRowsLine(lang, { tool: name, args, product: { name: 'Hotdog' }, loc: null }), want.replace('{L}', '')));
+}
+
+test('no rows: audit_changes never carries a location', () => {
+  assert.equal(noRowsLine('ceb', { tool: 'audit_changes', args: { days: 7 }, loc: 'Laboratory 1' }), 'Walay kausaban sulod sa 7 ka adlaw.');
+  assert.equal(noRowsLine('en', { tool: 'audit_changes', args: { days: 7 }, loc: null }), 'No changes in the last 7 days.');
+});
+
+test('no rows: an unlisted tool keeps the generic line', () => {
+  assert.equal(noRowsLine('en', { tool: 'mystery', args: {}, label: 'Mystery' }), 'Nothing found for Mystery.');
+  assert.equal(noRowsLine('ceb', { tool: 'mystery', args: {}, label: 'Mystery' }), 'Walay nakit-an sa Mystery.');
 });

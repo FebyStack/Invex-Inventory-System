@@ -7,6 +7,7 @@ const { getTool } = require('../backend/services/askTools');
 const { editDistance, normalizeQuestion } = require('../backend/models/askModel');
 
 const LOCATIONS = ['Laboratory 1', 'Laboratory 2', 'Cafeteria', 'Laboratory 4'];
+const STAFF_LOCATION = 'Laboratory 1'; // staff and sub admins in the eval work at Laboratory 1
 const today = manilaToday();
 
 // Mirrors applyTime in askService.js (not exported): the time words in the question replace days.
@@ -40,7 +41,11 @@ const sameProduct = (want, got) => {
 
 const problems = (item, picked) => {
   const { tool: wantTool, args: want = {} } = item.expect;
-  if (wantTool === null) return ['should not be answered by a rule'];
+  if (wantTool === null) {
+    // A rule pick naming another branch is refused by askService (forbidden_location) before anything runs.
+    const forbidden = item.role !== 'super_admin' && picked.args.location && picked.args.location !== STAFF_LOCATION;
+    return forbidden ? [] : ['should not be answered by a rule'];
+  }
   const vague = wantTool === 'which_product';
   const okTool = vague ? ['stock_of_product', 'product_movements'].includes(picked.tool) : picked.tool === wantTool;
   if (!okTool) return [`tool ${picked.tool}, want ${wantTool}`];

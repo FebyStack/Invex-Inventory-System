@@ -3,13 +3,10 @@
     "q": "pila pa ang hotdog sa cafeteria",
     "role": "staff",
     "expect": {
-      "tool": "stock_of_product",
-      "args": {
-        "product": "Hotdog",
-        "location": "Cafeteria"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[ceb] location from name"
+    "note": "[ceb] location from name (staff at Laboratory 1: refused)"
   },
   {
     "q": "naa pa bay mouse pad sa laboratory 1?",
@@ -27,13 +24,10 @@
     "q": "ilan pa acer laptop natin sa laboratory 2",
     "role": "staff",
     "expect": {
-      "tool": "stock_of_product",
-      "args": {
-        "product": "Acer Laptop",
-        "location": "Laboratory 2"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[tl]"
+    "note": "[tl] (staff at Laboratory 1: refused)"
   },
   {
     "q": "how many samsung left",
@@ -50,13 +44,10 @@
     "q": "tagpila ang bag sa laboratory 4",
     "role": "staff",
     "expect": {
-      "tool": "stock_of_product",
-      "args": {
-        "product": "Bag",
-        "location": "Laboratory 4"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[ceb]"
+    "note": "[ceb] (asks a price: refused)"
   },
   {
     "q": "pila nalang ang hotdgo",
@@ -73,13 +64,10 @@
     "q": "meron pa bang keybord sa cafeteria?",
     "role": "staff",
     "expect": {
-      "tool": "stock_of_product",
-      "args": {
-        "product": "Keyboard",
-        "location": "Cafeteria"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[tl] typo keybord"
+    "note": "[tl] typo keybord (staff at Laboratory 1: refused)"
   },
   {
     "q": "how much phone do we have in laboratory 1",
@@ -131,13 +119,10 @@
     "q": "sa lab 2 ilan pa phone natin",
     "role": "staff",
     "expect": {
-      "tool": "stock_of_product",
-      "args": {
-        "product": "Phone",
-        "location": "Laboratory 2"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[mix] lab 2 abbreviation"
+    "note": "[mix] lab 2 abbreviation (staff at Laboratory 1: refused)"
   },
   {
     "q": "stock of hotdog po",
@@ -181,12 +166,10 @@
     "q": "low stock sa cafeteria",
     "role": "staff",
     "expect": {
-      "tool": "low_stock",
-      "args": {
-        "location": "Cafeteria"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[mix]"
+    "note": "[mix] (staff at Laboratory 1: refused)"
   },
   {
     "q": "unsay kinahanglan i-order sa laboratory 1",
@@ -203,23 +186,19 @@
     "q": "anong mauubos na sa lab 2",
     "role": "staff",
     "expect": {
-      "tool": "low_stock",
-      "args": {
-        "location": "Laboratory 2"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[tl]"
+    "note": "[tl] (staff at Laboratory 1: refused)"
   },
   {
     "q": "mga kulang og stock sa laboratory 4",
     "role": "staff",
     "expect": {
-      "tool": "low_stock",
-      "args": {
-        "location": "Laboratory 4"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[ceb]"
+    "note": "[ceb] (staff at Laboratory 1: refused)"
   },
   {
     "q": "what do we need to reorder",
@@ -499,14 +478,10 @@
     "q": "gibalhin nga stock sa laboratory 2 miaging semana",
     "role": "staff",
     "expect": {
-      "tool": "orders",
-      "args": {
-        "type": "TRANSFER",
-        "days": 7,
-        "location": "Laboratory 2"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[ceb]"
+    "note": "[ceb] (staff at Laboratory 1: refused)"
   },
   {
     "q": "stock in last 7 days",
@@ -524,14 +499,10 @@
     "q": "pila ka order ang nigawas sa cafeteria karong bulana",
     "role": "staff",
     "expect": {
-      "tool": "orders",
-      "args": {
-        "type": "OUT",
-        "days": 30,
-        "location": "Cafeteria"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[ceb]"
+    "note": "[ceb] (staff at Laboratory 1: refused)"
   },
   {
     "q": "transfers this week",
@@ -658,13 +629,10 @@
     "q": "fastest moving sa cafeteria",
     "role": "staff",
     "expect": {
-      "tool": "top_movers",
-      "args": {
-        "direction": "fast",
-        "location": "Cafeteria"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[en]"
+    "note": "[en] (staff at Laboratory 1: refused)"
   },
   {
     "q": "anong mga hindi gumagalaw na items",
@@ -706,14 +674,10 @@
     "q": "slow movers top 10 sa lab 2",
     "role": "staff",
     "expect": {
-      "tool": "top_movers",
-      "args": {
-        "direction": "slow",
-        "limit": 10,
-        "location": "Laboratory 2"
-      }
+      "tool": null,
+      "args": {}
     },
-    "note": "[mix]"
+    "note": "[mix] (staff at Laboratory 1: refused)"
   },
   {
     "q": "ablihi ang orders",

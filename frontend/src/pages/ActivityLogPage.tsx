@@ -198,7 +198,7 @@ export default function ActivityLogPage() {
                   const userLabel = r.full_name || r.username || `User #${r.user_id}`;
                   return (
                     <tr key={r.id}>
-                      <td className="muted" style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{r.created_at ? when(r.created_at) : '—'}</td>
+                      <td className="muted" style={{ fontSize: 13 }}>{r.created_at ? when(r.created_at) : '—'}</td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <div className="avatar-circle sm">{initials(userLabel)}</div>

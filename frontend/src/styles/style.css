@@ -371,6 +371,7 @@ img, svg, video, canvas { max-width: 100%; height: auto; }
 .form-control::placeholder { color: var(--fg-4); }
 .form-control:hover:not(:disabled):not(:focus) { border-color: var(--border-strong); }
 .form-control:focus { border-color: var(--accent); box-shadow: var(--focus-ring); background-color: var(--surface); }
+.form-control:focus-visible { outline: none; } /* the focus ring above is enough; no second outline */
 .form-control:disabled { opacity: 0.55; cursor: not-allowed; }
 .form-control:-webkit-autofill,
 .form-control:-webkit-autofill:hover,
@@ -610,6 +611,9 @@ body.light .modal-content { border-color: var(--card-border); }
   th, td { padding: 10px 12px; }
 }
 @media (max-width: 640px) {
+  /* iPhone Safari zooms the page when a field under 16px gets focus. */
+  /* !important: page stylesheets size some fields with more specific selectors. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea { font-size: 16px !important; }
   /* Filters: search on its own row, the rest share the next one (pages set fixed widths inline). */
   .search-bar .form-control { max-width: none !important; flex: 1 1 140px; min-width: 0; }
   .search-bar input.form-control[type="text"], .search-bar input.form-control[type="search"] { flex-basis: 100%; }

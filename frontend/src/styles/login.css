@@ -46,7 +46,7 @@
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 .auth-page .form-group input::placeholder { color: var(--fg-4); }
-.auth-page .form-group input:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); background-color: var(--surface); }
+.auth-page .form-group input:focus, .auth-page .form-group input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); background-color: var(--surface); }
 .auth-page .form-group input:-webkit-autofill,
 .auth-page .form-group input:-webkit-autofill:hover,
 .auth-page .form-group input:-webkit-autofill:focus,

@@ -219,11 +219,20 @@ body.light .page-shell .segmented button.active { background: #fff; color: var(-
 
 /* ── Activity log: filter grid, wide audit table ── */
 .activity-page .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
-.activity-page .list-table { min-width: 900px; }
+.activity-page .list-table { min-width: 720px; } /* Details wraps; fits a 1024px laptop */
+.activity-page .list-table td:first-child { white-space: normal; min-width: 104px; } /* date over time */
+.activity-page .list-table .status-badge { padding: 0 8px; font-size: 11px; letter-spacing: 0; } /* long action names (CREATE_REASON_CODE) */
 .activity-page .pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; }
 .activity-page .pager-label { font-size: 13px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 
 /* ── Responsive ── */
+@media (max-width: 1280px) {
+  /* Tighter cells so 7-column tables (Orders) fit a 1024px laptop next to the sidebar. */
+  .page-shell .list-table th, .page-shell .list-table td { padding-left: 9px; padding-right: 9px; }
+  .page-shell .list-table th:first-child, .page-shell .list-table td:first-child { padding-left: 16px; }
+  .page-shell .list-table th:last-child, .page-shell .list-table td:last-child { padding-right: 16px; }
+  .activity-page .list-table th, .activity-page .list-table td { padding-left: 6px; padding-right: 6px; }
+}
 @media (max-width: 900px) {
   .page-shell .list-table { min-width: 640px; }
 }

@@ -168,7 +168,8 @@ const sqlCall = (system, user) => groqClient.chat({
   messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
   tools: RUN_SQL,
   tool_choice: 'required',
-  max_tokens: 800,
+  // gpt-oss reasons before it calls the tool; a long SQL needs room after that.
+  max_tokens: 1500,
   temperature: 0,
 });
 

@@ -37,16 +37,24 @@ const sanitizeHistory = (raw) => (Array.isArray(raw) ? raw : [])
     };
   });
 
+/** Counts a sentence may state besides the row count: different products, when the rows name products. */
+const countsOf = (rows) => {
+  const products = new Set(rows.map((r) => r.product_name).filter(Boolean)).size;
+  return products ? [products] : [];
+};
+
 /** Call 2: one short sentence from the rows. null when Groq fails, says nothing, or names a number not in the data. */
 const word = async ({ question, lang, tool, args, rows }) => {
   // Column labels ("On hand"), not keys ("current_stock"), so the model does not echo raw keys back.
   const labelled = rows.map((row) => Object.fromEntries(tool.columns.map((c) => [c.label, row[c.key]])));
+  const counts = countsOf(rows);
+  const products = counts[0];
   let text;
   try {
     const reply = await groqClient.chat({
       messages: [
         { role: 'system', content: wordSystem(lang) },
-        { role: 'user', content: `${question}\n\n${JSON.stringify({ source: tool.label, params: args, count: rows.length, rows: labelled })}` },
+        { role: 'user', content: `${question}\n\n${JSON.stringify({ source: tool.label, params: args, count: rows.length, ...(products && { products }), rows: labelled })}` },
       ],
       max_tokens: 250,
       temperature: 0.2,
@@ -55,7 +63,7 @@ const word = async ({ question, lang, tool, args, rows }) => {
   } catch {
     return null;
   }
-  return text && numbersGrounded(text, { rows, params: args, rowCount: rows.length }) ? text : null;
+  return text && numbersGrounded(text, { rows, params: args, rowCount: rows.length, counts }) ? text : null;
 };
 
 /** ask({ user: { id, role, location_id }, question, history }) → Result (see the task 6 report). */
@@ -214,8 +222,9 @@ async function ask({ user, question, history }) {
   let answer;
   if (tool.private) {
     answer = line(tool.name === 'audit_changes' ? 'private_audit' : 'private_activity', lang, { n: rows.length });
-  } else if (hit && hit.rows_hash === rowsHash && hit.answer) {
-    answer = hit.answer;
+  } else if (hit && hit.rows_hash === rowsHash && hit.answer
+    && numbersGrounded(hit.answer, { rows, params: args, rowCount: rows.length, counts: countsOf(rows) })) {
+    answer = hit.answer; // saved sentences pass the same number check (ones saved before it was strict may not)
   } else {
     answer = await word({ question, lang, tool, args, rows });
   }

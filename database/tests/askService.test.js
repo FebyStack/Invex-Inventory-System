@@ -543,6 +543,19 @@ test('a repeat with unchanged rows calls Groq zero times', async () => {
   assert.deepEqual(second.rows, first.rows);
 });
 
+test('a saved sentence with a wrong count is not reused', async () => {
+  groq(tool('low_stock', {}), text('GADGET is low.'));
+  await run(staff(), 'what is low now?');
+  // A sentence saved before the count check was strict.
+  await db.query('UPDATE invex.ask_history SET answer = $1 WHERE user_id = $2', ['99 products are low.', ids.staffa]);
+  bodies = [];
+  groq(text('GADGET is low.'));
+  const again = await run(staff(), 'what is low now?');
+  assert.equal(again.remembered, true);
+  assert.equal(bodies.length, 1); // call 2 only
+  assert.equal(again.answer, 'GADGET is low.');
+});
+
 test('a remembered question is re-checked after a role change', async () => {
   try {
     await db.query('UPDATE invex.users SET role = \'super_admin\' WHERE id = $1', [ids.staffa]);

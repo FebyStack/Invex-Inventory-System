@@ -1,0 +1,251 @@
+/* Ask Invex: the top-bar trigger and the full-screen overlay (components/AskOverlay.tsx).
+   One CSS bundle: every rule sits under .ask-trigger or .ask-overlay. Colours come from the theme variables, so
+   body.light and a restyle carry over. Motion: transform and opacity only, CSS transitions (they retarget from the
+   current value, so closing mid-open reverses smoothly); under reduced motion only the opacity changes. */
+
+/* ---------- Trigger ---------- */
+.ask-trigger {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-3);
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 100ms ease-out;
+}
+.ask-trigger:hover { background: var(--hover); color: var(--fg-1); border-color: var(--border-strong); }
+.ask-trigger:active { transform: scale(0.97); }
+.ask-trigger:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+
+/* Desktop: beside the bell, which notifications.css pins to the right end of every page header. */
+.main-content > .ask-trigger {
+  position: absolute;
+  top: calc((var(--header-height) - 32px) / 2);
+  right: calc(max(0px, (100% - 1400px) / 2) + var(--content-pad) + 42px);
+  z-index: 50;
+  width: 32px;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+@media (min-width: 769px) {
+  /* Room for the trigger as well as the bell (notifications.css leaves 42px). */
+  .main-content > .ask-trigger ~ .top-header .header-actions { margin-right: 84px; }
+}
+@media (max-width: 768px) {
+  .main-content > .ask-trigger { display: none; }
+}
+/* Phones: in the fixed top bar, matching the menu button. */
+.mobile-topbar > .ask-trigger {
+  margin-left: auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg-1);
+}
+
+/* ---------- Overlay ---------- */
+.ask-overlay {
+  --ask-top: 33vh;
+  --ask-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ask-in: 320ms;
+  --ask-lift: 12px;
+  --ask-scale: 0.985;
+  --ask-text: clamp(1rem, 0.85rem + 0.6vw, 1.375rem);
+  position: fixed;
+  inset: 0;
+  z-index: 9000; /* above pages, modals and the sidebar; below the no-location pop-up (9999) */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  color: var(--fg-1);
+  outline: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--ask-in) var(--ask-ease), visibility 0s linear var(--ask-in);
+}
+.ask-overlay.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity var(--ask-in) var(--ask-ease), visibility 0s;
+}
+.ask-overlay,
+.ask-overlay * { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+
+/* Left edge at a third of the width; the prompt line at a third of the height. The bottom space lets the newest
+   question scroll up to that line. */
+.ask-overlay .ask-column {
+  margin-left: calc(100% / 3);
+  max-width: 880px;
+  padding: var(--ask-top) 48px 50vh 0;
+  transform: translateY(var(--ask-lift)) scale(var(--ask-scale));
+  transform-origin: 0 var(--ask-top);
+  transition: transform var(--ask-in) var(--ask-ease);
+}
+.ask-overlay.is-open .ask-column { transform: none; }
+
+.ask-overlay .ask-prompt {
+  font-size: clamp(1.375rem, 0.75rem + 2.8vw, 3.25rem);
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--fg-1);
+}
+
+.ask-overlay .ask-line {
+  position: relative;
+  margin-top: 0.75rem;
+  font-size: var(--ask-text);
+  line-height: 1.5;
+}
+.ask-overlay .ask-input {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  appearance: none;
+  font-size: inherit;
+  line-height: inherit;
+  letter-spacing: 0;
+  color: var(--fg-1);
+  caret-color: var(--accent);
+}
+.ask-overlay .ask-input:disabled { cursor: default; }
+/* While asking: the input is empty and read-only; a pulsing caret stands in for the native one. */
+.ask-overlay .ask-line.is-asking .ask-input { caret-color: transparent; }
+.ask-overlay .ask-caret {
+  position: absolute;
+  left: 0;
+  top: calc(50% - 0.6em);
+  width: 2px;
+  height: 1.2em;
+  background: var(--accent);
+  animation: ask-pulse 1.1s ease-in-out infinite;
+}
+@keyframes ask-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.2; }
+}
+
+.ask-overlay .ask-recent {
+  list-style: none;
+  margin-top: 1.25rem;
+  font-size: 0.875rem;
+}
+.ask-overlay .ask-recent li {
+  padding: 0.3rem 0;
+  color: var(--fg-4);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 120ms ease;
+}
+.ask-overlay .ask-recent li:hover,
+.ask-overlay .ask-recent li[aria-selected="true"] { color: var(--fg-1); }
+
+/* ---------- Conversation ---------- */
+.ask-overlay .ask-entry {
+  margin-bottom: 2.5rem;
+  scroll-margin-top: var(--ask-top);
+  transition: opacity var(--ask-in) var(--ask-ease);
+}
+.ask-overlay .ask-entry.is-dim { opacity: 0.4; }
+
+.ask-overlay .ask-q,
+.ask-overlay .ask-a,
+.ask-overlay .ask-card {
+  transition: opacity 360ms var(--ask-ease), transform 360ms var(--ask-ease);
+}
+/* Entrance: the question rises into place, then the sentence, then the card. */
+.ask-overlay .ask-card { transition-delay: 90ms; }
+@starting-style {
+  .ask-overlay .ask-q,
+  .ask-overlay .ask-a,
+  .ask-overlay .ask-card { opacity: 0; transform: translateY(var(--ask-lift)); }
+}
+
+.ask-overlay .ask-q { font-size: var(--ask-text); line-height: 1.5; color: var(--fg-3); }
+.ask-overlay .ask-a {
+  margin-top: 0.5rem;
+  max-width: 62ch;
+  font-size: var(--ask-text);
+  line-height: 1.55;
+  color: var(--fg-1);
+}
+.ask-overlay .ask-a.is-error { color: var(--danger); }
+
+.ask-overlay .ask-card {
+  margin-top: 1.25rem;
+  padding-left: 1rem;
+  border-left: 1px solid var(--border-strong);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--fg-3);
+}
+.ask-overlay .ask-meta,
+.ask-overlay .ask-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1.25rem;
+}
+.ask-overlay .ask-label { color: var(--fg-2); }
+.ask-overlay .ask-foot { margin-top: 0.75rem; }
+
+.ask-overlay .ask-scroll {
+  margin-top: 0.75rem;
+  max-width: 100%;
+  overflow-x: auto;
+  outline: none;
+}
+.ask-overlay .ask-scroll:focus-visible { box-shadow: 0 0 0 1px var(--accent-line); }
+.ask-overlay table { width: auto; border-collapse: collapse; font-size: inherit; }
+.ask-overlay th,
+.ask-overlay td {
+  padding: 0.4rem 1.5rem 0.4rem 0;
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: baseline;
+  border-bottom: 1px solid var(--border);
+}
+.ask-overlay th {
+  font-size: inherit;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg-4);
+  border-bottom-color: var(--border-strong);
+}
+.ask-overlay td { color: var(--fg-1); font-variant-numeric: tabular-nums; }
+
+.ask-overlay .ask-open { color: var(--accent); }
+.ask-overlay .ask-open:hover { text-decoration: underline; }
+.ask-overlay .ask-open:focus-visible { outline: 1px solid var(--accent-line); outline-offset: 3px; }
+
+/* ---------- Phones ---------- */
+@media (max-width: 768px) {
+  .ask-overlay { --ask-top: 20vh; }
+  .ask-overlay .ask-column { margin-left: 0; max-width: none; padding-inline: 20px; }
+}
+
+/* ---------- Accessibility preferences ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .ask-overlay { --ask-lift: 0px; --ask-scale: 1; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ask-overlay { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

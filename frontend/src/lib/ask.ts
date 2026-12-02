@@ -1,0 +1,79 @@
+import { apiJson, ApiError } from './api';
+import { getUser } from './session';
+
+export type AskSource = { tool: string; label: string; params: Record<string, unknown>; link: string };
+export type AskResult = {
+  answer: string;
+  source: AskSource | null;
+  columns: { key: string; label: string }[];
+  rows: Record<string, unknown>[];
+  truncated: boolean;
+  outcome: 'answered' | 'no_rows' | 'navigate' | 'cant_answer' | 'forbidden_location' | 'unknown_location'
+    | 'which_location' | 'product_not_found' | 'which_product' | 'needs_migration';
+  lang: 'ceb' | 'en';
+  remembered: boolean;
+};
+export type Exchange = { question: string; result?: AskResult; error?: string };
+
+export const getAskInfo = () =>
+  apiJson<{ data: { ai_configured: boolean; recent: string[] } }>('/ask').then((r) => r.data);
+
+/** Asks the server. Of `history` (the thread so far) the last three answered exchanges go along, as query and parameters. */
+export const askQuestion = (question: string, history: Exchange[]) =>
+  apiJson<{ data: AskResult }>('/ask', {
+    method: 'POST',
+    body: JSON.stringify({
+      question,
+      history: history
+        .flatMap((x) => (x.result ? [{ question: x.question, tool: x.result.source?.tool ?? null, params: x.result.source?.params ?? {} }] : []))
+        .slice(-3),
+    }),
+  }).then((r) => r.data);
+
+// The conversation outlives the overlay (closed or unmounted) and is cleared by a reload. It belongs to the user who
+// asked: signing in as someone else in the same tab (no reload) starts it empty, and their late answers are dropped.
+// `threadStart`: index of the first exchange asked since the overlay last opened.
+type AskState = { exchanges: Exchange[]; asking: boolean; threadStart: number };
+let state: AskState = { exchanges: [], asking: false, threadStart: 0 };
+let owner = getUser()?.id;
+const listeners = new Set<() => void>();
+const set = (next: Partial<AskState>) => {
+  state = { ...state, ...next };
+  listeners.forEach((l) => l());
+};
+
+export const askStore = {
+  get: () => state,
+  subscribe: (listener: () => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  },
+};
+
+/** Called on each opening of the overlay: a new thread starts after the exchanges so far. */
+export function startThread() {
+  const id = getUser()?.id;
+  if (id !== owner) {
+    owner = id;
+    set({ exchanges: [], asking: false, threadStart: 0 });
+  } else {
+    set({ threadStart: state.exchanges.length });
+  }
+}
+
+/** One question at a time: resolves to the finished exchange, or undefined when another is still running. */
+export async function send(question: string, history: Exchange[]): Promise<Exchange | undefined> {
+  if (state.asking) return undefined;
+  const askedBy = owner;
+  const entry: Exchange = { question };
+  set({ exchanges: [...state.exchanges, entry], asking: true });
+  let done: Exchange;
+  try {
+    done = { question, result: await askQuestion(question, history) };
+  } catch (e) {
+    done = { question, error: e instanceof ApiError ? e.message : 'Could not reach the server. Try again.' };
+  }
+  if (owner !== askedBy) return undefined;
+  set({ exchanges: state.exchanges.map((x) => (x === entry ? done : x)), asking: false });
+  return done;
+}

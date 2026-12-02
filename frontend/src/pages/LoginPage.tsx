@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { clearSession, setSession } from '@/lib/session';
-import { useRegistrationOpen } from '@/lib/registration';
 import '@/styles/login.css';
 
 export default function LoginPage() {
@@ -14,7 +13,6 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const [sp] = useSearchParams();
   const expired = sp.get('reason') === 'expired';
-  const registrationOpen = useRegistrationOpen();
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -50,8 +48,7 @@ export default function LoginPage() {
           </div>
           <button type="submit" className="btn btn-primary" disabled={loading}><span>{loading ? 'Signing in…' : 'Sign in'}</span></button>
         </form>
-        {registrationOpen === true && <div className="footer">Don't have an account? <Link to="/register">Create one</Link></div>}
-        {registrationOpen === false && <div className="footer">Need an account? Ask a super admin to add you.</div>}
+        <div className="footer">Don't have an account? <Link to="/register">Create one</Link></div>
       </div>
     </div>
   );

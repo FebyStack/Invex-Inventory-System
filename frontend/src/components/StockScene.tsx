@@ -43,9 +43,6 @@ export default function StockScene() {
     scene.environmentIntensity = dark ? 0.55 : 0.6;
 
     const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 100);
-    camera.position.set(4.3, 3.1, 6.3);
-    const lookAt = new THREE.Vector3(-0.2, 0.8, 0);
-    camera.lookAt(lookAt);
 
     // Studio light: soft key with shadows, cool fill from the sky, a blue rim to separate the shapes from the dark.
     const key = new THREE.DirectionalLight(0xfff4e6, dark ? 2.4 : 2.6);
@@ -167,6 +164,30 @@ export default function StockScene() {
     place(crate(1.45, 0.72, 1.0), 1.55, 0, 0.75, -0.32, 0.26);
     place(box(0.6, 0.92, 0.5), 1.45, 0.07 + 0.46, 0.7, -0.12, 0.5); // a box standing in the tote, peeking over the rim
 
+    // ── Framing: measured from the scene itself, so nothing is cropped at any stage shape ──
+    const REST_YAW = -0.18;
+    rig.rotation.y = REST_YAW;
+    rig.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(rig);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(
+      i & 1 ? bounds.max.x : bounds.min.x, i & 2 ? bounds.max.y : bounds.min.y, i & 4 ? bounds.max.z : bounds.min.z));
+    const viewDir = new THREE.Vector3(4.5, 3.2, 6.6).normalize(); // a three-quarter view from slightly above
+    function frameCamera() {
+      // Start far, then pull in until the farthest corner sits at the frame's margin (leaves room for the pointer turn).
+      let dist = 14;
+      for (let i = 0; i < 4; i++) {
+        camera.position.copy(center).addScaledVector(viewDir, dist);
+        camera.lookAt(center);
+        camera.updateMatrixWorld(true);
+        let extent = 0;
+        for (const c of corners) { const n = c.clone().project(camera); extent = Math.max(extent, Math.abs(n.x), Math.abs(n.y)); }
+        dist *= extent / 0.88;
+      }
+      camera.position.copy(center).addScaledVector(viewDir, dist);
+      camera.lookAt(center);
+    }
+
     // ── Motion ──
     const state = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, vYaw: 0, vPitch: 0 };
     const onPointer = (e: PointerEvent) => {
@@ -204,7 +225,7 @@ export default function StockScene() {
       }
       [state.yaw, state.vYaw] = springStep(state.yaw, state.vYaw, state.tYaw, dt);
       [state.pitch, state.vPitch] = springStep(state.pitch, state.vPitch, state.tPitch, dt);
-      rig.rotation.y = -0.18 + state.yaw;
+      rig.rotation.y = REST_YAW + state.yaw;
       rig.rotation.x = state.pitch;
       if (Math.abs(state.yaw - state.tYaw) > 1e-4 || Math.abs(state.vYaw) > 1e-4 || Math.abs(state.pitch - state.tPitch) > 1e-4) busy = true;
 
@@ -224,9 +245,8 @@ export default function StockScene() {
       if (!w || !h) return;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
-      // Keep the whole still life in frame on narrow stages.
-      camera.zoom = Math.min(1, camera.aspect / 1.35);
       camera.updateProjectionMatrix();
+      frameCamera();
       renderer.render(scene, camera);
     };
     const ro = new ResizeObserver(resize);

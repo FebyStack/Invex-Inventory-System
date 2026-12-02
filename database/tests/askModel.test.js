@@ -112,12 +112,14 @@ test('expiringBatches skips empty batches and includes the window', async () => 
   const soon = rows.find((r) => r.batch_no === 'LOT-SOON');
   assert.equal(soon.days_until_expiry, 5);
   assert.match(soon.expiry_date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(soon.sku, 'G-A'); // the branch's SKU, not the product's global one
 });
 
 test('productMovements is scoped and windowed', async () => {
   const rows = await model.productMovements({ productId: ids.widget, days: 30, locationId: ids.storeA });
   assert.ok(rows.some((r) => r.quantity_change === -28));
   assert.ok(rows.every((r) => r.location_name === 'Store A'));
+  assert.ok(rows.every((r) => r.sku === 'W-A'));
   const recent = await model.productMovements({ productId: ids.widget, days: 5, locationId: ids.storeA });
   assert.ok(!recent.some((r) => r.quantity_change === -28));
 });
@@ -229,4 +231,10 @@ test('no function returns more than 51 rows', async () => {
     await db.query(`DELETE FROM invex.order_items WHERE order_id IN (SELECT id FROM invex.orders WHERE reference_no LIKE 'BULK-%')`);
     await db.query(`DELETE FROM invex.orders WHERE reference_no LIKE 'BULK-%'`);
   }
+});
+
+test('topMovers keeps the best seller first', async () => {
+  const fast = await model.topMovers({ direction: 'fast', days: 30, locationId: null, limit: 10 });
+  const out = fast.map((r) => r.units_out);
+  assert.deepEqual(out, [...out].sort((a, b) => b - a));
 });

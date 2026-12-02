@@ -70,7 +70,7 @@ export default function AppLayout() {
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>
         <div className="mobile-brand"><img src="/assets/logo.png" alt="Invex" /><span>Invex</span></div>
-        <AskTrigger onClick={() => setAskOpen(true)} />
+        {!noLocation && <AskTrigger onClick={() => setAskOpen(true)} />}
       </div>
       <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
       <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`} onMouseEnter={() => setExpanded(true)} onMouseLeave={() => setExpanded(false)}>

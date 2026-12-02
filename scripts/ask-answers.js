@@ -1,3 +1,7 @@
+// LOCAL-ONLY developer check, not part of the test suite: it needs the local database copy invex_ask (unix socket
+// /tmp), a user named askstaff at Laboratory 1, and a real GROQ_API_KEY. It INSERTS one product batch (SKU
+// L1-01-012) and DELETES it again when it finishes, and it DELETES askstaff's remembered rows for its own five
+// questions. It refuses any other database.
 // Prints five real Ask Invex answers in Bisaya: askService.ask against the LOCAL copy invex_ask, as the staff user
 // askstaff (Laboratory 1). Only GROQ_API_KEY comes from backend/.env: the database settings are set here before
 // anything from backend/ loads, and dotenv never overrides a variable that is already set.

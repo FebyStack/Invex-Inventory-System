@@ -31,6 +31,7 @@ const LINES = {
   private_audit: ['Here are the last {n} changes.', 'Mao ni ang ulahing {n} ka kausaban.'],
   navigate: ['Opening {page}.', 'Ablihan nako ang {page}.'],
   needs_migration: ['This question needs a database update that has not been applied ({file}).', 'Kinahanglan pa og database update ani nga pangutana ({file}).'],
+  invalid_question: ['Ask a question of up to 300 characters.', 'Pangutana og hangtod 300 ka letra.'],
   rate_limited: ['Too many questions. Try again in {s} seconds.', 'Daghan na kaayo og pangutana. Sulayi balik human sa {s} segundos.'],
   ai_busy: ['The AI is busy. Try again in a moment.', 'Busy pa ang AI. Sulayi balik unya.'],
   ai_unavailable: ['The AI can\'t be reached right now.', 'Dili maabot ang AI karon.'],

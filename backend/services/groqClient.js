@@ -8,7 +8,7 @@ const isConfigured = () => Boolean(groq.apiKey);
 
 const unavailable = () => new HttpError(502, 'The AI service is unavailable right now.', { code: 'AI_UNAVAILABLE' });
 
-const FAILED = (model) => ({ content: null, toolCalls: [], failed: true, model });
+const FAILED = { content: null, toolCalls: [], failed: true };
 
 /** Parse one tool call; null when its arguments are not a JSON object. */
 const parseToolCall = (call) => {
@@ -57,17 +57,17 @@ const chat = async ({ messages, tools, tool_choice, max_tokens, temperature }) =
   if (res.status === 429) {
     throw new HttpError(503, 'The AI service is busy. Try again in a moment.', { code: 'AI_BUSY' });
   }
-  if (res.status === 400 && data?.error?.failed_generation) return FAILED(model);
+  if (res.status === 400 && data?.error?.failed_generation) return FAILED;
   if (!res.ok) throw unavailable();
 
   const message = data?.choices?.[0]?.message || {};
   const toolCalls = [];
   for (const call of message.tool_calls || []) {
     const parsed = parseToolCall(call);
-    if (!parsed) return FAILED(model);
+    if (!parsed) return FAILED;
     toolCalls.push(parsed);
   }
-  return { content: message.content ?? null, toolCalls, failed: false, model };
+  return { content: message.content ?? null, toolCalls, failed: false };
 };
 
 module.exports = { GROQ_URL, TIMEOUT_MS, isConfigured, chat };

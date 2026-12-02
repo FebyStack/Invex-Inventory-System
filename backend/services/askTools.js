@@ -104,8 +104,6 @@ const TOOLS = [
     description: 'Open a page of the app. Bisaya: ablihi ang, ipakita ang page, adto sa.',
     parameters: { page: { type: 'string', enum: PAGES.map((p) => p.key) } },
     required: ['page'], roles: ALL, columns: [],
-    link: ({ args }) => PAGES.find((p) => p.key === args.page).route,
-    run: async () => { throw new Error('open_page has no query'); },
   }),
 ];
 

@@ -103,7 +103,6 @@ test('returns text content', async () => {
   assert.equal(r.content, ' hi ');
   assert.deepEqual(r.toolCalls, []);
   assert.equal(r.failed, false);
-  assert.equal(r.model, config.groq.model);
 });
 
 test('parses tool calls', async () => {

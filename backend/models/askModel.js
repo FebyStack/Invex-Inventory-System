@@ -48,23 +48,25 @@ const stockOfProduct = (productId, locationId) => rowsOf(
     ORDER BY l.name LIMIT ${MAX_ROWS}`, [productId, locationId]);
 
 const expiringBatches = ({ days, locationId }) => rowsOf(
-  `SELECT p.name AS product_name, p.sku, pb.batch_no, l.name AS location_name, pb.quantity,
+  `SELECT p.name AS product_name, COALESCE(ps.location_sku, p.sku) AS sku, pb.batch_no, l.name AS location_name, pb.quantity,
           to_char(pb.expiry_date, 'YYYY-MM-DD') AS expiry_date,
           (pb.expiry_date - CURRENT_DATE)::int AS days_until_expiry
      FROM invex.product_batches pb
      JOIN invex.products p ON p.id = pb.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = pb.location_id AND l.is_deleted = FALSE
+     LEFT JOIN invex.product_stock ps ON ps.product_id = pb.product_id AND ps.location_id = pb.location_id
     WHERE pb.is_deleted = FALSE AND pb.quantity > 0
       AND pb.expiry_date <= CURRENT_DATE + $1::int
       AND ($2::int IS NULL OR pb.location_id = $2)
     ORDER BY pb.expiry_date, p.name LIMIT ${MAX_ROWS}`, [days, locationId]);
 
 const productMovements = ({ productId, days, locationId }) => rowsOf(
-  `SELECT m.movement_date, p.name AS product_name, p.sku, l.name AS location_name,
+  `SELECT m.movement_date, p.name AS product_name, COALESCE(ps.location_sku, p.sku) AS sku, l.name AS location_name,
           m.quantity_change::int AS quantity_change, m.source_type
      FROM invex.stock_movements m
      JOIN invex.products p ON p.id = m.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = m.location_id AND l.is_deleted = FALSE
+     LEFT JOIN invex.product_stock ps ON ps.product_id = m.product_id AND ps.location_id = m.location_id
     WHERE m.product_id = $1 AND m.movement_date > now() - make_interval(days => $2::int)
       AND ($3::int IS NULL OR m.location_id = $3)
     ORDER BY m.movement_date DESC LIMIT ${MAX_ROWS}`, [productId, days, locationId]);
@@ -88,6 +90,7 @@ const topMovers = ({ direction, days, locationId, limit = 10 }) => rowsOf(
   `SELECT product_name, sku, location_name, units_out::int AS units_out, on_hand
      FROM invex.fn_top_movers($1::int, $2::int, ${MAX_ROWS}, $4::boolean)
     WHERE $4::boolean OR units_out > 0
+    ORDER BY CASE WHEN $4::boolean THEN units_out ELSE -units_out END, product_name, location_name
     LIMIT LEAST($3::int, ${MAX_ROWS})`,
   [locationId, days, limit, direction === 'slow']);
 

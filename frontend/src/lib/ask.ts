@@ -1,7 +1,7 @@
 import { apiJson, ApiError } from './api';
 import { getUser } from './session';
 
-export type AskSource = { tool: string; label: string; params: Record<string, unknown>; link: string };
+export type AskSource = { tool: string; label: string; private: boolean; params: Record<string, unknown>; link: string };
 export type AskResult = {
   answer: string;
   source: AskSource | null;

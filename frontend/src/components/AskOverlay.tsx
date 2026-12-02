@@ -3,8 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { NO_LOCATION_EVENT } from '@/lib/api';
 import { askStore, getAskInfo, send, startThread, type AskResult, type Exchange } from '@/lib/ask';
 
-// Activity and audit rows never go to the AI (askTools: private).
-const PRIVATE_TOOLS = ['recent_activity', 'audit_changes'];
 const FOCUSABLE = 'input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 const platform = (navigator as Navigator & { userAgentData?: { platform: string } }).userAgentData?.platform ?? navigator.platform;
 const SHORTCUT = /mac|iphone|ipad/i.test(platform) ? '⌘K' : 'Ctrl+K';
@@ -45,7 +43,7 @@ function Answer({ result, go }: { result: AskResult; go: (to: string) => void })
           )}
           <p className="ask-foot">
             {result.truncated && <span>first 50 shown</span>}
-            {PRIVATE_TOOLS.includes(source.tool) && <span>Wala ni gipadala sa AI.</span>}
+            {source.private && <span>Wala ni gipadala sa AI.</span>}
             <a className="ask-open" href={source.link} onClick={(e) => { e.preventDefault(); go(source.link); }}>Abli →</a>
           </p>
         </div>

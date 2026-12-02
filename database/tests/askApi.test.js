@@ -126,6 +126,7 @@ test('the question must be 1 to 300 characters of text', async () => {
     assert.equal(r.status, 400, JSON.stringify(question));
     assert.equal(r.body.success, false);
     assert.equal(r.body.message, 'Ask a question of up to 300 characters.');
+    assert.equal(r.body.code, 'ASK_INVALID_QUESTION');
   }
   assert.equal((await post('staff', undefined)).status, 400);
   assert.equal(bodies.length, 0);
@@ -272,4 +273,62 @@ test('Groq being down is 502 AI_UNAVAILABLE', async () => {
   assert.equal(r.status, 502);
   assert.equal(r.body.code, 'AI_UNAVAILABLE');
   assert.equal(r.body.message, line('ai_unavailable', 'en'));
+});
+
+test('a bad question answers in the language of the question, with a code', async () => {
+  const long = await post('staff', { question: 'unsa ang low stock '.repeat(20) });
+  assert.equal(long.status, 400);
+  assert.equal(long.body.code, 'ASK_INVALID_QUESTION');
+  assert.equal(long.body.message, 'Pangutana og hangtod 300 ka letra.');
+  const english = await post('staff', { question: '?!' });
+  assert.equal(english.body.message, 'Ask a question of up to 300 characters.');
+});
+
+test('a question padded with spaces past 300 is trimmed once and remembered', async () => {
+  const core = 'q'.repeat(290);
+  groq(tool('low_stock', {}), text('GADGET is low.'));
+  const r = await post('staff', { question: `${' '.repeat(15)}${core}${' '.repeat(15)}` });
+  assert.equal(r.status, 200);
+  assert.ok(bodies[0].messages.some((m) => m.role === 'user' && m.content === core));
+  const rows = (await db.query('SELECT question FROM invex.ask_history')).rows;
+  assert.deepEqual(rows.map((x) => x.question), [core]);
+  const [row] = await askRows(1);
+  assert.equal(JSON.parse(row.details).question, core);
+});
+
+const askRows = async (count) => {
+  let rows = [];
+  for (let i = 0; i < 20 && rows.length < count; i += 1) {
+    rows = (await db.query(`SELECT * FROM invex.activity_logs WHERE action = 'ASK' ORDER BY id`)).rows;
+    if (rows.length < count) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return rows;
+};
+
+test('failed questions are logged with their outcome and no rows', async () => {
+  groq(reply(429, {}), reply(500, {}));
+  assert.equal((await post('staff', { question: 'what is low?' })).status, 503);
+  assert.equal((await post('staff', { question: 'what is low here?' })).status, 502);
+  config.groq.apiKey = '';
+  try {
+    assert.equal((await post('staff', { question: 'what is low there?' })).status, 503);
+  } finally {
+    config.groq.apiKey = 'test-key';
+  }
+  for (let i = 0; i < RATE_LIMIT; i += 1) { noRoute(); await post('sub', { question: `low ${i}?` }); }
+  assert.equal((await post('sub', { question: 'one too many' })).status, 429);
+  const rows = await askRows(RATE_LIMIT + 4);
+  const failed = rows.map((r) => JSON.parse(r.details)).filter((d) => d.outcome !== 'cant_answer');
+  assert.deepEqual(failed.map((d) => d.outcome), ['ai_busy', 'ai_unavailable', 'ai_off', 'rate_limited']);
+  assert.ok(failed.every((d) => d.rows === 0 && d.tool === null && d.remembered === false));
+  assert.equal(JSON.parse(rows.at(-1).details).question, 'one too many');
+});
+
+test('failed AI questions give the rate-limit slot back', async () => {
+  for (let i = 0; i < RATE_LIMIT; i += 1) {
+    groq(reply(500, {}));
+    assert.equal((await post('staff', { question: `what is low ${i}?` })).status, 502);
+  }
+  noRoute();
+  assert.equal((await post('staff', { question: 'what is low?' })).status, 200);
 });

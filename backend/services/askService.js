@@ -13,6 +13,7 @@ const MAX_ROWS = 50;
 const MAX_ANSWER_CHARS = 1000;
 const MAX_HISTORY = 3;
 const MAX_QUESTION_CHARS = 300;
+const MAX_LOCATION_NAME_CHARS = 60;
 const MISSING_OBJECT = new Set(['42P01', '42883']); // undefined_table, undefined_function
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -106,7 +107,8 @@ async function ask({ user, question, history }) {
           content: chooseSystem({
             role: user.role,
             today: new Date().toLocaleDateString('en-CA'),
-            locationNames: await askModel.listLocationNames(scope.locationId),
+            locationNames: (await askModel.listLocationNames(scope.locationId))
+              .map((n) => n.replace(/[\r\n]+/g, ' ').slice(0, MAX_LOCATION_NAME_CHARS)),
             lang,
           }),
         },
@@ -141,7 +143,7 @@ async function ask({ user, question, history }) {
     const page = PAGES.find((p) => p.key === args.page);
     if (!page || !page.roles.includes(user.role)) return cantAnswer();
     const result = reply('navigate', line('navigate', lang, { page: page.label }), {
-      source: { tool: tool.name, label: tool.label, params: args, link: page.route },
+      source: { tool: tool.name, label: tool.label, private: tool.private, params: args, link: page.route },
     });
     await save(tool.name, args, hashRows([]), result.answer);
     return result;
@@ -166,8 +168,12 @@ async function ask({ user, question, history }) {
   // Step 6: exactly one product inside that scope.
   let product = null;
   if (tool.needsProduct) {
-    const matches = await askModel.findProducts(args.product, locationId);
+    let matches = await askModel.findProducts(args.product, locationId);
     if (matches.length === 0) return reply('product_not_found', line('product_not_found', lang, { text: args.product }));
+    // Typing a product's exact name or SKU picks it even when longer names contain it ("Hotdog" and "Hotdog Jumbo").
+    const typed = String(args.product).trim().toLowerCase();
+    const exact = matches.filter((p) => p.name.toLowerCase() === typed || p.sku.toLowerCase() === typed);
+    if (exact.length === 1) matches = exact;
     if (matches.length > 1) {
       const list = matches.slice(0, 5).map((p) => `${p.name} (${p.sku})`).join(', ');
       return reply('which_product', line('which_product', lang, { list }));
@@ -189,7 +195,7 @@ async function ask({ user, question, history }) {
   const rows = pickColumns(tool, found.slice(0, MAX_ROWS));
   const rowsHash = hashRows(rows);
   const ran = {
-    source: { tool: tool.name, label: tool.label, params: args, link: tool.link(ctx) },
+    source: { tool: tool.name, label: tool.label, private: tool.private, params: args, link: tool.link(ctx) },
     columns: tool.columns,
     rows,
     truncated: found.length > MAX_ROWS,
@@ -217,4 +223,4 @@ async function ask({ user, question, history }) {
   return reply('answered', answer ?? line('found', lang, { n: rows.length, label: tool.label }), ran);
 }
 
-module.exports = { ask, sanitizeHistory, MAX_ROWS, MAX_ANSWER_CHARS };
+module.exports = { ask, sanitizeHistory, MAX_ROWS, MAX_ANSWER_CHARS, MAX_QUESTION_CHARS };

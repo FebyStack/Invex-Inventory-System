@@ -122,6 +122,5 @@ test('pickColumns keeps only listed keys in order', () => {
 test('links point at React routes', () => {
   const product = { id: 7 };
   assert.equal(getTool('product_movements').link({ product }), '/stock-history?product_id=7');
-  assert.equal(getTool('open_page').link({ args: { page: 'import-export' } }), '/import-export');
   for (const t of TOOLS.filter((x) => x.name !== 'open_page')) assert.match(t.link({ product, args: {} }), /^\/[a-z-]+/);
 });

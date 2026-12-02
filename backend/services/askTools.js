@@ -61,7 +61,7 @@ const TOOLS = [
     required: ['product'], roles: ALL, needsProduct: true,
     columns: [col('movement_date', 'Date'), ...stockColumns, col('quantity_change', 'Change'), col('source_type', 'Type')],
     link: ({ product }) => `/stock-history?product_id=${product.id}`,
-    run: ({ args, product, locationId }) => askModel.productMovements({ productId: product.id, days: args.days, locationId }),
+    run: ({ args, product, locationId }) => askModel.productMovements({ productId: product.id, days: args.days, from: args.from, to: args.to, locationId }),
   }),
   tool({
     name: 'orders', label: 'Orders',
@@ -70,7 +70,7 @@ const TOOLS = [
     roles: ALL,
     columns: [col('order_date', 'Date'), col('order_type', 'Type'), col('reference_no', 'Reference'), col('source_location_name', 'From'), col('destination_location_name', 'To'), col('item_count', 'Items'), col('total_quantity', 'Total quantity')],
     link: () => '/orders',
-    run: ({ args, locationId }) => askModel.orders({ type: args.type, days: args.days, locationId }),
+    run: ({ args, locationId }) => askModel.orders({ type: args.type, days: args.days, from: args.from, to: args.to, locationId }),
   }),
   tool({
     name: 'top_movers', label: 'Fast or slow movers',

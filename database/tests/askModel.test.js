@@ -238,3 +238,62 @@ test('topMovers keeps the best seller first', async () => {
   const out = fast.map((r) => r.units_out);
   assert.deepEqual(out, [...out].sort((a, b) => b - a));
 });
+
+// ---- accuracy: typo-tolerant products, location shorthands, exact date ranges, retry ----
+
+test('findProducts falls back to near spellings, inside the scope only', async () => {
+  assert.deepEqual((await model.findProducts('gadgt', ids.storeA)).map((r) => [r.name, r.sku]), [['GADGET', 'G-A']]);
+  assert.deepEqual((await model.findProducts('wdget', ids.storeA)).map((r) => r.name), ['WIDGET']);
+  assert.deepEqual((await model.findProducts('W-C', ids.storeB)).map((r) => r.name), ['WIDGET']);
+  assert.deepEqual((await model.findProducts('widgte pro', null)).map((r) => r.name), ['WIDGET PRO']);
+  // WIDGET PRO is stocked at Store B only: a near spelling never reaches another branch.
+  assert.deepEqual(await model.findProducts('widgte pro', ids.storeA), []);
+  assert.deepEqual(await model.findProducts('widgte pr', ids.storeA), []);
+  // Names of 6 letters or fewer allow one edit; longer names two.
+  assert.deepEqual(await model.findProducts('gdgte', ids.storeA), []);
+  assert.deepEqual((await model.findProducts('gidget', null)).map((r) => r.name).sort(), ['GADGET', 'WIDGET']);
+  assert.deepEqual(await model.findProducts('zzzzzz', null), []);
+});
+
+const withLabs = async (fn) => {
+  const add = async (name, code) => (await db.query(
+    `INSERT INTO invex.locations (name, code, type) VALUES ($1, $2, 'store') RETURNING id`, [name, code])).rows[0].id;
+  const labs = { lab1: await add('Laboratory 1', 'LB1'), lab2: await add('Laboratory 2', 'LB2'), cafe: await add('Cafeteria', 'CF') };
+  try {
+    await fn(labs);
+  } finally {
+    const all = Object.values(labs);
+    await db.query('DELETE FROM invex.product_stock WHERE location_id = ANY($1)', [all]);
+    await db.query('DELETE FROM invex.locations WHERE id = ANY($1)', [all]);
+  }
+};
+
+test('findLocations understands shorthands, never picking one of several', async () => {
+  await withLabs(async () => {
+    const names = async (text) => (await model.findLocations(text)).map((r) => r.name).sort();
+    for (const text of ['lab 2', 'lab2', 'Lab 2', 'LAB-2', 'labratory 2']) assert.deepEqual(await names(text), ['Laboratory 2'], text);
+    assert.deepEqual(await names('lab'), ['Laboratory 1', 'Laboratory 2']);
+    for (const text of ['cafe', 'caf', 'Cafeteria']) assert.deepEqual(await names(text), ['Cafeteria'], text);
+    assert.deepEqual(await names('store'), ['Store A', 'Store B']);
+    for (const text of ['lab 3', 'la', 'cafx 2']) assert.deepEqual(await names(text), [], text);
+  });
+});
+
+test('orders and productMovements take an exact Manila date range', async () => {
+  const { rows: [{ from, to }] } = await db.query(
+    `SELECT to_char((now() AT TIME ZONE 'Asia/Manila')::date - 3, 'YYYY-MM-DD') AS from,
+            to_char((now() AT TIME ZONE 'Asia/Manila')::date - 2, 'YYYY-MM-DD') AS to`);
+  const rows = await model.orders({ from, to, locationId: ids.storeA });
+  assert.deepEqual(rows.map((r) => r.order_type).sort(), ['OUT', 'TRANSFER']);
+  assert.deepEqual(await model.orders({ from: to, to, type: 'OUT', locationId: ids.storeA }), []);
+  const moves = await model.productMovements({ productId: ids.empty, from, to, locationId: ids.storeA });
+  assert.deepEqual(moves.map((r) => r.quantity_change), [-20]);
+  assert.deepEqual(await model.productMovements({ productId: ids.empty, from: to, to, locationId: ids.storeA }), []);
+});
+
+test('forget deletes and returns the remembered pick', async () => {
+  await model.remember(ids.staffa, entry('to forget'));
+  assert.deepEqual(await model.forget(ids.staffa, 'to forget'), { tool: 'stock_of_product', params: { product: 'widget', n: 1 } });
+  assert.equal(await model.getRemembered(ids.staffa, 'to forget'), null);
+  assert.equal(await model.forget(ids.staffa, 'to forget'), null);
+});

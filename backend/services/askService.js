@@ -75,6 +75,7 @@ async function ask({ user, question, history }) {
     columns: ran.columns ?? [],
     rows: ran.rows ?? [],
     truncated: ran.truncated ?? false,
+    locationId: ran.locationId ?? null,
     outcome,
     lang,
     remembered: Boolean(hit),
@@ -190,6 +191,7 @@ async function ask({ user, question, history }) {
     columns: tool.columns,
     rows,
     truncated: found.length > MAX_ROWS,
+    locationId,
   };
 
   // Step 8: nothing found, no call 2.

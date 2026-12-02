@@ -86,6 +86,7 @@ test('answers a question with a table and a sentence', async () => {
   const r = await run(staff(), 'what is low?');
   assert.equal(r.outcome, 'answered');
   assert.equal(r.answer, 'GADGET is low.');
+  assert.equal(r.locationId, ids.storeA);
   assert.equal(r.lang, 'en');
   assert.equal(r.remembered, false);
   assert.equal(r.source.tool, 'low_stock');

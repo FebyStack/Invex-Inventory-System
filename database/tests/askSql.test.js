@@ -1,18 +1,19 @@
 // Ask Invex layer 3: validateSql (pure), and runSql as invex_ask_reader against the throwaway test database.
 // Migration 012 (views, role, Manila dates) is checked here too. Run: pnpm test
 const { test, before, after } = require('node:test');
+const { Client } = require('pg');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { DB, rebuild, seed, connect } = require('./setup');
+const { DB, ASK_DB, rebuild, seed, connect } = require('./setup');
 const { arrange } = require('./askFixture');
 
 Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
-  DB_SSL: 'false', NODE_ENV: 'test',
+  DB_SSL: 'false', NODE_ENV: 'test', ASK_DB_USER: ASK_DB.user, ASK_DB_PASSWORD: ASK_DB.password,
 });
 const { pool } = require('../../backend/src/config/db');
-const { validateSql, runSql, schemaFor, VIEWS } = require('../../backend/services/askSql');
+const { validateSql, runSql, schemaFor, VIEWS, askPool } = require('../../backend/services/askSql');
 const { manilaToday, daysBetween } = require('../../backend/services/askTime');
 
 if (pool.options.host !== DB.host || pool.options.database !== DB.database) {
@@ -29,6 +30,7 @@ before(async () => {
 after(async () => {
   await db?.end();
   await pool.end();
+  await askPool().end();
 });
 
 const MONEY = ['ask_v_stock_value', 'ask_v_order_value', 'ask_v_suppliers'];
@@ -203,7 +205,46 @@ test('changing the role or the scope inside the query is caught', async () => {
 test('runSql always releases its client', async () => {
   await runSql('SELECT 1 AS one', bossScope());
   await runSql('SELECT * FROM invex.users', bossScope()).catch(() => {});
-  assert.equal(pool.idleCount, pool.totalCount);
+  assert.equal(askPool().idleCount, askPool().totalCount);
+});
+
+// ---- the reader's own login (migration 013) ----
+
+test('runSql logs in as the reader, not as the app', async () => {
+  assert.equal(askPool().options.user, ASK_DB.user);
+  assert.equal(askPool().options.max, 2);
+  const { rows } = await runSql('SELECT current_user AS who FROM invex.ask_v_locations LIMIT 1', bossScope());
+  assert.deepEqual(rows, [{ who: 'invex_ask_reader' }]);
+});
+
+test('the reader login cannot become postgres or write, even outside runSql', async () => {
+  const reader = new Client({ ...DB, user: ASK_DB.user, password: ASK_DB.password });
+  await reader.connect();
+  try {
+    await reader.query("SELECT set_config('role', 'postgres', true)").catch(() => {});
+    await assert.rejects(reader.query('SELECT * FROM invex.users'), { code: '42501' });
+    await assert.rejects(reader.query('SET ROLE postgres'), { code: '42501' });
+    await reader.query('BEGIN');
+    await assert.rejects(reader.query("SELECT set_config('role', 'postgres', true)"), { code: '42501' });
+    await reader.query('ROLLBACK');
+    await assert.rejects(reader.query("INSERT INTO invex.categories (name) VALUES ('x')"), (e) => ['25006', '42501'].includes(e.code));
+    const { rows: [s] } = await reader.query(
+      "SELECT current_setting('transaction_read_only') AS ro, current_setting('statement_timeout') AS t, current_setting('search_path') AS sp");
+    assert.deepEqual(s, { ro: 'on', t: '3s', sp: '""' });
+  } finally {
+    await reader.end();
+  }
+});
+
+test('the reader belongs to no role and has no special powers', async () => {
+  const { rows: [r] } = await db.query(
+    `SELECT rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication, rolinherit,
+            (SELECT count(*)::int FROM pg_auth_members m WHERE m.member = r.oid) AS member_of
+       FROM pg_roles r WHERE rolname = 'invex_ask_reader'`);
+  assert.deepEqual(r, {
+    rolcanlogin: true, rolsuper: false, rolcreaterole: false, rolcreatedb: false, rolbypassrls: false,
+    rolreplication: false, rolinherit: false, member_of: 0,
+  });
 });
 
 // ---- Manila dates ----

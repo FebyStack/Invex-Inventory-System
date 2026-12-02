@@ -136,6 +136,7 @@ async function ask({ user, question, history, choice, retry }) {
       return answer ? reply('answered', answer, { source, aiWritten: true }) : cantAnswer();
     }
     via = 'sql';
+    if (!askSql.sqlEnabled()) return cantAnswer();
     const written = await askSql.writeSql({ question, lang, role: user.role, locationNames: await scopeNames(), today });
     const first = written ? askSql.validateSql(written, user.role) : { ok: false, reason: 'no SQL' };
     if (!first.ok) {

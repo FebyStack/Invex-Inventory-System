@@ -1,13 +1,15 @@
 // Ask Invex layer 3: questions the fixed queries cannot answer get one AI-written SELECT over the ask views
 // (database/migrations/012_ask_views.sql). Three lines of defence, strongest first:
-//   1. the database: runSql runs as invex_ask_reader (SELECT on the ask views only) in a READ ONLY transaction with a
-//      3 s timeout, and the views keep themselves to the asker's location and, for money, to super admins;
+//   1. the database: runSql logs in as invex_ask_reader (its own login, ASK_DB_USER, migration 013: SELECT on the ask
+//      views only, member of no other role, read-only, 3 s timeout) in a READ ONLY transaction, and the views keep
+//      themselves to the asker's location and, for money, to super admins. Without ASK_DB_USER layer 3 is off;
 //   2. validateSql: one statement, no comments or quoting tricks, no write or admin words, only allow-listed
 //      functions, and every table after FROM / JOIN / a comma is an allowed view or a CTE;
 //   3. runSql throws away any result whose query changed its own role or scope.
 // No connection is held during a Groq call. The views carry no user names, emails, passwords or notes.
+const { Pool } = require('pg');
 const groqClient = require('./groqClient');
-const { pool } = require('../src/config/db');
+const config = require('../src/config/env');
 const { numbersGrounded } = require('./askText');
 
 const MAX_ROWS = 50;
@@ -102,18 +104,47 @@ function validateSql(raw, role) {
   return { ok: true, sql };
 }
 
+// Same host, port, database and SSL as the app's pool; the reader's own user and password.
+let readerPool;
+const askPool = () => {
+  if (!readerPool) {
+    const { db, askDb } = config;
+    let target = { host: db.host, port: db.port, database: db.database, user: askDb.user, password: askDb.password };
+    if (db.connectionString) {
+      const url = new URL(db.connectionString);
+      url.username = askDb.user;
+      url.password = askDb.password;
+      target = { connectionString: url.toString() };
+    }
+    readerPool = new Pool({
+      ...target, ssl: db.ssl, max: 2, connectionTimeoutMillis: 10_000, allowExitOnIdle: true,
+    });
+    readerPool.on('error', (err) => console.error('Ask: idle reader connection closed:', err.message));
+  }
+  return readerPool;
+};
+
+let warned = false;
+/** True when ASK_DB_USER is set. Otherwise custom questions are off; says so once. */
+function sqlEnabled() {
+  if (config.askDb.user) return true;
+  if (!warned) console.warn('Ask: ASK_DB_USER not set; custom questions are off');
+  warned = true;
+  return false;
+}
+
 /**
- * runSql(sql, { locationId, role }) -> { rows (at most 51), columns }. Throws the Postgres error, or an Error when the
- * query changed its own role or scope. Always rolls back and releases the client.
+ * runSql(sql, { locationId, role }) -> { rows (at most 51), columns }. Runs on the reader's own login (ASK_DB_USER).
+ * Throws the Postgres error, or an Error when layer 3 is off or the query changed its own role or scope.
+ * Always rolls back and releases the client.
  */
 async function runSql(sql, { locationId, role }) {
+  if (!sqlEnabled()) throw new Error('ASK_DB_USER not set.');
   const scope = [locationId == null ? '' : String(locationId), String(role)];
-  const client = await pool.connect();
+  const client = await askPool().connect();
   let broken = false;
   try {
     await client.query('BEGIN READ ONLY');
-    await client.query("SET LOCAL statement_timeout = '3s'");
-    await client.query('SET LOCAL ROLE invex_ask_reader');
     await client.query("SELECT set_config('ask.location_id', $1, true), set_config('ask.role', $2, true)", scope);
     const result = await client.query(`SELECT * FROM (${sql}) AS q LIMIT ${MAX_ROWS + 1}`);
     const { rows: [now] } = await client.query(
@@ -223,4 +254,4 @@ async function answerRows({ question, lang, rows, columns }) {
   }
 }
 
-module.exports = { VIEWS, MAX_ROWS, schemaFor, validateSql, runSql, writeSql, reviewSql, answerRows };
+module.exports = { VIEWS, MAX_ROWS, schemaFor, validateSql, sqlEnabled, askPool, runSql, writeSql, reviewSql, answerRows };

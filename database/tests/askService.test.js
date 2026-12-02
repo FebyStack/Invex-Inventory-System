@@ -3,13 +3,13 @@ const { test, before, after, beforeEach, afterEach, mock } = require('node:test'
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { DB, rebuild, seed, connect } = require('./setup');
+const { DB, ASK_DB, rebuild, seed, connect } = require('./setup');
 const { arrange } = require('./askFixture');
 
 // Point the backend's pool at invex_test. Values already in process.env win over backend/.env (Supabase).
 Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
-  DB_SSL: 'false', NODE_ENV: 'test',
+  DB_SSL: 'false', NODE_ENV: 'test', ASK_DB_USER: ASK_DB.user, ASK_DB_PASSWORD: ASK_DB.password,
 });
 const { pool } = require('../../backend/src/config/db');
 const config = require('../../backend/src/config/env');
@@ -878,6 +878,26 @@ test('query_data: NONE, invalid SQL or a database error mean can\'t answer', asy
   refused(r, 'cant_answer');
   assert.ok(!r.answer.includes('no_such_column'));
   assert.equal(await historyCount(), 0);
+});
+
+test('query_data: without ASK_DB_USER custom questions are off and no SQL is written or run', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const saved = config.askDb.user;
+  config.askDb.user = '';
+  try {
+    groq(tool('query_data', {}));
+    const r = await run(staff(), 'what has the most stock?');
+    refused(r, 'cant_answer');
+    assert.equal(r.via, 'sql');
+    assert.equal(r.sql, undefined);
+    assert.equal(bodies.length, 1);
+    groq(tool('query_data', {}));
+    refused(await run(staff(), 'what has the most stock?'), 'cant_answer');
+  } finally {
+    config.askDb.user = saved;
+  }
+  const said = warn.mock.calls.filter((c) => c.arguments[0] === 'Ask: ASK_DB_USER not set; custom questions are off');
+  assert.equal(said.length, 1);
 });
 
 test('query_data: nothing found is a fixed line with no sentence call', async () => {

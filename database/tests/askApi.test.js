@@ -2,13 +2,13 @@
 // with Groq stubbed at fetch. Run: pnpm test
 const { test, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { DB, rebuild, seed, connect } = require('./setup');
+const { DB, ASK_DB, rebuild, seed, connect } = require('./setup');
 const { arrange } = require('./askFixture');
 
 // Point the backend's pool at invex_test and use the backend's own JWTs. Values already in process.env win over backend/.env.
 Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
-  DB_SSL: 'false', NODE_ENV: 'test', SUPABASE_URL: '', SUPABASE_SECRET_KEY: '',
+  DB_SSL: 'false', NODE_ENV: 'test', ASK_DB_USER: ASK_DB.user, ASK_DB_PASSWORD: ASK_DB.password, SUPABASE_URL: '', SUPABASE_SECRET_KEY: '',
 });
 const jwt = require('jsonwebtoken');
 const { pool } = require('../../backend/src/config/db');

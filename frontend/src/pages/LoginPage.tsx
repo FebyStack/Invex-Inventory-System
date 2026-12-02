@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { clearSession, setSession } from '@/lib/session';
-import AuthFrame, { ArrowIcon } from '@/components/AuthFrame';
+import AuthFrame, { Icon } from '@/components/AuthFrame';
 
 export default function LoginPage() {
   const [identifier, setIdentifier] = useState(''); // email or username
@@ -28,25 +28,24 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthFrame mark="IN" tone="in" strip="Movement" rows={[
-      { code: 'IN', text: 'Stock arriving into a location. Signing in counts as one.', active: true },
-      { code: 'OUT', text: 'Stock leaving a location.' },
-      { code: 'XFER', text: 'Stock moving between your own locations.' },
-    ]}>
+    <AuthFrame title="Stock for every lab and the cafeteria." text="Products by location, every stock in, out and transfer, and an alert before anything runs low.">
+      <img className="auth-appicon" src="/assets/logo.png" alt="Invex" />
       <h1>Sign in</h1>
       <p className="sub">Welcome back. Let's get your stock under control.</p>
-      {(error || expired) && <div id="error-msg" role="alert">{error || 'Your session ended. Please sign in again.'}</div>}
+      {(error || expired) && <div id="error-msg" role="alert"><Icon name="alert" /><span>{error || 'Your session ended. Please sign in again.'}</span></div>}
       <form id="login-form" onSubmit={submit}>
-        <div className="form-group"><label htmlFor="identifier">Email or username</label><input id="identifier" value={identifier} onChange={e=>setIdentifier(e.target.value)} required autoComplete="username" placeholder="you@example.com or username" /></div>
+        <div className="form-group"><label htmlFor="identifier">Email or username</label>
+          <div className="auth-field"><Icon name="user" /><input id="identifier" value={identifier} onChange={e=>setIdentifier(e.target.value)} required autoComplete="username" placeholder="you@example.com or username" /></div>
+        </div>
         <div className="form-group"><label htmlFor="password">Password</label>
-          <div className="password-wrapper">
+          <div className="auth-field password-wrapper"><Icon name="lock" />
             <input id="password" type={showPw?'text':'password'} value={password} onChange={e=>setPassword(e.target.value)} required autoComplete="current-password" placeholder="••••••••" />
             <button type="button" className="password-toggle" tabIndex={-1} aria-label={showPw ? 'Hide password' : 'Show password'} onClick={()=>setShowPw(v=>!v)}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M1.5 12S5.5 4.5 12 4.5 22.5 12 22.5 12 18.5 19.5 12 19.5 1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3"/>{showPw && <path d="M3 3l18 18"/>}</svg>
             </button>
           </div>
         </div>
-        <button type="submit" className="auth-go" disabled={loading}><span>{loading ? 'Signing in…' : 'Sign in'}</span><ArrowIcon /></button>
+        <button type="submit" className="auth-go" disabled={loading}><span>{loading ? 'Signing in…' : 'Sign in'}</span><Icon name="arrow" /></button>
       </form>
       <p className="footer">Don't have an account? <Link to="/register">Create one</Link></p>
     </AuthFrame>

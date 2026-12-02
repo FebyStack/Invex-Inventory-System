@@ -11,12 +11,10 @@ Two worlds share one set of status colours. Source of truth is the CSS; this fil
 - Motion: `motion` springs in `Modal.tsx` (scale-in desktop, drag-to-dismiss sheet under 640px); press feedback via `:active` scale. Reduced motion = fades.
 - Every page stylesheet is scoped to its page root class.
 
-## Sign in / Create account: industrial-brutalist front door
-- Files: `src/components/AuthFrame.tsx`, `src/styles/login.css` (all rules under `.auth-page`), `register.css`.
-- Idea: Invex's stock language. Sign in shows a giant `IN` (a person arriving) with the IN / OUT / XFER legend; Create account shows `NEW` with its location pending.
-- Substrate follows the saved theme: `#0A0A0A` dark, `#F2F2F7` light. Ink `#EDEDED` / `#0B0B0C`. 1px ruled compartments drawn with `gap: 1px` over the line colour.
-- The only accent is the movement's app colour: IN green (`#30D158` / `#1F8A3B`), NEW amber (`#FF9F0A` / `#B35C00`, the app's "No location" colour). Errors in the app red.
-- Type (self-hosted via `@fontsource-variable`): Archivo, width 118–125%, weight 800–900, uppercase, for the giant code, headings and the action; JetBrains Mono, uppercase, tracked 0.08–0.1em, for strip text, legend codes and field labels; Archivo regular for sentences.
-- Square corners everywhere. Fields 52px, action 58px full width; hover inverts to ink.
-- One motion moment: the giant code rises into its plate on load (1.1s expo-out); none under reduced motion.
-- Phone (≤900px): strip, one legend row, smaller code, then the form, which stays in the first screen.
+## Sign in / Create account: Apple scene with glass
+- Files: `src/components/AuthFrame.tsx`, `src/styles/login.css` (all rules under `.auth-page`), `register.css`; images in `public/assets/auth/`.
+- Scene: a blurred stockroom photo (dark or bright aisle, follows the saved theme), soft blue/cyan light blooms, a fine grain.
+- The things Invex tracks as cut-out photos: lab flasks, a stock box, a cafeteria cup, each with a contact shadow. Glass chips name the movements (Stock in, Low stock alert, Transfer) with SF-style icons; no figures.
+- The form sits in a frosted-glass card (blur 36px, saturate 180%, light top edge), app system font, icon-led fields, blue capsule action.
+- Motion: objects rise and chips materialize once on load; the card materializes (blur and scale); on a desktop pointer the layers drift with spring parallax. Reduced motion = fades only; reduced transparency = solid card.
+- Photos: Pexels (free licence): 30341205 and 8377802 (aisles), 8926670 (flasks), 9878735 (cup), 8015467 (box). Cut-outs made on-device with Apple Vision subject lifting.

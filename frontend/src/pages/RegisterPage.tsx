@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
-import AuthFrame, { ArrowIcon } from '@/components/AuthFrame';
+import AuthFrame, { Icon } from '@/components/AuthFrame';
 import '@/styles/register.css';
 
 export default function RegisterPage() {
@@ -22,24 +22,21 @@ export default function RegisterPage() {
   }
 
   return (
-    <AuthFrame mark="NEW" tone="new" strip="Account" rows={[
-      { code: 'NEW', text: 'An account with no location yet.', active: true },
-      { code: 'LOC', text: 'Pending. A super admin assigns it from the Users page.' },
-      { code: 'ACCESS', text: 'Opens once your location is assigned.' },
-    ]}>
+    <AuthFrame title="Join your team's inventory." text="After you sign up, a super admin assigns your location. Then the inventory opens for you.">
+      <img className="auth-appicon" src="/assets/logo.png" alt="Invex" />
       <h1>Create account</h1>
       <p className="sub">Join the Invex Inventory System</p>
-      {error && <div className="alert" role="alert">{error}</div>}
-      {success && <div className="alert alert-success" role="status">{success}</div>}
+      {error && <div className="alert" role="alert"><Icon name="alert" /><span>{error}</span></div>}
+      {success && <div className="alert alert-success" role="status"><Icon name="check" /><span>{success}</span></div>}
       <form onSubmit={submit}>
-        <div className="form-group"><label htmlFor="r-name">Full name</label><input id="r-name" value={f.full_name} onChange={set('full_name')} required autoComplete="name" placeholder="Jane Doe"/></div>
-        <div className="form-group"><label htmlFor="r-email">Email</label><input id="r-email" type="email" value={f.email} onChange={set('email')} required autoComplete="email" placeholder="jane@acme.co"/></div>
-        <div className="form-group"><label htmlFor="r-user">Username</label><input id="r-user" value={f.username} onChange={set('username')} required autoComplete="username" placeholder="janedoe"/></div>
+        <div className="form-group"><label htmlFor="r-name">Full name</label><div className="auth-field"><Icon name="user" /><input id="r-name" value={f.full_name} onChange={set('full_name')} required autoComplete="name" placeholder="Jane Doe"/></div></div>
+        <div className="form-group"><label htmlFor="r-email">Email</label><div className="auth-field"><Icon name="mail" /><input id="r-email" type="email" value={f.email} onChange={set('email')} required autoComplete="email" placeholder="jane@acme.co"/></div></div>
+        <div className="form-group"><label htmlFor="r-user">Username</label><div className="auth-field"><Icon name="at" /><input id="r-user" value={f.username} onChange={set('username')} required autoComplete="username" placeholder="janedoe"/></div></div>
         <div className="form-row">
-          <div className="form-group"><label htmlFor="r-pass">Password</label><input id="r-pass" type="password" value={f.password} onChange={set('password')} required minLength={6} autoComplete="new-password" placeholder="••••••••"/></div>
-          <div className="form-group"><label htmlFor="r-confirm">Confirm</label><input id="r-confirm" type="password" value={f.confirm_password} onChange={set('confirm_password')} required minLength={6} autoComplete="new-password" placeholder="••••••••"/></div>
+          <div className="form-group"><label htmlFor="r-pass">Password</label><div className="auth-field"><Icon name="lock" /><input id="r-pass" type="password" value={f.password} onChange={set('password')} required minLength={6} autoComplete="new-password" placeholder="••••••••"/></div></div>
+          <div className="form-group"><label htmlFor="r-confirm">Confirm</label><div className="auth-field"><Icon name="lock" /><input id="r-confirm" type="password" value={f.confirm_password} onChange={set('confirm_password')} required minLength={6} autoComplete="new-password" placeholder="••••••••"/></div></div>
         </div>
-        <button type="submit" className="auth-go" disabled={loading}><span>{loading ? 'Creating…' : 'Create account'}</span><ArrowIcon /></button>
+        <button type="submit" className="auth-go" disabled={loading}><span>{loading ? 'Creating…' : 'Create account'}</span><Icon name="arrow" /></button>
       </form>
       <p className="footer">Already have an account? <Link to="/login">Sign in</Link></p>
     </AuthFrame>

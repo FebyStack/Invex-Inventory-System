@@ -75,6 +75,7 @@ export default function AppLayout() {
           {isAdmin && <><div className="nav-divider" /><div className="nav-section-label">ADMIN</div>
             <NavLink to="/users" onClick={()=>setMobileOpen(false)} className={({isActive})=>`nav-item ${isActive?'active':''}`}><svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg><span className="nav-label">Users</span><span className="admin-pill">ADMIN</span></NavLink>
             <NavLink to="/activity-log" onClick={()=>setMobileOpen(false)} className={({isActive})=>`nav-item ${isActive?'active':''}`}><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7V3zm-1 5v5l4 2 .75-1.23L13.5 12V8H12z"/></svg><span className="nav-label">Activity Log</span><span className="admin-pill">ADMIN</span></NavLink>
+            <NavLink to="/audit-logs" onClick={()=>setMobileOpen(false)} className={({isActive})=>`nav-item ${isActive?'active':''}`}><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7V3zm-1 5v5l4 2 .75-1.23L13.5 12V8H12z"/></svg><span className="nav-label">Audit Logs</span><span className="admin-pill">ADMIN</span></NavLink>
           </>}
         </nav>
         <div className="theme-toggle">

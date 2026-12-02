@@ -609,6 +609,11 @@ body.light .modal-content { border-color: var(--card-border); }
   .header-actions { width: 100%; justify-content: flex-start; }
   th, td { padding: 10px 12px; }
 }
+@media (max-width: 640px) {
+  /* Filters: search on its own row, the rest share the next one (pages set fixed widths inline). */
+  .search-bar .form-control { max-width: none !important; flex: 1 1 140px; min-width: 0; }
+  .search-bar input.form-control[type="text"], .search-bar input.form-control[type="search"] { flex-basis: 100%; }
+}
 
 /* Reduced motion: no scale or slide, just quick fades. */
 @media (prefers-reduced-motion: reduce) {

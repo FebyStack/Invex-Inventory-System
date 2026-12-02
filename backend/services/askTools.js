@@ -105,6 +105,17 @@ const TOOLS = [
     parameters: { page: { type: 'string', enum: PAGES.map((p) => p.key) } },
     required: ['page'], roles: ALL, columns: [],
   }),
+  // Layers 3 and 4 run no fixed query: askService sends them to askSql (an AI-written SELECT over the ask views) and askHelp.
+  tool({
+    name: 'query_data', label: 'Custom query',
+    description: 'Any other question about the inventory data that the other tools cannot answer: totals, counts, lists, comparisons, categories, products, batches, adjustments, order lines. Bisaya: pila tanan, ilista ang, itandi.',
+    parameters: {}, roles: ALL, columns: [],
+  }),
+  tool({
+    name: 'general_help', label: 'Help',
+    description: 'Questions that are not about the inventory data: how to use Invex, inventory advice, greetings. Bisaya: unsaon pag, giunsa, kumusta.',
+    parameters: {}, roles: ALL, columns: [],
+  }),
 ];
 
 const toolsForRole = (role) => TOOLS.filter((t) => t.roles.includes(role));

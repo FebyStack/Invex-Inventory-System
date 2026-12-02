@@ -1,11 +1,14 @@
-// Ask Invex: answers one question. The model only picks one of the fixed queries in askTools; this file
-// re-checks the role and location on every question (remembered and forged ones too) before anything runs.
-// Groq only chooses the query; the answer sentence is written by the server from the rows (askAnswer.compose).
-// Database reads go through the pool one statement at a time, so no connection is held while Groq answers.
+// Ask Invex: answers one question, in layers. The model picks one of the fixed queries in askTools (checked by a
+// review), or query_data (layer 3: an AI-written SELECT over the ask views, askSql), or general_help (layer 4: a free
+// answer from the help guide that sees no data, askHelp). This file re-checks the role and location on every question
+// (remembered and forged ones too) before anything runs. Fixed answers are written by the server from the rows
+// (askAnswer.compose). No connection is held while Groq answers.
 const groqClient = require('./groqClient');
 const askModel = require('../models/askModel');
 const { PAGES, getTool, toolsForRole, toGroqTools, validateArgs, pickColumns } = require('./askTools');
 const { detectLang, line, noRowsLine, chooseSystem, reviewSystem, choiceLabel } = require('./askText');
+const askSql = require('./askSql');
+const { answerHelp } = require('./askHelp');
 const { matchRule } = require('./askRules');
 const { readTime, manilaToday, daysBetween } = require('./askTime');
 const { compose } = require('./askAnswer');
@@ -17,6 +20,9 @@ const MAX_HISTORY = 3;
 const MAX_QUESTION_CHARS = 300;
 const MAX_LOCATION_NAME_CHARS = 60;
 const MISSING_OBJECT = new Set(['42P01', '42883']); // undefined_table, undefined_function
+
+// Layers 3 and 4: picked by call 1 with no review, since the SQL itself is written and reviewed.
+const FREE_TOOLS = new Set(['query_data', 'general_help']);
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -99,6 +105,8 @@ async function ask({ user, question, history, choice, retry }) {
     lang,
     remembered: Boolean(hit),
     via,
+    aiWritten: ran.aiWritten ?? false,
+    ...(ran.sql ? { sql: ran.sql } : {}),
     ...(ran.choices ? { choices: ran.choices } : {}),
   });
   const refusalKey = { [ROLES.SUPER_ADMIN]: 'cant_answer_admin', [ROLES.SUB_ADMIN]: 'cant_answer_sub' }[user.role] ?? 'cant_answer';
@@ -112,6 +120,54 @@ async function ask({ user, question, history, choice, retry }) {
     } catch (err) {
       console.error('Ask Invex: could not remember a question:', err.message);
     }
+  };
+
+  const scopeNames = async () => (await askModel.listLocationNames(scope.locationId))
+    .map((n) => n.replace(/[\r\n]+/g, ' ').slice(0, MAX_LOCATION_NAME_CHARS));
+
+  // Layer 4: a free answer from the help guide, no data. Layer 3: write SQL, validate, review, validate the fix,
+  // run it as the reader role, then a sentence whose numbers must come from the rows. A query_data pick is remembered
+  // as the tool only; a repeat writes the SQL again. SQL errors never reach the user and are logged without data.
+  const free = async (tool) => {
+    const source = { tool: tool.name, label: tool.label, private: false, params: {}, link: null };
+    if (tool.name === 'general_help') {
+      via = 'help';
+      const answer = await answerHelp({ question, lang, role: user.role });
+      return answer ? reply('answered', answer, { source, aiWritten: true }) : cantAnswer();
+    }
+    via = 'sql';
+    const written = await askSql.writeSql({ question, lang, role: user.role, locationNames: await scopeNames(), today });
+    const first = written ? askSql.validateSql(written, user.role) : { ok: false, reason: 'no SQL' };
+    if (!first.ok) {
+      console.warn(`Ask Invex: SQL refused (${first.reason}).`);
+      return cantAnswer();
+    }
+    const fix = await askSql.reviewSql({ question, sql: first.sql, role: user.role, today });
+    const second = fix && fix !== first.sql ? askSql.validateSql(fix, user.role) : null;
+    const sql = second?.ok ? second.sql : first.sql;
+    let result;
+    try {
+      result = await askSql.runSql(sql, { locationId: scope.locationId, role: user.role });
+    } catch (err) {
+      console.error(`Ask Invex: SQL failed (${err.code ?? 'no code'}).`);
+      return cantAnswer();
+    }
+    const rows = result.rows.slice(0, MAX_ROWS);
+    const ran = {
+      source,
+      columns: result.columns.map((key) => ({ key, label: key })),
+      rows,
+      truncated: result.rows.length > MAX_ROWS,
+      locationId: scope.locationId,
+      aiWritten: true,
+      sql,
+    };
+    const answer = rows.length === 0
+      ? line('sql_no_rows', lang)
+      : (await askSql.answerRows({ question, lang, rows, columns: result.columns }))
+        ?? line('found', lang, { n: rows.length, label: 'Invex data' });
+    await save(tool.name, {}, answer);
+    return reply(rows.length === 0 ? 'no_rows' : 'answered', answer, ran);
   };
 
   // Step 4 for every pick: the role may use the tool, the arguments pass the schema, a page is one the role may open.
@@ -142,8 +198,7 @@ async function ask({ user, question, history, choice, retry }) {
       const context = {
         role: user.role,
         today,
-        locationNames: (await askModel.listLocationNames(scope.locationId))
-          .map((n) => n.replace(/[\r\n]+/g, ' ').slice(0, MAX_LOCATION_NAME_CHARS)),
+        locationNames: await scopeNames(),
         lang,
         hint: wrong ? `Not ${wrong.tool} ${JSON.stringify(wrong.params ?? {})}; the user said that was wrong.` : undefined,
       };
@@ -169,6 +224,7 @@ async function ask({ user, question, history, choice, retry }) {
       if (chosen.failed || chosen.toolCalls.length === 0) return cantAnswer();
       pick = check(chosen.toolCalls[0]);
       if (!pick) return cantAnswer();
+      if (FREE_TOOLS.has(pick.tool.name)) return free(pick.tool);
 
       // Call 2 doubts call 1. A failed review never blocks the user: the first pick runs, unchecked.
       let second = null;
@@ -204,6 +260,7 @@ async function ask({ user, question, history, choice, retry }) {
     }
   }
   if (!pick) return cantAnswer();
+  if (FREE_TOOLS.has(pick.tool.name)) return free(pick.tool);
   const { tool } = pick;
   const { args, window } = applyTime(tool, pick.args, question, today);
 

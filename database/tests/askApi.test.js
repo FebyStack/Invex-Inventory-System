@@ -182,7 +182,7 @@ test('answers over HTTP with the outcome, language and memory flag', async () =>
   assert.equal(r.status, 200);
   assert.equal(r.body.success, true);
   assert.deepEqual(Object.keys(r.body.data).sort(),
-    ['answer', 'columns', 'lang', 'outcome', 'remembered', 'rows', 'source', 'truncated', 'via']);
+    ['aiWritten', 'answer', 'columns', 'lang', 'outcome', 'remembered', 'rows', 'source', 'truncated', 'via']);
   assert.equal(r.body.data.answer, '1 product is below reorder level at Store A. Lowest: GADGET, with 5 left. Order na bay.');
   assert.equal(r.body.data.via, 'rule');
   assert.equal(bodies.length, 0);
@@ -424,4 +424,28 @@ test('retry over HTTP asks again without the remembered pick, and the log carrie
   assert.ok(bodies[0].messages[0].content.includes('Not low_stock {}; the user said that was wrong.'));
   const rows = await askRows(2);
   assert.deepEqual(rows.map((row) => JSON.parse(row.details).via), ['rule', 'checked']);
+});
+
+test('an AI-written SQL answer: aiWritten and via over HTTP, sql only for a super admin, sql in every log row', async () => {
+  const sql = 'SELECT product, on_hand FROM invex.ask_v_stock WHERE on_hand > 0 ORDER BY product LIMIT 50';
+  const run = (who) => {
+    groq(tool('query_data', {}), tool('run_sql', { sql }), tool('run_sql', { sql }), text('Here they are.'));
+    return post(who, { question: 'which products have stock?' });
+  };
+  const s = await run('staff');
+  assert.equal(s.status, 200);
+  assert.equal(s.body.data.via, 'sql');
+  assert.equal(s.body.data.aiWritten, true);
+  assert.equal('sql' in s.body.data, false);
+  const b = await run('boss');
+  assert.equal(b.body.data.sql, sql);
+  const rows = await askRows(2);
+  assert.deepEqual(rows.map((row) => JSON.parse(row.details).sql), [sql, sql]);
+  assert.ok(rows.every((row) => !row.details.includes('GADGET')));
+});
+
+test('a fixed answer says aiWritten: false over HTTP', async () => {
+  const r = await post('staff', { question: 'what is low?' });
+  assert.equal(r.body.data.aiWritten, false);
+  assert.equal('sql' in r.body.data, false);
 });

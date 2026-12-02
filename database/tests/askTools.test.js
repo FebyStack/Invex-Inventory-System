@@ -2,16 +2,16 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { TOOLS, toolsForRole, getTool, toGroqTools, validateArgs, pickColumns } = require('../../backend/services/askTools');
 
-const NAMES = ['stock_of_product', 'low_stock', 'expiring_batches', 'product_movements', 'orders', 'top_movers', 'recent_activity', 'audit_changes', 'open_page'];
+const NAMES = ['stock_of_product', 'low_stock', 'expiring_batches', 'product_movements', 'orders', 'top_movers', 'recent_activity', 'audit_changes', 'open_page', 'query_data', 'general_help'];
 
-test('there are nine tools with unique names', () => {
+test('there are eleven tools with unique names', () => {
   assert.deepEqual(TOOLS.map((t) => t.name), NAMES);
 });
 
-test('staff get 7, sub_admin 8, super_admin 9', () => {
-  assert.equal(toolsForRole('staff').length, 7);
-  assert.equal(toolsForRole('sub_admin').length, 8);
-  assert.equal(toolsForRole('super_admin').length, 9);
+test('staff get 9, sub_admin 10, super_admin 11', () => {
+  assert.equal(toolsForRole('staff').length, 9);
+  assert.equal(toolsForRole('sub_admin').length, 10);
+  assert.equal(toolsForRole('super_admin').length, 11);
   assert.ok(toolsForRole('staff').every((t) => !t.private));
 });
 
@@ -122,5 +122,5 @@ test('pickColumns keeps only listed keys in order', () => {
 test('links point at React routes', () => {
   const product = { id: 7 };
   assert.equal(getTool('product_movements').link({ product }), '/stock-history?product_id=7');
-  for (const t of TOOLS.filter((x) => x.name !== 'open_page')) assert.match(t.link({ product, args: {} }), /^\/[a-z-]+/);
+  for (const t of TOOLS.filter((x) => x.run)) assert.match(t.link({ product, args: {} }), /^\/[a-z-]+/);
 });

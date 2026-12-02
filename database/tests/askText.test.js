@@ -114,3 +114,45 @@ test('chooseSystem carries the retry hint', () => {
   const s = chooseSystem({ role: 'staff', today: '2026-12-02', locationNames: [], lang: 'en', hint: 'Not low_stock {}; the user said that was wrong.' });
   assert.ok(s.includes('Not low_stock {}; the user said that was wrong.'));
 });
+
+// ---- numbersGrounded (ported from 8896916; checks AI-written SQL answers) ----
+const { numbersGrounded } = require('../../backend/services/askText');
+
+const ngRows = [{ on_hand: 40, reorder_level: 50, d: '2026-12-02' }];
+
+test('numbersGrounded accepts numbers from the rows', () => {
+  assert.equal(numbersGrounded('Naa pay 40, reorder 50, sa Dec 02', { rows: ngRows, params: {}, rowCount: 1 }), true);
+});
+
+test('numbersGrounded rejects an invented number', () => {
+  assert.equal(numbersGrounded('Naa pay 400', { rows: ngRows, params: {}, rowCount: 1 }), false);
+});
+
+test('numbersGrounded accepts the row count and a parameter', () => {
+  assert.equal(numbersGrounded('3 ka produkto sulod sa 7 ka adlaw', { rows: [{}, {}, {}], params: { days: 7 }, rowCount: 3 }), true);
+});
+
+// Febriel's screenshot, 2026-12-02: 9 low-stock rows (6 different products), the answer said "2 ka produkto".
+const LOW = [
+  ['Hotdog', 'L1-01-005', 1, 10], ['Mouse Pad', 'CAFETE-01-004', 0, 9], ['Samsung', 'CAFETE-01-009', 6, 15],
+  ['Mouse Pad', 'L2-01-001', 1, 9], ['Bag', 'L1-01-012', 3, 10], ['Acer Laptop', 'CAFETE-01-005', 0, 5],
+  ['Hotdog', 'CAFETE-01-002', 6, 10], ['Phone', 'L1-01-014', 2, 5], ['Samsung', 'L4-01-005', 14, 15],
+].map(([product_name, sku, current_stock, reorder_level]) => ({ product_name, sku, current_stock, reorder_level }));
+
+test('numbersGrounded rejects a wrong count of products', () => {
+  const ctx = { rows: LOW, params: {}, rowCount: 9, counts: [6] };
+  assert.equal(numbersGrounded('2 ka produkto ubos na sa reorder level sa kinatibuk-an nga 9 ka produkto. Order na bay.', ctx), false);
+  assert.equal(numbersGrounded('2 products are below reorder level.', ctx), false);
+});
+
+test('numbersGrounded accepts the row count or the product count', () => {
+  const ctx = { rows: LOW, params: {}, rowCount: 9, counts: [6] };
+  assert.equal(numbersGrounded('9 ka produkto ubos na sa reorder level. Pinakaubos ang Mouse Pad ug Acer Laptop, 0 nalang. Order na bay.', ctx), true);
+  assert.equal(numbersGrounded('6 products are below reorder level; Hotdog has 1 left.', ctx), true);
+});
+
+test('numbersGrounded no longer takes digits from inside a SKU', () => {
+  const rows2 = [{ product_name: 'Hotdog', sku: 'CAFETE-01-002', current_stock: 6 }];
+  assert.equal(numbersGrounded('Naa pay 2 ka Hotdog.', { rows: rows2, params: {}, rowCount: 1 }), false);
+  assert.equal(numbersGrounded('Naa pay 6 ka Hotdog (CAFETE-01-002).', { rows: rows2, params: {}, rowCount: 1 }), true);
+});

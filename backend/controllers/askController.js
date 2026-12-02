@@ -58,6 +58,7 @@ const logAsk = (user, question, lang, result) => logActivity(user.id, 'ASK', 'as
   lang: result.lang ?? lang,
   remembered: result.remembered ?? false,
   via: result.via ?? null,
+  sql: result.sql ?? null,
 }, result.locationId ?? user.location_id ?? null);
 
 // A question that failed before an answer still gets one log row, with no rows.
@@ -114,10 +115,14 @@ const postAsk = async (req, res) => {
 
   logAsk(user, question, lang, result);
 
-  const { answer, source, columns, rows, truncated, outcome, lang: replyLang, remembered, via, choices } = result;
+  const { answer, source, columns, rows, truncated, outcome, lang: replyLang, remembered, via, aiWritten, sql, choices } = result;
+  // The AI-written SQL is shown to super admins only (every role's SQL is in the log above).
+  const shownSql = sql && user.role === 'super_admin' ? { sql } : {};
   res.json({
     success: true,
-    data: { answer, source, columns, rows, truncated, outcome, lang: replyLang, remembered, via, ...(choices ? { choices } : {}) },
+    data: {
+      answer, source, columns, rows, truncated, outcome, lang: replyLang, remembered, via, aiWritten, ...shownSql, ...(choices ? { choices } : {}),
+    },
   });
 };
 

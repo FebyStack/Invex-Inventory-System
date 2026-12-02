@@ -107,13 +107,13 @@ const stockOfProduct = (productId, locationId) => rowsOf(
 const expiringBatches = ({ days, locationId }) => rowsOf(
   `SELECT p.name AS product_name, COALESCE(ps.location_sku, p.sku) AS sku, pb.batch_no, l.name AS location_name, pb.quantity,
           to_char(pb.expiry_date, 'YYYY-MM-DD') AS expiry_date,
-          (pb.expiry_date - CURRENT_DATE)::int AS days_until_expiry
+          (pb.expiry_date - (now() AT TIME ZONE 'Asia/Manila')::date)::int AS days_until_expiry
      FROM invex.product_batches pb
      JOIN invex.products p ON p.id = pb.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = pb.location_id AND l.is_deleted = FALSE
      LEFT JOIN invex.product_stock ps ON ps.product_id = pb.product_id AND ps.location_id = pb.location_id
     WHERE pb.is_deleted = FALSE AND pb.quantity > 0
-      AND pb.expiry_date <= CURRENT_DATE + $1::int
+      AND pb.expiry_date <= (now() AT TIME ZONE 'Asia/Manila')::date + $1::int
       AND ($2::int IS NULL OR pb.location_id = $2)
     ORDER BY pb.expiry_date, p.name LIMIT ${MAX_ROWS}`, [days, locationId]);
 

@@ -57,21 +57,38 @@ const logAsk = (user, question, lang, result) => logActivity(user.id, 'ASK', 'as
   outcome: result.outcome,
   lang: result.lang ?? lang,
   remembered: result.remembered ?? false,
+  via: result.via ?? null,
 }, result.locationId ?? user.location_id ?? null);
 
 // A question that failed before an answer still gets one log row, with no rows.
 const logFailed = (user, question, lang, outcome) => logAsk(user, question, lang, { rows: [], outcome });
 
-// POST /api/ask  { question, history? }
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const MAX_TOOL_NAME = 50;
+
+/** choice: { tool: string, params: object } from a clarify reply; retry: boolean; not both. The service re-checks the pick. */
+const validChoiceAndRetry = (body) => {
+  const hasChoice = body.choice !== undefined;
+  const { choice, retry } = body;
+  if (retry !== undefined && typeof retry !== 'boolean') return false;
+  if (!hasChoice) return true;
+  return !retry && isPlainObject(choice) && typeof choice.tool === 'string' && choice.tool.length <= MAX_TOOL_NAME
+    && isPlainObject(choice.params);
+};
+
+// POST /api/ask  { question, history?, choice?, retry? }
 const postAsk = async (req, res) => {
   const { user } = req;
-  const { history } = req.body ?? {};
+  const { history, choice, retry } = req.body ?? {};
   const raw = req.body?.question;
   const lang = langOf(raw);
   const question = typeof raw === 'string' ? raw.trim() : '';
 
   if (!question || question.length > MAX_QUESTION_CHARS || normalizeQuestion(question) === '') {
     throw new HttpError(400, line('invalid_question', lang), { code: 'ASK_INVALID_QUESTION' });
+  }
+  if (!validChoiceAndRetry(req.body)) {
+    throw new HttpError(400, line('invalid_choice', lang), { code: 'ASK_INVALID_CHOICE' });
   }
   const { wait, at } = countQuestion(user.id);
   if (wait) {
@@ -84,7 +101,7 @@ const postAsk = async (req, res) => {
 
   let result;
   try {
-    result = await ask({ user, question, history });
+    result = await ask({ user, question, history, choice: choice && { tool: choice.tool, params: choice.params }, retry: retry === true });
   } catch (err) {
     const key = AI_LINES[err.extra?.code];
     if (err.name === 'HttpError' && key) {
@@ -97,8 +114,11 @@ const postAsk = async (req, res) => {
 
   logAsk(user, question, lang, result);
 
-  const { answer, source, columns, rows, truncated, outcome, lang: replyLang, remembered } = result;
-  res.json({ success: true, data: { answer, source, columns, rows, truncated, outcome, lang: replyLang, remembered } });
+  const { answer, source, columns, rows, truncated, outcome, lang: replyLang, remembered, via, choices } = result;
+  res.json({
+    success: true,
+    data: { answer, source, columns, rows, truncated, outcome, lang: replyLang, remembered, via, ...(choices ? { choices } : {}) },
+  });
 };
 
 module.exports = { getAsk, postAsk, resetRateLimit, RATE_LIMIT, RATE_WINDOW_MS };

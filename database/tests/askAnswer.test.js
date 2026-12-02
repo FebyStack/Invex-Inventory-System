@@ -193,3 +193,37 @@ test('rows are sorted inside compose, never trusted from the query', () => {
   assert.equal(compose({ tool: 'low_stock', args: {}, rows: shuffled, lang: 'ceb', locationName: null }),
     compose({ tool: 'low_stock', args: {}, rows: SCREENSHOT, lang: 'ceb', locationName: null }));
 });
+
+// ---- exact time windows ----
+
+const outOrder = (d, ref = 'R-1') => ({ order_date: day(d), order_type: 'OUT', reference_no: ref, source_location_name: 'Laboratory 1',
+  destination_location_name: null, item_count: 2, total_quantity: 5 });
+
+test('orders describe the window that was actually read', () => {
+  const input = { tool: 'orders', args: {}, rows: [outOrder(1)], locationName: 'Laboratory 1' };
+  both({ ...input, window: { from: '2026-12-01', to: '2026-12-01', name: 'yesterday' } },
+    'Usa ka order gahapon sa Laboratory 1. Ulahi: R-1 sa Dec 1, 2 ka item.',
+    '1 order yesterday at Laboratory 1. Latest: R-1 on Dec 1, 2 items.');
+  both({ ...input, window: { from: '2026-12-01', to: '2026-12-02', name: 'this_month' } },
+    'Usa ka order karong bulana (Dec 1–Dec 2) sa Laboratory 1. Ulahi: R-1 sa Dec 1, 2 ka item.',
+    '1 order this month (Dec 1–Dec 2) at Laboratory 1. Latest: R-1 on Dec 1, 2 items.');
+  both({ ...input, window: { from: '2026-11-23', to: '2026-11-29', name: 'last_week' } },
+    'Usa ka order sa miaging semana (Nov 23–Nov 29) sa Laboratory 1. Ulahi: R-1 sa Dec 1, 2 ka item.',
+    '1 order last week (Nov 23–Nov 29) at Laboratory 1. Latest: R-1 on Dec 1, 2 items.');
+  both({ ...input, window: { days: 7 } },
+    'Usa ka order sulod sa 7 ka adlaw sa Laboratory 1. Ulahi: R-1 sa Dec 1, 2 ka item.',
+    '1 order in the last 7 days at Laboratory 1. Latest: R-1 on Dec 1, 2 items.');
+});
+
+test('expiring batches over a named window', () => both(
+  { tool: 'expiring_batches', args: { days: 29 }, rows: [batch('Bag', 'B-1', 3, 12), batch('Cup', 'C-1', 2, 20)],
+    locationName: 'Laboratory 1', window: { from: '2026-12-02', to: '2026-12-31', name: 'this_month' } },
+  '2 ka batch ang ma-expire karong bulana (Dec 2–Dec 31) sa Laboratory 1. Pinakauna ang Bag, batch B-1, ma-expire sulod sa 12 ka adlaw.',
+  '2 batches expire this month (Dec 2–Dec 31) at Laboratory 1. First: Bag, batch B-1, expires in 12 days.'));
+
+test('top movers counted back from today say so', () => both(
+  { tool: 'top_movers', args: { direction: 'fast', days: 7 },
+    rows: [{ product_name: 'Hotdog', sku: 'S', location_name: 'Laboratory 1', units_out: 4, on_hand: 1 }],
+    window: { days: 7, counted: true } },
+  'Pinakakusog mahalin ang Hotdog: 4 ka nahalin sulod sa 7 ka adlaw. Giihap pabalik gikan karon.',
+  'Fastest seller: Hotdog, 4 sold in the last 7 days. Counted back from today.'));

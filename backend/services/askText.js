@@ -1,3 +1,5 @@
+const { PAGES } = require('./askTools');
+
 const CEB_WORDS = new Set('unsa unsay pila asa kinsa kanus naa wala walay ug og ang nga mga ba kay karon gahapon ugma adto ablihi pakita tan hurot mahurot nabilin mahalin ilan ano saan sino kailan may meron natitira ng yung'.split(' '));
 
 const words = (text) => String(text || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -31,10 +33,12 @@ const LINES = {
   navigate: ['Opening {page}.', 'Opening {page}.'],
   needs_migration: ['This question needs a database update that has not been applied ({file}).', 'Kinahanglan pa og database update ani nga pangutana ({file}).'],
   invalid_question: ['Ask a question of up to 300 characters.', 'Pangutana og hangtod 300 ka letra.'],
+  invalid_choice: ['That choice is not valid. Ask again.', 'Dili sakto ang gipili. Pangutana usab.'],
   rate_limited: ['Too many questions. Try again in {s} seconds.', 'Daghan na kaayo og pangutana. Sulayi balik human sa {s} segundos.'],
   ai_busy: ['The AI is busy. Try again in a moment.', 'Busy pa ang AI. Sulayi balik unya.'],
   ai_unavailable: ['The AI can\'t be reached right now.', 'Dili maabot ang AI karon.'],
   ai_off: ['Ask Invex is off.', 'Naka-off ang Ask Invex.'],
+  clarify: ['Which did you mean?', 'Unsa imong buot ipasabot?'],
 };
 
 const line = (key, lang, vars = {}) => {
@@ -42,27 +46,68 @@ const line = (key, lang, vars = {}) => {
   return text.replace(/\{(\w+)\}/g, (m, name) => (vars[name] === undefined ? m : String(vars[name])));
 };
 
+// The time window a query read: { days } (optionally counted: true), or a named range { from, to, name } from askTime.
+const WINDOW_NAMES = {
+  today: ['today', 'karon'], yesterday: ['yesterday', 'gahapon'], this_week: ['this week', 'karong semanaha'],
+  last_week: ['last week', 'sa miaging semana'], this_month: ['this month', 'karong bulana'], last_month: ['last month', 'sa miaging bulan'],
+};
+const shortDate = (ymd) => new Date(`${ymd}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** span(lang, window, style) -> "sulod sa 7 ka adlaw" / "in the last 7 days" / "karong bulana (Dec 1–Dec 2)". style: past | ahead | next. */
+const span = (lang, w, style = 'past') => {
+  const ceb = lang === 'ceb';
+  if (w.name) {
+    const base = WINDOW_NAMES[w.name][ceb ? 1 : 0];
+    return w.from === w.to ? base : `${base} (${shortDate(w.from)}–${shortDate(w.to)})`;
+  }
+  if (ceb) return `sulod sa ${w.days} ka adlaw`;
+  return { past: `in the last ${w.days} days`, ahead: `within ${w.days} days`, next: `in the next ${w.days} days` }[style];
+};
+
 // One nothing-found sentence per tool, built from the validated params. loc is set only when exactly one location was queried.
 const NO_ROWS = {
   stock_of_product: [({ product }, at) => `${product.name} has no stock${at}.`, ({ product }, at) => `Wala nay stock ang ${product.name}${at}.`],
   low_stock: [(_, at) => `Nothing is below reorder level${at}.`, (_, at) => `Walay produkto nga ubos sa reorder level${at}.`],
-  expiring_batches: [({ args }, at) => `No batch expires in the next ${args.days} days${at}.`, ({ args }, at) => `Walay batch nga ma-expire sulod sa ${args.days} ka adlaw${at}.`],
-  product_movements: [({ args, product }, at) => `No stock movement for ${product.name} in the last ${args.days} days${at}.`,
-    ({ args, product }, at) => `Walay lihok sa stock sa ${product.name} sulod sa ${args.days} ka adlaw${at}.`],
-  orders: [({ args }, at) => `No ${args.type === 'TRANSFER' ? 'transfers' : 'orders'} in the last ${args.days} days${at}.`,
-    ({ args }, at) => `Walay ${args.type === 'TRANSFER' ? 'transfer' : 'order'} sulod sa ${args.days} ka adlaw${at}.`],
-  top_movers: [({ args }, at) => `Nothing sold in the last ${args.days} days${at}.`, ({ args }, at) => `Walay nahalin sulod sa ${args.days} ka adlaw${at}.`],
-  recent_activity: [({ args }, at) => `No activity in the last ${args.days} days${at}.`, ({ args }, at) => `Walay activity sulod sa ${args.days} ka adlaw${at}.`],
-  audit_changes: [({ args }) => `No changes in the last ${args.days} days.`, ({ args }) => `Walay kausaban sulod sa ${args.days} ka adlaw.`],
+  expiring_batches: [({ w }, at) => `No batch expires ${w('next')}${at}.`, ({ w }, at) => `Walay batch nga ma-expire ${w()}${at}.`],
+  product_movements: [({ w, product }, at) => `No stock movement for ${product.name} ${w()}${at}.`,
+    ({ w, product }, at) => `Walay lihok sa stock sa ${product.name} ${w()}${at}.`],
+  orders: [({ args, w }, at) => `No ${args.type === 'TRANSFER' ? 'transfers' : 'orders'} ${w()}${at}.`,
+    ({ args, w }, at) => `Walay ${args.type === 'TRANSFER' ? 'transfer' : 'order'} ${w()}${at}.`],
+  top_movers: [({ w }, at) => `Nothing sold ${w()}${at}.`, ({ w }, at) => `Walay nahalin ${w()}${at}.`],
+  recent_activity: [({ w }, at) => `No activity ${w()}${at}.`, ({ w }, at) => `Walay activity ${w()}${at}.`],
+  audit_changes: [({ w }) => `No changes ${w()}.`, ({ w }) => `Walay kausaban ${w()}.`],
 };
 
-const noRowsLine = (lang, { tool, args, product, loc, label }) => {
+const noRowsLine = (lang, { tool, args, product, loc, label, window }) => {
   const make = NO_ROWS[tool]?.[lang === 'ceb' ? 1 : 0];
   if (!make) return line('no_rows', lang, { label });
-  return make({ args, product }, loc ? `${lang === 'ceb' ? ' sa ' : ' at '}${loc}` : '');
+  const w = (style) => span(lang, window ?? { days: args.days }, style);
+  return make({ args, product, w }, loc ? `${lang === 'ceb' ? ' sa ' : ' at '}${loc}` : '');
 };
 
-const chooseSystem = ({ role, today, locationNames, lang }) => [
+// A clarify choice, e.g. "Low stock sa Laboratory 1" / "Stock of Hotdog at Cafeteria" / "Transfers in the last 30 days".
+const CHOICES = {
+  stock_of_product: (a) => [`Stock of ${a.product}`, `Stock sa ${a.product}`],
+  low_stock: () => ['Low stock', 'Low stock'],
+  expiring_batches: () => ['Expiring batches', 'Ma-expire nga batch'],
+  product_movements: (a) => [`Movements of ${a.product}`, `Lihok sa stock sa ${a.product}`],
+  orders: (a) => ({ TRANSFER: ['Transfers', 'Mga transfer'], IN: ['Incoming orders', 'Order nga nisulod'],
+    OUT: ['Outgoing orders', 'Order nga nigawas'] }[a.type] ?? ['Orders', 'Mga order']),
+  top_movers: (a) => (a.direction === 'fast' ? ['Fastest sellers', 'Pinakakusog mahalin'] : ['Slowest sellers', 'Pinakahinay mahalin']),
+  recent_activity: () => ['Recent activity', 'Ulahing activity'],
+  audit_changes: () => ['Audit changes', 'Audit sa kausaban'],
+  open_page: (a, page) => [`Open ${page}`, `Ablihi ang ${page}`],
+};
+
+const choiceLabel = (lang, tool, args, window) => {
+  const ceb = lang === 'ceb';
+  const base = CHOICES[tool](args, PAGES.find((p) => p.key === args.page)?.label)[ceb ? 1 : 0];
+  const at = args.location ? `${ceb ? ' sa ' : ' at '}${args.location}` : '';
+  const w = window ?? (args.days === undefined ? null : { days: args.days });
+  return `${base}${at}${w ? ` ${span(lang, w, tool === 'expiring_batches' ? 'ahead' : 'past')}` : ''}`;
+};
+
+const chooseSystem = ({ role, today, locationNames, lang, hint }) => [
   'You choose which one Invex inventory query answers the user\'s question.',
   'Call exactly one tool. If no tool fits, reply in one short sentence without calling a tool.',
   'Never answer from memory.',
@@ -74,6 +119,15 @@ const chooseSystem = ({ role, today, locationNames, lang }) => [
   `The locations the user may ask about: ${(locationNames || []).join(', ') || 'none'}.`,
   'For a tool with a location argument, when the question names no location send "location": "" (never null); that covers every location the user may see.',
   lang === 'ceb' ? 'Reply language if you reply without a tool: Bisaya.' : '',
+  hint ?? '',
 ].filter(Boolean).join('\n');
 
-module.exports = { detectLang, line, noRowsLine, chooseSystem };
+// Call 2 checks call 1's pick. It sees only the question and the pick, never database rows.
+const reviewSystem = ({ tool, args, label, ...context }) => [
+  chooseSystem(context),
+  `Another assistant chose this query for the user's question: ${tool} ${JSON.stringify(args)} — ${label}. Check it.`,
+  'If it answers the question, call the same tool with the same arguments.',
+  'If a different query or different arguments answer it better, call that instead.',
+].join('\n');
+
+module.exports = { detectLang, line, noRowsLine, chooseSystem, reviewSystem, span, choiceLabel };

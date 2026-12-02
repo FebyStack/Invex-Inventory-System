@@ -77,3 +77,40 @@ test('no rows: an unlisted tool keeps the generic line', () => {
   assert.equal(noRowsLine('en', { tool: 'mystery', args: {}, label: 'Mystery' }), 'Nothing found for Mystery.');
   assert.equal(noRowsLine('ceb', { tool: 'mystery', args: {}, label: 'Mystery' }), 'Walay nakit-an sa Mystery.');
 });
+
+test('nothing-found lines describe a named window', () => {
+  const { noRowsLine: nr } = require('../../backend/services/askText');
+  const yesterday = { from: '2026-12-01', to: '2026-12-01', name: 'yesterday' };
+  assert.equal(nr('en', { tool: 'orders', args: { type: 'TRANSFER' }, loc: 'Laboratory 1', window: yesterday }), 'No transfers yesterday at Laboratory 1.');
+  assert.equal(nr('ceb', { tool: 'orders', args: {}, loc: null, window: yesterday }), 'Walay order gahapon.');
+  const month = { from: '2026-12-02', to: '2026-12-31', name: 'this_month' };
+  assert.equal(nr('en', { tool: 'expiring_batches', args: { days: 29 }, loc: null, window: month }), 'No batch expires this month (Dec 2–Dec 31).');
+  assert.equal(nr('ceb', { tool: 'expiring_batches', args: { days: 0 }, loc: null, window: { from: '2026-12-02', to: '2026-12-02', name: 'today' } }),
+    'Walay batch nga ma-expire karon.');
+});
+
+test('the clarify line and choice labels, in both languages', () => {
+  const { choiceLabel } = require('../../backend/services/askText');
+  assert.equal(line('clarify', 'ceb'), 'Unsa imong buot ipasabot?');
+  assert.equal(line('clarify', 'en'), 'Which did you mean?');
+  assert.equal(choiceLabel('ceb', 'low_stock', { location: 'Laboratory 1' }), 'Low stock sa Laboratory 1');
+  assert.equal(choiceLabel('ceb', 'stock_of_product', { product: 'Hotdog' }), 'Stock sa Hotdog');
+  assert.equal(choiceLabel('en', 'stock_of_product', { product: 'Hotdog', location: 'Cafeteria' }), 'Stock of Hotdog at Cafeteria');
+  assert.equal(choiceLabel('en', 'orders', { type: 'TRANSFER', days: 30 }), 'Transfers in the last 30 days');
+  assert.equal(choiceLabel('en', 'expiring_batches', { days: 7 }), 'Expiring batches within 7 days');
+  assert.equal(choiceLabel('en', 'open_page', { page: 'stock-history' }), 'Open Stock History');
+});
+
+test('reviewSystem shows the first pick and keeps the choosing rules', () => {
+  const { reviewSystem } = require('../../backend/services/askText');
+  const s = reviewSystem({ role: 'staff', today: '2026-12-02', locationNames: ['Main Store'], lang: 'en',
+    tool: 'low_stock', args: { location: 'Main Store' }, label: 'Low stock' });
+  assert.ok(s.includes('Another assistant chose this query for the user\'s question: low_stock {"location":"Main Store"} — Low stock. Check it.'));
+  assert.ok(s.includes('If it answers the question, call the same tool with the same arguments.'));
+  assert.ok(s.includes('Main Store') && s.includes('2026-12-02'));
+});
+
+test('chooseSystem carries the retry hint', () => {
+  const s = chooseSystem({ role: 'staff', today: '2026-12-02', locationNames: [], lang: 'en', hint: 'Not low_stock {}; the user said that was wrong.' });
+  assert.ok(s.includes('Not low_stock {}; the user said that was wrong.'));
+});

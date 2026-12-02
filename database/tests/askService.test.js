@@ -49,6 +49,8 @@ const toolCalls = (...calls) => reply(200, { choices: [{ message: { content: nul
 const tool = (name, args) => toolCalls([name, args]);
 const text = (s) => reply(200, { choices: [{ message: { content: s } }] });
 const sent = () => JSON.stringify(bodies);
+// The AI path: call 1's pick, then call 2's review agreeing with it.
+const agreed = (name, args) => [tool(name, args), tool(name, args)];
 
 beforeEach(async () => {
   queue = [];
@@ -85,8 +87,8 @@ const refused = (r, outcome) => {
 // ---- v1 flow ----
 
 test('answers a question with a table and a server-written sentence', async () => {
-  groq(tool('low_stock', {}));
-  const r = await run(staff(), 'what is low?');
+  groq(...agreed('low_stock', {}));
+  const r = await run(staff(), 'anything to reorder?');
   assert.equal(r.outcome, 'answered');
   assert.equal(r.answer, GADGET_EN);
   assert.equal(r.locationId, ids.storeA);
@@ -99,7 +101,7 @@ test('answers a question with a table and a server-written sentence', async () =
   assert.ok(r.rows.some((row) => row.product_name === 'GADGET'));
   assert.deepEqual(r.columns.map((c) => c.key), ['product_name', 'sku', 'location_name', 'current_stock', 'reorder_level']);
   assert.equal(r.truncated, false);
-  assert.equal(bodies.length, 1);
+  assert.equal(bodies.length, 2);
   assert.equal(bodies[0].temperature, 0);
   assert.equal(bodies[0].max_tokens, 300);
   assert.equal(bodies[0].tool_choice, 'auto');
@@ -120,25 +122,25 @@ test('call 1 gets only the tools for the role', async () => {
 });
 
 test('call 1 carries no database text', async () => {
-  groq(tool('low_stock', {}));
-  await run(staff(), 'what is low?');
+  groq(...agreed('low_stock', {}));
+  await run(staff(), 'anything to reorder?');
   const first = JSON.stringify(bodies[0]);
   for (const s of ['WIDGET', 'GADGET', 'W-A', 'LOT-', 'ACME', 'Store B']) assert.ok(!first.includes(s), s);
   assert.ok(first.includes('Store A'));
 });
 
-test('every data tool makes exactly one Groq call and sends no database text', async () => {
+test('every data tool makes two Groq calls (pick and review) and sends no database text', async () => {
   const cases = [
-    ['stock_of_product', { product: 'GADGET' }], ['low_stock', {}], ['expiring_batches', { days: 365 }],
-    ['product_movements', { product: 'GADGET', days: 365 }], ['orders', { days: 365 }], ['top_movers', { direction: 'fast' }],
+    ['stock_of_product', { product: 'gadget' }], ['low_stock', {}], ['expiring_batches', { days: 365 }],
+    ['product_movements', { product: 'gadget', days: 365 }], ['orders', { days: 365 }], ['top_movers', { direction: 'fast' }],
   ];
-  for (const [name, args] of cases) {
+  for (const [i, [name, args]] of cases.entries()) {
     const before = bodies.length;
-    groq(tool(name, args));
-    const r = await run(boss(), `question about ${name}`);
+    groq(...agreed(name, args));
+    const r = await run(boss(), `case number ${i}`);
     assert.equal(r.outcome, 'answered', name);
     assert.ok(r.answer, name);
-    assert.equal(bodies.length, before + 1, name);
+    assert.equal(bodies.length, before + 2, name);
   }
   const all = sent();
   for (const s of ['GADGET', 'WIDGET', 'REF-', 'LOT-', 'W-A']) assert.ok(!all.includes(s), s);
@@ -150,9 +152,9 @@ test('every data tool makes exactly one Groq call and sends no database text', a
 });
 
 test('private tools never send rows to Groq', async () => {
-  groq(tool('recent_activity', {}));
+  groq(...agreed('recent_activity', {}));
   const r = await run(boss(), 'what did people do?');
-  assert.equal(bodies.length, 1);
+  assert.equal(bodies.length, 2);
   assert.equal(r.outcome, 'answered');
   assert.ok(r.rows.length > 0 && r.rows.every((row) => 'username' in row));
   assert.equal(r.answer, `Here are the last ${r.rows.length} activity entries.`);
@@ -170,24 +172,24 @@ test('staff cannot reach a private tool even if the model calls it', async () =>
 });
 
 test('staff asking about another location run nothing', async () => {
-  groq(tool('low_stock', { location: 'Store B' }));
   const r = await run(staff(), 'what is low at Store B?');
   refused(r, 'forbidden_location');
   assert.equal(r.answer, 'You can only ask about Store A.');
   assert.equal(r.lang, 'en');
-  assert.equal(bodies.length, 1);
+  assert.equal(bodies.length, 0);
+  groq(...agreed('low_stock', { location: 'Store B' }));
+  refused(await run(staff(), 'anything to reorder over at Store B?'), 'forbidden_location');
 });
 
 test('an unknown location runs nothing for a super admin', async () => {
-  groq(tool('low_stock', { location: 'Narnia' }));
+  groq(...agreed('low_stock', { location: 'Narnia' }));
   const r = await run(boss(), 'what is low in Narnia?');
   refused(r, 'unknown_location');
   assert.equal(r.answer, 'I don\'t know a location called Narnia.');
-  assert.equal(bodies.length, 1);
+  assert.equal(bodies.length, 2);
 });
 
 test('a super admin with no location gets every location', async () => {
-  groq(tool('orders', { type: 'OUT' }));
   const r = await run(boss(), 'outgoing orders?');
   const names = r.rows.map((row) => row.source_location_name);
   assert.ok(names.includes('Store A') && names.includes('Store B'));
@@ -196,47 +198,46 @@ test('a super admin with no location gets every location', async () => {
 });
 
 test('one product match is used', async () => {
-  groq(tool('stock_of_product', { product: 'widget' }));
   const r = await run(staff(), 'how many widgets?');
   assert.equal(r.outcome, 'answered');
   assert.deepEqual(r.rows.map((row) => row.sku), ['W-A']);
   assert.equal(r.source.link, `/products?focus=${ids.widget}`);
-  assert.deepEqual(r.source.params, { product: 'widget' });
+  assert.deepEqual(r.source.params, { product: 'widgets' });
 });
 
 test('several matches ask which one', async () => {
-  groq(tool('stock_of_product', { product: 'wid' }));
-  const r = await run(boss(), 'how many widgets?');
+  groq(...agreed('stock_of_product', { product: 'wid' }));
+  const r = await run(boss(), 'widget count?');
   refused(r, 'which_product');
   assert.ok(r.answer.includes('WIDGET (WIDGET)') && r.answer.includes('WIDGET PRO'));
-  assert.equal(bodies.length, 1);
+  assert.equal(bodies.length, 2);
 });
 
 test('an exact name or SKU picks that product even when a longer name contains it', async () => {
   for (const typed of ['WIDGET', ' widget ']) {
-    groq(tool('stock_of_product', { product: typed }));
-    const r = await run(boss(), 'how many widgets?');
+    await db.query('DELETE FROM invex.ask_history');
+    groq(...agreed('stock_of_product', { product: typed }));
+    const r = await run(boss(), 'widget count?');
     assert.equal(r.outcome, 'answered', typed);
     assert.ok(r.rows.every((row) => row.product_name === 'WIDGET'));
   }
 });
 
 test('a product at another branch is not found for staff', async () => {
-  groq(tool('stock_of_product', { product: 'WIDGET PRO' }));
-  const r = await run(staff(), 'how many widget pro?');
+  const r = await run(staff(), 'how many WIDGET PRO?');
   refused(r, 'product_not_found');
   assert.equal(r.answer, 'I can\'t find a product called WIDGET PRO.');
 });
 
 test('product_movements links to that product', async () => {
-  groq(tool('product_movements', { product: 'widget' }));
+  groq(...agreed('product_movements', { product: 'widget' }));
   const r = await run(staff(), 'widget movements?');
   assert.equal(r.source.link, `/stock-history?product_id=${ids.widget}`);
 });
 
 test('bad arguments mean can\'t answer', async () => {
   groq(tool('orders', { type: 'SALE' }));
-  const r = await run(staff(), 'sales orders?');
+  const r = await run(staff(), 'sales list?');
   refused(r, 'cant_answer');
   assert.equal(bodies.length, 1);
 });
@@ -263,43 +264,42 @@ test('a sub admin\'s refusal mentions activity at their location', async () => {
 
 test('a failed generation means can\'t answer', async () => {
   groq(reply(400, { error: { failed_generation: '<function=low_stock>' } }));
-  const r = await run(staff(), 'what is low?');
+  const r = await run(staff(), 'anything to reorder?');
   refused(r, 'cant_answer');
 });
 
 test('only the first tool call is used', async () => {
-  groq(toolCalls(['low_stock', {}], ['orders', {}]));
-  const r = await run(staff(), 'what is low?');
+  groq(toolCalls(['low_stock', {}], ['orders', {}]), tool('low_stock', {}));
+  const r = await run(staff(), 'anything to reorder?');
   assert.equal(r.source.tool, 'low_stock');
   assert.ok(r.rows.every((row) => 'current_stock' in row && !('order_type' in row)));
   assert.equal(r.answer, GADGET_EN);
-  assert.equal(bodies.length, 1);
+  assert.equal(bodies.length, 2);
 });
 
 test('no rows gives the nothing-found line', async () => {
-  groq(tool('expiring_batches', { days: 1, location: 'Store B' }));
-  const r = await run(boss(), 'what expires tomorrow at Store B?');
+  groq(...agreed('expiring_batches', { days: 1, location: 'Store B' }));
+  const r = await run(boss(), 'anything going bad tomorrow at Store B?');
   assert.equal(r.outcome, 'no_rows');
   assert.equal(r.answer, 'No batch expires in the next 1 days at Store B.');
   assert.equal(r.source.tool, 'expiring_batches');
   assert.deepEqual(r.rows, []);
-  assert.equal(bodies.length, 1);
+  assert.equal(bodies.length, 2);
 });
 
 test('no rows names the one location, never for all locations, in the asker\'s language', async () => {
-  groq(tool('orders', { type: 'TRANSFER', days: 1, location: 'Store B' }));
-  assert.equal((await run(boss(), 'any transfers at Store B today?')).answer, 'No transfers in the last 1 days at Store B.');
-  groq(tool('orders', { type: 'TRANSFER', days: 1 }));
-  assert.equal((await run(boss(), 'any transfers today?')).answer, 'No transfers in the last 1 days.');
-  groq(tool('orders', { type: 'TRANSFER', days: 1 }));
-  assert.equal((await run(staff(), 'naa bay transfer karon?')).answer, 'Walay transfer sulod sa 1 ka adlaw sa Store A.');
+  assert.equal((await run(boss(), 'any transfers at Store B today?')).answer, 'No transfers today at Store B.');
+  assert.equal((await run(boss(), 'any transfers today?')).answer, 'No transfers today.');
+  assert.equal((await run(staff(), 'naa bay transfer karon?')).answer, 'Walay transfer karon sa Store A.');
+  groq(...agreed('orders', { type: 'TRANSFER', days: 1 }));
+  assert.equal((await run(boss(), 'anything moved between branches lately?')).answer, 'No transfers in the last 1 days.');
 });
 
 test('no rows for a product uses its database name', async () => {
-  groq(tool('product_movements', { product: 'widget pro', days: 1 }));
+  groq(...agreed('product_movements', { product: 'widget pro', days: 1 }));
   const r = await run(boss(), 'any movement of widget pro today?');
   assert.equal(r.outcome, 'no_rows');
-  assert.match(r.answer, /^No stock movement for WIDGET PRO in the last 1 days\.$/i);
+  assert.equal(r.answer, 'No stock movement for WIDGET PRO today.');
 });
 
 test('more than 50 rows are cut and flagged', async () => {
@@ -308,7 +308,6 @@ test('more than 50 rows are cut and flagged', async () => {
       await db.query(`INSERT INTO invex.orders (order_type, source_location_id, user_id, reference_no)
                       VALUES ('OUT', $1, $2, $3)`, [ids.storeA, ids.user, `BULK-${n}`]);
     }
-    groq(tool('orders', {}));
     const r = await run(boss(), 'all orders?');
     assert.equal(r.rows.length, MAX_ROWS);
     assert.equal(r.truncated, true);
@@ -398,26 +397,24 @@ test('a Bisaya question gets Bisaya fixed lines', async () => {
 });
 
 test('a Bisaya question gets the Bisaya sentence, and it is saved', async () => {
-  groq(tool('low_stock', {}));
   const r = await run(staff(), 'unsay kulang og stock?');
   assert.equal(r.answer, GADGET_CEB);
-  assert.equal(bodies.length, 1);
+  assert.equal(bodies.length, 0);
   const [saved] = await db.query('SELECT answer FROM invex.ask_history').then((x) => x.rows);
   assert.equal(saved.answer, GADGET_CEB);
 });
 
 test('a single-location stock question names the location', async () => {
-  groq(tool('stock_of_product', { product: 'widget' }));
   const r = await run(staff(), 'how many widgets?');
   assert.equal(r.answer, 'There are 10 WIDGET at Store A. Still fine, the reorder level is 0.');
 });
 
 test('sub_admin activity is limited to their location', async () => {
-  groq(tool('recent_activity', {}));
-  const r = await run(sub(), 'unsay gihimo karon?');
+  groq(...agreed('recent_activity', {}));
+  const r = await run(sub(), 'unsay gihimo?');
   assert.ok(r.rows.length > 0);
   assert.ok(r.rows.every((row) => row.location_name === 'Store A'));
-  assert.equal(bodies.length, 1);
+  assert.equal(bodies.length, 2);
 });
 
 test('sub_admin activity leaves out rows with no location', async () => {
@@ -425,8 +422,8 @@ test('sub_admin activity leaves out rows with no location', async () => {
     `INSERT INTO invex.activity_logs (user_id, action, entity_type, entity_id, location_id)
      VALUES ($1, 'LOGIN', 'users', 1, NULL) RETURNING id`, [ids.user]);
   try {
-    groq(tool('recent_activity', {}));
-    const r = await run(sub(), 'unsay gihimo karon?');
+    groq(...agreed('recent_activity', {}));
+    const r = await run(sub(), 'unsay gihimo?');
     assert.ok(r.rows.length > 0);
     assert.ok(!r.rows.some((row) => row.action === 'LOGIN'));
   } finally {
@@ -442,7 +439,7 @@ test('a sub_admin cannot reach audit_changes even if the model calls it', async 
 });
 
 test('a repeated private question makes zero Groq calls', async () => {
-  groq(tool('recent_activity', {}));
+  groq(...agreed('recent_activity', {}));
   const first = await run(boss(), 'what did people do?');
   bodies = [];
   const second = await run(boss(), 'what did people do?');
@@ -475,14 +472,14 @@ test('staff cannot ask for activity', async () => {
 });
 
 test('open_page navigates without a query', async () => {
-  groq(tool('open_page', { page: 'orders' }));
   const r = await run(staff(), 'adto ta sa orders');
   assert.equal(r.outcome, 'navigate');
   assert.equal(r.answer, 'Opening Orders.');
   assert.equal(r.source.link, '/orders');
   assert.deepEqual(r.source.params, { page: 'orders' });
   assert.deepEqual(r.rows, []);
-  assert.equal(bodies.length, 1);
+  assert.equal(r.via, 'rule');
+  assert.equal(bodies.length, 0);
 });
 
 test('open_page refuses an admin page for staff', async () => {
@@ -532,7 +529,7 @@ test('a saved sentence is never reused: a repeat is written again from the rows'
 test('a remembered question is re-checked after a role change', async () => {
   try {
     await db.query('UPDATE invex.users SET role = \'super_admin\' WHERE id = $1', [ids.staffa]);
-    groq(tool('audit_changes', {}));
+    groq(...agreed('audit_changes', {}));
     const first = await run({ ...staff(), role: 'super_admin' }, 'who changed what?');
     assert.equal(first.outcome, 'answered');
     assert.ok(first.rows.length > 0);
@@ -590,13 +587,14 @@ test('follow-ups are neither looked up nor saved', async () => {
   await run(staff(), 'low stock?');
   const history = [{ question: 'what is low?', tool: 'low_stock', params: {} }];
   bodies = [];
-  groq(tool('low_stock', {}));
   const r = await run(staff(), 'low stock?', history);
   assert.equal(r.remembered, false);
-  assert.equal(bodies.length, 1);
-  groq(tool('orders', {}));
-  await run(staff(), 'and the orders?', history);
-  assert.equal(await model.getRemembered(ids.staffa, model.normalizeQuestion('and the orders?')), null);
+  assert.equal(r.via, 'rule');
+  assert.equal(bodies.length, 0);
+  groq(...agreed('orders', {}));
+  await run(staff(), 'and what else then?', history);
+  assert.equal(bodies.length, 2);
+  assert.equal(await model.getRemembered(ids.staffa, model.normalizeQuestion('and what else then?')), null);
   const [{ use_count: uses }] = (await db.query('SELECT use_count FROM invex.ask_history WHERE user_id = $1', [ids.staffa])).rows;
   assert.equal(uses, 1);
 });
@@ -620,4 +618,188 @@ test('off-topic, money, write and override questions run nothing', async () => {
     assert.equal(bodies.length, 1);
   }
   assert.equal(await historyCount(), 0);
+});
+
+// ---- accuracy: rules, a checked pick, clarify, choice, retry, time words, typos, shorthands ----
+
+const { readTime, manilaToday, daysBetween } = require('../../backend/services/askTime');
+
+const ask2 = (user, question, extra = {}) => ask({ user, question, history: [], ...extra });
+const savedPick = async (user) => (await db.query('SELECT tool, params FROM invex.ask_history WHERE user_id = $1', [user])).rows;
+
+test('a rule answers with no Groq call, and is remembered', async () => {
+  const r = await run(staff(), 'what is low?');
+  assert.equal(bodies.length, 0);
+  assert.equal(r.via, 'rule');
+  assert.equal(r.answer, GADGET_EN);
+  assert.deepEqual(await savedPick(ids.staffa), [{ tool: 'low_stock', params: {} }]);
+  const again = await run(staff(), 'What is low??');
+  assert.equal(again.via, 'memory');
+  assert.equal(bodies.length, 0);
+});
+
+test('the AI path makes two calls: the pick, then a review that sees no database text', async () => {
+  groq(...agreed('low_stock', {}));
+  const r = await run(staff(), 'anything to reorder?');
+  assert.equal(r.answer, GADGET_EN);
+  assert.equal(r.via, 'checked');
+  assert.equal(bodies.length, 2);
+  const [pick, review] = bodies;
+  assert.equal(review.tool_choice, 'required');
+  assert.equal(review.temperature, 0);
+  assert.deepEqual(review.tools, pick.tools);
+  assert.ok(review.messages[0].content.includes(
+    'Another assistant chose this query for the user\'s question: low_stock {} — Low stock. Check it.'));
+  assert.deepEqual(userMessages(review).map((m) => m.content), ['anything to reorder?']);
+  for (const s of ['GADGET', 'G-A', 'Store B']) assert.ok(!sent().includes(s), s);
+  assert.deepEqual(await savedPick(ids.staffa), [{ tool: 'low_stock', params: {} }]);
+});
+
+test('when the review disagrees, nothing runs and the user is asked which', async () => {
+  groq(tool('low_stock', {}), tool('stock_of_product', { product: 'gadget' }));
+  const r = await run(staff(), 'gadget situation?');
+  refused(r, 'clarify');
+  assert.equal(r.answer, 'Which did you mean?');
+  assert.equal(r.via, null);
+  assert.deepEqual(r.choices, [
+    { label: 'Low stock', tool: 'low_stock', params: {} },
+    { label: 'Stock of gadget', tool: 'stock_of_product', params: { product: 'gadget' } },
+  ]);
+  assert.equal(await historyCount(), 0);
+
+  groq(tool('low_stock', { location: 'Store A' }), tool('orders', { type: 'OUT', days: 30 }));
+  const ceb = await run(staff(), 'unsay sitwasyon sa Store A?');
+  assert.equal(ceb.answer, 'Unsa imong buot ipasabot?');
+  assert.deepEqual(ceb.choices.map((c) => c.label), ['Low stock sa Store A', 'Order nga nigawas sulod sa 30 ka adlaw']);
+});
+
+test('a review that fails runs the first pick, unchecked and not remembered', async () => {
+  for (const failure of [reply(500, {}), reply(429, {}), text('no tool')]) {
+    groq(tool('low_stock', {}), failure);
+    const r = await run(staff(), 'anything to reorder?');
+    assert.equal(r.outcome, 'answered');
+    assert.equal(r.answer, GADGET_EN);
+    assert.equal(r.via, 'unchecked');
+  }
+  assert.equal(await historyCount(), 0);
+});
+
+test('a choice from a clarify reply runs with no Groq call and is remembered', async () => {
+  const r = await ask2(staff(), 'gadget situation?', { choice: { tool: 'stock_of_product', params: { product: 'gadget' } } });
+  assert.equal(bodies.length, 0);
+  assert.equal(r.outcome, 'answered');
+  assert.equal(r.via, 'choice');
+  assert.equal(r.answer, 'There are 5 GADGET left at Store A, below the reorder level of 8. Order na bay.');
+  assert.deepEqual(await savedPick(ids.staffa), [{ tool: 'stock_of_product', params: { product: 'gadget' } }]);
+});
+
+test('a forged choice is checked like any pick: role, arguments, page and location', async () => {
+  const choose = (choice, user = staff()) => ask2(user, 'gadget situation?', { choice });
+  refused(await choose({ tool: 'audit_changes', params: {} }), 'cant_answer');
+  refused(await choose({ tool: 'recent_activity', params: {} }), 'cant_answer');
+  refused(await choose({ tool: 'orders', params: { type: 'SALE' } }), 'cant_answer');
+  refused(await choose({ tool: 'open_page', params: { page: 'users' } }), 'cant_answer');
+  refused(await choose({ tool: 'drop_tables', params: {} }), 'cant_answer');
+  refused(await choose({ tool: 'low_stock', params: { location: 'Store B' } }), 'forbidden_location');
+  assert.equal(bodies.length, 0);
+  assert.equal(await historyCount(), 0);
+});
+
+test('retry forgets the remembered pick and tells call 1 it was wrong', async () => {
+  groq(...agreed('low_stock', {}));
+  await run(staff(), 'anything to reorder?');
+  bodies = [];
+  groq(...agreed('stock_of_product', { product: 'gadget' }));
+  const r = await ask2(staff(), 'anything to reorder?', { retry: true });
+  assert.equal(bodies.length, 2);
+  assert.ok(bodies[0].messages[0].content.includes('Not low_stock {}; the user said that was wrong.'));
+  assert.equal(r.source.tool, 'stock_of_product');
+  assert.equal(r.via, 'checked');
+  assert.equal(r.remembered, false);
+  assert.deepEqual(await savedPick(ids.staffa), [{ tool: 'stock_of_product', params: { product: 'gadget' } }]);
+});
+
+test('retry of a rule answer skips that rule and asks the AI', async () => {
+  await run(staff(), 'what is low?');
+  groq(...agreed('expiring_batches', {}));
+  const r = await ask2(staff(), 'what is low?', { retry: true });
+  assert.equal(bodies.length, 2);
+  assert.ok(bodies[0].messages[0].content.includes('Not low_stock {}; the user said that was wrong.'));
+  assert.equal(r.source.tool, 'expiring_batches');
+});
+
+test('retry without a remembered pick answers fresh with no hint', async () => {
+  groq(...agreed('low_stock', {}));
+  const r = await ask2(staff(), 'anything to reorder?', { retry: true });
+  assert.equal(r.outcome, 'answered');
+  assert.ok(!bodies[0].messages[0].content.includes('the user said that was wrong'));
+});
+
+test('time words override the AI\'s days with the exact window', async () => {
+  groq(...agreed('orders', { days: 30 }));
+  const r = await run(boss(), 'what came through in the last 4 days?');
+  assert.equal(r.source.params.days, 4);
+  assert.deepEqual(r.rows.map((row) => row.order_type).sort(), ['OUT', 'TRANSFER']);
+  assert.ok(r.answer.startsWith('2 orders in the last 4 days.'), r.answer);
+});
+
+test('a named range runs as exact dates and is said in the answer', async () => {
+  const today = manilaToday();
+  const week = readTime('this week', { today });
+  const r = await run(staff(), 'orders this week');
+  assert.equal(r.via, 'rule');
+  assert.equal(r.source.params.from, week.from);
+  assert.equal(r.source.params.to, week.to);
+  assert.ok(r.answer.includes('this week'), r.answer);
+
+  const none = await run(boss(), 'transfers yesterday?');
+  assert.equal(none.answer, 'No transfers yesterday.');
+});
+
+test('expiry this month looks ahead to the month end; movers count back from today', async () => {
+  const today = manilaToday();
+  const month = readTime('this month', { today, ahead: true });
+  const r = await run(staff(), 'unsay ma-expire karong bulana?');
+  assert.equal(r.source.params.days, daysBetween(today, month.to));
+  assert.ok(r.answer.includes('karong bulana') || r.answer.startsWith('Usa ka batch'), r.answer);
+
+  const movers = await run(staff(), 'best seller gahapon');
+  assert.equal(movers.source.params.days, 7);
+  assert.ok(movers.answer.endsWith('Giihap pabalik gikan karon.') || movers.outcome === 'no_rows', movers.answer);
+});
+
+test('a misspelt product is found by rule, inside the scope', async () => {
+  const r = await run(staff(), 'how many gadgt?');
+  assert.equal(bodies.length, 0);
+  assert.equal(r.outcome, 'answered');
+  assert.equal(r.answer, 'There are 5 GADGET left at Store A, below the reorder level of 8. Order na bay.');
+  refused(await run(staff(), 'how many widgte pro?'), 'product_not_found');
+});
+
+test('location shorthands: lab 2, lab2, cafe; several labs ask which; another branch is forbidden', async () => {
+  const add = async (name, code) => (await db.query(
+    `INSERT INTO invex.locations (name, code, type) VALUES ($1, $2, 'store') RETURNING id`, [name, code])).rows[0].id;
+  const lab1 = await add('Laboratory 1', 'LB1');
+  const lab2 = await add('Laboratory 2', 'LB2');
+  const cafe = await add('Cafeteria', 'CF');
+  try {
+    for (const typed of ['lab 2', 'lab2', 'Lab 2']) {
+      await db.query('DELETE FROM invex.ask_history');
+      groq(...agreed('low_stock', { location: typed }));
+      const r = await run(boss(), `what is short in ${typed}?`);
+      assert.equal(r.locationId, lab2, typed);
+    }
+    assert.equal((await run(boss(), 'low stock sa lab2')).locationId, lab2);
+    assert.equal((await run(boss(), 'low stock sa cafe')).locationId, cafe);
+    groq(...agreed('low_stock', { location: 'lab' }));
+    refused(await run(boss(), 'what is short in the lab?'), 'which_location');
+    const labStaff = { id: ids.staffa, role: 'staff', location_id: lab1 };
+    const r = await run(labStaff, 'low stock sa lab 2');
+    refused(r, 'forbidden_location');
+    assert.equal(r.answer, 'You can only ask about Laboratory 1.');
+  } finally {
+    await db.query('DELETE FROM invex.ask_history');
+    await db.query('DELETE FROM invex.product_stock WHERE location_id = ANY($1)', [[lab1, lab2, cafe]]);
+    await db.query('DELETE FROM invex.locations WHERE id = ANY($1)', [[lab1, lab2, cafe]]);
+  }
 });

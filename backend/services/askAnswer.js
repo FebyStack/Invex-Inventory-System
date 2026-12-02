@@ -1,5 +1,7 @@
 // Ask Invex answer sentences, written by the server from the rows, so every number stays with its product.
 // Pure: no I/O. Rows are sorted here; query order is never relied on.
+const { span } = require('./askText');
+
 const int = (v) => Math.round(Number(v));
 const byText = (a, b) => String(a ?? '').localeCompare(String(b ?? ''));
 const date = (v) => new Date(v).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -43,7 +45,7 @@ const SENTENCES = {
       + `Lowest: ${names}, ${q === 0 ? 'with none left.' : `with ${q} left.`} Order na bay.`;
   },
 
-  expiring_batches: ({ args, rows, ceb, lead, at }) => {
+  expiring_batches: ({ rows, ceb, lead, w }) => {
     const sorted = [...rows].sort((a, b) => int(a.days_until_expiry) - int(b.days_until_expiry));
     const [first] = sorted;
     const d = int(first.days_until_expiry);
@@ -60,25 +62,25 @@ const SENTENCES = {
       const loc = first.location_name ? (ceb ? ` sa ${first.location_name}` : ` at ${first.location_name}`) : '';
       text = ceb ? `Usa ka batch ang ${phrase}: ${qty} ka ${p}, batch ${b}${loc}.` : `One batch ${phrase}: ${qty} ${p}, batch ${b}${loc}.`;
     } else {
-      text = ceb ? `${sorted.length} ka batch ang ma-expire sulod sa ${args.days} ka adlaw${lead}. Pinakauna ang ${p}, batch ${b}, ${phrase}.`
-        : `${sorted.length} batches expire within ${args.days} days${lead}. First: ${p}, batch ${b}, ${phrase}.`;
+      text = ceb ? `${sorted.length} ka batch ang ma-expire ${w('ahead')}${lead}. Pinakauna ang ${p}, batch ${b}, ${phrase}.`
+        : `${sorted.length} batches expire ${w('ahead')}${lead}. First: ${p}, batch ${b}, ${phrase}.`;
       // A single batch already says it expired; with several, flag that some have.
       if (sorted.some((r) => int(r.days_until_expiry) < 0)) text += ceb ? ' Naay na-expire na.' : ' Some have already expired.';
     }
     return text;
   },
 
-  product_movements: ({ args, rows, ceb, lead }) => {
+  product_movements: ({ rows, ceb, lead, w }) => {
     const [latest] = [...rows].sort((a, b) => new Date(b.movement_date) - new Date(a.movement_date));
     const n = rows.length;
     const p = latest.product_name;
     const qty = latest.quantity_change == null ? '' : ` ${int(latest.quantity_change) > 0 ? '+' : ''}${int(latest.quantity_change)}`;
     const when = date(latest.movement_date);
-    return ceb ? `${n === 1 ? 'Usa' : n} ka lihok sa stock sa ${p} sulod sa ${args.days} ka adlaw${lead}. Ulahi: ${latest.source_type}${qty} sa ${when}.`
-      : `${n === 1 ? '1 stock movement' : `${n} stock movements`} for ${p} in the last ${args.days} days${lead}. Latest: ${latest.source_type}${qty} on ${when}.`;
+    return ceb ? `${n === 1 ? 'Usa' : n} ka lihok sa stock sa ${p} ${w()}${lead}. Ulahi: ${latest.source_type}${qty} sa ${when}.`
+      : `${n === 1 ? '1 stock movement' : `${n} stock movements`} for ${p} ${w()}${lead}. Latest: ${latest.source_type}${qty} on ${when}.`;
   },
 
-  orders: ({ args, rows, ceb, lead }) => {
+  orders: ({ args, rows, ceb, lead, w }) => {
     const [latest] = [...rows].sort((a, b) => new Date(b.order_date) - new Date(a.order_date));
     const n = rows.length;
     const word = args.type === 'TRANSFER' ? 'transfer' : 'order';
@@ -86,35 +88,40 @@ const SENTENCES = {
     const when = date(latest.order_date);
     // reference_no is nullable: an order without one is named by its date alone.
     const ref = latest.reference_no ? `${latest.reference_no}${ceb ? ' sa ' : ' on '}` : '';
-    return ceb ? `${n === 1 ? 'Usa' : n} ka ${word} sulod sa ${args.days} ka adlaw${lead}. Ulahi: ${ref}${when}, ${items} ka item.`
-      : `${n === 1 ? `1 ${word}` : `${n} ${word}s`} in the last ${args.days} days${lead}. Latest: ${ref}${when}, ${items === 1 ? '1 item' : `${items} items`}.`;
+    return ceb ? `${n === 1 ? 'Usa' : n} ka ${word} ${w()}${lead}. Ulahi: ${ref}${when}, ${items} ka item.`
+      : `${n === 1 ? `1 ${word}` : `${n} ${word}s`} ${w()}${lead}. Latest: ${ref}${when}, ${items === 1 ? '1 item' : `${items} items`}.`;
   },
 
-  top_movers: ({ args, rows, ceb, at }) => {
+  top_movers: ({ args, rows, ceb, at, w, window }) => {
     const fast = args.direction === 'fast';
     const [one, two] = [...rows].sort((a, b) => (fast ? int(b.units_out) - int(a.units_out) : int(a.units_out) - int(b.units_out))
       || byText(a.product_name, b.product_name));
     const u1 = int(one.units_out);
-    const D = args.days;
+    // Movers are always counted back from today; when the question named another window, say so.
+    const note = window.counted ? (ceb ? ' Giihap pabalik gikan karon.' : ' Counted back from today.') : '';
     if (fast) {
       const next = two ? (ceb ? ` Sunod ang ${two.product_name}${at(two)}, ${int(two.units_out)}.` : ` Next: ${two.product_name}${at(two)}, ${int(two.units_out)}.`) : '';
-      return ceb ? `Pinakakusog mahalin ang ${one.product_name}${at(one)}: ${u1} ka nahalin sulod sa ${D} ka adlaw.${next}`
-        : `Fastest seller: ${one.product_name}${at(one)}, ${u1} sold in the last ${D} days.${next}`;
+      return ceb ? `Pinakakusog mahalin ang ${one.product_name}${at(one)}: ${u1} ka nahalin ${w()}.${next}${note}`
+        : `Fastest seller: ${one.product_name}${at(one)}, ${u1} sold ${w()}.${next}${note}`;
     }
     if (ceb) {
-      return `Pinakahinay mahalin ang ${one.product_name}${at(one)}: ${u1 === 0 ? 'wala gyud nahalin' : `${u1} ra ka nahalin`} sulod sa ${D} ka adlaw.`;
+      return `Pinakahinay mahalin ang ${one.product_name}${at(one)}: ${u1 === 0 ? 'wala gyud nahalin' : `${u1} ra ka nahalin`} ${w()}.${note}`;
     }
-    return `Slowest seller: ${one.product_name}${at(one)}, ${u1 === 0 ? 'none' : u1} sold in the last ${D} days.`;
+    return `Slowest seller: ${one.product_name}${at(one)}, ${u1 === 0 ? 'none' : u1} sold ${w()}.${note}`;
   },
 };
 
-/** compose({ tool, args, rows, lang, locationName }) → the answer sentence. locationName: the one queried location, or null. */
-const compose = ({ tool, args, rows, lang, locationName }) => {
+/**
+ * compose({ tool, args, rows, lang, locationName, window }) → the answer sentence. locationName: the one queried location, or null.
+ * window: the time window read (askText.span), default the days argument.
+ */
+const compose = ({ tool, args, rows, lang, locationName, window = { days: args.days } }) => {
   const ceb = lang === 'ceb';
   const place = (loc) => (loc ? `${ceb ? ' sa ' : ' at '}${loc}` : '');
   const m = new Set(rows.map((r) => r.location_name)).size;
   return SENTENCES[tool]({
-    args, rows, ceb, m,
+    args, rows, ceb, m, window,
+    w: (style) => span(lang, window, style),
     lead: place(locationName),
     at: (row) => (m > 1 ? place(row.location_name) : ''),
   });

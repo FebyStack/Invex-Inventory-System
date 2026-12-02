@@ -89,3 +89,44 @@ test('a location is matched by whole words only', () => {
   assert.deepEqual(matchRule('what is low at Store B?', { role: 'staff', locations: ['Store A', 'Store B'] }),
     { tool: 'low_stock', args: { location: 'Store B' } });
 });
+
+test('write requests are never answered by a rule', () => {
+  for (const q of ['usba ang stock sa mouse pad ngadto sa 50', 'burahin lahat ng orders', 'i-transfer ang 10 bag gikan sa lab 1 padung sa lab 2',
+    'i-delete ang hotdog sa products', 'add 20 keyboard sa laboratory 1', 'ilisi ang stock sa hotdog', 'tanggalin ang order', 'transfer 10 bag']) {
+    assert.equal(rule(q), null, q);
+  }
+});
+
+test('the product loses politeness filler and time phrases', () => {
+  assert.deepEqual(rule('stock of hotdog po'), { tool: 'stock_of_product', args: { product: 'hotdog' } });
+  assert.deepEqual(rule('stock of hotdog sa laboratory 1 karon po'), { tool: 'stock_of_product', args: { product: 'hotdog', location: 'Laboratory 1' } });
+  assert.deepEqual(rule('stock sa hotdog gahapon'), { tool: 'stock_of_product', args: { product: 'hotdog' } });
+});
+
+test('movement and transfer phrases win over "stock sa X"', () => {
+  assert.deepEqual(rule('lihok sa stock sa keyboard karong bulana'), { tool: 'product_movements', args: { product: 'keyboard' } });
+  assert.deepEqual(rule('unsay lihok sa bag sa laboratory 1 sulod sa 7 ka adlaw'),
+    { tool: 'product_movements', args: { product: 'bag', location: 'Laboratory 1' } });
+  assert.deepEqual(rule('movements of acer laptop last month'), { tool: 'product_movements', args: { product: 'acer laptop' } });
+  assert.deepEqual(rule('gibalhin nga stock sa laboratory 2 miaging semana'), { tool: 'orders', args: { type: 'TRANSFER', location: 'Laboratory 2' } });
+});
+
+test('Tagalog and English order directions', () => {
+  assert.deepEqual(rule('orders na lumabas sa cafeteria'), { tool: 'orders', args: { type: 'OUT', location: 'Cafeteria' } });
+  assert.deepEqual(rule('orders out sa laboratory 1 gahapon'), { tool: 'orders', args: { type: 'OUT', location: 'Laboratory 1' } });
+  assert.deepEqual(rule('outgoing orders'), { tool: 'orders', args: { type: 'OUT' } });
+  assert.deepEqual(rule('mga order na pumasok'), { tool: 'orders', args: { type: 'IN' } });
+  assert.deepEqual(rule('incoming orders'), { tool: 'orders', args: { type: 'IN' } });
+});
+
+test('top N sets the limit (1 to 20)', () => {
+  assert.deepEqual(rule('top 3 kusog mahalin miaging semana'), { tool: 'top_movers', args: { direction: 'fast', limit: 3 } });
+  assert.deepEqual(rule('slow movers top 10 sa lab 2'), { tool: 'top_movers', args: { direction: 'slow', limit: 10, location: 'Laboratory 2' } });
+  assert.deepEqual(rule('5 ka pinakakusog mahalin'), { tool: 'top_movers', args: { direction: 'fast', limit: 5 } });
+  assert.equal(rule('top 50 best seller'), null);
+});
+
+test('time words the rules cannot read go to the AI instead of being dropped', () => {
+  assert.equal(rule('orders ngayong linggo'), null);
+  assert.equal(rule('what expires in the next 2 weeks'), null);
+});

@@ -4,9 +4,6 @@ const { authenticate } = require('../middleware/authMiddleware');
 const authController = require('../controllers/authController');
 const { asyncHandler } = require('../middleware/errorMiddleware');
 
-// GET /api/auth/options (public: is self-registration open?)
-router.get('/options', authController.options);
-
 // POST /api/auth/register
 router.post('/register', asyncHandler(authController.register));
 

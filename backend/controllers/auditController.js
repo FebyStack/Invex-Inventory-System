@@ -1,5 +1,39 @@
 const { query } = require('../src/config/db');
 
+const ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
+const INT_MAX = 2147483647;
+const WHOLE = /^\d+$/;
+
+const isRealDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
+
+/** Checks the query string. Returns the clean filters, or { error } with the message for a 400. Empty values count as absent. */
+function parseFilters(q) {
+  const out = {};
+  for (const name of ['table_name', 'action', 'changed_by', 'start_date', 'end_date', 'limit', 'offset']) {
+    const v = q[name];
+    if (v !== undefined && typeof v !== 'string') return { error: `${name} must be given once.` };
+    out[name] = v === '' ? undefined : v;
+  }
+
+  if (out.action !== undefined) {
+    out.action = out.action.toUpperCase();
+    if (!ACTIONS.includes(out.action)) return { error: `action must be one of ${ACTIONS.join(', ')}.` };
+  }
+  if (out.changed_by !== undefined) {
+    if (!WHOLE.test(out.changed_by) || Number(out.changed_by) > INT_MAX) return { error: 'changed_by must be a user id (a whole number).' };
+    out.changed_by = Number(out.changed_by);
+  }
+  for (const name of ['start_date', 'end_date']) {
+    if (out[name] !== undefined && !isRealDate(out[name])) return { error: `${name} must be a real date written YYYY-MM-DD.` };
+  }
+
+  const limit = out.limit ?? '25';
+  if (!WHOLE.test(limit) || Number(limit) < 1 || Number(limit) > 100) return { error: 'limit must be a whole number from 1 to 100.' };
+  const offset = out.offset ?? '0';
+  if (!WHOLE.test(offset) || Number(offset) > INT_MAX) return { error: 'offset must be a whole number, 0 or more.' };
+  return { ...out, limit: Number(limit), offset: Number(offset) };
+}
+
 /**
  * GET /api/audit-logs
  * Retrieves immutable audit records with filtering, pagination, and JSON state diffs.
@@ -7,18 +41,9 @@ const { query } = require('../src/config/db');
  */
 exports.getAuditLogs = async (req, res, next) => {
   try {
-    const {
-      table_name,
-      action,
-      changed_by,
-      start_date,
-      end_date,
-      limit = 25,
-      offset = 0,
-    } = req.query;
-
-    const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 25, 1), 100);
-    const parsedOffset = Math.max(parseInt(offset, 10) || 0, 0);
+    const filters = parseFilters(req.query);
+    if (filters.error) return res.status(400).json({ success: false, message: filters.error });
+    const { table_name, action, changed_by, start_date, end_date, limit: parsedLimit, offset: parsedOffset } = filters;
 
     // Build dynamic query
     const conditions = [];
@@ -30,12 +55,12 @@ exports.getAuditLogs = async (req, res, next) => {
     }
 
     if (action) {
-      values.push(action.toUpperCase());
+      values.push(action);
       conditions.push(`action = $${values.length}`);
     }
 
-    if (changed_by) {
-      values.push(parseInt(changed_by, 10));
+    if (changed_by !== undefined) {
+      values.push(changed_by);
       conditions.push(`changed_by = $${values.length}`);
     }
 
@@ -59,9 +84,10 @@ exports.getAuditLogs = async (req, res, next) => {
     const countResult = await query(countQuery, values);
     const totalCount = parseInt(countResult.rows[0]?.total || 0, 10);
 
-    // Data query with ordering and pagination
+    // Data query with ordering and pagination. A transaction stamps all its rows with one changed_at,
+    // so id breaks the tie; without it, tied rows can repeat or vanish between pages.
     const dataQuery = `
-      SELECT 
+      SELECT
         id,
         changed_at,
         table_name,
@@ -73,7 +99,7 @@ exports.getAuditLogs = async (req, res, next) => {
         new_data
       FROM ${targetSource}
       ${whereClause}
-      ORDER BY changed_at DESC
+      ORDER BY changed_at DESC, id DESC
       LIMIT $${values.length + 1} OFFSET $${values.length + 2}
     `;
 

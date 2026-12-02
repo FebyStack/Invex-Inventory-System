@@ -3,6 +3,11 @@
 -- Owner: Leo & Aaron | Used by: Lev (Audit Logs UI)
 -- ============================================================
 
+-- One transaction, and give up after 5s of waiting for a lock: the DROP TRIGGER / CREATE TRIGGER below lock five
+-- live tables, so on a busy database fail fast (then retry) instead of queueing every request behind this file.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE IF NOT EXISTS invex.audit_logs (
     id          BIGSERIAL PRIMARY KEY,
     table_name  VARCHAR(50) NOT NULL,
@@ -17,8 +22,10 @@ CREATE TABLE IF NOT EXISTS invex.audit_logs (
 CREATE INDEX IF NOT EXISTS idx_audit_logs_record 
     ON invex.audit_logs (table_name, record_id);
 
-CREATE INDEX IF NOT EXISTS idx_audit_logs_changed_at 
-    ON invex.audit_logs (changed_at DESC);
+-- Matches the paging order of GET /api/audit-logs (changed_at DESC, id DESC).
+CREATE INDEX IF NOT EXISTS idx_audit_logs_changed_at_id
+    ON invex.audit_logs (changed_at DESC, id DESC);
+DROP INDEX IF EXISTS invex.idx_audit_logs_changed_at;
 
 -- Generic Audit Trigger Function (excludes password hashes)
 CREATE OR REPLACE FUNCTION invex.fn_audit_row()
@@ -75,3 +82,5 @@ DROP TRIGGER IF EXISTS trg_audit_users ON invex.users;
 CREATE TRIGGER trg_audit_users
 AFTER INSERT OR UPDATE OR DELETE ON invex.users
 FOR EACH ROW EXECUTE FUNCTION invex.fn_audit_row();
+
+COMMIT;

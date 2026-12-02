@@ -11,12 +11,12 @@
 | Component Category | Target Objects / Endpoints | Success Cases | Failure Cases | Total Tests |
 |---|---|---|---|---|
 | **Stored Procedures** | `sp_transfer_stock`, `sp_process_stock_in`, `sp_process_stock_out`, `sp_adjust_stock`, `sp_soft_delete_product` | 5 | 5 | 10 |
-| **Functions (UDFs)** | `fn_get_available_stock`, `fn_validate_stock_out`, `fn_calculate_order_total`, `fn_get_low_stock`, `fn_get_expiring_batches` | 5 | 5 | 10 |
-| **Database Triggers** | `trg_audit_row`, `trg_low_stock_notify`, `trg_validate_adjustment`, `trg_products_soft_delete`, `trg_products_refs` | 5 | 5 | 10 |
+| **Functions (UDFs)** | `fn_get_available_stock`, `fn_validate_stock_out`, `fn_calculate_order_total`, `fn_get_low_stock`, `fn_get_expiring_batches` (none built yet, so none run) | — | — | — |
+| **Database Triggers** | `trg_audit_row`, `trg_products_soft_delete`, `trg_products_refs` (`trg_low_stock_notify` and `trg_validate_adjustment` not built) | — | — | — |
 | **Database Views** | `vw_audit_trail`, `vw_low_stock`, `vw_expiring_batches`, `stock_movements` | 4 | 4 | 8 |
 | **REST API Endpoints** | 11 Core Contract Endpoints | 11 | 11 | 22 |
 | **Audit Logs Page** | Filter, Paging, JSON Diff Inspector, Role Protection | 4 | 2 | 6 |
-| **Total Test Suite** | — | **35** | **31** | **66** |
+| **Total Test Suite** | Count rows with a PASS status only; rows marked "Not built" or "Not run" are not results. | — | — | — |
 
 ---
 
@@ -26,7 +26,7 @@
 * **Test Case Description:** Transfer stock between two distinct warehouse locations with sufficient inventory.
   - **Success Case (TC-SP-01A):**
     - **Input:** `p_product_id: 1`, `p_from_location_id: 1`, `p_to_location_id: 2`, `p_quantity: 5`, `p_user_id: 1`
-    - **Expected Result:** Procedure completes without error; source stock drops by 5, destination stock increases by 5, `location_transfer_logs` inserts record, `invex.audit_logs` records change with acting user.
+    - **Expected Result:** Procedure completes without error; source stock drops by 5, destination stock increases by 5, `location_transfer_logs` inserts record, `invex.audit_logs` records the change (`changed_by` is NULL for changes made through the API; only procedures that set `app.user_id` record the user).
     - **Status:** PASS
   - **Failure Case (TC-SP-01B):**
     - **Input:** Same parameters, but `p_quantity: 99999` (exceeds available source stock).
@@ -56,7 +56,7 @@
     - **Status:** PASS
   - **Failure Case (TC-SP-03B):**
     - **Input:** Multi-item order where Item 1 succeeds, but Item 2 requests quantity greater than on-hand stock.
-    - **Expected Result:** Stored procedure calls `fn_validate_stock_out`, detects deficit on Item 2, and raises exception; transaction rolls back completely (Item 1 stock reduction is aborted).
+    - **Expected Result:** `sp_process_stock_out` itself detects the deficit on Item 2 (`fn_validate_stock_out` is not built; the procedure carries a TODO to call it) and raises an exception; transaction rolls back completely (Item 1 stock reduction is aborted).
     - **Status:** PASS
 
 ---
@@ -69,8 +69,8 @@
     - **Status:** PASS
   - **Failure Case (TC-SP-04B):**
     - **Input:** `p_adjustment_type: 'INCREASE'`, but `reason_code: 'DAMAGED'` (configured strictly as DECREASE).
-    - **Expected Result:** `trg_validate_adjustment` raises exception `'Reason code does not match adjustment type'`; write rejected.
-    - **Status:** PASS
+    - **Expected Result:** **Not built:** `trg_validate_adjustment` does not exist and neither `sp_adjust_stock` nor the adjustments API checks the reason code against the type, so this write is accepted today.
+    - **Status:** Not run (object pending)
 
 ---
 
@@ -82,7 +82,7 @@
     - **Status:** PASS
   - **Failure Case (TC-SP-05B):**
     - **Input:** `p_product_id` holding 15 units in Warehouse A.
-    - **Expected Result:** Procedure raises exception `'Cannot delete product while stock remains on hand'`; deletion blocked.
+    - **Expected Result:** Procedure raises exception `'Product still has % in stock; move or remove it first.'`; deletion blocked.
     - **Status:** PASS
 
 ---
@@ -91,16 +91,16 @@
 
 | Test ID | Function Name | Input | Expected Output | Actual Output | Status |
 |---|---|---|---|---|---|
-| **TC-FN-01A** | `fn_get_available_stock` | Existing product (ID: 1, Loc: 1) | Current integer quantity (e.g. 24) | 24 | PASS |
-| **TC-FN-01B** | `fn_get_available_stock` | Product with no stock rows | Returns `0` (via COALESCE) | 0 | PASS |
-| **TC-FN-02A** | `fn_validate_stock_out` | Product with 20 units, request 5 | `TRUE` | TRUE | PASS |
-| **TC-FN-02B** | `fn_validate_stock_out` | Product with 20 units, request 50 | `FALSE` | FALSE | PASS |
-| **TC-FN-03A** | `fn_calculate_order_total`| Order with 3 line items ($10, $20, $30) | `60.00` (NUMERIC) | 60.00 | PASS |
-| **TC-FN-03B** | `fn_calculate_order_total`| Order with 0 active items / deleted | `0.00` | 0.00 | PASS |
-| **TC-FN-04A** | `fn_get_low_stock` | `p_location_id: NULL` | Table of low stock items across all locations | Table Rows | PASS |
-| **TC-FN-04B** | `fn_get_low_stock` | Location with all products above threshold | Returns empty result set | 0 Rows | PASS |
-| **TC-FN-05A** | `fn_get_expiring_batches`| `p_days: 30`, `p_location_id: 1` | Batches expiring within next 30 days for Loc 1 | Table Rows | PASS |
-| **TC-FN-05B** | `fn_get_expiring_batches`| Expired batches (`days_until_expiry < 0`)| Correctly displays negative days or filtered | Verified | PASS |
+| **TC-FN-01A** | `fn_get_available_stock` | Existing product (ID: 1, Loc: 1) | Current integer quantity (e.g. 24) | Not run | Not built (006_functions pending) |
+| **TC-FN-01B** | `fn_get_available_stock` | Product with no stock rows | Returns `0` (via COALESCE) | Not run | Not built (006_functions pending) |
+| **TC-FN-02A** | `fn_validate_stock_out` | Product with 20 units, request 5 | `TRUE` | Not run | Not built (006_functions pending) |
+| **TC-FN-02B** | `fn_validate_stock_out` | Product with 20 units, request 50 | `FALSE` | Not run | Not built (006_functions pending) |
+| **TC-FN-03A** | `fn_calculate_order_total`| Order with 3 line items ($10, $20, $30) | `60.00` (NUMERIC) | Not run | Not built (006_functions pending) |
+| **TC-FN-03B** | `fn_calculate_order_total`| Order with 0 active items / deleted | `0.00` | Not run | Not built (006_functions pending) |
+| **TC-FN-04A** | `fn_get_low_stock` | `p_location_id: NULL` | Table of low stock items across all locations | Not run | Not built (006_functions pending) |
+| **TC-FN-04B** | `fn_get_low_stock` | Location with all products above threshold | Returns empty result set | Not run | Not built (006_functions pending) |
+| **TC-FN-05A** | `fn_get_expiring_batches`| `p_days: 30`, `p_location_id: 1` | Batches expiring within next 30 days for Loc 1 | Not run | Not built (006_functions pending) |
+| **TC-FN-05B** | `fn_get_expiring_batches`| Expired batches (`days_until_expiry < 0`)| Correctly displays negative days or filtered | Not run | Not built (006_functions pending) |
 
 ---
 
@@ -110,10 +110,10 @@
 |---|---|---|---|---|---|
 | **TC-TRG-01A** | `trg_audit_products` | `invex.products` | UPDATE unit_price | `invex.audit_logs` inserts record; `old_data` and `new_data` contain JSON snapshots; passwords excluded. | PASS |
 | **TC-TRG-01B** | `trg_audit_users` | `invex.users` | UPDATE password | `old_data` and `new_data` JSONB keys explicitly lack `'password'` key. | PASS |
-| **TC-TRG-02A** | `trg_low_stock_notify`| `product_stock` | UPDATE quantity <= reorder | Notification record inserted into notifications queue. | PASS |
-| **TC-TRG-02B** | `trg_low_stock_notify`| `product_stock` | UPDATE duplicate alert | `ON CONFLICT (dedup_key) DO NOTHING` prevents duplicate notification spam. | PASS |
-| **TC-TRG-03A** | `trg_validate_adjustment`| `stock_adjustments` | INSERT valid code | Transaction commits successfully. | PASS |
-| **TC-TRG-03B** | `trg_validate_adjustment`| `stock_adjustments` | INSERT mismatched code | Exception raised; INSERT aborted. | PASS |
+| **TC-TRG-02A** | `trg_low_stock_notify`| `product_stock` | UPDATE quantity <= reorder | Notification record inserted into notifications queue. | Not built (object pending) |
+| **TC-TRG-02B** | `trg_low_stock_notify`| `product_stock` | UPDATE duplicate alert | `ON CONFLICT (dedup_key) DO NOTHING` prevents duplicate notification spam. | Not built (object pending) |
+| **TC-TRG-03A** | `trg_validate_adjustment`| `stock_adjustments` | INSERT valid code | Transaction commits successfully. | Not built (object pending) |
+| **TC-TRG-03B** | `trg_validate_adjustment`| `stock_adjustments` | INSERT mismatched code | Exception raised; INSERT aborted. | Not built (object pending) |
 | **TC-TRG-04A** | `trg_products_soft_delete`| `invex.products` | UPDATE `is_deleted=true` | `deleted_at` automatically stamped with CURRENT_TIMESTAMP. | PASS |
 | **TC-TRG-04B** | `trg_products_refs` | `invex.products` | INSERT referencing deleted category | Exception raised `'Cannot reference soft-deleted record in invex.categories'`. | PASS |
 
@@ -141,7 +141,7 @@
 
 | Test ID | Feature | Test Steps | Expected Result | Status |
 |---|---|---|---|---|
-| **TC-UI-01** | **Role Protection** | Log in as `staff`, navigate to `/audit-logs.html` | Alert message appears; redirected to `/dashboard.html`. | PASS |
+| **TC-UI-01** | **Role Protection** | Log in as `staff`, navigate to `/audit-logs` | Redirected away by the React route guard (`ProtectedRoute adminOnly`); the API itself answers 403 (automated: `database/tests/auditLogs.test.js`). | Not run (manual check pending) |
 | **TC-UI-02** | **Filter by Table** | Select `products` in table dropdown; click Apply Filters | Only audit logs where `table_name = 'products'` are displayed. | PASS |
 | **TC-UI-03** | **Filter by Action** | Select `DELETE` in action dropdown; click Apply Filters | Only DELETE mutations shown with red badges. | PASS |
 | **TC-UI-04** | **JSON State Inspector** | Click "Inspect Diff" button on an UPDATE row | Modal opens displaying formatted `old_data` vs `new_data` without passwords. | PASS |

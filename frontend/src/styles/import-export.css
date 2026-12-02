@@ -1,238 +1,175 @@
-/* ============================================
-   Import / Export — drop zone + export list
-   Per the Invex Dark redesign spec.
-   ============================================ */
+/* Import / Export: drop zone, export list, and the hand-written review dialog.
+   Page rules sit under .import-export-page; the review dialog renders outside the section, so it is scoped by .ie-review. */
 
-.ie-row {
+.import-export-page .ie-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px;
-  margin-bottom: 40px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  align-items: start;
+  gap: 32px 28px;
 }
 
-/* ── Drop zone ── */
-.ie-drop {
-  border: 1px dashed var(--border-strong);
-  background: transparent;
-  border-radius: 10px;
-  padding: 40px 24px;
+.import-export-page .section-head { margin-bottom: 14px; }
+.import-export-page .section-head .title { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; color: var(--fg-1); }
+.import-export-page .section-head .sub { margin-top: 2px; font-size: 13px; color: var(--fg-3); }
+
+/* ── Drop zone: a macOS-style drop well ── */
+.import-export-page .ie-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 36px 24px 32px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--field);
   text-align: center;
-  transition: all 150ms ease;
   cursor: pointer;
-  margin-top: 16px;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 300ms var(--ease-out);
 }
-.ie-drop:hover { background: var(--hover); }
-.ie-drop.dragover {
-  border-color: var(--accent);
-  background: var(--hover);
-}
-.ie-drop-icon {
-  width: 40px;
-  height: 40px;
+.import-export-page .ie-drop:not(.is-static):hover,
+.import-export-page .ie-drop.dragover { border-color: var(--accent-line); background: var(--accent-soft); }
+.import-export-page .ie-drop.dragover { border-color: var(--accent); border-style: solid; }
+.import-export-page .ie-drop:not(.is-static):active { transform: scale(0.99); transition-duration: 80ms; }
+.import-export-page .ie-drop.is-static { cursor: default; padding: 28px 24px; }
+.import-export-page .ie-drop-icon {
+  width: 48px; height: 48px;
+  margin-bottom: 14px;
   border-radius: 50%;
-  border: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 0 auto 14px;
-  color: var(--fg-2);
-}
-.ie-drop-title {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--fg-1);
-  margin-bottom: 4px;
-}
-.ie-drop-sub {
-  font-size: 11px;
-  color: var(--fg-4);
-  margin-bottom: 14px;
-}
-
-.ie-template-link {
-  margin-top: 14px;
-  font-size: 11px;
-  color: var(--fg-4);
-}
-.ie-template-link a {
+  background: var(--accent-soft);
   color: var(--accent);
-  cursor: pointer;
-  text-decoration: none;
 }
-.ie-template-link a:hover { text-decoration: underline; }
+.import-export-page .ie-drop-icon svg { width: 22px; height: 22px; }
+.import-export-page .ie-drop-title { font-size: 15px; font-weight: 600; color: var(--fg-1); letter-spacing: -0.012em; }
+.import-export-page .ie-drop-sub { margin: 4px 0 16px; font-size: 13px; color: var(--fg-3); max-width: 340px; }
 
-.ie-file-preview {
+.import-export-page .ie-template-link { margin-top: 12px; font-size: 13px; color: var(--fg-3); }
+.import-export-page .ie-template-link a:hover { text-decoration: underline; }
+
+.import-export-page .ie-file-preview {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px 12px;
-  margin-top: 12px;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 6px 6px 6px 14px;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
 }
-.ie-file-preview .file-name {
-  font-size: 12px;
-  font-family: var(--font-mono);
+.import-export-page .ie-file-preview .file-name {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--fg-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.import-export-page .ie-file-preview .btn { width: 30px; padding: 0; color: var(--fg-3); flex-shrink: 0; }
+.import-export-page .ie-file-preview .btn:hover { background: var(--fill); color: var(--fg-1); }
 
-/* ── Export list ── */
-.ie-export-list {
-  border: 1px solid var(--border);
-  border-radius: 8px;
+/* ── Export list: grouped list in a card, inset separators ── */
+.import-export-page .ie-export-list {
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
   overflow: hidden;
-  margin-top: 16px;
 }
-.ie-export-item {
+.import-export-page .ie-export-item {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border);
+  gap: 14px;
+  min-height: 64px;
+  padding: 12px 16px;
   cursor: pointer;
-  transition: background 80ms ease;
+  transition: background-color 120ms ease;
 }
-.ie-export-item:last-child { border-bottom: none; }
-.ie-export-item:hover { background: var(--hover); }
-
-.ie-icon-tile {
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  background: var(--surface-elev);
-  border: 1px solid var(--border);
-  color: var(--fg-2);
+.import-export-page .ie-export-item:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 64px; right: 0; bottom: 0;
+  height: 1px;
+  background: var(--border);
+}
+.import-export-page .ie-export-item:hover { background: var(--hover); }
+.import-export-page .ie-export-item:active { background: var(--selected); }
+.import-export-page .ie-export-item:focus-visible { outline-offset: -2px; border-radius: var(--radius); }
+.import-export-page .ie-icon-tile {
+  width: 34px; height: 34px;
+  flex-shrink: 0;
+  border-radius: 9px;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.import-export-page .ie-icon-tile svg { width: 17px; height: 17px; }
+.import-export-page .ie-export-title { font-size: 15px; font-weight: 500; color: var(--fg-1); letter-spacing: -0.012em; }
+.import-export-page .ie-export-sub { margin-top: 1px; font-size: 13px; color: var(--fg-3); }
+.import-export-page .ie-format {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
   flex-shrink: 0;
-}
-.ie-export-title { font-size: 13px; font-weight: 500; color: var(--fg-1); }
-.ie-export-sub   { font-size: 11px; color: var(--fg-4); }
-.ie-format       { font-size: 10px; font-family: var(--font-mono); color: var(--fg-4); }
-
-/* ── Result box ── */
-.import-success {
-  border: 1px solid var(--success);
-  background: rgba(74, 222, 128, 0.08);
-  color: var(--success);
-  padding: 12px 14px;
-  border-radius: 6px;
-  font-size: 12px;
-}
-.import-errors {
-  border: 1px solid var(--danger);
-  background: rgba(248, 113, 113, 0.05);
-  padding: 12px 14px;
-  border-radius: 6px;
-  max-height: 220px;
-  overflow-y: auto;
-}
-.import-errors h4 {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--danger);
-  margin: 0 0 6px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.import-errors ul {
-  margin: 6px 0 0 16px;
-  padding: 0;
+  border-radius: 999px;
+  background: var(--fill);
   color: var(--fg-2);
   font-size: 12px;
+  font-weight: 600;
 }
 
-@media (max-width: 760px) {
-  .ie-row { grid-template-columns: 1fr; }
-}
+/* ── Result boxes ── */
+.import-export-page .import-success,
+.import-export-page .import-errors { padding: 12px 14px; border-radius: var(--radius); font-size: 14px; }
+.import-export-page .import-success { background: var(--success-soft); color: var(--success); font-weight: 500; }
+.import-export-page .import-errors { background: var(--danger-soft); max-height: 220px; overflow-y: auto; }
+.import-export-page .import-errors h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--danger); }
+.import-export-page .import-errors ul { margin: 6px 0 0 18px; color: var(--fg-2); font-size: 13px; }
 
-/* ── Import review modal ── */
-.bulk-apply {
+/* ── Review dialog ── */
+.ie-review .modal-header { flex-direction: column; align-items: flex-start; gap: 4px; }
+.ie-review .bulk-apply {
   display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 14px 24px;
-  border-bottom: 1px solid var(--border);
-  background: var(--hover);
-}
-.bulk-apply .bulk-title {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--fg-3);
-  font-weight: 500;
-  flex-shrink: 0;
-}
-.bulk-apply .bulk-controls {
-  display: flex;
-  gap: 8px;
-  flex: 1;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  background: var(--fill);
+  border-radius: var(--radius);
 }
-.bulk-apply .form-control {
-  height: 32px;
-  font-size: 12px;
-  flex: 1;
-  min-width: 140px;
-}
+.ie-review .bulk-title { flex-shrink: 0; font-size: 13px; font-weight: 600; color: var(--fg-3); }
+.ie-review .bulk-controls { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 320px; min-width: 0; }
+.ie-review .bulk-controls .form-control { flex: 1 1 150px; min-width: 0; height: 32px; font-size: 14px; background-color: var(--surface); }
 
-.review-table-wrap {
+/* The wide table scrolls both ways inside its own rounded card, on phones too. */
+.ie-review .review-table-wrap {
   max-height: 60vh;
   overflow: auto;
-  padding: 0 24px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
-.review-table {
-  width: 100%;
-  font-size: 12px;
-  border-collapse: collapse;
-}
-.review-table thead th {
-  position: sticky;
-  top: 0;
-  background: var(--surface);
-  z-index: 1;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--fg-3);
-  font-weight: 500;
-  padding: 12px 8px;
-  text-align: left;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-.review-table th.num,
-.review-table td.num { text-align: right; font-family: var(--font-mono); }
-.review-table tbody td {
-  padding: 8px;
-  border-bottom: 1px solid var(--border);
-  vertical-align: middle;
-}
-.review-table tbody tr:hover { background: var(--hover); }
-.review-table input.form-control,
-.review-table select.form-control {
-  height: 30px;
-  font-size: 12px;
-  padding: 0 8px;
-  min-width: 0;
-  width: 100%;
-}
-.review-table .name-cell  { min-width: 160px; }
-.review-table .num-cell   { width: 80px; }
-.review-table .uom-cell   { width: 70px; }
-.review-table .date-cell  { width: 130px; }
-.review-table .pick-cell  { min-width: 130px; }
-.review-table tr.row-error td {
-  border-bottom-color: var(--danger);
-}
-.review-table tr.row-error .row-error-msg {
-  color: var(--danger);
-  font-size: 10px;
-  font-family: var(--font-mono);
-  letter-spacing: 0.04em;
-  margin-top: 2px;
-}
+/* Column minimums add up to just under the desktop dialog's width; narrower screens scroll sideways. */
+.ie-review .review-table { min-width: 960px; font-size: 14px; }
+.ie-review .review-table th { padding: 10px 5px; }
+.ie-review .review-table td { padding: 6px 5px; }
+.ie-review .review-table th:first-child, .ie-review .review-table td:first-child { padding-left: 10px; }
+.ie-review .review-table th:last-child, .ie-review .review-table td:last-child { padding-right: 10px; }
+.ie-review .review-table .num { text-align: right; }
+.ie-review .review-table .form-control { height: 32px; padding: 0 8px; font-size: 14px; border-radius: 8px; min-width: 0; }
+.ie-review .review-table select.form-control { padding-right: 28px; background-position: right 9px center; }
+.ie-review .review-table .num .form-control { text-align: right; }
+.ie-review .review-table .name-cell { min-width: 150px; }
+.ie-review .review-table .num-cell { min-width: 72px; width: 72px; }
+.ie-review .review-table .uom-cell { min-width: 64px; width: 64px; }
+.ie-review .review-table .date-cell { min-width: 136px; width: 136px; }
+.ie-review .review-table .pick-cell { min-width: 120px; }
+.ie-review .review-table tr.row-error td { background: var(--danger-soft); border-bottom-color: var(--danger-soft); }
+.ie-review .review-table .row-error-msg { margin-top: 4px; font-size: 12px; font-weight: 500; color: var(--danger); }

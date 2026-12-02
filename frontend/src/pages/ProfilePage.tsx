@@ -5,24 +5,16 @@ import { ErrorText } from '@/components/Modal';
 
 type Me = { username: string; full_name: string | null; email: string | null; role: string | null; created_at: string | null };
 
-// The old profile.html carried these styles in its own <style> block; no app stylesheet has them.
-const card: CSSProperties = { border: '1px solid var(--border)', borderRadius: 10, padding: 24 };
-const cardTitle: CSSProperties = { fontSize: 15, fontWeight: 500, marginBottom: 20, paddingBottom: 12, borderBottom: '1px solid var(--border)' };
-const infoRow: CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--border)' };
-const infoLabel: CSSProperties = { fontSize: 12, color: 'var(--fg-3)', textTransform: 'uppercase', letterSpacing: '0.03em', fontWeight: 500 };
-const infoValue: CSSProperties = { fontSize: 13, color: 'var(--fg-1)', fontWeight: 500 };
+// Cards use the shared .card / .kv-row looks; these few bits have no shared class.
+const cardTitle: CSSProperties = { fontSize: 19, fontWeight: 600, letterSpacing: '-0.02em', marginBottom: 16 };
 const avatar: CSSProperties = {
-  width: 64, height: 64, borderRadius: '50%', background: 'var(--surface-elev)', border: '1px solid var(--border)', display: 'flex',
-  alignItems: 'center', justifyContent: 'center', fontWeight: 600, color: 'var(--fg-1)', fontSize: 22, marginBottom: 16,
+  width: 64, height: 64, borderRadius: '50%', background: 'var(--fill-strong)', display: 'flex',
+  alignItems: 'center', justifyContent: 'center', fontWeight: 600, color: 'var(--fg-1)', fontSize: 24, letterSpacing: '0.01em', marginBottom: 8,
 };
-const roleBadge: CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 500, fontFamily: "var(--font-mono)",
-  textTransform: 'uppercase', padding: '3px 8px', borderRadius: 4,
-};
-const msgBox: CSSProperties = { marginTop: 12, padding: '10px 14px', borderRadius: 6, fontSize: 13, fontWeight: 500 };
+const msgBox: CSSProperties = { marginTop: 12, padding: '10px 14px', borderRadius: 'var(--radius)', fontSize: 14, fontWeight: 500 };
 const msgTone = {
-  success: { background: 'rgba(74,222,128,0.08)', color: 'var(--success)', border: '1px solid rgba(74,222,128,0.2)' },
-  error: { background: 'rgba(248,113,113,0.08)', color: 'var(--danger)', border: '1px solid rgba(248,113,113,0.2)' },
+  success: { background: 'var(--success-soft)', color: 'var(--success)' },
+  error: { background: 'var(--danger-soft)', color: 'var(--danger)' },
 };
 
 const EyeIcon = ({ off }: { off: boolean }) => (
@@ -80,16 +72,16 @@ export default function ProfilePage() {
   const isAdmin = me?.role === 'super_admin' || me?.role === 'sub_admin';
   const info: [string, ReactNode][] = [
     ['Username', me?.username || '-'],
-    ['Full Name', me?.full_name || '-'],
+    ['Full name', me?.full_name || '-'],
     ['Email', me?.email || '-'],
     ['Role', me ? (
-      <span style={{ ...roleBadge, ...(isAdmin
-        ? { background: 'rgba(248,113,113,0.1)', color: 'var(--danger)' }
-        : { background: 'rgba(74,222,128,0.1)', color: 'var(--success)' }) }}>
+      <span className="status-badge" style={{ textTransform: 'capitalize', ...(isAdmin
+        ? { background: 'var(--danger-soft)', color: 'var(--danger)' }
+        : { background: 'var(--success-soft)', color: 'var(--success)' }) }}>
         {String(me.role || '').replace(/_/g, ' ')}
       </span>
     ) : '-'],
-    ['Member Since', me?.created_at ? new Date(me.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '-'],
+    ['Member since', me?.created_at ? new Date(me.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '-'],
   ];
 
   return (
@@ -100,29 +92,29 @@ export default function ProfilePage() {
           <p>Your account details</p>
         </div>
       </header>
-      <section style={{ padding: '0 32px' }}>
+      <section>
         <ErrorText message={error} />
         {/* Two columns that stack on narrow screens (the old page switched at 900px). */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 24 }}>
-          <div style={card}>
-            <h2 style={cardTitle}>Account Information</h2>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 20, alignItems: 'start' }}>
+          <div className="card">
+            <h2 style={cardTitle}>Account information</h2>
             <div style={avatar}>
               {me ? (me.full_name || me.username).split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase() : '--'}
             </div>
-            {info.map(([label, value], i) => (
-              <div key={label} style={i === info.length - 1 ? { ...infoRow, borderBottom: 'none' } : infoRow}>
-                <span style={infoLabel}>{label}</span><span style={infoValue}>{value}</span>
+            {info.map(([label, value]) => (
+              <div key={label} className="kv-row" style={{ alignItems: 'center', minHeight: 44 }}>
+                <span className="k">{label}</span><span className="v" style={{ minWidth: 0, textAlign: 'right', overflowWrap: 'anywhere' }}>{value}</span>
               </div>
             ))}
           </div>
 
-          <div style={card}>
-            <h2 style={cardTitle}>Change Password</h2>
+          <div className="card">
+            <h2 style={cardTitle}>Change password</h2>
             <form onSubmit={changePassword}>
-              <PasswordField id="current_password" label="Current Password" value={pw.current} onChange={set('current')} autoComplete="current-password" />
-              <PasswordField id="new_password" label="New Password" value={pw.next} onChange={set('next')} autoComplete="new-password" />
-              <PasswordField id="confirm_password" label="Confirm New Password" value={pw.confirm} onChange={set('confirm')} autoComplete="new-password" />
-              <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={saving}>{saving ? 'Updating…' : 'Update Password'}</button>
+              <PasswordField id="current_password" label="Current password" value={pw.current} onChange={set('current')} autoComplete="current-password" />
+              <PasswordField id="new_password" label="New password" value={pw.next} onChange={set('next')} autoComplete="new-password" />
+              <PasswordField id="confirm_password" label="Confirm new password" value={pw.confirm} onChange={set('confirm')} autoComplete="new-password" />
+              <button type="submit" className="btn btn-primary btn-lg" style={{ width: '100%', marginTop: 4 }} disabled={saving}>{saving ? 'Updating…' : 'Update password'}</button>
               {msg && <div role={msg.tone === 'error' ? 'alert' : 'status'} style={{ ...msgBox, ...msgTone[msg.tone] }}>{msg.text}</div>}
             </form>
           </div>

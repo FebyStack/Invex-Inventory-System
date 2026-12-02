@@ -31,7 +31,7 @@ const float = (v: number | string) => (v === '' ? 0 : parseFloat(String(v)));
 const id = (v: string) => (v === '' ? null : parseInt(v, 10));
 
 const DownloadIcon = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
 );
 
 function downloadTemplate(e: MouseEvent) {
@@ -110,7 +110,7 @@ export default function ImportExportPage() {
         </div>
       </header>
 
-      <section className="page-shell" style={{ padding: 32, width: '100%', boxSizing: 'border-box' }}>
+      <section className="page-shell import-export-page">
         <div className="ie-row">
           <div>
             <div className="section-head" style={{ padding: 0 }}>
@@ -125,7 +125,7 @@ export default function ImportExportPage() {
                   onDragEnter={(e) => onDrag(e, true)} onDragOver={(e) => onDrag(e, true)} onDragLeave={() => setDragOver(false)}
                   onDrop={(e) => { onDrag(e, false); if (e.dataTransfer.files.length) selectFile(e.dataTransfer.files[0]); }}>
                   <div className="ie-drop-icon">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
                   </div>
                   <div className="ie-drop-title">Drop CSV file here</div>
                   <div className="ie-drop-sub">or click to browse · max 5MB</div>
@@ -158,7 +158,7 @@ export default function ImportExportPage() {
                     {result.ok ? <div className="import-success">✓ {result.message}</div> : (
                       <div className="import-errors">
                         <h4>Import failed</h4>
-                        <p style={{ color: 'var(--fg-2)', fontSize: 12, marginBottom: 8 }}>{result.message}</p>
+                        <p style={{ color: 'var(--fg-2)', fontSize: 13, marginBottom: 6 }}>{result.message}</p>
                         {!!result.errors?.length && (
                           <ul>{result.errors.map((e) => <li key={e.row}>Row {e.row}: {(e.errors ?? []).join(', ')}</li>)}</ul>
                         )}
@@ -168,7 +168,7 @@ export default function ImportExportPage() {
                 )}
               </>
             ) : (
-              <div className="ie-drop" style={{ cursor: 'default' }}>
+              <div className="ie-drop is-static">
                 <div className="ie-drop-title">Super admins only</div>
                 <div className="ie-drop-sub" style={{ marginBottom: 0 }}>Importing products is restricted to super administrators. You can still export from this page.</div>
               </div>
@@ -184,7 +184,7 @@ export default function ImportExportPage() {
                 <div key={type} className="ie-export-item" role="button" tabIndex={0} onClick={() => exportData(type)}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); exportData(type); } }}>
                   <div className="ie-icon-tile"><DownloadIcon /></div>
-                  <div style={{ flex: 1 }}><div className="ie-export-title">{title}</div><div className="ie-export-sub">{sub}</div></div>
+                  <div style={{ flex: 1, minWidth: 0 }}><div className="ie-export-title">{title}</div><div className="ie-export-sub">{sub}</div></div>
                   <span className="ie-format">CSV</span>
                 </div>
               ))}
@@ -259,11 +259,11 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
 
   return (
     // No close on a backdrop click: this dialog holds edited rows, and a stray click must not discard them.
-    <div className="modal" style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label="Review imported products">
+    <div className="modal ie-review" style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label="Review imported products">
       <div className="modal-content" style={{ maxWidth: 1080 }}>
         <div className="modal-header">
           <h2>Review imported products</h2>
-          <p style={{ fontSize: 12, color: 'var(--fg-3)', marginTop: 4 }}>
+          <p style={{ fontSize: 13, color: 'var(--fg-3)' }}>
             Pick a location, category, and (optionally) supplier for each row. SKUs are auto-generated on save.
           </p>
         </div>
@@ -281,7 +281,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
               <button type="button" className="btn btn-secondary btn-sm" onClick={applyBulk}>Apply</button>
             </div>
           </div>
-          {error && <div style={{ padding: '12px 24px 0' }}><ErrorText message={error} /></div>}
+          {error && <ErrorText message={error} />}
           <div className="review-table-wrap">
             <table className="review-table">
               <thead>

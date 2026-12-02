@@ -1,13 +1,5 @@
-/* Scoped: .empty-state is also defined by other page stylesheets bundled with this one. */
-.reason-codes-page .empty-state {
-  text-align: center;
-  padding: 60px 20px;
-  color: var(--fg-4);
-  font-size: 13px;
-}
-.code-mono {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--fg-1);
-  letter-spacing: 0.02em;
+/* Reason codes: the table, .sku-tag code, badges and .empty-state all come from style.css. */
+/* Phones: keep descriptions readable; the table scrolls sideways inside its card. */
+@media (max-width: 640px) {
+  .reason-codes-page table { min-width: 600px; }
 }

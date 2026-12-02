@@ -44,10 +44,10 @@ export default function UsersPage() {
           <button className="btn btn-accent" onClick={() => setEditing('new')}>New user</button>
         </div>
       </header>
-      <section>
-        {error && <div role="alert" style={{ margin: '0 32px 16px', color: 'var(--danger)' }}>{error}</div>}
+      <section className="page-shell users-page">
+        {error && <div role="alert" className="list-notice danger">{error}</div>}
         {waiting > 0 && (
-          <div role="status" style={{ margin: '0 32px 16px', color: 'var(--warning)' }}>
+          <div role="status" className="list-notice warning">
             {waiting === 1 ? '1 person is' : `${waiting} people are`} waiting for a location.
           </div>
         )}
@@ -60,14 +60,14 @@ export default function UsersPage() {
                   <tr key={u.id}>
                     <td><div className="name">{u.full_name}</div><div className="sub">{u.username}</div></td>
                     <td className="muted">{u.email || '—'}</td>
-                    <td>{roleLabel(u.role)}</td>
-                    <td>{u.role === 'super_admin' ? <span className="muted">All locations</span>
+                    <td style={{ whiteSpace: 'nowrap' }}>{roleLabel(u.role)}</td>
+                    <td>{u.role === 'super_admin' ? <span style={{ color: 'var(--fg-3)' }}>All locations</span>
                       : needsLocation(u) ? <span className="status-badge warning">No location</span>
                       : u.location_name}</td>
                     <td className="right">
                       <span className="row-actions">
                         <button className="btn btn-sm btn-ghost" onClick={() => setEditing(u)}>{needsLocation(u) ? 'Assign' : 'Edit'}</button>
-                        {u.id !== me?.id && <button className="btn btn-sm btn-ghost" onClick={() => setDeleting(u)}>Delete</button>}
+                        {u.id !== me?.id && <button className="btn btn-sm btn-ghost destructive" onClick={() => setDeleting(u)}>Delete</button>}
                       </span>
                     </td>
                   </tr>
@@ -77,9 +77,10 @@ export default function UsersPage() {
             </table>
           )}
         </div>
+        {/* Inside the section so the page-scoped dialog field layout applies. */}
+        {editing && <UserDialog user={editing === 'new' ? null : editing} locations={locations} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
+        {deleting && <DeleteDialog user={deleting} onClose={() => setDeleting(null)} onDeleted={() => { setDeleting(null); reload(); }} />}
       </section>
-      {editing && <UserDialog user={editing === 'new' ? null : editing} locations={locations} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
-      {deleting && <DeleteDialog user={deleting} onClose={() => setDeleting(null)} onDeleted={() => { setDeleting(null); reload(); }} />}
     </>
   );
 }

@@ -19,7 +19,8 @@ type ReasonCode = { id: number; code: string; description: string };
 
 const LAST_LOCATION_KEY = 'invex.adjustments.lastLocation';
 const MAX_OPTIONS = 50;
-const grid2: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
+// Two columns in the dialog, one in the phone sheet.
+const grid2: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', columnGap: 12 };
 
 const initials = (name: string | null) => String(name || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 function fmtWhen(d: string | null) {
@@ -99,10 +100,10 @@ export default function AdjustmentsPage() {
         </div>
       </header>
 
-      <section className="page-shell adjustments-page" style={{ paddingTop: 32 }}>
-        <div style={{ margin: '0 32px' }}><ErrorText message={(rows && list.error) || lookups.error} /></div>
+      <section className="page-shell adjustments-page">
+        <ErrorText message={(rows && list.error) || lookups.error} />
 
-        <div className="stats-strip cols-3" style={{ margin: '0 32px 32px' }}>
+        <div className="stats-strip cols-3">
           <div className="stat" data-tag="amber">
             <div className="stat-label">Adjustments this month</div>
             <div className="stat-value">{s ? s.month : '—'}</div>
@@ -141,21 +142,21 @@ export default function AdjustmentsPage() {
           )}
           {rows?.map((a) => {
             const sign = a.adjustment_type === 'DECREASE' ? '-' : a.adjustment_type === 'TRANSFER' ? '→' : '+';
-            const color = a.adjustment_type === 'INCREASE' ? 'var(--success)' : a.adjustment_type === 'DECREASE' ? 'var(--danger)' : 'var(--warning)';
+            const color = a.adjustment_type === 'INCREASE' ? 'var(--success)' : a.adjustment_type === 'DECREASE' ? 'var(--danger)' : 'var(--accent-cool)';
             return (
-              <div key={a.id} className="row adj-row" style={{ gridTemplateColumns: '120px 1fr 80px 1fr 140px 60px' }}>
-                <div className="mono" style={{ color: 'var(--fg-4)', fontSize: 11 }}>{fmtWhen(a.adjustment_date)}</div>
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--fg-1)' }}>{a.product_name || 'Unknown'}</div>
+              <div key={a.id} className="row adj-row">
+                <div className="adj-when">{fmtWhen(a.adjustment_date)}</div>
+                <div className="adj-product">
+                  <div className="adj-name">{a.product_name || 'Unknown'}</div>
                   <div className="sub">{a.sku || ''}</div>
                 </div>
-                <div className="mono" style={{ color, fontWeight: 500, fontSize: 14 }}>{sign}{a.quantity_change ?? 0}</div>
-                <div style={{ color: 'var(--fg-2)', fontSize: 12 }}>{a.reason_description || a.reason_code || '—'}</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div className="adj-qty" style={{ color }}>{sign}{a.quantity_change ?? 0}</div>
+                <div className="adj-reason">{a.reason_description || a.reason_code || '—'}</div>
+                <div className="adj-by">
                   <div className="avatar-circle sm">{initials(a.adjusted_by)}</div>
-                  <span style={{ color: 'var(--fg-3)', fontSize: 12 }}>{a.adjusted_by || 'System'}</span>
+                  <span>{a.adjusted_by || 'System'}</span>
                 </div>
-                <div className="mono" style={{ color: 'var(--fg-4)', fontSize: 10, textAlign: 'right' }}>{(a.location_name || '—').slice(0, 6).toUpperCase()}</div>
+                <div className="adj-loc">{(a.location_name || '—').slice(0, 6).toUpperCase()}</div>
               </div>
             );
           })}
@@ -332,7 +333,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
                           <span className="opt-name">{top && <span className="opt-tag">Top match</span>}{highlight(p.name, q)}</span>
                           <span className="opt-sku">
                             {highlight(skuAt(p, location), q)}{' '}
-                            {location && <span className="opt-tag" style={{ background: 'var(--bg-3)', color: 'var(--fg-2)' }}>{Number(p.by_location[location] || 0)} on hand</span>}
+                            {location && <span className="opt-tag opt-stock">{Number(p.by_location[location] || 0)} on hand</span>}
                           </span>
                         </div>
                       </div>
@@ -369,7 +370,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
                 <option value="">Select destination…</option>
                 {locations.filter((l) => String(l.id) !== location).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
-              {transferHint && <div id="transfer-sku-hint" className="combobox-hint" style={{ marginTop: 4, fontSize: 11, color: 'var(--fg-4)' }}>{transferHint}</div>}
+              {transferHint && <div id="transfer-sku-hint" className="combobox-hint">{transferHint}</div>}
             </div>
           )}
 

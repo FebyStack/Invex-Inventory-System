@@ -45,7 +45,7 @@ export default function StockHistoryPage() {
         </div>
       </header>
 
-      <section className="stock-history-page" style={{ padding: '0 32px' }}>
+      <section className="stock-history-page">
         <div className="history-header">
           <button className="back-btn" onClick={() => navigate(-1)} title="Go back" aria-label="Go back">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
@@ -57,7 +57,7 @@ export default function StockHistoryPage() {
         </div>
 
         <div className="filter-bar">
-          <select className="form-control" style={{ maxWidth: 160, height: 32, fontSize: 12 }} aria-label="Movement type" value={type} onChange={(e) => setType(e.target.value)}>
+          <select className="form-control" style={{ maxWidth: 200 }} aria-label="Movement type" value={type} onChange={(e) => setType(e.target.value)}>
             <option value="">All types</option>
             <option value="ORDER">Orders</option>
             <option value="ADJUSTMENT">Adjustments</option>

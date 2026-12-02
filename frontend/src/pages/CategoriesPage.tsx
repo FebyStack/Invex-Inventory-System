@@ -79,7 +79,7 @@ export default function CategoriesPage() {
                 {filtered.map((c) => {
                   const color = colorFor(c);
                   return (
-                    <div key={c.id} className="cat-card" onClick={canEdit ? () => setEditing(c) : undefined} style={canEdit ? undefined : { cursor: 'default' }}>
+                    <div key={c.id} className={canEdit ? 'cat-card' : 'cat-card static'} onClick={canEdit ? () => setEditing(c) : undefined}>
                       {canEdit && (
                         <div className="cat-actions">
                           <button type="button" className="action-btn edit-btn" title="Edit category" aria-label={`Edit ${c.name}`} onClick={(e) => { e.stopPropagation(); setEditing(c); }}>

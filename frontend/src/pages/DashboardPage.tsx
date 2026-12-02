@@ -73,38 +73,32 @@ function AreaChart({ series, days }: { series: Point[]; days: number }) {
   const dayIdx = Array.from({ length: labelCount }, (_, i) => Math.round((i / Math.max(labelCount - 1, 1)) * (n - 1)));
   return (
     <svg id="area-chart" width="100%" height="200" viewBox="0 0 800 200" preserveAspectRatio="none" role="img" aria-label={label}>
-      <defs>
-        <linearGradient id="inGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.25" />
-          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
-        </linearGradient>
-      </defs>
       {ticks.map((v, i) => {
         const y = pad.t + (i / (ticks.length - 1)) * ch;
         return (
           <g key={i}>
-            <line x1={pad.l} y1={y} x2={w - pad.r} y2={y} stroke="var(--border)" strokeWidth="1" strokeDasharray={i === ticks.length - 1 ? undefined : '2,3'} />
-            <text x={pad.l - 8} y={y + 3} textAnchor="end" fontSize="9" fill="var(--fg-4)" fontFamily="DM Mono, monospace">{v}</text>
+            <line x1={pad.l} y1={y} x2={w - pad.r} y2={y} style={{ stroke: i === ticks.length - 1 ? 'var(--border-strong)' : 'var(--border)' }} strokeWidth="1" />
+            <text x={pad.l - 8} y={y + 3} textAnchor="end" fontSize="11" style={{ fill: 'var(--fg-3)' }}>{v}</text>
           </g>
         );
       })}
       {dayIdx.map((idx, i) => (
-        <text key={i} x={xAt(idx)} y={h - 8} textAnchor="middle" fontSize="9" fill="var(--fg-4)" fontFamily="DM Mono, monospace">d{idx + 1}</text>
+        <text key={i} x={xAt(idx)} y={h - 6} textAnchor="middle" fontSize="11" style={{ fill: 'var(--fg-3)' }}>d{idx + 1}</text>
       ))}
-      <path d={area} fill="url(#inGrad)" />
-      <path d={toPath(inPts)} fill="none" stroke="var(--accent)" strokeWidth="1.5" />
-      <path d={toPath(outPts)} fill="none" stroke="var(--accent-cool)" strokeWidth="1.3" strokeDasharray="3,3" />
+      <path d={area} style={{ fill: 'var(--accent-soft)' }} />
+      <path d={toPath(inPts)} fill="none" style={{ stroke: 'var(--accent)' }} strokeWidth="2" />
+      <path d={toPath(outPts)} fill="none" style={{ stroke: 'var(--accent-cool)' }} strokeWidth="2" strokeDasharray="4,4" />
     </svg>
   );
 }
 
-// Inventory bin-tag palette from the old dashboard.
-const PALETTE = ['#E0A458', '#7892A3', '#88A37C', '#C97879', '#9088B0', '#B68563', '#5BB873', '#9AA8B8'];
+// Apple system colours (theme tokens), one per category slice.
+const PALETTE = ['var(--accent)', 'var(--tag-amber)', 'var(--tag-sage)', 'var(--tag-rose)', 'var(--tag-violet)', 'var(--tag-steel)', 'var(--tag-clay)', 'var(--fg-4)'];
 
 function CategoryDonut({ categories }: { categories: Category[] }) {
   const data = categories.map((c) => ({ name: c.category_name, value: Number(c.total_quantity || 0) })).filter((c) => c.value > 0);
   if (data.length === 0) {
-    return <svg id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }}><text x="140" y="140" textAnchor="middle" fill="var(--fg-4)" fontSize="12">No stock data</text></svg>;
+    return <svg id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }}><text x="140" y="140" textAnchor="middle" fontSize="14" style={{ fill: 'var(--fg-3)' }}>No stock data</text></svg>;
   }
   const total = data.reduce((s, d) => s + d.value, 0);
   const cx = 140, cy = 140, r = 100, ir = 64;
@@ -118,22 +112,22 @@ function CategoryDonut({ categories }: { categories: Category[] }) {
     const b1 = data.length === 1 ? a1 - 0.0001 : a1;
     const p = (rad: number, a: number) => `${cx + rad * Math.cos(a)},${cy + rad * Math.sin(a)}`;
     const dPath = `M${p(r, a0)} A${r},${r} 0 ${large} 1 ${p(r, b1)} L${p(ir, b1)} A${ir},${ir} 0 ${large} 0 ${p(ir, a0)} Z`;
-    return <path key={d.name} d={dPath} fill={PALETTE[i % PALETTE.length]} opacity="0.92"><title>{`${d.name}: ${fmtNum(d.value)}`}</title></path>;
+    return <path key={d.name} d={dPath} style={{ fill: PALETTE[i % PALETTE.length] }}><title>{`${d.name}: ${fmtNum(d.value)}`}</title></path>;
   });
   return (
     <>
       <svg id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }} role="img" aria-label={`Stock by category, ${fmtNum(total)} units`}>
         {slices}
-        <text x={cx} y={cy - 4} textAnchor="middle" fill="var(--fg-1)" fontSize="22" fontWeight="500" fontFamily="DM Sans, sans-serif">{fmtNum(total)}</text>
-        <text x={cx} y={cy + 16} textAnchor="middle" fill="var(--fg-4)" fontSize="11" fontFamily="DM Mono, monospace" letterSpacing="0.5">UNITS</text>
+        <text x={cx} y={cy + 4} textAnchor="middle" fontSize="28" fontWeight="700" style={{ fill: 'var(--fg-1)', letterSpacing: '-0.02em' }}>{fmtNum(total)}</text>
+        <text x={cx} y={cy + 24} textAnchor="middle" fontSize="13" fontWeight="600" style={{ fill: 'var(--fg-3)' }}>units</text>
       </svg>
-      <div id="pie-legend" style={{ flex: 1, paddingLeft: 32, maxHeight: 280, overflowY: 'auto' }}>
+      <div id="pie-legend" className="dash-legend">
         {data.map((d, i) => (
-          <div key={d.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
-            <span style={{ width: 10, height: 10, borderRadius: 2, background: PALETTE[i % PALETTE.length], flexShrink: 0 }} />
-            <span style={{ flex: 1, color: 'var(--fg-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: 'var(--fg-3)' }}>{fmtNum(d.value)}</span>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: 'var(--fg-4)', minWidth: 42, textAlign: 'right' }}>{((d.value / total) * 100).toFixed(1)}%</span>
+          <div key={d.name} className="dash-legend-row">
+            <span className="dash-legend-swatch" style={{ background: PALETTE[i % PALETTE.length] }} />
+            <span className="dash-legend-name">{d.name}</span>
+            <span className="dash-legend-val">{fmtNum(d.value)}</span>
+            <span className="dash-legend-pct">{((d.value / total) * 100).toFixed(1)}%</span>
           </div>
         ))}
       </div>
@@ -142,7 +136,7 @@ function CategoryDonut({ categories }: { categories: Category[] }) {
 }
 
 const tail = <T,>(arr: T[], n: number) => arr.slice(Math.max(arr.length - n, 0));
-const note = (text: string, padding = '24px') => <div style={{ padding, textAlign: 'center', color: 'var(--fg-4)', fontSize: 13 }}>{text}</div>;
+const note = (text: string, padding = '24px') => <div style={{ padding, textAlign: 'center', color: 'var(--fg-3)', fontSize: 14 }}>{text}</div>;
 
 export default function DashboardPage() {
   const nav = useNavigate();
@@ -169,11 +163,11 @@ export default function DashboardPage() {
     },
     {
       tag: 'steel', label: 'Orders · 7d', value: s?.ordersThisWeek, hint: 'throughput · last week',
-      delta: delta(s && (s.ordersLastWeek > 0 || s.ordersThisWeek > 0) ? s.ordersThisWeek - s.ordersLastWeek : null), spark: inSeries, color: 'var(--accent)',
+      delta: delta(s && (s.ordersLastWeek > 0 || s.ordersThisWeek > 0) ? s.ordersThisWeek - s.ordersLastWeek : null), spark: inSeries, color: 'var(--accent-cool)',
     },
     {
       tag: 'sage', label: 'Active sites', value: s?.activeLocations, hint: s?.activeLocations === 1 ? 'tracked location' : 'tracked locations',
-      delta: delta(null), spark: s ? Array(8).fill(s.activeLocations || 0) : [], color: 'var(--fg-4)',
+      delta: delta(null), spark: s ? Array(8).fill(s.activeLocations || 0) : [], color: 'var(--success)',
     },
   ];
 
@@ -199,7 +193,7 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <section>
+      <section className="dash-page">
         {dash.error && <div style={{ marginBottom: 16 }}><ErrorText message={dash.error} /></div>}
 
         <div className="dash-stats">
@@ -226,7 +220,7 @@ export default function DashboardPage() {
               <div className="legend-group">
                 <span className="legend-dot in">In</span>
                 <span className="legend-dot out">Out</span>
-                <div style={{ width: 1, height: 12, background: 'var(--border)' }} />
+                <div style={{ width: 1, height: 16, background: 'var(--border)' }} />
                 <div className="range-toggle" role="group" aria-label="Chart range">
                   {[7, 30, 90].map((d) => (
                     <button key={d} className={days === d ? 'active' : ''} aria-pressed={days === d} onClick={() => setDays(d)}>{d}d</button>
@@ -237,7 +231,7 @@ export default function DashboardPage() {
 
             <div className="chart-card"><AreaChart series={series} days={days} /></div>
 
-            <div style={{ marginTop: 40 }}>
+            <div style={{ marginTop: 32 }}>
               <div className="section-head">
                 <div>
                   <div className="section-title">Needs attention</div>
@@ -263,7 +257,7 @@ export default function DashboardPage() {
                           {stock}<span className="max">{p.reorder_level}</span>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                          <span className={`status-badge ${isOut ? 'status-out-of-stock' : 'status-low-stock'}`}>{isOut ? 'OUT' : 'LOW'}</span>
+                          <span className={`status-badge ${isOut ? 'status-out-of-stock' : 'status-low-stock'}`}>{isOut ? 'Out' : 'Low'}</span>
                         </div>
                       </div>
                     );
@@ -273,13 +267,15 @@ export default function DashboardPage() {
           </div>
 
           <div>
-            <div style={{ marginBottom: 18 }}>
-              <div className="section-title">Activity</div>
-              <div className="section-sub">Recent changes</div>
+            <div className="section-head">
+              <div>
+                <div className="section-title">Activity</div>
+                <div className="section-sub">Recent changes</div>
+              </div>
             </div>
             <div className="activity-list" id="movements-list">
-              {!dash.data ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>{dash.error ? 'Could not load activity.' : 'Loading…'}</div>
-                : dash.data.recentActivity.length === 0 ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>No recent activity</div>
+              {!dash.data ? <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--fg-3)', fontSize: 14 }}>{dash.error ? 'Could not load activity.' : 'Loading…'}</div>
+                : dash.data.recentActivity.length === 0 ? <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--fg-3)', fontSize: 14 }}>No recent activity</div>
                 : dash.data.recentActivity.map((m, i) => {
                   const qty = Number(m.quantity_change || 0);
                   const isIn = qty > 0;
@@ -298,14 +294,14 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div style={{ marginTop: 40 }}>
+        <div style={{ marginTop: 32 }}>
           <div className="section-head">
             <div>
               <div className="section-title">Stock by category</div>
               <div className="section-sub">Product distribution across categories</div>
             </div>
           </div>
-          <div className="chart-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 16 }}>
+          <div className="chart-card dash-cat-card">
             <CategoryDonut categories={dash.data?.charts.stockByCategory ?? []} />
           </div>
         </div>

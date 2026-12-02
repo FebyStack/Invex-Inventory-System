@@ -148,60 +148,64 @@
   color: var(--fg-4);
 }
 
-/* ── Stock history page (was an inline <style> in stock-history.html; scoped so its generic names can't clash) ── */
-.stock-history-page .history-header { display: flex; align-items: center; gap: 16px; margin-bottom: 24px; }
+/* ── Stock history page: product header, type filter, movements as a grouped list in one card ── */
+.stock-history-page .history-header { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
 .stock-history-page .back-btn {
-  width: 34px; height: 34px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--fg-2);
-  cursor: pointer;
+  width: 36px; height: 36px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--fg-1);
   display: flex; align-items: center; justify-content: center;
-  transition: all 150ms ease;
+  transition: background-color 150ms ease, transform 300ms var(--ease-out);
 }
-.stock-history-page .back-btn:hover { background: var(--hover); color: var(--fg-1); }
-.stock-history-page .product-info h2 { font-size: 16px; font-weight: 500; color: var(--fg-1); }
-.stock-history-page .product-info .sku { font-size: 12px; color: var(--fg-4); font-family: var(--font-mono); margin-top: 2px; }
-.stock-history-page .timeline { position: relative; padding-left: 32px; }
-.stock-history-page .timeline::before {
-  content: '';
-  position: absolute;
-  left: 11px; top: 0; bottom: 0;
-  width: 1px;
-  background: var(--border);
+.stock-history-page .back-btn:hover { background: var(--fill-strong); }
+.stock-history-page .back-btn:active { transform: scale(0.92); transition-duration: 80ms; }
+.stock-history-page .product-info h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--fg-1); }
+.stock-history-page .product-info .sku { margin-top: 2px; font-family: var(--font-mono); font-size: 13px; color: var(--fg-3); }
+.stock-history-page .filter-bar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+.stock-history-page .filter-bar .form-control { height: 36px; font-size: 14px; }
+.stock-history-page .timeline,
+.stock-history-page .empty-state {
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
 }
+.stock-history-page .timeline { overflow: hidden; }
 .stock-history-page .timeline-item {
   position: relative;
-  padding: 16px 20px;
-  margin-bottom: 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  transition: border-color 150ms ease;
+  padding: 12px 16px 12px 44px;
+  transition: background-color 120ms ease;
 }
-.stock-history-page .timeline-item:hover { border-color: var(--border-strong); }
+.stock-history-page .timeline-item:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 44px; right: 0; bottom: 0;
+  height: 1px;
+  background: var(--border);
+}
+.stock-history-page .timeline-item:hover { background: var(--hover); }
 .stock-history-page .timeline-dot {
   position: absolute;
-  left: -27px; top: 20px;
-  width: 10px; height: 10px;
+  left: 18px; top: 19px;
+  width: 8px; height: 8px;
   border-radius: 50%;
   background: var(--fg-3);
-  border: 2px solid var(--bg);
+  box-shadow: 0 0 0 4px var(--fill);
 }
-.stock-history-page .timeline-dot.dot-in { background: var(--success); }
-.stock-history-page .timeline-dot.dot-out { background: var(--danger); }
-.stock-history-page .timeline-dot.dot-adjustment { background: var(--warning); }
+.stock-history-page .timeline-dot.dot-in { background: var(--success); box-shadow: 0 0 0 4px var(--success-soft); }
+.stock-history-page .timeline-dot.dot-out { background: var(--danger); box-shadow: 0 0 0 4px var(--danger-soft); }
+.stock-history-page .timeline-dot.dot-adjustment { background: var(--warning); box-shadow: 0 0 0 4px var(--warning-soft); }
 .stock-history-page .timeline-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-.stock-history-page .timeline-main { flex: 1; }
-.stock-history-page .timeline-type { font-size: 13px; font-weight: 500; color: var(--fg-1); }
-.stock-history-page .timeline-meta { font-size: 11px; color: var(--fg-4); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 12px; }
-.stock-history-page .timeline-meta span { display: inline-flex; align-items: center; gap: 4px; }
-.stock-history-page .timeline-qty { font-family: var(--font-mono); font-size: 14px; font-weight: 500; white-space: nowrap; }
+.stock-history-page .timeline-main { flex: 1; min-width: 0; }
+.stock-history-page .timeline-type { font-size: 15px; font-weight: 500; color: var(--fg-1); letter-spacing: -0.012em; }
+.stock-history-page .timeline-meta { display: flex; flex-wrap: wrap; margin-top: 2px; font-size: 13px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.stock-history-page .timeline-meta span:not(:last-child)::after { content: '·'; margin: 0 6px; color: var(--fg-4); }
+.stock-history-page .timeline-qty { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stock-history-page .timeline-qty.positive { color: var(--success); }
 .stock-history-page .timeline-qty.negative { color: var(--danger); }
-.stock-history-page .timeline-notes { font-size: 12px; color: var(--fg-3); margin-top: 6px; font-style: italic; }
-.stock-history-page .filter-bar { display: flex; gap: 10px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
-.stock-history-page .empty-state { text-align: center; padding: 60px 20px; color: var(--fg-4); font-size: 13px; }
+.stock-history-page .timeline-notes { margin-top: 4px; font-size: 13px; color: var(--fg-2); }
 
 /* Row actions stay on one line */
 .products-page td:last-child { white-space: nowrap; }

@@ -1,110 +1,93 @@
-.tabs { display:flex; gap:0; border-bottom:1px solid var(--border); margin-bottom:0; overflow-x:auto; }
-.tab-btn { white-space:nowrap; padding:10px 20px; background:transparent; border:none; color:var(--fg-3); font-size:13px; font-weight:500; cursor:pointer; position:relative; transition:color 150ms ease; }
-.tab-btn:hover { color:var(--fg-1); }
-.tab-btn.active { color:var(--fg-1); }
-.tab-btn.active::after { content:''; position:absolute; bottom:-1px; left:0; right:0; height:2px; background:var(--fg-1); border-radius:2px 2px 0 0; }
-.tab-panel { display:none; padding:24px 0; }
-.tab-panel.active { display:block; }
-.report-actions { display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap; align-items:center; }
-.export-btn { display:inline-flex; align-items:center; gap:6px; padding:0 12px; height:32px; border-radius:6px; font-size:12px; font-weight:500; cursor:pointer; border:1px solid var(--border-strong); background:transparent; color:var(--fg-2); transition:all 150ms ease; }
-.export-btn:hover { background:var(--hover); color:var(--fg-1); }
-.stat-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:16px; margin-bottom:24px; }
-.stat-card { border:1px solid var(--border); border-radius:8px; padding:16px 20px; }
-.stat-card .label { font-size:11px; color:var(--fg-4); text-transform:uppercase; letter-spacing:0.04em; font-weight:500; }
-.stat-card .value { font-size:22px; font-weight:500; color:var(--fg-1); margin-top:4px; font-family:var(--font-mono); }
-.badge-low,.badge-out,.badge-ok,.badge-expired,.badge-soon { display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:500; font-family:var(--font-mono); }
-.badge-low::before,.badge-out::before,.badge-ok::before,.badge-expired::before,.badge-soon::before { content:''; width:6px; height:6px; border-radius:50%; flex-shrink:0; }
-.badge-low { color:var(--warning); } .badge-low::before { background:var(--warning); }
-.badge-out { color:var(--danger); } .badge-out::before { background:var(--danger); }
-.badge-ok { color:var(--success); } .badge-ok::before { background:var(--success); }
-.badge-expired { color:var(--danger); } .badge-expired::before { background:var(--danger); }
-.badge-soon { color:var(--warning); } .badge-soon::before { background:var(--warning); }
-/* Scoped to the page: .empty-state and .cat-name are also defined by other page stylesheets. */
-.reports-page .empty-state { text-align:center; padding:60px 20px; color:var(--fg-4); font-size:13px; }
+/* Reports — scoped to .reports-page (the bundle merges every stylesheet).
+   Badges (.badge-*) and tables come from style.css. */
 
-/* ── Overview: Stock by category + Inventory value ── */
-.reports-overview {
+/* Tabs: Apple segmented control */
+.reports-page .tabs {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--fill);
+}
+.reports-page .tab-btn {
+  min-height: 28px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 200ms ease, color 200ms ease, box-shadow 200ms ease, transform 300ms var(--ease-out);
+}
+.reports-page .tab-btn:hover:not(.active) { color: var(--fg-1); }
+.reports-page .tab-btn:active { transform: scale(0.97); transition-duration: 80ms; }
+.reports-page .tab-btn.active { background: #636366; color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+body.light .reports-page .tab-btn.active { background: #fff; color: var(--fg-1); box-shadow: 0 2px 6px rgba(0,0,0,0.12), 0 0 0 0.5px rgba(0,0,0,0.04); }
+
+.reports-page .tab-panel { display: none; padding-top: 20px; }
+.reports-page .tab-panel.active { display: block; }
+
+.reports-page .report-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+
+/* Export buttons: grey capsule (secondary .btn-sm look) */
+.reports-page .export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--fg-1);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 150ms ease, transform 300ms var(--ease-out);
+}
+.reports-page .export-btn:hover { background: var(--fill-strong); }
+.reports-page .export-btn:active { transform: scale(0.97); transition-duration: 80ms; }
+.reports-page td .export-btn { height: 28px; padding: 0 10px; font-size: 12px; }
+
+/* Stock summary KPI tiles */
+.reports-page .stat-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 48px;
-  padding: 8px 0 32px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
 }
-.overview-block { min-width: 0; display: flex; flex-direction: column; }
-.overview-head { margin-bottom: 24px; }
-.overview-title {
-  font-size: 18px;
-  font-weight: 500;
-  color: var(--fg-1);
+.reports-page .stat-card {
+  min-width: 0;
+  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+}
+.reports-page .stat-card .label { font-size: 13px; font-weight: 600; color: var(--fg-3); }
+.reports-page .stat-card .value {
+  margin-top: 6px;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
   letter-spacing: -0.02em;
-}
-.overview-sub {
-  font-size: 12px;
-  color: var(--fg-4);
-  margin-top: 4px;
-}
-
-/* Category bars */
-.cat-list { display: flex; flex-direction: column; gap: 18px; }
-.cat-row { display: flex; flex-direction: column; gap: 8px; }
-.cat-row-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: 13px;
-}
-.reports-page .cat-name { color: var(--fg-1); font-weight: 500; }
-.cat-meta {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--fg-3);
-  letter-spacing: 0.02em;
-}
-.cat-meta .dot { color: var(--fg-4); margin: 0 6px; }
-.cat-bar {
-  height: 4px;
-  background: var(--border);
-  border-radius: 2px;
-  overflow: hidden;
-}
-.cat-bar > span {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  border-radius: 2px;
-  transition: width 400ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-/* Inventory value */
-.inv-value-row {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-.inv-value {
-  font-size: 56px;
-  font-weight: 500;
   color: var(--fg-1);
-  letter-spacing: -0.04em;
-  line-height: 1;
-}
-.inv-delta {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  letter-spacing: 0.02em;
-}
-.inv-delta.up { color: var(--success); }
-.inv-delta.down { color: var(--danger); }
-.inv-chart {
-  margin-top: 24px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 16px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-@media (max-width: 900px) {
-  .reports-overview { grid-template-columns: 1fr; gap: 32px; }
-  .inv-value { font-size: 44px; }
+@media (max-width: 640px) {
+  /* Four segments share the width; long labels wrap onto a second line. */
+  .reports-page .tabs { display: grid; width: 100%; }
+  .reports-page .tab-btn { min-height: 32px; padding: 4px 6px; white-space: normal; line-height: 1.2; }
+  .reports-page .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .reports-page .stat-card { padding: 14px; }
+  .reports-page .stat-card:last-child { grid-column: 1 / -1; }
+  .reports-page .stat-card .value { font-size: 28px; }
+  /* Codes and dates stay whole; the table scrolls sideways inside its card instead. */
+  .reports-page td { white-space: nowrap; }
 }

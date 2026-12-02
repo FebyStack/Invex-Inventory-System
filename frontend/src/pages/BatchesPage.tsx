@@ -45,11 +45,13 @@ export default function BatchesPage() {
 
       <section className="page-shell">
         <div className="tab-bar">
-          {FILTERS.map(([key, label]) => (
-            <button key={key} className={filter === key ? 'active' : ''} onClick={() => setFilter(key)}>
-              {label} <span className="count-pill">{batches.filter((b) => matches(key, b.status)).length}</span>
-            </button>
-          ))}
+          <div className="segmented">
+            {FILTERS.map(([key, label]) => (
+              <button key={key} className={filter === key ? 'active' : ''} onClick={() => setFilter(key)}>
+                {label} <span className="count-pill">{batches.filter((b) => matches(key, b.status)).length}</span>
+              </button>
+            ))}
+          </div>
           <div style={{ flex: 1 }} />
           <div className="search">
             <input type="text" placeholder="Search product or SKU…" aria-label="Search batches" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -60,20 +62,20 @@ export default function BatchesPage() {
         <div className="list-wrap">
           <table className="list-table">
             <thead>
-              <tr><th>Batch #</th><th>Product</th><th>Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr>
+              <tr><th>Batch #</th><th>Product</th><th className="num">Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr>
             </thead>
             <tbody>
               {!data && <tr><td colSpan={7} className="list-loading" role={error ? 'alert' : undefined}>{error || 'Loading batches…'}</td></tr>}
               {data && data.length > 0 && shown.length === 0 && <tr><td colSpan={7} className="list-loading">No batches match the current filter.</td></tr>}
               {shown.map((b) => (
                 <tr key={b.id}>
-                  <td className="mono" style={{ fontSize: 11, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
+                  <td className="mono">{b.batch_no || '—'}</td>
                   <td><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></td>
                   <td className="num">{b.quantity ?? 0}</td>
-                  <td className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
-                  <td className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
-                  <td className="mono" style={{ fontSize: 11, color: 'var(--fg-3)' }}>{b.location_name ? b.location_name.slice(0, 6).toUpperCase() : '—'}</td>
-                  <td><span className={`pill ${b.status === 'expired' ? 'danger' : b.status === 'expiring' ? 'warning' : 'success'}`}>{b.status.toUpperCase()}</span></td>
+                  <td className="muted" style={{ whiteSpace: 'nowrap' }}>{fmtDate(b.manufacture_date || b.created_at)}</td>
+                  <td style={{ whiteSpace: 'nowrap', color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
+                  <td className="mono muted">{b.location_name ? b.location_name.slice(0, 6).toUpperCase() : '—'}</td>
+                  <td><span className={`pill ${b.status === 'expired' ? 'danger' : b.status === 'expiring' ? 'warning' : 'success'}`}>{b.status}</span></td>
                 </tr>
               ))}
             </tbody>

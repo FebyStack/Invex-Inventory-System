@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { isSuperAdmin } from '@/lib/session';
@@ -13,8 +13,7 @@ const FIELDS = ['name', 'contact_person', 'phone', 'email', 'address_line', 'bar
 type Form = Record<(typeof FIELDS)[number], string>;
 
 const initialsOf = (name: string) => String(name || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
-const optional = <span style={{ color: 'var(--fg-4)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span>;
-const twoCols: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
+const optional = <span style={{ color: 'var(--fg-4)', fontWeight: 400 }}>(optional)</span>;
 
 export default function SuppliersPage() {
   const canEdit = isSuperAdmin(); // the server allows create, edit and delete for super admins only
@@ -80,11 +79,11 @@ export default function SuppliersPage() {
                     </div>
                   </td>
                   <td>
-                    <div style={{ color: 'var(--fg-1)', fontSize: 13 }}>{s.contact_person || '—'}</div>
-                    <div style={{ color: 'var(--fg-4)', fontSize: 11 }}>{s.email || ''}</div>
+                    <div style={{ color: 'var(--fg-1)' }}>{s.contact_person || '—'}</div>
+                    <div style={{ color: 'var(--fg-3)', fontSize: 13 }}>{s.email || ''}</div>
                   </td>
                   <td className="muted">{[s.city, s.province].filter(Boolean).join(', ') || '—'}</td>
-                  <td className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{s.phone || '—'}</td>
+                  <td className="muted" style={{ whiteSpace: 'nowrap' }}>{s.phone || '—'}</td>
                   <td className="right">
                     {canEdit && (
                       <div className="row-actions">
@@ -101,14 +100,13 @@ export default function SuppliersPage() {
               ))}
             </tbody>
           </table>
+          {suppliers?.length === 0 && (
+            <div className="list-empty">
+              <div className="title">No suppliers yet</div>
+              <div>Add your first supplier to start receiving stock.</div>
+            </div>
+          )}
         </div>
-
-        {suppliers?.length === 0 && (
-          <div className="list-empty">
-            <div className="title">No suppliers yet</div>
-            <div>Add your first supplier to start receiving stock.</div>
-          </div>
-        )}
 
         {editing && <SupplierDialog supplier={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
         {deleting && (
@@ -150,23 +148,23 @@ function SupplierDialog({ supplier, onClose, onSaved }: { supplier: Supplier | n
             <label htmlFor="sup-name">Company name</label>
             <input type="text" id="sup-name" className="form-control" required autoFocus placeholder="e.g. Northwind Electronics" value={f.name} onChange={(e) => setF((s) => ({ ...s, name: e.target.value }))} />
           </div>
-          <div style={twoCols}>
+          <div className="form-2col">
             <div className="form-group"><label htmlFor="sup-contact">Contact person {optional}</label>{input('contact_person', 'sup-contact', 'Full name')}</div>
             <div className="form-group"><label htmlFor="sup-phone">Phone {optional}</label>{input('phone', 'sup-phone', '+63 912 345 6789')}</div>
           </div>
           <div className="form-group"><label htmlFor="sup-email">Email {optional}</label>{input('email', 'sup-email', 'contact@supplier.com', 'email')}</div>
 
-          <details className="address-disclosure" style={{ marginTop: 8 }}>
-            <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--fg-3)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '8px 0', userSelect: 'none' }}>
+          <details className="address-disclosure" style={{ marginTop: 4 }}>
+            <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 500, color: 'var(--accent)', padding: '8px 0', userSelect: 'none' }}>
               Add address details (optional)
             </summary>
             <div style={{ marginTop: 12 }}>
               <div className="form-group"><label htmlFor="sup-address">Street address</label>{input('address_line', 'sup-address', 'Building, street, unit')}</div>
-              <div style={twoCols}>
+              <div className="form-2col">
                 <div className="form-group"><label htmlFor="sup-barangay">Barangay</label>{input('barangay', 'sup-barangay', 'Barangay')}</div>
                 <div className="form-group"><label htmlFor="sup-city">City / Municipality</label>{input('city', 'sup-city', 'City')}</div>
               </div>
-              <div style={twoCols}>
+              <div className="form-2col">
                 <div className="form-group"><label htmlFor="sup-province">Province</label>{input('province', 'sup-province', 'Province')}</div>
                 <div className="form-group"><label htmlFor="sup-postal">Postal code</label>{input('postal_code', 'sup-postal', 'e.g. 6000')}</div>
               </div>

@@ -18,7 +18,8 @@ type Product = { id: number; name: string; sku: string };
 type Status = { type: string; label: string; tone: string };
 
 const SWATCHES = ['#7C7CFF', '#5EEAD4', '#FBBF24', '#F472B6', '#A78BFA', '#F87171', '#4ADE80', '#60A5FA'];
-const FALLBACK_DOTS = ['#7C7CFF', '#F472B6', '#FBBF24', '#A78BFA', '#F87171', '#5EEAD4', '#4ADE80', '#60A5FA'];
+// Display-only dots for locations saved without a colour (theme tokens, so they adapt to dark/light).
+const FALLBACK_DOTS = ['var(--accent)', 'var(--tag-rose)', 'var(--tag-amber)', 'var(--tag-violet)', 'var(--tag-clay)', 'var(--tag-steel)', 'var(--tag-sage)'];
 const isHex = (c: unknown): c is string => typeof c === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
 const dotFor = (loc: { color: string | null }, idx: number) => (isHex(loc.color) ? loc.color : FALLBACK_DOTS[idx % FALLBACK_DOTS.length]);
 const fmt = (n: unknown) => Number(n).toLocaleString();
@@ -46,8 +47,8 @@ const CheckBlock = ({ title, sub }: { title: string; sub: string }) => (
     <div className="sub">{sub}</div>
   </div>
 );
-const subtitleStyle: CSSProperties = { fontSize: 11, color: 'var(--fg-4)', margin: '0 0 16px' };
-const labelStyle: CSSProperties = { display: 'block', marginBottom: 8, fontSize: 11, fontWeight: 500, color: 'var(--fg-3)', textTransform: 'uppercase', letterSpacing: '0.02em' };
+const subtitleStyle: CSSProperties = { fontSize: 14, color: 'var(--fg-3)', margin: '-8px 0 18px' };
+const labelStyle: CSSProperties = { display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 500, color: 'var(--fg-2)' };
 const rowStyle: CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center' };
 
 export default function LocationsPage() {
@@ -83,7 +84,7 @@ export default function LocationsPage() {
     <div className="loc-search-bar">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
       <input type="text" className="form-control" placeholder="Search products by name, SKU, or category…" aria-label="Search products"
-        style={{ maxWidth: 360, height: 34, fontSize: 12 }} value={search} onChange={(e) => setSearch(e.target.value)} />
+        value={search} onChange={(e) => setSearch(e.target.value)} />
     </div>
   );
   const noResults = <div className="search-no-results empty-state" style={{ padding: '32px 0' }}>No products matching "{search.trim()}"</div>;
@@ -246,9 +247,11 @@ export default function LocationsPage() {
             </div>
           ) : (
             <>
-              {chip(summary.global, 0, isAll, () => select('all'))}
-              {summary.locations.map((l, i) => chip(l, i + 1, l.id === active, () => select(l.id)))}
-              {superAdmin && <button type="button" className="loc-chip add" onClick={() => setAdding(true)}><PlusIcon size={12} />New location</button>}
+              <div className="loc-segments">
+                {chip(summary.global, 0, isAll, () => select('all'))}
+                {summary.locations.map((l, i) => chip(l, i + 1, l.id === active, () => select(l.id)))}
+              </div>
+              {superAdmin && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAdding(true)}><PlusIcon size={12} />New location</button>}
             </>
           )}
         </div>
@@ -262,7 +265,7 @@ export default function LocationsPage() {
                 <div className="loc-meta">{loc.city || '—'} · {loc.region || '—'}</div>
               </div>
               {!isAll && superAdmin && (
-                <button type="button" className="btn btn-sm" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => setDeleting(summary.locations[idx])}>
+                <button type="button" className="btn btn-sm loc-delete" onClick={() => setDeleting(summary.locations[idx])}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></svg>
                   Delete location
                 </button>
@@ -480,16 +483,16 @@ function ImportStockDialog({ products, locations, active, onClose, onDone }: {
               </div>
             )}
 
-            <div className="total-preview" style={{ flexDirection: 'column', gap: 6 }}>
+            <div className="total-preview" style={{ flexDirection: 'column', gap: 8 }}>
               <div style={rowStyle}>
                 <span className="label">Current stock</span>
-                <span className="value" style={{ fontSize: 13, color: 'var(--fg-3)' }}>{fmt(stock)}</span>
+                <span className="value" style={{ fontSize: 14, fontWeight: 500, color: 'var(--fg-3)' }}>{fmt(stock)}</span>
               </div>
               <div style={rowStyle}>
                 <span className="label">Quantity to add</span>
-                <span className="value" style={{ fontSize: 13, color: 'var(--success)' }}>{add > 0 ? `+${fmt(add)}` : '+0'}</span>
+                <span className="value" style={{ fontSize: 14, fontWeight: 500, color: 'var(--success)' }}>{add > 0 ? `+${fmt(add)}` : '+0'}</span>
               </div>
-              <div style={{ ...rowStyle, borderTop: '1px solid var(--border)', paddingTop: 6 }}>
+              <div style={{ ...rowStyle, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
                 <span className="label" style={{ fontWeight: 600, color: 'var(--fg-2)' }}>New total</span>
                 <span className="value" style={{ fontWeight: 600, color: 'var(--fg-1)' }}>{fmt(stock + add)}</span>
               </div>

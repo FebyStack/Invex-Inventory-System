@@ -89,6 +89,13 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
   (`src/components/NotificationsBell.tsx`) uses `/ws?token=` plus a 5-minute poll. The Vite build puts every stylesheet in one bundle, so page styles must
   be scoped: `login.css`/`register.css` rules sit under `.auth-page` (unscoped, their `.btn`, `h1` and `.form-group`
   restyled the whole app).
+- **Look (Apple-style redesign, 2026-12-02, branch `apple-redesign`)**: tokens for dark (`:root`, default) and light
+  (`body.light`, saved as `localStorage.invex_theme`, applied before first paint by a script in `index.html`) live in
+  `src/styles/style.css` with the shared parts (buttons, fields, tables, pills, dialogs, large page titles); the shell
+  (fixed sidebar, solid top bar with `.topbar-actions` for the bell and the Ask Invex button, phone drawer) is
+  `sidebar.css` + `AppLayout.tsx`. Flat surfaces, no blur, system font, Apple blue accent, status colours only for
+  stock state. `Modal.tsx` uses the `motion` package: scale-in on desktop, drag-to-dismiss bottom sheet under 640px.
+  Every page stylesheet is scoped to its page root class. Visual-only change; spec settled with Febriel on 2026-12-02.
 - **Soft deletes everywhere**: `is_deleted` + `deleted_at`, set by `trg_*_soft_delete` triggers; `active_*` views hide
   deleted rows.
 - **Notifications**: `backend/services/notificationService.js` scans every 15 minutes for low stock and expiring
@@ -249,4 +256,9 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   `leo-fixes` (PR into `leo`): pool export, no super_admin fallback, id-based account link, safe register, refresh,
   `/ws`, change password, admin user sync, server-side location gate, no-location pop-up, pnpm workspace.
 
-last Claude session: 2026-12-01 (leo-fixes, then admin-only-accounts: sign-up closed in Supabase mode + Users page)
+- 2026-12-02: whole frontend restyled Apple-style on branch `apple-redesign` (worktree `~/Developer/Invex-redesign`),
+  separate from Ask Invex. Febriel's choices: dark default + light, Apple blue, system font, fixed sidebar + solid top
+  bar, flat (no blur), Motion springs with phone bottom sheets, tables scroll sideways in a card on phones, comfortable
+  density. Checked on a local DB copy (`invex_redesign`, JWT sign-in, API on 3120, Vite on 5174), never Supabase.
+
+last Claude session: 2026-12-02 (Apple-style redesign of every page, branch apple-redesign)

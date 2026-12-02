@@ -16,17 +16,17 @@ const TABS = [['low-stock', 'Low Stock'], ['expiring', 'Expiring Soon'], ['stock
 type Tab = (typeof TABS)[number][0];
 const tabFromHash = (hash: string) => TABS.find(([id]) => `#${id}` === hash)?.[0];
 
-const mono = "'DM Mono',monospace";
+const mono = "var(--font-mono)"; // codes only (SKU, batch #)
 const nameStyle: CSSProperties = { fontWeight: 500, color: 'var(--fg-1)' };
-const skuStyle: CSSProperties = { fontSize: 11, color: 'var(--fg-4)', fontFamily: mono };
-const num: CSSProperties = { textAlign: 'right', fontFamily: mono };
+const skuStyle: CSSProperties = { fontSize: 12, color: 'var(--fg-3)', fontFamily: mono, marginTop: 1 };
+const num: CSSProperties = { textAlign: 'right', fontVariantNumeric: 'tabular-nums' };
 const right: CSSProperties = { textAlign: 'right' };
 const peso = (n: number) => `₱${n.toLocaleString('en', { minimumFractionDigits: 2 })}`;
 
 function expiryBadge(daysLeft: number) {
-  if (daysLeft < 0) return <span className="badge-expired">EXPIRED</span>;
-  if (daysLeft <= 7) return <span className="badge-expired">CRITICAL</span>;
-  if (daysLeft <= 30) return <span className="badge-soon">EXPIRING SOON</span>;
+  if (daysLeft < 0) return <span className="badge-expired">Expired</span>;
+  if (daysLeft <= 7) return <span className="badge-expired">Critical</span>;
+  if (daysLeft <= 30) return <span className="badge-soon">Expiring soon</span>;
   return <span className="badge-ok">OK</span>;
 }
 
@@ -79,7 +79,7 @@ export default function ReportsPage() {
           <p>Live cuts of value, throughput, and exception lists</p>
         </div>
         <div className="header-actions">
-          <select className="form-control" style={{ width: 200, height: 36, fontSize: 13 }} aria-label="Location"
+          <select className="form-control" style={{ width: 200, height: 36, fontSize: 14 }} aria-label="Location"
             value={locationId} onChange={(e) => setLocationId(e.target.value)}>
             <option value="">All Locations</option>
             {locations.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
@@ -92,7 +92,7 @@ export default function ReportsPage() {
           </button>
         </div>
       </header>
-      <section className="reports-page" style={{ padding: '0 32px' }}>
+      <section className="reports-page">
         <ErrorText message={exportError} />
         <div className="tabs" role="tablist">
           {TABS.map(([id, label]) => (
@@ -113,11 +113,11 @@ export default function ReportsPage() {
                     <td>
                       <div style={nameStyle}>{i.product_name}</div>
                       <div style={skuStyle}>{i.sku}</div>
-                      {i.location_name && <div style={{ fontSize: 10, color: 'var(--fg-3)', marginTop: 2 }}>📍 {i.location_name}</div>}
+                      {i.location_name && <div style={{ fontSize: 12, color: 'var(--fg-3)', marginTop: 2 }}>📍 {i.location_name}</div>}
                     </td>
                     <td style={{ ...num, color: out ? 'var(--danger)' : 'var(--warning)' }}>{Number(i.current_stock) || 0}</td>
                     <td style={{ ...num, color: 'var(--fg-3)' }}>{Number(i.reorder_level) || 0}</td>
-                    <td>{out ? <span className="badge-out">OUT OF STOCK</span> : <span className="badge-low">LOW STOCK</span>}</td>
+                    <td>{out ? <span className="badge-out">Out of stock</span> : <span className="badge-low">Low stock</span>}</td>
                   </tr>
                 );
               })}
@@ -129,7 +129,7 @@ export default function ReportsPage() {
 
         <div className={panel('expiring')}>
           <div className="report-actions">
-            <select className="form-control" style={{ maxWidth: 150, height: 32, fontSize: 12 }} aria-label="Expiry window"
+            <select className="form-control" style={{ maxWidth: 170, height: 36, fontSize: 14 }} aria-label="Expiry window"
               value={days} onChange={(e) => setDays(e.target.value)}>
               {['7', '30', '60', '90'].map((d) => <option key={d} value={d}>Next {d} days</option>)}
             </select>
@@ -141,7 +141,7 @@ export default function ReportsPage() {
               {!expiring.error && expiring.data?.map((i, idx) => (
                 <tr key={`${i.sku}-${i.batch_no}-${idx}`}>
                   <td><div style={nameStyle}>{i.product_name}</div><div style={skuStyle}>{i.sku}</div></td>
-                  <td style={{ fontFamily: mono, color: 'var(--fg-2)' }}>{i.batch_no || '-'}</td>
+                  <td style={{ fontFamily: mono, fontSize: 13, color: 'var(--fg-2)' }}>{i.batch_no || '-'}</td>
                   <td style={{ color: 'var(--fg-2)' }}>{i.location_name}</td>
                   <td style={num}>{Number(i.quantity) || 0}</td>
                   <td style={{ color: 'var(--fg-2)' }}>{fmtDate(i.expiry_date)}</td>
@@ -174,7 +174,7 @@ export default function ReportsPage() {
                   <td style={num}>{(parseInt(l.total_items, 10) || 0).toLocaleString()}</td>
                   <td style={num}>{peso(parseFloat(l.total_value) || 0)}</td>
                   <td style={right}>
-                    <button className="export-btn" style={{ padding: '2px 8px', fontSize: 10 }} onClick={() => exportReport('stock-report', 'xlsx', String(l.location_id))}>⬇ XLSX</button>
+                    <button className="export-btn" onClick={() => exportReport('stock-report', 'xlsx', String(l.location_id))}>⬇ XLSX</button>
                   </td>
                 </tr>
               ))}
@@ -203,7 +203,7 @@ export default function ReportsPage() {
                     <td style={{ ...num, color: positive ? 'var(--success)' : 'var(--danger)' }}>{positive ? '+' : ''}{Number(m.quantity_change) || 0}</td>
                     <td><span className={`status-badge ${positive ? 'status-in-stock' : 'status-out-of-stock'}`}>{m.source_type || '-'}</span></td>
                     <td style={{ color: 'var(--fg-3)' }}>{m.performed_by || '-'}</td>
-                    <td style={{ color: 'var(--fg-4)', fontSize: 12, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.notes || '-'}</td>
+                    <td style={{ color: 'var(--fg-3)', fontSize: 13, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.notes || '-'}</td>
                   </tr>
                 );
               })}

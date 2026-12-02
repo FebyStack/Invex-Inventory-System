@@ -36,7 +36,7 @@ export default function ReasonCodesPage() {
         </div>
       </header>
 
-      <section className="reason-codes-page" style={{ padding: '0 32px' }}>
+      <section className="reason-codes-page">
         {data && <ErrorText message={error} />}
         <div className="table-container">
         <table>
@@ -48,10 +48,10 @@ export default function ReasonCodesPage() {
               const [label, klass] = ALLOWS[item.adjustment_type] ?? ALLOWS.BOTH;
               return (
                 <tr key={item.id}>
-                  <td><span className="code-mono">{item.code}</span></td>
+                  <td><span className="sku-tag">{item.code}</span></td>
                   <td style={{ color: 'var(--fg-1)' }}>{item.description}</td>
                   <td><span className={`status-badge ${klass}`}>{label}</span></td>
-                  <td style={{ color: 'var(--fg-3)' }}>{fmtDate(item.created_at)}</td>
+                  <td style={{ color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>{fmtDate(item.created_at)}</td>
                   <td style={{ textAlign: 'right' }}>
                     <button className="action-btn delete-btn" title="Delete" aria-label={`Delete ${item.code}`} onClick={() => setDeleting(item)}>
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
@@ -62,9 +62,9 @@ export default function ReasonCodesPage() {
             })}
           </tbody>
         </table>
-        </div>
         {!data && <div className="empty-state">{error || 'Loading reason codes…'}</div>}
         {data?.length === 0 && <div className="empty-state">No reason codes yet.</div>}
+        </div>
       </section>
 
       {creating && <CodeDialog onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload(); }} />}
@@ -106,7 +106,7 @@ function CodeDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         <div className="form-group">
           <label htmlFor="code">Code</label>
           <input type="text" id="code" className="form-control" required placeholder="DAMAGED" autoFocus
-            style={{ textTransform: 'uppercase', fontFamily: "'DM Mono', monospace" }} value={code} onChange={(e) => setCode(e.target.value)} />
+            style={{ textTransform: 'uppercase', fontFamily: "var(--font-mono)" }} value={code} onChange={(e) => setCode(e.target.value)} />
         </div>
         <div className="form-group">
           <label htmlFor="description">Description</label>

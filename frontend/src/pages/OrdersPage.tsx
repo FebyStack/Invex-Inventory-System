@@ -17,10 +17,8 @@ type Named = { id: number; name: string };
 type Item = { key: number; product_id: string; quantity: string };
 
 const TABS = [['all', 'All orders'], ['IN', 'Stock in'], ['OUT', 'Sales orders'], ['TRANSFER', 'Transfers']] as const;
-const PILL: Record<OrderType, [string, string]> = { IN: ['IN', 'success'], OUT: ['OUT', 'info'], TRANSFER: ['XFER', 'warning'] };
-const grid2: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
-const legendPill: CSSProperties = { marginRight: 8, width: 45, display: 'inline-block', textAlign: 'center' };
-const legendHeading: CSSProperties = { fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fg-4)', marginBottom: 8 };
+const PILL: Record<OrderType, [string, string]> = { IN: ['IN', 'success'], OUT: ['OUT', 'info'], TRANSFER: ['XFER', 'cool'] };
+const legendPill: CSSProperties = { marginRight: 8, minWidth: 48, justifyContent: 'center' };
 
 const plus = (size: number) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
@@ -64,18 +62,18 @@ export default function OrdersPage() {
       </header>
 
       <section className="page-shell orders-page">
-        <div className="order-legend" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginBottom: 24, padding: 16, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)', borderRadius: 8 }}>
+        <div className="order-legend">
           <div>
-            <h3 style={legendHeading}>Understanding Order Types</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg-2)' }}>
+            <h3>Understanding Order Types</h3>
+            <div className="order-legend-list">
               <div><span className="pill success" style={legendPill}>IN</span> <strong>Stock In:</strong> Products arriving from suppliers into a destination location.</div>
               <div><span className="pill info" style={legendPill}>OUT</span> <strong>Sales Order:</strong> Products being dispatched from a source location to customers.</div>
-              <div><span className="pill warning" style={legendPill}>XFER</span> <strong>Internal Transfer:</strong> Moving products between your own locations.</div>
+              <div><span className="pill cool" style={legendPill}>XFER</span> <strong>Internal Transfer:</strong> Moving products between your own locations.</div>
             </div>
           </div>
           <div>
-            <h3 style={legendHeading}>Reference System &amp; SKUs</h3>
-            <p style={{ fontSize: 12, color: 'var(--fg-3)', lineHeight: 1.5, margin: 0 }}>
+            <h3>Reference System &amp; SKUs</h3>
+            <p>
               The <strong>Reference</strong> field uses a smart auto-naming system: <code>TYPE-SKU-ID</code>.{' '}
               Note that <strong>SKUs are location-specific</strong>; the system automatically tracks the unique SKU assigned to a product at its source or destination to ensure physical accuracy.
             </p>
@@ -83,18 +81,20 @@ export default function OrdersPage() {
         </div>
 
         <div className="tab-bar" id="order-tabs">
-          {TABS.map(([value, label]) => (
-            <button key={value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
-              {label} <span className="count-pill">{counts[value] ?? 0}</span>
-            </button>
-          ))}
+          <div className="segmented">
+            {TABS.map(([value, label]) => (
+              <button key={value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
+                {label} <span className="count-pill">{counts[value] ?? 0}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
+        <ErrorText message={(list && orders.error) || lookups.error} />
         <div className="list-wrap">
-          <ErrorText message={(list && orders.error) || lookups.error} />
           <table className="list-table">
             <thead>
-              <tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th>Items</th><th>Date</th><th>Status</th></tr>
+              <tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th className="num">Items</th><th>Date</th><th>Status</th></tr>
             </thead>
             <tbody>
               {!list && <tr><td colSpan={7} className="list-loading">{orders.error || 'Loading orders…'}</td></tr>}
@@ -103,13 +103,13 @@ export default function OrdersPage() {
                 const [label, klass] = PILL[o.order_type] ?? PILL.TRANSFER;
                 return (
                   <tr key={o.id}>
-                    <td className="mono" style={{ fontSize: 11, color: 'var(--fg-1)', fontWeight: 500 }}>ORD-{String(o.id).padStart(5, '0')}</td>
+                    <td className="mono" style={{ color: 'var(--fg-1)', fontWeight: 500 }}>ORD-{String(o.id).padStart(5, '0')}</td>
                     <td><span className={`pill ${klass}`}>{label}</span></td>
-                    <td className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{o.reference_no || '—'}</td>
+                    <td className="mono muted">{o.reference_no || '—'}</td>
                     <td style={{ color: 'var(--fg-1)' }}>{route(o)}</td>
-                    <td className="num" style={{ fontWeight: 500, color: 'var(--fg-1)' }}>{o.total_quantity ?? o.item_count ?? 0}</td>
-                    <td className="muted">{fmtDate(o.order_date || o.created_at)}</td>
-                    <td><span className="pill success">COMPLETED</span></td>
+                    <td className="num">{o.total_quantity ?? o.item_count ?? 0}</td>
+                    <td className="muted" style={{ whiteSpace: 'nowrap' }}>{fmtDate(o.order_date || o.created_at)}</td>
+                    <td><span className="pill success">Completed</span></td>
                   </tr>
                 );
               })}
@@ -202,7 +202,7 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error || scoped.error} />
-          <div style={grid2}>
+          <div className="form-2col">
             <div className="form-group">
               <label htmlFor="order_type">Order type</label>
               <select id="order_type" className="form-control" required value={type} onChange={(e) => setType(e.target.value as OrderType)}>
@@ -217,7 +217,7 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
             </div>
           </div>
 
-          <div style={grid2}>
+          <div className="form-2col">
             {showSource && (
               <div className="form-group">
                 <label htmlFor="source_location_id">Source</label>

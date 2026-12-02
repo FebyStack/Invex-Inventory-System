@@ -1,235 +1,187 @@
 /* ============================================
-   Categories — card grid layout (per Invex Dark spec)
+   Categories — card grid.
+   Every rule is scoped to .categories-page: the build bundles all stylesheets, and dialogs render inside the section.
    ============================================ */
 
-.cat-shell { padding: 32px; width: 100%; box-sizing: border-box; }
-
-.cat-toolbar {
+/* ── Toolbar: search field + count ── */
+.categories-page .cat-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
-.cat-toolbar .search {
-  position: relative;
-  width: 280px;
-}
-.cat-toolbar .search input {
+.categories-page .cat-toolbar .search { position: relative; width: 320px; max-width: 100%; }
+.categories-page .cat-toolbar .search::after { content: none; } /* lists.css adds a "/" hint to every .search */
+.categories-page .cat-toolbar .search input {
   width: 100%;
-  height: 32px;
-  padding: 0 12px 0 30px;
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  height: 36px;
+  padding: 0 12px 0 34px;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  background: var(--field);
   color: var(--fg-1);
-  font-size: 12px;
-  font-family: inherit;
-  transition: border-color 150ms ease;
+  font-size: 14px;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
-.cat-toolbar .search input:focus { border-color: var(--border-strong); outline: none; }
-.cat-toolbar .search svg {
+.categories-page .cat-toolbar .search input::placeholder { color: var(--fg-4); }
+.categories-page .cat-toolbar .search input:hover:not(:focus) { background: var(--field); border-color: var(--border-strong); }
+.categories-page .cat-toolbar .search input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); background: var(--surface); }
+.categories-page .cat-toolbar .search svg {
   position: absolute;
-  left: 10px;
+  left: 12px;
   top: 50%;
+  width: 15px;
+  height: 15px;
   transform: translateY(-50%);
   color: var(--fg-4);
+  pointer-events: none;
 }
-.cat-toolbar .spacer { flex: 1; }
-.cat-toolbar .count {
-  font-size: 12px;
-  color: var(--fg-3);
-}
-.cat-toolbar .count strong {
-  color: var(--fg-1);
-  font-weight: 500;
-}
+.categories-page .cat-toolbar .spacer { flex: 1; }
+.categories-page .cat-toolbar .count { font-size: 13px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.categories-page .cat-toolbar .count strong { font-weight: 600; color: var(--fg-1); }
 
-/* Card grid */
-.cat-grid {
+/* ── Card grid ── */
+.categories-page .cat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: 16px;
 }
-
-.cat-card {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 20px 22px;
-  background: transparent;
-  cursor: pointer;
-  transition: border-color 150ms ease;
+.categories-page .cat-card {
   position: relative;
   display: flex;
   flex-direction: column;
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 300ms var(--ease-out);
 }
-.cat-card:hover { border-color: var(--border-strong); }
-.cat-card:hover .cat-actions { opacity: 1; }
+.categories-page .cat-card:hover { border-color: var(--border-strong); }
+.categories-page .cat-card:not(.static):active:not(:has(.cat-actions:active)) { transform: scale(0.97); transition-duration: 80ms; }
+.categories-page .cat-card.static { cursor: default; }
 
-.cat-card-head {
+.categories-page .cat-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
   margin-bottom: 14px;
 }
-
-.cat-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
+/* App-icon tile in the category's own colour (inline, from data) */
+.categories-page .cat-icon {
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
 }
-.cat-icon svg { width: 14px; height: 14px; }
-
-.cat-sku {
-  font-size: 10px;
-  font-family: 'DM Mono', monospace;
-  color: var(--fg-4);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+.categories-page .cat-icon svg { width: 18px; height: 18px; }
+.categories-page .cat-sku {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  background: var(--fill);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0;
 }
 
 .categories-page .cat-name {
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--fg-1);
   margin-bottom: 4px;
+  font-size: 17px;
+  font-weight: 600;
   line-height: 1.3;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
+  color: var(--fg-1);
 }
-
-.cat-desc {
-  font-size: 12px;
-  color: var(--fg-4);
-  margin-bottom: 18px;
+.categories-page .cat-desc {
+  min-height: 20px;
+  margin-bottom: 16px;
+  font-size: 14px;
   line-height: 1.45;
-  min-height: 17px;
+  color: var(--fg-3);
 }
-
-.cat-stats {
+.categories-page .cat-stats {
   display: flex;
   justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
   padding-top: 14px;
   border-top: 1px solid var(--border);
-  margin-top: auto;
 }
-.cat-stat-label {
-  font-size: 10px;
-  color: var(--fg-4);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-.cat-stat-value {
-  font-size: 18px;
-  font-weight: 400;
-  color: var(--fg-1);
-  font-family: 'DM Mono', monospace;
-  letter-spacing: -0.02em;
+.categories-page .cat-stat-label { font-size: 13px; font-weight: 600; color: var(--fg-3); }
+.categories-page .cat-stat-value {
   margin-top: 2px;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--fg-1);
   font-variant-numeric: tabular-nums;
 }
-.cat-stat.right { text-align: right; }
+.categories-page .cat-stat.right { text-align: right; }
 
-/* Hover row actions (top-right of card) */
-.cat-actions {
+/* Edit / delete: revealed on hover or keyboard focus; always shown on touch screens */
+.categories-page .cat-actions {
   position: absolute;
-  top: 14px;
-  right: 14px;
+  top: 20px;
+  right: 16px;
   display: flex;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity 120ms ease;
-  background: var(--bg);
-  border-radius: 5px;
-  padding: 2px;
-}
-.cat-actions .action-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 5px;
-  border: 1px solid transparent;
+  border-radius: 999px;
   background: var(--surface);
-  color: var(--fg-3);
-  display: inline-flex;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.categories-page .cat-card:hover .cat-actions,
+.categories-page .cat-card:focus-within .cat-actions { opacity: 1; }
+@media (hover: none) {
+  .categories-page .cat-actions { opacity: 1; }
+  .categories-page .cat-card:has(.cat-actions) .cat-card-head { padding-right: 72px; }
+}
+
+/* "New category" card */
+.categories-page .cat-card.add {
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  transition: all 120ms ease;
-}
-.cat-actions .action-btn:hover {
-  background: var(--hover);
-  color: var(--fg-1);
-  border-color: var(--border-strong);
-}
-.cat-actions .action-btn.danger:hover { color: var(--danger); }
-
-/* "+ New category" dashed placeholder card */
-.cat-card.add {
-  border: 1px dashed var(--border-strong);
-  align-items: center;
-  justify-content: center;
-  color: var(--fg-3);
-  min-height: 200px;
-  gap: 8px;
-  padding: 20px 22px;
-}
-.cat-card.add:hover {
-  border-color: var(--fg-3);
-  color: var(--fg-1);
-}
-.cat-card.add svg { width: 20px; height: 20px; }
-.cat-card.add .label {
-  font-size: 13px;
-  font-weight: 400;
-}
-
-/* Empty state */
-.cat-empty {
-  text-align: center;
-  padding: 80px 20px;
-  color: var(--fg-4);
-  font-size: 13px;
-}
-.cat-empty svg { opacity: 0.3; margin-bottom: 12px; }
-.cat-empty .title { font-size: 14px; font-weight: 500; color: var(--fg-2); margin-bottom: 4px; }
-
-/* Loading skeleton */
-.cat-loading {
-  text-align: center;
-  padding: 80px 20px;
-  color: var(--fg-4);
-  font-size: 13px;
-}
-
-/* ── Modal additions (color picker) ──────────────── */
-.cat-modal .modal-content { max-width: 460px; }
-
-.categories-page .color-picker {
-  display: flex;
   gap: 10px;
-  flex-wrap: wrap;
+  min-height: 196px;
+  background: transparent;
+  border: 1.5px dashed var(--border-strong);
+  color: var(--accent);
 }
-.categories-page .color-picker .swatch {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  cursor: pointer;
-  border: 2px solid transparent;
-  outline: none;
-  box-shadow: none;
-  transition: transform 120ms ease;
-}
-.categories-page .color-picker .swatch:hover { transform: scale(1.1); }
-.categories-page .color-picker .swatch.selected {
-  border-color: var(--fg-1);
-  outline: 1px solid var(--border);
-}
+.categories-page .cat-card.add:hover { background: var(--accent-soft); border-color: var(--accent-line); }
+.categories-page .cat-card.add svg { width: 24px; height: 24px; }
+.categories-page .cat-card.add .label { font-size: 15px; font-weight: 600; }
 
-/* Responsive */
-@media (max-width: 720px) {
-  .cat-shell { padding: 16px; }
-  .cat-grid { grid-template-columns: 1fr; }
-  .cat-toolbar .search { width: 100%; }
+/* Empty / loading */
+.categories-page .cat-empty,
+.categories-page .cat-loading { padding: 64px 20px; text-align: center; font-size: 15px; color: var(--fg-3); }
+.categories-page .cat-empty svg { margin-bottom: 12px; color: var(--fg-4); }
+.categories-page .cat-empty .title { margin-bottom: 4px; font-size: 19px; font-weight: 600; letter-spacing: -0.02em; color: var(--fg-1); }
+
+/* ── Dialog: colour picker ── */
+.categories-page .color-picker { display: flex; flex-wrap: wrap; gap: 12px; padding: 2px 0; }
+.categories-page .color-picker .swatch {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  transition: transform 300ms var(--ease-out);
+}
+.categories-page .color-picker .swatch:active { transform: scale(0.9); transition-duration: 80ms; }
+.categories-page .color-picker .swatch.selected { outline: 2px solid var(--fg-1); outline-offset: 2px; }
+.categories-page .color-picker .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 640px) {
+  .categories-page .cat-toolbar .search { width: 100%; }
+  .categories-page .cat-toolbar .spacer { display: none; }
 }

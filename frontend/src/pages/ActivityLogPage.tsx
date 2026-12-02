@@ -81,14 +81,14 @@ function details(raw: unknown, action: string): ReactNode {
   if (action.startsWith('UPDATE')) return <>Updated details for {name ? <strong>{String(name)}</strong> : 'an entry'}.</>;
   if (action.startsWith('DELETE')) return 'Deleted entry from the system.';
   const json = JSON.stringify(parsed);
-  return <span style={{ color: 'var(--fg-4)', fontFamily: "'DM Mono', monospace", fontSize: 11 }}>{json.slice(0, 80)}{json.length > 80 ? '...' : ''}</span>;
+  return <span style={{ color: 'var(--fg-3)', fontFamily: "var(--font-mono)", fontSize: 12 }}>{json.slice(0, 80)}{json.length > 80 ? '...' : ''}</span>;
 }
 
 function entity(r: Log): ReactNode {
   if (!r.entity_id) return r.entity_type || '—';
   const p = parseDetails(r.details) as Record<string, any> | null;
   const name = p && typeof p === 'object' ? p.reference_no || p.full_name || p.name || p.username || p.code : null;
-  if (name) return <><strong>{String(name)}</strong> <span style={{ ...muted, fontSize: 10 }}>({r.entity_type})</span></>;
+  if (name) return <><strong>{String(name)}</strong> <span style={{ ...muted, fontSize: 12 }}>({r.entity_type})</span></>;
   return <>{r.entity_type || '—'} <span style={muted}>#{r.entity_id}</span></>;
 }
 
@@ -159,8 +159,8 @@ export default function ActivityLogPage() {
         </div>
       </header>
 
-      <section className="page-shell" style={{ paddingTop: 32 }}>
-        <div className="list-toolbar" style={{ margin: '0 32px 16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+      <section className="page-shell activity-page">
+        <div className="search-bar filter-grid">
           <input type="text" className="form-control" placeholder="Search action, user, details…" aria-label="Search"
             value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
           <select className="form-control" aria-label="User" value={filters.user_id} onChange={setFilter('user_id')}>
@@ -183,13 +183,12 @@ export default function ActivityLogPage() {
           <div><div className="title">Recent activity</div><div className="sub">{count}</div></div>
         </div>
 
-        <div className="list-wrap" style={{ margin: '0 32px' }}>
-          <div className="table-container">
+        <div className="list-wrap">
           <table className="list-table">
             <thead>
               <tr>
-                <th style={{ width: 140 }}>When</th><th style={{ width: 160 }}>User</th><th style={{ width: 180 }}>Action</th>
-                <th style={{ width: 120 }}>Entity</th><th>Details</th><th style={{ width: 120 }}>Location</th>
+                <th style={{ width: 170 }}>When</th><th style={{ width: 180 }}>User</th><th style={{ width: 180 }}>Action</th>
+                <th style={{ width: 140 }}>Entity</th><th>Details</th><th style={{ width: 150 }}>Location</th>
               </tr>
             </thead>
             <tbody>
@@ -199,22 +198,22 @@ export default function ActivityLogPage() {
                   const userLabel = r.full_name || r.username || `User #${r.user_id}`;
                   return (
                     <tr key={r.id}>
-                      <td className="mono" style={{ color: 'var(--fg-3)', fontSize: 11 }}>{r.created_at ? when(r.created_at) : '—'}</td>
+                      <td className="muted" style={{ fontSize: 13 }}>{r.created_at ? when(r.created_at) : '—'}</td>
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <div className="avatar-circle sm">{initials(userLabel)}</div>
                           <div>
-                            <div style={{ fontSize: 13, color: 'var(--fg-1)' }}>{userLabel}</div>
-                            <div style={{ fontSize: 11, color: 'var(--fg-4)' }}>{r.role || ''}</div>
+                            <div style={{ color: 'var(--fg-1)' }}>{userLabel}</div>
+                            <div style={{ fontSize: 12, color: 'var(--fg-3)' }}>{r.role || ''}</div>
                           </div>
                         </div>
                       </td>
                       <td><span className={`status-badge ${actionTone(r.action)}`}>{r.action || '—'}</span></td>
-                      <td style={{ color: 'var(--fg-2)', fontSize: 12 }}>{entity(r)}</td>
-                      <td style={{ color: 'var(--fg-2)', fontSize: 12 }}>{details(r.details, r.action || '')}</td>
+                      <td>{entity(r)}</td>
+                      <td>{details(r.details, r.action || '')}</td>
                       <td>
                         {r.location_name
-                          ? <><span className="mono" style={{ fontSize: 11, color: 'var(--fg-3)' }}>{r.location_code || '—'}</span> <span style={{ color: 'var(--fg-2)', fontSize: 12 }}>{r.location_name}</span></>
+                          ? <><span className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{r.location_code || '—'}</span> <span>{r.location_name}</span></>
                           : <span style={muted}>—</span>}
                       </td>
                     </tr>
@@ -222,18 +221,16 @@ export default function ActivityLogPage() {
                 })}
             </tbody>
           </table>
-          </div>
+          {!logs.loading && !logs.error && rows.length === 0 && page === 0 && (
+            <div className="list-empty">
+              <div className="title">No activity yet</div>
+              <div>Once people start using the system, their actions will appear here.</div>
+            </div>
+          )}
         </div>
 
-        {!logs.loading && !logs.error && rows.length === 0 && page === 0 && (
-          <div className="list-empty" style={{ margin: '24px 32px' }}>
-            <div className="title">No activity yet</div>
-            <div>Once people start using the system, their actions will appear here.</div>
-          </div>
-        )}
-
-        <div style={{ margin: '16px 32px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ color: 'var(--fg-4)', fontSize: 12 }}>Page {page + 1}</div>
+        <div className="pager">
+          <div className="pager-label">Page {page + 1}</div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn btn-ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</button>
             <button className="btn btn-ghost" disabled={rows.length < PAGE_SIZE} onClick={() => setPage((p) => p + 1)}>Next</button>

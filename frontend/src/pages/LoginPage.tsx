@@ -28,7 +28,7 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthFrame title="Stock for every lab and the cafeteria." text="Products by location, every stock in, out and transfer, and an alert before anything runs low.">
+    <AuthFrame title="Every location's stock, in one place." text="Track products across all your branches and locations, record every stock in, out and transfer, and get an alert before anything runs low.">
       <img className="auth-appicon" src="/assets/logo.png" alt="Invex" />
       <h1>Sign in</h1>
       <p className="sub">Welcome back. Let's get your stock under control.</p>

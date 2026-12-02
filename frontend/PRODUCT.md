@@ -7,12 +7,14 @@
 web
 
 ## Users
-- Sub-admins, one per location (Laboratory 1–4, Cafeteria): add products and keep the stock of their own location right.
+- Sub-admins, one per location: add products and keep the stock of their own location right.
 - Super admins and the project team: see every location, assign people to locations, manage users and reason codes.
 - Staff accounts also exist (record stock at their location). People who sign up themselves start with no location and can't use the inventory until a super admin assigns one.
 
 ## Product Purpose
-Team inventory system for a school's laboratories and cafeteria, built for an Advanced Database Systems course (defense 2026-12-07). It tracks products per location, stock movements and their audit trail.
+Inventory system for a super admin's multiple locations or branches (any kind: the demo data happens to use school labs and a cafeteria). Built for an Advanced Database Systems course (defense 2026-12-07). It tracks products per location, stock movements and their audit trail.
+
+Copy must stay location-agnostic: never name a specific kind of location (labs, cafeteria, warehouse) as what the system is for.
 
 ## Operating Context
 Used in a browser on laptops and phones. Shown to a panel at the course defense.

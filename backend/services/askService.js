@@ -1,23 +1,22 @@
 // Ask Invex: answers one question. The model only picks one of the fixed queries in askTools; this file
 // re-checks the role and location on every question (remembered and forged ones too) before anything runs.
+// Groq only chooses the query; the answer sentence is written by the server from the rows (askAnswer.compose).
 // Database reads go through the pool one statement at a time, so no connection is held while Groq answers.
-const crypto = require('node:crypto');
 const groqClient = require('./groqClient');
 const askModel = require('../models/askModel');
 const { PAGES, getTool, toolsForRole, toGroqTools, validateArgs, pickColumns } = require('./askTools');
-const { detectLang, line, noRowsLine, chooseSystem, wordSystem, numbersGrounded } = require('./askText');
+const { detectLang, line, noRowsLine, chooseSystem } = require('./askText');
+const { compose } = require('./askAnswer');
 const { resolveLocationScope, ROLES } = require('../middleware/roleMiddleware');
 const { HttpError } = require('../src/utils/transaction');
 
 const MAX_ROWS = 50;
-const MAX_ANSWER_CHARS = 1000;
 const MAX_HISTORY = 3;
 const MAX_QUESTION_CHARS = 300;
 const MAX_LOCATION_NAME_CHARS = 60;
 const MISSING_OBJECT = new Set(['42P01', '42883']); // undefined_table, undefined_function
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const hashRows = (rows) => crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 
 /**
  * History comes from the browser, so it is untrusted: the last 3 entries with a question, the question cut to 300,
@@ -36,35 +35,6 @@ const sanitizeHistory = (raw) => (Array.isArray(raw) ? raw : [])
       params: checked.ok ? checked.args : {},
     };
   });
-
-/** Counts a sentence may state besides the row count: different products, when the rows name products. */
-const countsOf = (rows) => {
-  const products = new Set(rows.map((r) => r.product_name).filter(Boolean)).size;
-  return products ? [products] : [];
-};
-
-/** Call 2: one short sentence from the rows. null when Groq fails, says nothing, or names a number not in the data. */
-const word = async ({ question, lang, tool, args, rows }) => {
-  // Column labels ("On hand"), not keys ("current_stock"), so the model does not echo raw keys back.
-  const labelled = rows.map((row) => Object.fromEntries(tool.columns.map((c) => [c.label, row[c.key]])));
-  const counts = countsOf(rows);
-  const products = counts[0];
-  let text;
-  try {
-    const reply = await groqClient.chat({
-      messages: [
-        { role: 'system', content: wordSystem(lang) },
-        { role: 'user', content: `${question}\n\n${JSON.stringify({ source: tool.label, params: args, count: rows.length, ...(products && { products }), rows: labelled })}` },
-      ],
-      max_tokens: 250,
-      temperature: 0.2,
-    });
-    text = String(reply.content ?? '').replace(/[\u2010-\u2012]/g, '-').replace(/[\u2018\u2019]/g, '\'').trim().slice(0, MAX_ANSWER_CHARS);
-  } catch {
-    return null;
-  }
-  return text && numbersGrounded(text, { rows, params: args, rowCount: rows.length, counts }) ? text : null;
-};
 
 /** ask({ user: { id, role, location_id }, question, history }) → Result (see the task 6 report). */
 async function ask({ user, question, history }) {
@@ -94,10 +64,11 @@ async function ask({ user, question, history }) {
   const refusalKey = { [ROLES.SUPER_ADMIN]: 'cant_answer_admin', [ROLES.SUB_ADMIN]: 'cant_answer_sub' }[user.role] ?? 'cant_answer';
   const cantAnswer = () => reply('cant_answer', `${line(refusalKey, lang)} ${line('read_only', lang)}`);
   // Only successful answers are saved; a failed save never fails the question.
-  const save = async (toolName, args, rowsHash, answer) => {
+  // A repeat runs the query again and rewrites the sentence, so the saved answer is never reused.
+  const save = async (toolName, args, answer) => {
     if (past.length > 0) return;
     try {
-      await askModel.remember(user.id, { norm, question, tool: toolName, params: args, rowsHash, answer });
+      await askModel.remember(user.id, { norm, question, tool: toolName, params: args, rowsHash: null, answer });
     } catch (err) {
       console.error('Ask Invex: could not remember a question:', err.message);
     }
@@ -153,7 +124,7 @@ async function ask({ user, question, history }) {
     const result = reply('navigate', line('navigate', lang, { page: page.label }), {
       source: { tool: tool.name, label: tool.label, private: tool.private, params: args, link: page.route },
     });
-    await save(tool.name, args, hashRows([]), result.answer);
+    await save(tool.name, args, result.answer);
     return result;
   }
 
@@ -201,7 +172,6 @@ async function ask({ user, question, history }) {
     throw err;
   }
   const rows = pickColumns(tool, found.slice(0, MAX_ROWS));
-  const rowsHash = hashRows(rows);
   const ran = {
     source: { tool: tool.name, label: tool.label, private: tool.private, params: args, link: tool.link(ctx) },
     columns: tool.columns,
@@ -210,27 +180,22 @@ async function ask({ user, question, history }) {
     locationId,
   };
 
-  // Step 8: nothing found, no call 2.
-  if (rows.length === 0) {
-    const loc = locationId == null ? null : (await askModel.listLocationNames(locationId))[0];
-    const result = reply('no_rows', noRowsLine(lang, { tool: tool.name, args, product, loc, label: tool.label }), ran);
-    await save(tool.name, args, rowsHash, result.answer);
-    return result;
-  }
+  // Step 8: the one queried location's name, or null for all locations.
+  const loc = locationId == null ? null : (await askModel.listLocationNames(locationId))[0];
 
-  // Steps 9-10: private rows never go to Groq; unchanged rows reuse the saved sentence; otherwise call 2.
+  // Step 9: nothing found, the fixed line for the tool; private rows, a count only; otherwise the server writes the sentence.
+  let outcome = 'answered';
   let answer;
-  if (tool.private) {
+  if (rows.length === 0) {
+    outcome = 'no_rows';
+    answer = noRowsLine(lang, { tool: tool.name, args, product, loc, label: tool.label });
+  } else if (tool.private) {
     answer = line(tool.name === 'audit_changes' ? 'private_audit' : 'private_activity', lang, { n: rows.length });
-  } else if (hit && hit.rows_hash === rowsHash && hit.answer
-    && numbersGrounded(hit.answer, { rows, params: args, rowCount: rows.length, counts: countsOf(rows) })) {
-    answer = hit.answer; // saved sentences pass the same number check (ones saved before it was strict may not)
   } else {
-    answer = await word({ question, lang, tool, args, rows });
+    answer = compose({ tool: tool.name, args, rows, lang, locationName: loc });
   }
-  // Step 11: the server's plain sentence is saved as null, so a later repeat tries call 2 again.
-  await save(tool.name, args, rowsHash, answer);
-  return reply('answered', answer ?? line('found', lang, { n: rows.length, label: tool.label }), ran);
+  await save(tool.name, args, answer);
+  return reply(outcome, answer, ran);
 }
 
-module.exports = { ask, sanitizeHistory, MAX_ROWS, MAX_ANSWER_CHARS, MAX_QUESTION_CHARS };
+module.exports = { ask, sanitizeHistory, MAX_ROWS, MAX_QUESTION_CHARS };

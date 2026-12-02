@@ -164,7 +164,7 @@ test('with no key, 10 questions get 503, the 11th gets 429, and a 429 writes no 
 });
 
 test('no key is 503 even for a remembered question', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+  groq(tool('low_stock', {}));
   assert.equal((await post('staff', { question: 'what is low?' })).status, 200);
   config.groq.apiKey = '';
   try {
@@ -177,13 +177,14 @@ test('no key is 503 even for a remembered question', async () => {
 });
 
 test('answers over HTTP with the outcome, language and memory flag', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+  groq(tool('low_stock', {}));
   const r = await post('staff', { question: 'what is low?' });
   assert.equal(r.status, 200);
   assert.equal(r.body.success, true);
   assert.deepEqual(Object.keys(r.body.data).sort(),
     ['answer', 'columns', 'lang', 'outcome', 'remembered', 'rows', 'source', 'truncated']);
-  assert.equal(r.body.data.answer, 'GADGET is low.');
+  assert.equal(r.body.data.answer, '1 product is below reorder level at Store A. Lowest: GADGET, with 5 left. Order na bay.');
+  assert.equal(bodies.length, 1);
   assert.equal(r.body.data.outcome, 'answered');
   assert.equal(r.body.data.lang, 'en');
   assert.equal(r.body.data.remembered, false);
@@ -191,7 +192,7 @@ test('answers over HTTP with the outcome, language and memory flag', async () =>
   assert.ok(r.body.data.rows.some((row) => row.product_name === 'GADGET'));
   const again = await post('staff', { question: 'What is low??' });
   assert.equal(again.body.data.remembered, true);
-  assert.equal(again.body.data.answer, 'GADGET is low.');
+  assert.equal(again.body.data.answer, r.body.data.answer);
 });
 
 test('the eleventh question in 5 minutes is 429, with a Bisaya message for a Bisaya question', async () => {
@@ -221,7 +222,7 @@ test('bad questions are not counted against the limit', async () => {
 });
 
 test('one ASK row is logged per question', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low, so reorder it.'));
+  groq(tool('low_stock', {}));
   const r = await post('staff', { question: 'what is low?' });
   assert.equal(r.status, 200);
   let rows = [];
@@ -241,11 +242,11 @@ test('one ASK row is logged per question', async () => {
   assert.equal(details.lang, 'en');
   assert.equal(details.remembered, false);
   assert.equal(details.rows, r.body.data.rows.length);
-  assert.ok(!row.details.includes('reorder it'));
+  assert.ok(!row.details.includes('Order na bay'));
 });
 
 test('the log carries the location the query ran with', async () => {
-  groq(tool('low_stock', { location: 'Store B' }), text('Here.'));
+  groq(tool('low_stock', { location: 'Store B' }));
   const r = await post('boss', { question: 'what is low at Store B?' });
   assert.equal(r.status, 200);
   await new Promise((resolve) => setTimeout(resolve, 300));
@@ -289,7 +290,7 @@ test('a bad question answers in the language of the question, with a code', asyn
 
 test('a question padded with spaces past 300 is trimmed once and remembered', async () => {
   const core = 'q'.repeat(290);
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+  groq(tool('low_stock', {}));
   const r = await post('staff', { question: `${' '.repeat(15)}${core}${' '.repeat(15)}` });
   assert.equal(r.status, 200);
   assert.ok(bodies[0].messages.some((m) => m.role === 'user' && m.content === core));

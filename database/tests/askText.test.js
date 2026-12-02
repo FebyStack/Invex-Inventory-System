@@ -1,8 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { detectLang, line, noRowsLine, chooseSystem, wordSystem, numbersGrounded } = require('../../backend/services/askText');
+const { detectLang, line, noRowsLine, chooseSystem } = require('../../backend/services/askText');
 
-const KEYS = ['cant_answer', 'cant_answer_admin', 'cant_answer_sub', 'read_only', 'forbidden_location', 'unknown_location', 'which_location', 'product_not_found', 'which_product', 'no_rows', 'found', 'private_activity', 'private_audit', 'navigate', 'needs_migration', 'rate_limited', 'ai_busy', 'ai_unavailable', 'ai_off'];
+const KEYS = ['cant_answer', 'cant_answer_admin', 'cant_answer_sub', 'read_only', 'forbidden_location', 'unknown_location', 'which_location', 'product_not_found', 'which_product', 'no_rows', 'private_activity', 'private_audit', 'navigate', 'needs_migration', 'rate_limited', 'ai_busy', 'ai_unavailable', 'ai_off'];
 const VARS = { loc: 'A', text: 't', codes: 'A, B', list: 'x, y', label: 'l', n: 3, page: 'Orders', file: '011_ask.sql', s: 9 };
 
 test('detectLang finds Bisaya and Tagalog', () => {
@@ -40,87 +40,9 @@ for (const lang of ['en', 'ceb']) for (const [key, text] of Object.entries(REFUS
   test(`refusal ${key} in ${lang} is the approved line`, () => assert.equal(line(key, lang), text));
 }
 
-const SAMPLES = [
-  '3 ka produkto ubos na sa reorder level sa Laboratory 1. Pinakaubos ang Hotdog, 1 nalang. Order na bay.',
-  'Naa pay 28 ka Keyboard sa Laboratory 1. Okay pa, reorder level kay 10.',
-  'Usa ka batch ang ma-expire sulod sa 12 ka adlaw: 3 ka Bag, batch ASK-CHECK-1.',
-  'Walay transfer karong bulana sa Laboratory 1.',
-];
-const SAMPLE_EN = '3 products are below reorder level at Laboratory 1. Hotdog is lowest, with 1 left. Order na bay.';
-
-test('the approved samples are the examples in the right prompt', () => {
-  for (const sample of SAMPLES) {
-    assert.ok(wordSystem('ceb').includes(`Example: "${sample}"`), sample);
-    assert.ok(!wordSystem('en').includes(sample), sample);
-  }
-  assert.ok(wordSystem('en').includes(`Example: "${SAMPLE_EN}"`));
-  assert.ok(!wordSystem('ceb').includes(SAMPLE_EN));
-});
-
-test('both prompts carry the fact-first and summarise rules', () => {
-  for (const lang of ['en', 'ceb']) {
-    const s = wordSystem(lang);
-    assert.ok(s.includes("Summarise, don't list: name the worst one or two and say how many in total."), lang);
-    assert.ok(/two short sentences at most/i.test(s), lang);
-  }
-  assert.ok(wordSystem('en').includes("'Order na bay.'"));
-  assert.ok(wordSystem('en').includes('If the news is fine, add none.'));
-});
-
-test('the Bisaya small-words line is only in the Bisaya prompt', () => {
-  assert.ok(wordSystem('ceb').includes("'sulod sa' not 'in'"));
-  assert.ok(wordSystem('ceb').includes("'Nahalin' means sold."));
-  assert.ok(!wordSystem('en').includes('Nahalin'));
-});
-
-test('the Bisaya voice block is only in the Bisaya prompt', () => {
-  assert.ok(wordSystem('ceb').includes('order na bay'));
-  assert.ok(!wordSystem('en').includes('Keep English work words'));
-  assert.ok(wordSystem('en').includes('same language as the question'));
-});
-
 test('chooseSystem carries role, date, locations and the refusal rule', () => {
   const s = chooseSystem({ role: 'staff', today: '2026-12-02', locationNames: ['Main Store'], lang: 'en' });
   for (const part of ['staff', '2026-12-02', 'Main Store', 'Cebuano (Bisaya), Tagalog, English or a mix', 'call no tool']) assert.ok(s.includes(part), part);
-});
-
-const rows = [{ on_hand: 40, reorder_level: 50, d: '2026-12-02' }];
-
-test('numbersGrounded accepts numbers from the rows', () => {
-  assert.equal(numbersGrounded('Naa pay 40, reorder 50, sa Dec 02', { rows, params: {}, rowCount: 1 }), true);
-});
-
-test('numbersGrounded rejects an invented number', () => {
-  assert.equal(numbersGrounded('Naa pay 400', { rows, params: {}, rowCount: 1 }), false);
-});
-
-test('numbersGrounded accepts the row count and a parameter', () => {
-  assert.equal(numbersGrounded('3 ka produkto sulod sa 7 ka adlaw', { rows: [{}, {}, {}], params: { days: 7 }, rowCount: 3 }), true);
-});
-
-// Febriel's screenshot, 2026-12-02: 9 low-stock rows (6 different products), the answer said "2 ka produkto".
-const LOW = [
-  ['Hotdog', 'L1-01-005', 1, 10], ['Mouse Pad', 'CAFETE-01-004', 0, 9], ['Samsung', 'CAFETE-01-009', 6, 15],
-  ['Mouse Pad', 'L2-01-001', 1, 9], ['Bag', 'L1-01-012', 3, 10], ['Acer Laptop', 'CAFETE-01-005', 0, 5],
-  ['Hotdog', 'CAFETE-01-002', 6, 10], ['Phone', 'L1-01-014', 2, 5], ['Samsung', 'L4-01-005', 14, 15],
-].map(([product_name, sku, current_stock, reorder_level]) => ({ product_name, sku, current_stock, reorder_level }));
-
-test('numbersGrounded rejects a wrong count of products', () => {
-  const ctx = { rows: LOW, params: {}, rowCount: 9, counts: [6] };
-  assert.equal(numbersGrounded('2 ka produkto ubos na sa reorder level sa kinatibuk-an nga 9 ka produkto. Order na bay.', ctx), false);
-  assert.equal(numbersGrounded('2 products are below reorder level.', ctx), false);
-});
-
-test('numbersGrounded accepts the row count or the product count', () => {
-  const ctx = { rows: LOW, params: {}, rowCount: 9, counts: [6] };
-  assert.equal(numbersGrounded('9 ka produkto ubos na sa reorder level. Pinakaubos ang Mouse Pad ug Acer Laptop, 0 nalang. Order na bay.', ctx), true);
-  assert.equal(numbersGrounded('6 products are below reorder level; Hotdog has 1 left.', ctx), true);
-});
-
-test('numbersGrounded no longer takes digits from inside a SKU', () => {
-  const rows2 = [{ product_name: 'Hotdog', sku: 'CAFETE-01-002', current_stock: 6 }];
-  assert.equal(numbersGrounded('Naa pay 2 ka Hotdog.', { rows: rows2, params: {}, rowCount: 1 }), false);
-  assert.equal(numbersGrounded('Naa pay 6 ka Hotdog (CAFETE-01-002).', { rows: rows2, params: {}, rowCount: 1 }), true);
 });
 
 // The nothing-found sentence per tool: [tool, args, ceb, en]; {L} marks where " sa loc" / " at loc" goes.

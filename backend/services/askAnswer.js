@@ -1,0 +1,120 @@
+// Ask Invex answer sentences, written by the server from the rows, so every number stays with its product.
+// Pure: no I/O. Rows are sorted here; query order is never relied on.
+const int = (v) => Math.round(Number(v));
+const byText = (a, b) => String(a ?? '').localeCompare(String(b ?? ''));
+const date = (v) => new Date(v).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+const SENTENCES = {
+  stock_of_product: ({ rows, ceb, m }) => {
+    const p = rows[0].product_name;
+    if (rows.length === 1) {
+      const [{ location_name: loc }] = rows;
+      const q = int(rows[0].on_hand);
+      const r = int(rows[0].reorder_level);
+      if (q === 0) return ceb ? `Wala nay ${p} sa ${loc}. Order na bay.` : `${p} is out of stock at ${loc}. Order na bay.`;
+      if (q <= r) {
+        return ceb ? `Naa pay ${q} ka ${p} sa ${loc}, ubos na sa reorder level nga ${r}. Order na bay.`
+          : `There are ${q} ${p} left at ${loc}, below the reorder level of ${r}. Order na bay.`;
+      }
+      return ceb ? `Naa pay ${q} ka ${p} sa ${loc}. Okay pa, reorder level kay ${r}.`
+        : `There are ${q} ${p} at ${loc}. Still fine, the reorder level is ${r}.`;
+    }
+    const total = rows.reduce((sum, row) => sum + int(row.on_hand), 0);
+    const [most] = [...rows].sort((a, b) => int(b.on_hand) - int(a.on_hand) || byText(a.location_name, b.location_name));
+    const q = int(most.on_hand);
+    return ceb ? `Naa pay ${total} ka ${p} sa ${m} ka location. Pinakadaghan sa ${most.location_name}, ${q}.`
+      : `There are ${total} ${p} across ${m} locations. Most at ${most.location_name}, with ${q}.`;
+  },
+
+  low_stock: ({ rows, ceb, m, lead, at }) => {
+    const sorted = [...rows].sort((a, b) => int(a.current_stock) - int(b.current_stock)
+      || byText(a.product_name, b.product_name) || byText(a.location_name, b.location_name));
+    const n = sorted.length;
+    const q = int(sorted[0].current_stock);
+    const names = sorted.filter((r) => int(r.current_stock) === q).slice(0, 2)
+      .map((r) => `${r.product_name}${at(r)}`).join(ceb ? ' ug ' : ' and ');
+    if (ceb) {
+      const where = m > 1 ? ` sa ${m} ka location` : lead;
+      return `${n === 1 ? 'Usa' : n} ka produkto ubos na sa reorder level${where}. `
+        + `Pinakaubos ang ${names}, ${q === 0 ? 'wala nay nabilin.' : `${q} nalang.`} Order na bay.`;
+    }
+    const where = m > 1 ? ` across ${m} locations` : lead;
+    return `${n === 1 ? '1 product is' : `${n} products are`} below reorder level${where}. `
+      + `Lowest: ${names}, ${q === 0 ? 'with none left.' : `with ${q} left.`} Order na bay.`;
+  },
+
+  expiring_batches: ({ args, rows, ceb, lead, at }) => {
+    const sorted = [...rows].sort((a, b) => int(a.days_until_expiry) - int(b.days_until_expiry));
+    const [first] = sorted;
+    const d = int(first.days_until_expiry);
+    let phrase;
+    if (d < 0) phrase = ceb ? `na-expire na ${-d} ka adlaw ang nilabay` : `expired ${-d} days ago`;
+    else if (d === 0) phrase = ceb ? 'ma-expire karon' : 'expires today';
+    else phrase = ceb ? `ma-expire sulod sa ${d} ka adlaw` : `expires in ${d} days`;
+    const p = first.product_name;
+    const b = first.batch_no;
+    let text;
+    if (sorted.length === 1) {
+      const qty = int(first.quantity);
+      text = ceb ? `Usa ka batch ang ${phrase}: ${qty} ka ${p}, batch ${b}${at(first)}.` : `One batch ${phrase}: ${qty} ${p}, batch ${b}${at(first)}.`;
+    } else {
+      text = ceb ? `${sorted.length} ka batch ang ma-expire sulod sa ${args.days} ka adlaw${lead}. Pinakauna ang ${p}, batch ${b}, ${phrase}.`
+        : `${sorted.length} batches expire within ${args.days} days${lead}. First: ${p}, batch ${b}, ${phrase}.`;
+    }
+    if (sorted.some((r) => int(r.days_until_expiry) < 0)) text += ceb ? ' Naay na-expire na.' : ' Some have already expired.';
+    return text;
+  },
+
+  product_movements: ({ args, rows, ceb, lead }) => {
+    const [latest] = [...rows].sort((a, b) => new Date(b.movement_date) - new Date(a.movement_date));
+    const n = rows.length;
+    const p = latest.product_name;
+    const qty = latest.quantity_change == null ? '' : ` ${int(latest.quantity_change) > 0 ? '+' : ''}${int(latest.quantity_change)}`;
+    const when = date(latest.movement_date);
+    return ceb ? `${n === 1 ? 'Usa' : n} ka lihok sa stock sa ${p} sulod sa ${args.days} ka adlaw${lead}. Ulahi: ${latest.source_type}${qty} sa ${when}.`
+      : `${n === 1 ? '1 stock movement' : `${n} stock movements`} for ${p} in the last ${args.days} days${lead}. Latest: ${latest.source_type}${qty} on ${when}.`;
+  },
+
+  orders: ({ args, rows, ceb, lead }) => {
+    const [latest] = [...rows].sort((a, b) => new Date(b.order_date) - new Date(a.order_date));
+    const n = rows.length;
+    const word = args.type === 'TRANSFER' ? 'transfer' : 'order';
+    const items = int(latest.item_count);
+    const when = date(latest.order_date);
+    // reference_no is nullable: an order without one is named by its date alone.
+    const ref = latest.reference_no ? `${latest.reference_no}${ceb ? ' sa ' : ' on '}` : '';
+    return ceb ? `${n === 1 ? 'Usa' : n} ka ${word} sulod sa ${args.days} ka adlaw${lead}. Ulahi: ${ref}${when}, ${items} ka item.`
+      : `${n === 1 ? `1 ${word}` : `${n} ${word}s`} in the last ${args.days} days${lead}. Latest: ${ref}${when}, ${items === 1 ? '1 item' : `${items} items`}.`;
+  },
+
+  top_movers: ({ args, rows, ceb, at }) => {
+    const fast = args.direction === 'fast';
+    const [one, two] = [...rows].sort((a, b) => (fast ? int(b.units_out) - int(a.units_out) : int(a.units_out) - int(b.units_out))
+      || byText(a.product_name, b.product_name));
+    const u1 = int(one.units_out);
+    const D = args.days;
+    if (fast) {
+      const next = two ? (ceb ? ` Sunod ang ${two.product_name}${at(two)}, ${int(two.units_out)}.` : ` Next: ${two.product_name}${at(two)}, ${int(two.units_out)}.`) : '';
+      return ceb ? `Pinakakusog mahalin ang ${one.product_name}${at(one)}: ${u1} ka nahalin sulod sa ${D} ka adlaw.${next}`
+        : `Fastest seller: ${one.product_name}${at(one)}, ${u1} sold in the last ${D} days.${next}`;
+    }
+    if (ceb) {
+      return `Pinakahinay mahalin ang ${one.product_name}${at(one)}: ${u1 === 0 ? 'wala gyud nahalin' : `${u1} ra ka nahalin`} sulod sa ${D} ka adlaw.`;
+    }
+    return `Slowest seller: ${one.product_name}${at(one)}, ${u1 === 0 ? 'none' : u1} sold in the last ${D} days.`;
+  },
+};
+
+/** compose({ tool, args, rows, lang, locationName }) → the answer sentence. locationName: the one queried location, or null. */
+const compose = ({ tool, args, rows, lang, locationName }) => {
+  const ceb = lang === 'ceb';
+  const place = (loc) => (loc ? `${ceb ? ' sa ' : ' at '}${loc}` : '');
+  const m = new Set(rows.map((r) => r.location_name)).size;
+  return SENTENCES[tool]({
+    args, rows, ceb, m,
+    lead: place(locationName),
+    at: (row) => (m > 1 ? place(row.location_name) : ''),
+  });
+};
+
+module.exports = { compose };

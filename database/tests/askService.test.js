@@ -15,7 +15,7 @@ const { pool } = require('../../backend/src/config/db');
 const config = require('../../backend/src/config/env');
 const model = require('../../backend/models/askModel');
 const { line } = require('../../backend/services/askText');
-const { ask, sanitizeHistory, MAX_ROWS, MAX_ANSWER_CHARS } = require('../../backend/services/askService');
+const { ask, sanitizeHistory, MAX_ROWS } = require('../../backend/services/askService');
 
 if (pool.options.host !== DB.host || pool.options.database !== DB.database) {
   throw new Error(`Backend pool points at ${pool.options.host}/${pool.options.database}, not the test database.`);
@@ -67,6 +67,9 @@ const sub = () => ({ id: ids.suba, role: 'sub_admin', location_id: ids.storeA })
 const boss = () => ({ id: ids.user, role: 'super_admin', location_id: null });
 const run = (user, question, history = []) => ask({ user, question, history });
 
+// Store A's only low-stock row is GADGET, 5 on hand against a reorder level of 8.
+const GADGET_EN = '1 product is below reorder level at Store A. Lowest: GADGET, with 5 left. Order na bay.';
+const GADGET_CEB = 'Usa ka produkto ubos na sa reorder level sa Store A. Pinakaubos ang GADGET, 5 nalang. Order na bay.';
 const STAFF_REFUSAL = `${line('cant_answer', 'en')} ${line('read_only', 'en')}`;
 const userMessages = (body) => body.messages.filter((m) => m.role === 'user');
 const setStock = (product, location, quantity) => db.query(
@@ -81,11 +84,11 @@ const refused = (r, outcome) => {
 
 // ---- v1 flow ----
 
-test('answers a question with a table and a sentence', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+test('answers a question with a table and a server-written sentence', async () => {
+  groq(tool('low_stock', {}));
   const r = await run(staff(), 'what is low?');
   assert.equal(r.outcome, 'answered');
-  assert.equal(r.answer, 'GADGET is low.');
+  assert.equal(r.answer, GADGET_EN);
   assert.equal(r.locationId, ids.storeA);
   assert.equal(r.lang, 'en');
   assert.equal(r.remembered, false);
@@ -96,13 +99,10 @@ test('answers a question with a table and a sentence', async () => {
   assert.ok(r.rows.some((row) => row.product_name === 'GADGET'));
   assert.deepEqual(r.columns.map((c) => c.key), ['product_name', 'sku', 'location_name', 'current_stock', 'reorder_level']);
   assert.equal(r.truncated, false);
-  assert.equal(bodies.length, 2);
+  assert.equal(bodies.length, 1);
   assert.equal(bodies[0].temperature, 0);
   assert.equal(bodies[0].max_tokens, 300);
   assert.equal(bodies[0].tool_choice, 'auto');
-  assert.equal(bodies[1].temperature, 0.2);
-  assert.equal(bodies[1].max_tokens, 250);
-  assert.equal('tools' in bodies[1], false);
 });
 
 test('call 1 gets only the tools for the role', async () => {
@@ -120,27 +120,28 @@ test('call 1 gets only the tools for the role', async () => {
 });
 
 test('call 1 carries no database text', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+  groq(tool('low_stock', {}));
   await run(staff(), 'what is low?');
   const first = JSON.stringify(bodies[0]);
   for (const s of ['WIDGET', 'GADGET', 'W-A', 'LOT-', 'ACME', 'Store B']) assert.ok(!first.includes(s), s);
   assert.ok(first.includes('Store A'));
 });
 
-test('call 2 gets rows but no forbidden fields', async () => {
+test('every data tool makes exactly one Groq call and sends no database text', async () => {
   const cases = [
     ['stock_of_product', { product: 'GADGET' }], ['low_stock', {}], ['expiring_batches', { days: 365 }],
     ['product_movements', { product: 'GADGET', days: 365 }], ['orders', { days: 365 }], ['top_movers', { direction: 'fast' }],
   ];
   for (const [name, args] of cases) {
     const before = bodies.length;
-    groq(tool(name, args), text('Here it is.'));
+    groq(tool(name, args));
     const r = await run(boss(), `question about ${name}`);
     assert.equal(r.outcome, 'answered', name);
-    assert.equal(bodies.length, before + 2, name);
-    if (name === 'low_stock') assert.ok(JSON.stringify(bodies[before + 1]).includes('GADGET'));
+    assert.ok(r.answer, name);
+    assert.equal(bodies.length, before + 1, name);
   }
   const all = sent();
+  for (const s of ['GADGET', 'WIDGET', 'REF-', 'LOT-', 'W-A']) assert.ok(!all.includes(s), s);
   // 9.99 is WIDGET's price; a timestamp's seconds (":29.991Z") always has a digit before it.
   assert.ok(!/(?<!\d)9\.99/.test(all));
   for (const s of ['secret-note', 'ACME-SUPPLIER', 'Stacy Staffer', 'Test User', 'staffa', 'tester', 'unit_price']) {
@@ -267,15 +268,15 @@ test('a failed generation means can\'t answer', async () => {
 });
 
 test('only the first tool call is used', async () => {
-  groq(toolCalls(['low_stock', {}], ['orders', {}]), text('GADGET is low.'));
+  groq(toolCalls(['low_stock', {}], ['orders', {}]));
   const r = await run(staff(), 'what is low?');
   assert.equal(r.source.tool, 'low_stock');
   assert.ok(r.rows.every((row) => 'current_stock' in row && !('order_type' in row)));
-  assert.equal(bodies.length, 2);
-  assert.ok(!JSON.stringify(bodies[1]).includes('"Orders"'));
+  assert.equal(r.answer, GADGET_EN);
+  assert.equal(bodies.length, 1);
 });
 
-test('no rows skips the second call', async () => {
+test('no rows gives the nothing-found line', async () => {
   groq(tool('expiring_batches', { days: 1, location: 'Store B' }));
   const r = await run(boss(), 'what expires tomorrow at Store B?');
   assert.equal(r.outcome, 'no_rows');
@@ -314,20 +315,6 @@ test('more than 50 rows are cut and flagged', async () => {
   } finally {
     await db.query(`DELETE FROM invex.orders WHERE reference_no LIKE 'BULK-%'`);
   }
-});
-
-test('call 2 failing still returns the table', async () => {
-  groq(tool('low_stock', {}), reply(500, {}));
-  const r = await run(staff(), 'what is low?');
-  assert.equal(r.outcome, 'answered');
-  assert.ok(r.rows.length > 0);
-  assert.equal(r.answer, `Here is what I found: ${r.rows.length} rows from Low stock.`);
-});
-
-test('long answers are cut', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low. '.repeat(300)));
-  const r = await run(staff(), 'what is low?');
-  assert.equal(r.answer.length, MAX_ANSWER_CHARS);
 });
 
 test('history is cut to three and carries no answers', async () => {
@@ -381,10 +368,10 @@ test('memory is skipped, not fatal, while 011 is not applied', async () => {
     assert.deepEqual(await model.recentQuestions(ids.staffa), []);
     assert.equal(await model.getRemembered(ids.staffa, 'what is low'), null);
     await model.remember(ids.staffa, { norm: 'x', question: 'x', tool: 'low_stock', params: {}, rowsHash: 'h', answer: 'a' });
-    groq(tool('low_stock', {}), text('GADGET is low.'));
+    groq(tool('low_stock', {}));
     const r = await run(staff(), 'what is low?');
     assert.equal(r.outcome, 'answered');
-    assert.ok(r.rows.some((row) => row.product_name === 'GADGET'));
+    assert.equal(r.answer, GADGET_EN);
     assert.ok(warn.mock.callCount() <= 1);
   } finally {
     warn.mock.restore();
@@ -410,30 +397,19 @@ test('a Bisaya question gets Bisaya fixed lines', async () => {
   assert.equal(r.lang, 'ceb');
 });
 
-test('call 2 for a Bisaya question carries the voice block', async () => {
-  groq(tool('low_stock', {}), text('Kulang na ang GADGET.'));
-  await run(staff(), 'unsay kulang og stock?');
-  assert.ok(bodies[1].messages[0].content.includes('order na bay'));
-  bodies = [];
-  groq(tool('low_stock', {}), text('GADGET is low.'));
-  await run(staff(), 'what is low?');
-  assert.ok(!bodies[1].messages[0].content.includes('order na bay'));
-});
-
-test('call 2 text has typographic hyphens and quotes made plain', async () => {
-  groq(tool('low_stock', {}), text('GADGET ASK\u2011CHECK\u20111 \u2010 \u2012 it\u2019s \u2018ok\u2019'));
-  const r = await run(staff(), 'what is low?');
-  assert.equal(r.answer, "GADGET ASK-CHECK-1 - - it's 'ok'");
-  const [saved] = await db.query('SELECT answer FROM invex.ask_history').then((x) => x.rows);
-  assert.equal(saved.answer, r.answer);
-});
-
-test('an answer with an invented number is replaced', async () => {
-  groq(tool('low_stock', {}), text('Naa pay 9999 ka GADGET'));
+test('a Bisaya question gets the Bisaya sentence, and it is saved', async () => {
+  groq(tool('low_stock', {}));
   const r = await run(staff(), 'unsay kulang og stock?');
-  assert.equal(r.outcome, 'answered');
-  assert.equal(r.answer, line('found', 'ceb', { n: r.rows.length, label: 'Low stock' }));
-  assert.ok(r.rows.some((row) => row.product_name === 'GADGET' && row.current_stock === 5));
+  assert.equal(r.answer, GADGET_CEB);
+  assert.equal(bodies.length, 1);
+  const [saved] = await db.query('SELECT answer FROM invex.ask_history').then((x) => x.rows);
+  assert.equal(saved.answer, GADGET_CEB);
+});
+
+test('a single-location stock question names the location', async () => {
+  groq(tool('stock_of_product', { product: 'widget' }));
+  const r = await run(staff(), 'how many widgets?');
+  assert.equal(r.answer, 'There are 10 WIDGET at Store A. Still fine, the reorder level is 0.');
 });
 
 test('sub_admin activity is limited to their location', async () => {
@@ -516,16 +492,14 @@ test('open_page refuses an admin page for staff', async () => {
 
 test('a repeat skips the choosing call', async () => {
   try {
-    groq(tool('low_stock', {}), text('GADGET is low.'));
+    groq(tool('low_stock', {}));
     await run(staff(), 'low stock?');
     await setStock(ids.gadget, ids.storeA, 6);
     bodies = [];
-    groq(text('GADGET is still low.'));
     const r = await run(staff(), 'Low stock??');
     assert.equal(r.remembered, true);
-    assert.equal(bodies.length, 1);
-    assert.equal('tools' in bodies[0], false);
-    assert.equal(r.answer, 'GADGET is still low.');
+    assert.equal(bodies.length, 0);
+    assert.equal(r.answer, GADGET_EN.replace('5', '6'));
     assert.equal(r.rows.find((row) => row.product_name === 'GADGET').current_stock, 6);
   } finally {
     await setStock(ids.gadget, ids.storeA, 5);
@@ -533,7 +507,7 @@ test('a repeat skips the choosing call', async () => {
 });
 
 test('a repeat with unchanged rows calls Groq zero times', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+  groq(tool('low_stock', {}));
   const first = await run(staff(), 'low stock?');
   bodies = [];
   const second = await run(staff(), 'low stock?');
@@ -543,17 +517,16 @@ test('a repeat with unchanged rows calls Groq zero times', async () => {
   assert.deepEqual(second.rows, first.rows);
 });
 
-test('a saved sentence with a wrong count is not reused', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+test('a saved sentence is never reused: a repeat is written again from the rows', async () => {
+  groq(tool('low_stock', {}));
   await run(staff(), 'what is low now?');
-  // A sentence saved before the count check was strict.
+  // A sentence saved by the old model-written answers.
   await db.query('UPDATE invex.ask_history SET answer = $1 WHERE user_id = $2', ['99 products are low.', ids.staffa]);
   bodies = [];
-  groq(text('GADGET is low.'));
   const again = await run(staff(), 'what is low now?');
   assert.equal(again.remembered, true);
-  assert.equal(bodies.length, 1); // call 2 only
-  assert.equal(again.answer, 'GADGET is low.');
+  assert.equal(bodies.length, 0);
+  assert.equal(again.answer, GADGET_EN);
 });
 
 test('a remembered question is re-checked after a role change', async () => {
@@ -577,13 +550,15 @@ test('a remembered question is re-checked after a role change', async () => {
 test('a remembered question is re-checked after a location change', async () => {
   try {
     await db.query('UPDATE invex.products SET reorder_level = 10 WHERE id = $1', [ids.widgetPro]);
-    groq(tool('low_stock', {}), text('GADGET is low.'));
+    groq(tool('low_stock', {}));
     const first = await run(staff(), 'low stock');
     assert.ok(first.rows.length > 0 && first.rows.every((row) => row.location_name === 'Store A'));
     await db.query('UPDATE invex.users SET location_id = $1 WHERE id = $2', [ids.storeB, ids.staffa]);
-    groq(text('WIDGET PRO is low.'));
+    bodies = [];
     const second = await run({ ...staff(), location_id: ids.storeB }, 'low stock');
     assert.equal(second.remembered, true);
+    assert.equal(bodies.length, 0);
+    assert.equal(second.answer, '1 product is below reorder level at Store B. Lowest: WIDGET PRO, with 7 left. Order na bay.');
     assert.ok(second.rows.length > 0 && second.rows.every((row) => row.location_name === 'Store B'));
     assert.ok(second.rows.some((row) => row.product_name === 'WIDGET PRO'));
   } finally {
@@ -594,7 +569,7 @@ test('a remembered question is re-checked after a location change', async () => 
 
 test('a remembered question still answers when Groq is down', async () => {
   try {
-    groq(tool('low_stock', {}), text('GADGET is low.'));
+    groq(tool('low_stock', {}));
     await run(staff(), 'low stock now');
     await setStock(ids.gadget, ids.storeA, 6);
     bodies = [];
@@ -602,25 +577,24 @@ test('a remembered question still answers when Groq is down', async () => {
     const r = await run(staff(), 'low stock now');
     assert.equal(r.outcome, 'answered');
     assert.equal(r.remembered, true);
-    assert.ok(r.rows.length > 0);
-    assert.equal(r.answer, line('found', 'en', { n: r.rows.length, label: 'Low stock' }));
-    // The fallback is saved without a sentence, so the next repeat tries call 2 again.
-    assert.equal((await model.getRemembered(ids.staffa, model.normalizeQuestion('low stock now'))).answer, null);
+    assert.equal(bodies.length, 0);
+    assert.equal(r.answer, GADGET_EN.replace('5', '6'));
+    assert.equal((await model.getRemembered(ids.staffa, model.normalizeQuestion('low stock now'))).answer, r.answer);
   } finally {
     await setStock(ids.gadget, ids.storeA, 5);
   }
 });
 
 test('follow-ups are neither looked up nor saved', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+  groq(tool('low_stock', {}));
   await run(staff(), 'low stock?');
   const history = [{ question: 'what is low?', tool: 'low_stock', params: {} }];
   bodies = [];
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+  groq(tool('low_stock', {}));
   const r = await run(staff(), 'low stock?', history);
   assert.equal(r.remembered, false);
-  assert.equal(bodies.length, 2);
-  groq(tool('orders', {}), text('Here are the orders.'));
+  assert.equal(bodies.length, 1);
+  groq(tool('orders', {}));
   await run(staff(), 'and the orders?', history);
   assert.equal(await model.getRemembered(ids.staffa, model.normalizeQuestion('and the orders?')), null);
   const [{ use_count: uses }] = (await db.query('SELECT use_count FROM invex.ask_history WHERE user_id = $1', [ids.staffa])).rows;

@@ -127,6 +127,13 @@ test('top N sets the limit (1 to 20)', () => {
 });
 
 test('time words the rules cannot read go to the AI instead of being dropped', () => {
-  assert.equal(rule('orders ngayong linggo'), null);
-  assert.equal(rule('what expires in the next 2 weeks'), null);
+  assert.equal(rule('orders next 2 months'), null);
+  assert.equal(rule('what is expiring in the next 2 months'), null);
+  assert.equal(rule('orders this year'), null);
+});
+
+test('Tagalog and week time words keep the rule', () => {
+  assert.deepEqual(rule('orders ngayong linggo'), { tool: 'orders', args: {} });
+  assert.deepEqual(rule('mga order noong isang linggo'), { tool: 'orders', args: {} });
+  assert.deepEqual(rule('what is expiring in the next 2 weeks'), { tool: 'expiring_batches', args: {} });
 });

@@ -59,3 +59,21 @@ test('today is the Asia/Manila date', () => {
   assert.equal(manilaToday(new Date('2026-12-01T15:59:00Z')), '2026-12-01');
   assert.match(manilaToday(), /^\d{4}-\d{2}-\d{2}$/);
 });
+
+test('Tagalog weeks and months', () => {
+  for (const q of ['orders ngayong linggo', 'itong linggo']) assert.deepEqual(at(q), range('2026-11-30', TODAY, 'this_week'), q);
+  for (const q of ['nakaraang linggo', 'sa noong isang linggo']) assert.deepEqual(at(q), range('2026-11-23', '2026-11-29', 'last_week'), q);
+  for (const q of ['ngayong buwan', 'itong buwan']) assert.deepEqual(at(q), range('2026-12-01', TODAY, 'this_month'), q);
+  for (const q of ['nakaraang buwan', 'noong isang buwan']) assert.deepEqual(at(q), range('2026-11-01', '2026-11-30', 'last_month'), q);
+  assert.deepEqual(at('ngayong linggo', TODAY, { ahead: true }), range(TODAY, '2026-12-06', 'this_week'));
+});
+
+test('a number of weeks is seven days each', () => {
+  assert.deepEqual(at('orders in the last 2 weeks'), { days: 14 });
+  assert.deepEqual(at('what expires in the next 1 week'), { days: 7 });
+  assert.deepEqual(at('sulod sa 3 ka semana'), { days: 21 });
+  assert.deepEqual(at('sa nakaraang 2 linggo'), { days: 14 });
+  assert.deepEqual(at('sa loob ng 4 na araw'), { days: 4 });
+  assert.deepEqual(at('sa loob ng 4 araw'), { days: 4 });
+  assert.deepEqual(at('last 100 weeks'), { days: 365 });
+});

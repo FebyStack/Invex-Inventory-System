@@ -24,7 +24,7 @@ const ORDER_TYPES = {
 const WRITE = ['usba', 'ilisi', 'i delete', 'delete', 'papasa', 'burahin', 'tanggalin', 'palitan', 'baguhin', 'idagdag', 'i add', 'add',
   'i transfer', 'ibalhin', 'remove', 'change', 'update', 'set', 'create', 'edit'];
 const WRITE_TRANSFER = /(?:^| )transfer (?:ang )?\d/;
-// Unit words of a time phrase that readTime does not know ("ngayong linggo", "next 2 weeks"): the time would be dropped.
+// Unit words of a time phrase that readTime does not know ("next 2 months", "this year"): the time would be dropped.
 const TIME_UNIT = /(?:^| )(?:week|weeks|month|months|year|years|linggo|semana|semanaha|buwan|bulan|bulana|tuig|taon|adlaw|araw|day|days|tomorrow|bukas|ugma|kagabi)(?: |$)/;
 const TOP_N = /(?:^| )(?:top (\d+)|(\d+) ka pinakakusog)(?: |$)/;
 

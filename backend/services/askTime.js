@@ -15,15 +15,17 @@ const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
 const norm = (text) => String(text).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 const NAMED = [
-  ['this_week', ['ani nga semana', 'karong semanaha', 'this week'],
+  ['this_week', ['ani nga semana', 'karong semanaha', 'this week', 'ngayong linggo', 'itong linggo'],
     (t, ahead) => [ahead ? t : monday(t), ahead ? addDays(monday(t), 6) : t]],
-  ['last_week', ['miaging semana', 'last week'], (t) => [addDays(monday(t), -7), addDays(monday(t), -1)]],
-  ['this_month', ['karong bulana', 'ani nga bulan', 'this month'], (t, ahead) => [ahead ? t : monthStart(t), ahead ? monthEnd(t) : t]],
-  ['last_month', ['miaging bulan', 'last month'], (t) => { const end = addDays(monthStart(t), -1); return [monthStart(end), end]; }],
+  ['last_week', ['miaging semana', 'last week', 'nakaraang linggo', 'noong isang linggo'], (t) => [addDays(monday(t), -7), addDays(monday(t), -1)]],
+  ['this_month', ['karong bulana', 'ani nga bulan', 'this month', 'ngayong buwan', 'itong buwan'], (t, ahead) => [ahead ? t : monthStart(t), ahead ? monthEnd(t) : t]],
+  ['last_month', ['miaging bulan', 'last month', 'nakaraang buwan', 'noong isang buwan'], (t) => { const end = addDays(monthStart(t), -1); return [monthStart(end), end]; }],
   ['today', ['karon', 'karong adlawa', 'today', 'ngayon'], (t) => [t, t]],
   ['yesterday', ['gahapon', 'kahapon', 'yesterday'], (t) => [addDays(t, -1), addDays(t, -1)]],
 ];
-const DAYS = /(?:^| )(?:sa|last|past|next|in|within) (?:the )?(?:last |next |past )?(\d+) (?:ka adlaw|days?)(?: |$)/;
+// "sa 7 ka adlaw", "last 14 days", "in the next 2 weeks", "sulod sa 2 ka semana", "sa nakaraang 2 linggo", "sa loob ng 3 araw".
+const DAYS = /(?:^| )(?:sa|last|past|next|in|within|loob ng) (?:the )?(?:last |next |past |nakaraang |huling )?(\d+) (?:na )?(ka adlaw|days?|araw|ka semana|weeks?|linggo)(?: |$)/;
+const WEEK_UNITS = new Set(['ka semana', 'week', 'weeks', 'linggo']);
 
 function readTime(question, { today = manilaToday(), ahead = false } = {}) {
   const q = ` ${norm(question)} `;
@@ -35,7 +37,7 @@ function readTime(question, { today = manilaToday(), ahead = false } = {}) {
     }
   }
   const n = q.match(DAYS);
-  if (n) found.push({ days: Math.min(365, Math.max(1, Number(n[1]))) });
+  if (n) found.push({ days: Math.min(365, Math.max(1, Number(n[1]) * (WEEK_UNITS.has(n[2]) ? 7 : 1))) });
   return found.length === 1 ? found[0] : null;
 }
 

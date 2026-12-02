@@ -25,20 +25,44 @@ test('lines fill placeholders and leave none', () => {
   for (const k of KEYS) for (const lang of ['en', 'ceb']) assert.ok(!line(k, lang, VARS).includes('{'), `${k} ${lang}`);
 });
 
-test('the refusal lists grow by role without a double conjunction', () => {
-  const tail = {
-    en: { cant_answer: 'fast or slow movers, and opening a page.', cant_answer_sub: 'fast or slow movers, opening a page, and activity at your location.',
-      cant_answer_admin: 'fast or slow movers, opening a page, and activity or audit history.' },
-    ceb: { cant_answer: 'kusog o hinay mahalin, ug pag-abli og page.', cant_answer_sub: 'kusog o hinay mahalin, pag-abli og page, ug activity sa imong location.',
-      cant_answer_admin: 'kusog o hinay mahalin, pag-abli og page, ug activity o audit history.' },
-  };
-  for (const lang of ['en', 'ceb']) {
-    for (const [key, end] of Object.entries(tail[lang])) {
-      const text = line(key, lang);
-      assert.ok(text.endsWith(end), `${key} ${lang}: ${text}`);
-      assert.equal((text.match(lang === 'en' ? /\band\b/g : /\bug\b/g) || []).length, 1, `${key} ${lang}: ${text}`);
-    }
+const REFUSALS = {
+  en: { cant_answer: "I can't answer that. I can only read stock, low stock, expiry, orders and movers.",
+    cant_answer_sub: "I can't answer that. I can only read stock, low stock, expiry, orders, movers and activity at your location.",
+    cant_answer_admin: "I can't answer that. I can only read stock, low stock, expiry, orders, movers, activity and audit." },
+  ceb: { cant_answer: 'Dili nako na matubag. Stock, low stock, expiry, orders ug movers ra akong mabasa.',
+    cant_answer_sub: 'Dili nako na matubag. Stock, low stock, expiry, orders, movers ug activity sa imong location ra akong mabasa.',
+    cant_answer_admin: 'Dili nako na matubag. Stock, low stock, expiry, orders, movers, activity ug audit ra akong mabasa.' },
+};
+
+for (const lang of ['en', 'ceb']) for (const [key, text] of Object.entries(REFUSALS[lang])) {
+  test(`refusal ${key} in ${lang} is the approved line`, () => assert.equal(line(key, lang), text));
+}
+
+const SAMPLES = [
+  '3 ka produkto ubos na sa reorder level sa Laboratory 1. Pinakaubos ang Hotdog, 1 nalang. Order na bay.',
+  'Naa pay 28 ka Keyboard sa Laboratory 1. Okay pa, reorder level kay 10.',
+  'Usa ka batch ang ma-expire sulod sa 12 ka adlaw: 3 ka Bag, batch ASK-CHECK-1.',
+  'Walay transfer karong bulana sa Laboratory 1.',
+];
+const SAMPLE_EN = '3 products are below reorder level at Laboratory 1. Hotdog is lowest, with 1 left. Order na bay.';
+
+test('the approved samples are the examples in the right prompt', () => {
+  for (const sample of SAMPLES) {
+    assert.ok(wordSystem('ceb').includes(`Example: "${sample}"`), sample);
+    assert.ok(!wordSystem('en').includes(sample), sample);
   }
+  assert.ok(wordSystem('en').includes(`Example: "${SAMPLE_EN}"`));
+  assert.ok(!wordSystem('ceb').includes(SAMPLE_EN));
+});
+
+test('both prompts carry the fact-first and summarise rules', () => {
+  for (const lang of ['en', 'ceb']) {
+    const s = wordSystem(lang);
+    assert.ok(s.includes("Summarise, don't list: name the worst one or two and say how many in total."), lang);
+    assert.ok(/two short sentences at most/i.test(s), lang);
+  }
+  assert.ok(wordSystem('en').includes("'Order na bay.'"));
+  assert.ok(wordSystem('en').includes('If the news is fine, add none.'));
 });
 
 test('the Bisaya small-words line is only in the Bisaya prompt', () => {
@@ -49,7 +73,7 @@ test('the Bisaya small-words line is only in the Bisaya prompt', () => {
 
 test('the Bisaya voice block is only in the Bisaya prompt', () => {
   assert.ok(wordSystem('ceb').includes('order na bay'));
-  assert.ok(!wordSystem('en').includes('order na bay'));
+  assert.ok(!wordSystem('en').includes('Keep English work words'));
   assert.ok(wordSystem('en').includes('same language as the question'));
 });
 

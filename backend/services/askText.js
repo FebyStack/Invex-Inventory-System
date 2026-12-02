@@ -29,7 +29,7 @@ const LINES = {
   found: ['Here is what I found: {n} rows from {label}.', 'Mao ni akong nakit-an: {n} ka row gikan sa {label}.'],
   private_activity: ['Here are the last {n} activity entries.', 'Mao ni ang ulahing {n} ka activity.'],
   private_audit: ['Here are the last {n} changes.', 'Mao ni ang ulahing {n} ka kausaban.'],
-  navigate: ['Opening {page}.', 'Ablihan nako ang {page}.'],
+  navigate: ['Opening {page}.', 'Opening {page}.'],
   needs_migration: ['This question needs a database update that has not been applied ({file}).', 'Kinahanglan pa og database update ani nga pangutana ({file}).'],
   invalid_question: ['Ask a question of up to 300 characters.', 'Pangutana og hangtod 300 ka letra.'],
   rate_limited: ['Too many questions. Try again in {s} seconds.', 'Daghan na kaayo og pangutana. Sulayi balik human sa {s} segundos.'],

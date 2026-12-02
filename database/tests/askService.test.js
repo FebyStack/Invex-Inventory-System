@@ -502,7 +502,7 @@ test('open_page navigates without a query', async () => {
   groq(tool('open_page', { page: 'orders' }));
   const r = await run(staff(), 'adto ta sa orders');
   assert.equal(r.outcome, 'navigate');
-  assert.equal(r.answer, 'Ablihan nako ang Orders.');
+  assert.equal(r.answer, 'Opening Orders.');
   assert.equal(r.source.link, '/orders');
   assert.deepEqual(r.source.params, { page: 'orders' });
   assert.deepEqual(r.rows, []);

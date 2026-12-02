@@ -17,7 +17,9 @@ test('every line exists in both languages', () => {
     const en = line(k, 'en', VARS);
     const ceb = line(k, 'ceb', VARS);
     assert.ok(en && ceb, k);
-    assert.notEqual(en, ceb, k);
+    // Page navigation is English in both (Febriel, 2026-12-02); every other line is translated.
+    if (k === 'navigate') assert.equal(en, ceb, k);
+    else assert.notEqual(en, ceb, k);
   }
 });
 

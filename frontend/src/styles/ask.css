@@ -81,10 +81,10 @@
 .ask-overlay,
 .ask-overlay * { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
 
-/* Left edge at a third of the width; the prompt line at a third of the height. The bottom space lets the newest
+/* Left-aligned with a page gutter; the prompt line at a third of the height. The bottom space lets the newest
    question scroll up to that line. */
 .ask-overlay .ask-column {
-  margin-left: calc(100% / 3);
+  margin-left: clamp(48px, 11vw, 176px);
   max-width: 880px;
   padding: var(--ask-top) 48px 50vh 0;
   transform: translateY(var(--ask-lift)) scale(var(--ask-scale));

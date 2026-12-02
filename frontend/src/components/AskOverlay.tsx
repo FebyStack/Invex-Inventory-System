@@ -8,6 +8,12 @@ const platform = (navigator as Navigator & { userAgentData?: { platform: string 
 const SHORTCUT = /mac|iphone|ipad/i.test(platform) ? '⌘K' : 'Ctrl+K';
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** First question: "Unsa'y atong pangutana?". After that, a follow-up prompt in the language of the last answer. */
+const promptLine = (exchanges: Exchange[]) => {
+  if (exchanges.length === 0) return "Unsa'y atong pangutana?";
+  return exchanges[exchanges.length - 1].result?.lang === 'en' ? 'What else?' : "Unsa'y laing pangutana?";
+};
+
 /** Top-bar button that opens the overlay. Both Ctrl+K and ⌘K work everywhere; the tooltip names this platform's. */
 export function AskTrigger({ onClick }: { onClick: () => void }) {
   return (
@@ -44,7 +50,7 @@ function Answer({ result, go }: { result: AskResult; go: (to: string) => void })
           <p className="ask-foot">
             {result.truncated && <span>first 50 shown</span>}
             {source.private && <span>Wala ni gipadala sa AI.</span>}
-            <a className="ask-open" href={source.link} onClick={(e) => { e.preventDefault(); go(source.link); }}>Abli →</a>
+            <a className="ask-open" href={source.link} onClick={(e) => { e.preventDefault(); go(source.link); }}>Open {source.label} →</a>
           </p>
         </div>
       )}
@@ -185,7 +191,7 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
             </section>
           ))}
         </div>
-        <h2 id="ask-title" ref={promptRef} className="ask-prompt">{aiOff ? 'Naka-off ang Ask Invex.' : "Unsa'y atong pangutana?"}</h2>
+        <h2 id="ask-title" ref={promptRef} className="ask-prompt">{aiOff ? 'Naka-off ang Ask Invex.' : promptLine(exchanges)}</h2>
         <div className={`ask-line${asking ? ' is-asking' : ''}`}>
           {/* Read-only (not disabled) while asking, so the input keeps focus and Esc / Tab still work. */}
           <input ref={inputRef} className="ask-input" type="text" value={draft} maxLength={300} autoComplete="off" spellCheck={false}

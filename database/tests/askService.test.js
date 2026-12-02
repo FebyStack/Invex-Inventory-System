@@ -374,6 +374,26 @@ test('a missing migration is explained', async () => {
   }
 });
 
+test('memory is skipped, not fatal, while 011 is not applied', async () => {
+  const warn = mock.method(console, 'warn', () => {});
+  try {
+    await db.query('DROP TABLE invex.ask_history');
+    assert.deepEqual(await model.recentQuestions(ids.staffa), []);
+    assert.equal(await model.getRemembered(ids.staffa, 'what is low'), null);
+    await model.remember(ids.staffa, { norm: 'x', question: 'x', tool: 'low_stock', params: {}, rowsHash: 'h', answer: 'a' });
+    groq(tool('low_stock', {}), text('GADGET is low.'));
+    const r = await run(staff(), 'what is low?');
+    assert.equal(r.outcome, 'answered');
+    assert.ok(r.rows.some((row) => row.product_name === 'GADGET'));
+    assert.ok(warn.mock.callCount() <= 1);
+  } finally {
+    warn.mock.restore();
+    execFileSync('psql', ['-h', DB.host, '-p', String(DB.port), '-U', DB.user, '-q', '-v', 'ON_ERROR_STOP=1',
+      '-d', DB.database, '-f', path.join(__dirname, '../migrations/011_ask.sql')],
+    { env: { ...process.env, PGPASSWORD: DB.password } });
+  }
+});
+
 test('a user with no location is refused before anything runs', async () => {
   await assert.rejects(run({ id: ids.nolocation, role: 'staff', location_id: null }, 'what is low?'),
     (e) => e.statusCode === 403 && e.extra.code === 'NO_LOCATION_ASSIGNMENT');

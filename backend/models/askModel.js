@@ -115,11 +115,26 @@ const auditChanges = ({ table, action, days, limit = 20 }) => rowsOf(
 const normalizeQuestion = (text) => String(text).normalize('NFKC').toLowerCase()
   .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-const getRemembered = async (userId, norm) => (await rowsOf(
-  'SELECT tool, params, rows_hash, answer FROM invex.ask_history WHERE user_id = $1 AND question_norm = $2',
-  [userId, norm]))[0] ?? null;
+// Migration 011 may not be applied yet (undefined_table 42P01): memory is then unavailable, not fatal.
+let warned = false;
+const withoutMemory = (fallback, fn) => async (...args) => {
+  try {
+    return await fn(...args);
+  } catch (e) {
+    if (e.code !== '42P01') throw e;
+    if (!warned) {
+      warned = true;
+      console.warn('Ask Invex: migration 011_ask.sql is not applied; question memory is off.');
+    }
+    return fallback;
+  }
+};
 
-const remember = async (userId, { norm, question, tool, params, rowsHash, answer }) => {
+const getRemembered = withoutMemory(null, async (userId, norm) => (await rowsOf(
+  'SELECT tool, params, rows_hash, answer FROM invex.ask_history WHERE user_id = $1 AND question_norm = $2',
+  [userId, norm]))[0] ?? null);
+
+const remember = withoutMemory(undefined, async (userId, { norm, question, tool, params, rowsHash, answer }) => {
   await query(
     `INSERT INTO invex.ask_history (user_id, question_norm, question, tool, params, rows_hash, answer)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -131,11 +146,11 @@ const remember = async (userId, { norm, question, tool, params, rowsHash, answer
   await query(
     `DELETE FROM invex.ask_history WHERE user_id = $1 AND id NOT IN
        (SELECT id FROM invex.ask_history WHERE user_id = $1 ORDER BY last_used_at DESC, id DESC LIMIT 50)`, [userId]);
-};
+});
 
-const recentQuestions = async (userId, limit = 5) => (await rowsOf(
+const recentQuestions = withoutMemory([], async (userId, limit = 5) => (await rowsOf(
   'SELECT question FROM invex.ask_history WHERE user_id = $1 ORDER BY last_used_at DESC, id DESC LIMIT $2',
-  [userId, limit])).map((r) => r.question);
+  [userId, limit])).map((r) => r.question));
 
 module.exports = {
   findLocations, listLocationNames, findProducts, stockOfProduct, expiringBatches, productMovements, orders,

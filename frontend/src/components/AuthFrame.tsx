@@ -1,12 +1,16 @@
-import type { PointerEvent, ReactNode } from 'react';
+import { lazy, Suspense, type PointerEvent, type ReactNode } from 'react';
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type MotionValue } from 'motion/react';
 import { useMediaQuery } from '@/lib/useMediaQuery';
 import '@/styles/login.css';
 
+// three.js is only downloaded when a sign-in page is opened.
+const StockScene = lazy(() => import('@/components/StockScene'));
+
 /**
- * Scene for the sign-in pages: a blurred stockroom photo with soft light, the things Invex tracks as cut-out photos
- * (lab flasks, a stock box, a cafeteria cup), and a frosted-glass card for the form. Presentational only.
- * On a desktop pointer the objects drift a little with the cursor (springs, no bounce); never with reduced motion.
+ * Scene for the sign-in pages: a blurred stockroom photo with soft light, a 3D still life of stock (StockScene:
+ * pallet, kraft boxes, a tote), glass chips for the movements, and a frosted-glass card for the form.
+ * Presentational only. On a desktop pointer the chips drift with the cursor (springs, no bounce); never with
+ * reduced motion.
  */
 export default function AuthFrame({ title, text, children }: { title: string; text: string; children: ReactNode }) {
   const reduceMotion = useReducedMotion();
@@ -37,9 +41,7 @@ export default function AuthFrame({ title, text, children }: { title: string; te
         <p className="auth-lede">{text}</p>
 
         <div className="auth-stage" aria-hidden="true">
-          <Layer className="auth-obj auth-flasks" sx={sx} sy={sy} depth={22}><img src="/assets/auth/flasks.webp" alt="" /></Layer>
-          <Layer className="auth-obj auth-box" sx={sx} sy={sy} depth={34}><img src="/assets/auth/box.webp" alt="" /></Layer>
-          <Layer className="auth-obj auth-cup" sx={sx} sy={sy} depth={14}><img src="/assets/auth/cup.webp" alt="" /></Layer>
+          <Suspense fallback={null}><StockScene /></Suspense>
           <Layer className="auth-chip chip-in" sx={sx} sy={sy} depth={46}><Icon name="in" /><span>Stock in</span></Layer>
           <Layer className="auth-chip chip-low" sx={sx} sy={sy} depth={40}><Icon name="bell" /><span>Low stock alert</span></Layer>
           <Layer className="auth-chip chip-xfer" sx={sx} sy={sy} depth={30}><Icon name="xfer" /><span>Transfer</span></Layer>

@@ -94,26 +94,9 @@ body.light .auth-grain { opacity: 0.05; mix-blend-mode: multiply; }
 .auth-lede { max-width: 34ch; margin-top: 16px; font-size: 18px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
 
 .auth-stage { position: relative; height: clamp(260px, 38vh, 420px); max-width: 600px; margin-top: 28px; }
-.auth-obj { position: absolute; }
-.auth-obj img { display: block; width: 100%; height: auto; animation: auth-rise 900ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-/* Contact shadow: the object sits on a surface */
-.auth-obj::after {
-  content: '';
-  position: absolute;
-  left: 10%; right: 10%; bottom: -4%;
-  height: 10%;
-  z-index: -1;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, var(--contact), transparent);
-  filter: blur(6px);
-}
-.auth-flasks { left: 0; bottom: 4%; width: 44%; }
-.auth-flasks img { filter: drop-shadow(0 24px 30px rgba(0, 40, 120, 0.35)); }
-.auth-box { left: 36%; bottom: 0; width: 44%; z-index: 2; }
-.auth-box img { animation-delay: 90ms; filter: drop-shadow(0 22px 26px rgba(0, 0, 0, 0.35)); }
-.auth-cup { right: 2%; bottom: 8%; width: 16%; z-index: 1; }
-.auth-cup img { animation-delay: 160ms; filter: drop-shadow(0 18px 20px rgba(0, 0, 0, 0.3)); }
-@keyframes auth-rise { from { opacity: 0; transform: translateY(28px); } }
+/* 3D still life (StockScene.tsx): a transparent canvas filling the stage, bleeding a little past it */
+.auth-3d { position: absolute; inset: -8% -6% -6% -6%; }
+.auth-3d canvas { display: block; width: 100%; height: 100%; animation: auth-fade 600ms ease both; }
 
 /* Glass chips: the movements Invex records */
 .auth-chip {
@@ -259,9 +242,6 @@ body.light .auth-page .auth-field input:-webkit-autofill { -webkit-box-shadow: 0
   .auth-page { grid-template-columns: minmax(0, 480px); align-content: start; row-gap: 8px; padding: calc(16px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom)); }
   .auth-headline, .auth-lede, .chip-low, .chip-xfer { display: none; }
   .auth-stage { height: 170px; margin-top: 4px; }
-  .auth-flasks { width: 34%; left: 4%; }
-  .auth-box { width: 38%; left: 36%; }
-  .auth-cup { width: 13%; right: 6%; }
   .chip-in { top: 4%; left: auto; right: 0; }
   .auth-card { padding: 28px 22px 22px; border-radius: 24px; }
   .auth-appicon { display: none; }
@@ -269,7 +249,7 @@ body.light .auth-page .auth-field input:-webkit-autofill { -webkit-box-shadow: 0
 
 /* ── Accessibility preferences ─────────────── */
 @media (prefers-reduced-motion: reduce) {
-  .auth-obj img, .auth-chip, .auth-card { animation: auth-fade 200ms ease both; }
+  .auth-chip, .auth-card { animation: auth-fade 200ms ease both; }
   .auth-go, .auth-go svg { transition: none; }
 }
 @keyframes auth-fade { from { opacity: 0; } }

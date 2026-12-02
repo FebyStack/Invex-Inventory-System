@@ -1,0 +1,162 @@
+const askModel = require('../models/askModel');
+const reportModel = require('../models/reportModel');
+
+const ALL = ['super_admin', 'sub_admin', 'staff'];
+const ADMINS = ['super_admin', 'sub_admin'];
+const MAX_STRING = 100;
+
+const str = (description) => ({ type: 'string', description });
+const int = (description, min, max, def) => ({ type: 'integer', description, minimum: min, maximum: max, ...(def === undefined ? {} : { default: def }) });
+const location = str('Location name or code. Leave out for the user\'s own location.');
+const col = (key, label) => ({ key, label });
+
+const PAGES = [
+  ['dashboard', 'Dashboard', '/dashboard'], ['products', 'Products', '/products'],
+  ['categories', 'Categories', '/categories'], ['suppliers', 'Suppliers', '/suppliers'],
+  ['locations', 'Locations', '/locations'], ['batches', 'Batches', '/batches'],
+  ['orders', 'Orders', '/orders'], ['adjustments', 'Adjustments', '/adjustments'],
+  ['reports', 'Reports', '/reports'], ['import-export', 'Import / Export', '/import-export'],
+  ['stock-history', 'Stock History', '/stock-history'], ['profile', 'Profile', '/profile'],
+].map(([key, label, route]) => ({ key, label, route, roles: ALL })).concat([
+  ['users', 'Users', '/users'], ['activity-log', 'Activity Log', '/activity-log'],
+  ['reason-codes', 'Reason Codes', '/reason-codes'], ['audit-logs', 'Audit Logs', '/audit-logs'],
+].map(([key, label, route]) => ({ key, label, route, roles: ['super_admin'] })));
+
+const stockColumns = [col('product_name', 'Product'), col('sku', 'SKU'), col('location_name', 'Location')];
+
+const tool = (t) => ({ private: false, needsProduct: false, migration: null, ...t });
+
+const TOOLS = [
+  tool({
+    name: 'stock_of_product', label: 'Stock of a product',
+    description: 'How much stock of one product is on hand, and its reorder level. Bisaya: pila pa ang nabilin, naa pay stock, tagpila ang ma-stock.',
+    parameters: { product: str('Product name or SKU.'), location },
+    required: ['product'], roles: ALL, needsProduct: true,
+    columns: [...stockColumns, col('on_hand', 'On hand'), col('reorder_level', 'Reorder level')],
+    link: ({ product }) => `/products${product ? `?focus=${product.id}` : ''}`,
+    run: ({ product, locationId }) => askModel.stockOfProduct(product.id, locationId),
+  }),
+  tool({
+    name: 'low_stock', label: 'Low stock',
+    description: 'Products at or below their reorder level. Bisaya: hapit na mahurot, kulang og stock, unsay kinahanglan i-order.',
+    parameters: { location },
+    roles: ALL,
+    columns: [...stockColumns, col('current_stock', 'On hand'), col('reorder_level', 'Reorder level')],
+    link: () => '/reports#low-stock',
+    run: ({ locationId }) => reportModel.getLowStock({ location_id: locationId }),
+  }),
+  tool({
+    name: 'expiring_batches', label: 'Expiring batches',
+    description: 'Batches that expire within a number of days, including expired ones that still have stock. Bisaya: unsay ma-expire, hapit na ma-expire, expired na.',
+    parameters: { days: int('Look-ahead in days.', 1, 365, 30), location },
+    roles: ALL,
+    columns: [...stockColumns.slice(0, 2), col('batch_no', 'Batch'), stockColumns[2], col('quantity', 'Quantity'), col('expiry_date', 'Expiry date'), col('days_until_expiry', 'Days left')],
+    link: () => '/batches',
+    run: ({ args, locationId }) => askModel.expiringBatches({ days: args.days, locationId }),
+  }),
+  tool({
+    name: 'product_movements', label: 'Product movements',
+    description: 'Stock movements of one product over the last days. Bisaya: unsay nahitabo sa stock, lihok sa stock, kinsa nagkuha.',
+    parameters: { product: str('Product name or SKU.'), days: int('Look-back in days.', 1, 365, 30), location },
+    required: ['product'], roles: ALL, needsProduct: true,
+    columns: [col('movement_date', 'Date'), ...stockColumns, col('quantity_change', 'Change'), col('source_type', 'Type')],
+    link: ({ product }) => `/stock-history?product_id=${product.id}`,
+    run: ({ args, product, locationId }) => askModel.productMovements({ productId: product.id, days: args.days, locationId }),
+  }),
+  tool({
+    name: 'orders', label: 'Orders',
+    description: 'Recent orders, optionally of one type: IN for stock that came in (nisulod, gidawat), OUT for stock that went out (nigawas, gipagawas), TRANSFER for stock moved between locations (gibalhin). Bisaya: unsa nga mga order, pila ka order, mga gi-transfer.',
+    parameters: { type: { type: 'string', enum: ['IN', 'OUT', 'TRANSFER'] }, days: int('Look-back in days.', 1, 365, 30), location },
+    roles: ALL,
+    columns: [col('order_date', 'Date'), col('order_type', 'Type'), col('reference_no', 'Reference'), col('source_location_name', 'From'), col('destination_location_name', 'To'), col('item_count', 'Items'), col('total_quantity', 'Total quantity')],
+    link: () => '/orders',
+    run: ({ args, locationId }) => askModel.orders({ type: args.type, days: args.days, locationId }),
+  }),
+  tool({
+    name: 'top_movers', label: 'Fast or slow movers',
+    description: 'Products that sell out fastest or slowest. Bisaya: kusog mahalin, hinay mahalin, dili mahalin.',
+    parameters: { direction: { type: 'string', enum: ['fast', 'slow'] }, days: int('Look-back in days.', 7, 365, 30), location, limit: int('How many rows.', 1, 20, 10) },
+    required: ['direction'], roles: ALL, migration: '011_ask.sql',
+    columns: [...stockColumns, col('units_out', 'Units out'), col('on_hand', 'On hand')],
+    link: () => '/reports#movement-log',
+    run: ({ args, locationId }) => askModel.topMovers({ direction: args.direction, days: args.days, locationId, limit: args.limit }),
+  }),
+  tool({
+    name: 'recent_activity', label: 'Recent activity', private: true,
+    description: 'Latest activity log entries. Bisaya: kinsa ang nag-usab, unsay gihimo karon, ulahing activity.',
+    parameters: { action: str('Activity action, for example STOCK_IN.'), days: int('Look-back in days.', 1, 365, 7), limit: int('How many rows.', 1, 50, 20) },
+    roles: ADMINS,
+    columns: [col('created_at', 'Time'), col('username', 'User'), col('action', 'Action'), col('entity_type', 'Entity'), col('entity_id', 'Entity ID'), col('location_name', 'Location')],
+    link: () => '/activity-log',
+    run: ({ args, locationId }) => askModel.recentActivity({ action: args.action, days: args.days, limit: args.limit, locationId }),
+  }),
+  tool({
+    name: 'audit_changes', label: 'Audit changes', private: true,
+    description: 'Latest row changes from the audit trail. Bisaya: unsay giusab sa database, kinsa ang nag-delete, audit sa kausaban.',
+    parameters: { table: str('Table name.'), action: { type: 'string', enum: ['INSERT', 'UPDATE', 'DELETE'] }, days: int('Look-back in days.', 1, 365, 7), limit: int('How many rows.', 1, 50, 20) },
+    roles: ['super_admin'], migration: '005_audit_logs.sql and 009_views.sql',
+    columns: [col('changed_at', 'Time'), col('table_name', 'Table'), col('record_id', 'Record ID'), col('action', 'Action'), col('changed_by_name', 'Changed by')],
+    link: () => '/audit-logs',
+    run: ({ args }) => askModel.auditChanges({ table: args.table, action: args.action, days: args.days, limit: args.limit }),
+  }),
+  tool({
+    name: 'open_page', label: 'Open a page',
+    description: 'Open a page of the app. Bisaya: ablihi ang, ipakita ang page, adto sa.',
+    parameters: { page: { type: 'string', enum: PAGES.map((p) => p.key) } },
+    required: ['page'], roles: ALL, columns: [],
+  }),
+];
+
+const toolsForRole = (role) => TOOLS.filter((t) => t.roles.includes(role));
+const getTool = (name) => TOOLS.find((t) => t.name === name);
+
+// Optional parameters also accept null: gpt-oss sends null for an argument the question does not give.
+const nullable = (spec) => ({ ...spec, type: [spec.type, 'null'], ...(spec.enum ? { enum: [...spec.enum, null] } : {}) });
+
+const toGroqTools = (tools, role) => tools.map((t) => {
+  const parameters = { ...t.parameters };
+  if (t.name === 'open_page') {
+    parameters.page = { type: 'string', enum: PAGES.filter((p) => p.roles.includes(role)).map((p) => p.key) };
+  }
+  const required = t.required || [];
+  const properties = Object.fromEntries(Object.entries(parameters).map(([k, spec]) => [k, required.includes(k) ? spec : nullable(spec)]));
+  return {
+    type: 'function',
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: { type: 'object', properties, required, additionalProperties: false },
+    },
+  };
+});
+
+const validateArgs = (t, raw) => {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false };
+  const args = {};
+  for (const [key, spec] of Object.entries(t.parameters)) {
+    const value = raw[key];
+    const required = (t.required || []).includes(key);
+    if (spec.type === 'integer') {
+      const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+      if (typeof n === 'number' && Number.isFinite(n)) args[key] = Math.min(spec.maximum, Math.max(spec.minimum, Math.round(n)));
+      else if (spec.default !== undefined) args[key] = spec.default;
+    } else if (spec.enum) {
+      if (value === undefined || value === null || value === '') {
+        if (required) return { ok: false };
+        continue;
+      }
+      const match = typeof value === 'string' && spec.enum.find((e) => e.toLowerCase() === value.trim().toLowerCase());
+      if (!match) return { ok: false };
+      args[key] = match;
+    } else {
+      const s = typeof value === 'string' ? value.trim().slice(0, MAX_STRING) : '';
+      if (s) args[key] = s;
+    }
+    if (required && args[key] === undefined) return { ok: false };
+  }
+  return { ok: true, args };
+};
+
+const pickColumns = (t, rows) => rows.map((row) => Object.fromEntries(t.columns.map((c) => [c.key, row[c.key]])));
+
+module.exports = { TOOLS, PAGES, toolsForRole, getTool, toGroqTools, validateArgs, pickColumns };

@@ -43,6 +43,10 @@ setup in `docs/TEAM-SETUP.md`); Febriel's old local database is `inventory_db` (
 pgAdmin script (schema + data, not committed). Building from `database/database.sql` + every file in
 `database/migrations/` (including `004b`) gives the same schema, with "already exists" noise from `database.sql`.
 
+## Stock forecast
+
+The Forecast page uses outbound order history to estimate daily usage, run-out dates, and reorder quantities by product and location. It requires migration `database/migrations/010_forecast.sql` and supports 7, 14, 30, 60, and 90 days. AI summaries are optional and use the server-side Groq key. CSV and Excel exports use the same location scope as the page. The demo history script accepts an explicit local database and leaves stock quantities unchanged.
+
 ## Architecture (and why)
 
 - **One Node process** (`server.js`) serves the Express API under `/api` and the built React app (`frontend/dist`,

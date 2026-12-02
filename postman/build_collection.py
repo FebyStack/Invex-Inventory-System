@@ -193,6 +193,9 @@ req('Reports', 'Stock summary', 'GET', '/reports/stock-summary', 200)
 req('Reports', 'Movement log', 'GET', '/reports/movement-log', 200)
 req('Reports', 'Urgent batches (dashboard)', 'GET', '/dashboard/urgent-batches', 200)
 
+req('Forecast', 'Stock forecast', 'GET', '/forecast', 200, query={'horizon': 30})
+req('Forecast', 'Saved forecast summary', 'GET', '/forecast/summary', 200, query={'horizon': 30})
+
 # ── Notifications and activity log ──
 req('Notifications', 'Run notification scan', 'POST', '/notifications/scan', 200)
 req('Notifications', 'Run scan – staff token (403)', 'POST', '/notifications/scan', 403, token='staffToken')

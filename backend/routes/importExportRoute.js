@@ -22,4 +22,6 @@ router.get('/export/products', authenticate, importExportController.exportProduc
 router.get('/export/stock-report', authenticate, importExportController.exportStockReport);
 router.get('/export/movement-log', authenticate, importExportController.exportMovementLog);
 
+router.get('/export/forecast', authenticate, importExportController.exportForecast);
+
 module.exports = router;

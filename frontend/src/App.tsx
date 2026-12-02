@@ -15,6 +15,7 @@ import LocationsPage from '@/pages/LocationsPage';
 import CategoriesPage from '@/pages/CategoriesPage';
 import SuppliersPage from '@/pages/SuppliersPage';
 import ReportsPage from '@/pages/ReportsPage';
+import ForecastPage from '@/pages/ForecastPage';
 import ImportExportPage from '@/pages/ImportExportPage';
 import ActivityLogPage from '@/pages/ActivityLogPage';
 import AuditLogsPage from '@/pages/AuditLogsPage';
@@ -37,6 +38,7 @@ export default function App() {
           <Route path="orders" element={<OrdersPage />} />
           <Route path="adjustments" element={<AdjustmentsPage />} />
           <Route path="reports" element={<ReportsPage />} />
+          <Route path="forecast" element={<ForecastPage />} />
           <Route path="import-export" element={<ImportExportPage />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="stock-history" element={<StockHistoryPage />} />

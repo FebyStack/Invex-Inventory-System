@@ -17,6 +17,12 @@ const sslCa = sslCaPath
 // Supabase/hosted Postgres requires SSL. DATABASE_URL users can still override with DB_SSL=false for local URLs.
 const useSsl = parseBoolean(process.env.DB_SSL, Boolean(databaseUrl));
 
+const supabaseConfigured = Boolean(process.env.SUPABASE_URL && (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY));
+const jwtSecret = process.env.JWT_SECRET || '';
+if (!supabaseConfigured && (jwtSecret.length < 32 || /^(change-me|default-secret-change-me)$/i.test(jwtSecret))) {
+  throw new Error('JWT_SECRET must be a securely generated secret of at least 32 characters when Supabase Auth is not configured.');
+}
+
 module.exports = {
   port: process.env.PORT || 3000,
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -41,7 +47,7 @@ module.exports = {
   },
 
   jwt: {
-    secret: process.env.JWT_SECRET || 'default-secret-change-me',
+    secret: jwtSecret,
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',
   },
 
@@ -54,6 +60,7 @@ module.exports = {
   groq: {
     apiKey: process.env.GROQ_API_KEY || '',
     model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+    forecastModel: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
   },
 
   upload: {

@@ -279,7 +279,7 @@ const commitImportedProducts = async (req, res, next) => {
 };
 
 // Helper for exporting
-const sendExportFile = async (res, data, format, filenameBase) => {
+const sendExportFile = async (res, data, format, filenameBase, csvOptions) => {
   if (format === 'xlsx') {
     const buffer = await excelHelper.toExcel(data);
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.xlsx"`);
@@ -287,7 +287,7 @@ const sendExportFile = async (res, data, format, filenameBase) => {
     return res.send(buffer);
   } else {
     // Default to CSV
-    const csvStr = csvHelper.toCSV(data);
+    const csvStr = csvHelper.toCSV(data, csvOptions);
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.csv"`);
     res.setHeader('Content-Type', 'text/csv');
     return res.send(csvStr);
@@ -361,7 +361,33 @@ const exportMovementLog = async (req, res, next) => {
   }
 };
 
+const exportForecast = async (req, res, next) => {
+  try {
+    const { forecastScope } = require('./forecastController');
+    const scope = forecastScope(req, res);
+    if (!scope) return;
+    const rows = await require('../models/forecastModel').list(scope.locationId, scope.horizon);
+    const data = rows.map(row => ({
+      sku: row.sku,
+      product_name: row.product_name,
+      location_name: row.location_name,
+      unit_of_measure: row.unit_of_measure,
+      on_hand: row.on_hand,
+      used_per_day: row.avg_daily_usage,
+      days_left: row.days_left,
+      runs_out_on: row.runs_out_on,
+      suggested_reorder: row.suggested_reorder,
+      trend: row.trend,
+    }));
+    const name = scope.locationId ? await appendLocationToFilename('forecast', scope.locationId) : 'forecast';
+    await sendExportFile(res, data, req.query.format === 'xlsx' ? 'xlsx' : 'csv', name, { escapeFormulae: true });
+  } catch (error) {
+    next(require('./forecastController').mapSetupError(error));
+  }
+};
+
 module.exports = {
+  exportForecast,
   importProducts,
   commitImportedProducts,
   exportProducts,

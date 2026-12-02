@@ -144,6 +144,13 @@ test('topMovers maps direction to the function', async () => {
   assert.equal(slow[0].units_out, 0);
 });
 
+test('fast movers drop products that sold nothing, slow movers keep them', async () => {
+  const fast = await model.topMovers({ direction: 'fast', days: 30, locationId: null, limit: 20 });
+  assert.ok(fast.length > 0 && fast.every((r) => r.units_out > 0));
+  const slow = await model.topMovers({ direction: 'slow', days: 30, locationId: null, limit: 20 });
+  assert.ok(slow.some((r) => r.units_out === 0));
+});
+
 test('recentActivity filters by action and days', async () => {
   const rows = await model.recentActivity({ action: 'STOCK_OUT', days: 7, limit: 20, locationId: null });
   assert.equal(rows.length, 2);

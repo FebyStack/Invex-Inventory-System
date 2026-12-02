@@ -83,9 +83,12 @@ const orders = ({ type, days, locationId }) => rowsOf(
     GROUP BY o.id, sl.name, dl.name
     ORDER BY o.order_date DESC, o.id DESC LIMIT ${MAX_ROWS}`, [type ?? null, days, locationId]);
 
+// Fast movers leave out products that sold nothing; slow movers keep them.
 const topMovers = ({ direction, days, locationId, limit = 10 }) => rowsOf(
   `SELECT product_name, sku, location_name, units_out::int AS units_out, on_hand
-     FROM invex.fn_top_movers($1::int, $2::int, LEAST($3::int, ${MAX_ROWS}), $4::boolean)`,
+     FROM invex.fn_top_movers($1::int, $2::int, ${MAX_ROWS}, $4::boolean)
+    WHERE $4::boolean OR units_out > 0
+    LIMIT LEAST($3::int, ${MAX_ROWS})`,
   [locationId, days, limit, direction === 'slow']);
 
 const recentActivity = ({ action, days, limit = 20, locationId }) => rowsOf(

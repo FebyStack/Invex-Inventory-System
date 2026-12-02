@@ -112,17 +112,22 @@ const TOOLS = [
 const toolsForRole = (role) => TOOLS.filter((t) => t.roles.includes(role));
 const getTool = (name) => TOOLS.find((t) => t.name === name);
 
+// Optional parameters also accept null: gpt-oss sends null for an argument the question does not give.
+const nullable = (spec) => ({ ...spec, type: [spec.type, 'null'], ...(spec.enum ? { enum: [...spec.enum, null] } : {}) });
+
 const toGroqTools = (tools, role) => tools.map((t) => {
-  const properties = { ...t.parameters };
+  const parameters = { ...t.parameters };
   if (t.name === 'open_page') {
-    properties.page = { type: 'string', enum: PAGES.filter((p) => p.roles.includes(role)).map((p) => p.key) };
+    parameters.page = { type: 'string', enum: PAGES.filter((p) => p.roles.includes(role)).map((p) => p.key) };
   }
+  const required = t.required || [];
+  const properties = Object.fromEntries(Object.entries(parameters).map(([k, spec]) => [k, required.includes(k) ? spec : nullable(spec)]));
   return {
     type: 'function',
     function: {
       name: t.name,
       description: t.description,
-      parameters: { type: 'object', properties, required: t.required || [], additionalProperties: false },
+      parameters: { type: 'object', properties, required, additionalProperties: false },
     },
   };
 });

@@ -243,6 +243,12 @@ test('a super admin\'s refusal mentions activity and audit history', async () =>
   assert.equal(r.answer, `${line('cant_answer_admin', 'en')} ${line('read_only', 'en')}`);
 });
 
+test('a sub admin\'s refusal mentions activity at their location', async () => {
+  groq(text('no'));
+  const r = await run(sub(), 'do something');
+  assert.equal(r.answer, `${line('cant_answer_sub', 'en')} ${line('read_only', 'en')}`);
+});
+
 test('a failed generation means can\'t answer', async () => {
   groq(reply(400, { error: { failed_generation: '<function=low_stock>' } }));
   const r = await run(staff(), 'what is low?');
@@ -365,6 +371,14 @@ test('call 2 for a Bisaya question carries the voice block', async () => {
   groq(tool('low_stock', {}), text('GADGET is low.'));
   await run(staff(), 'what is low?');
   assert.ok(!bodies[1].messages[0].content.includes('order na bay'));
+});
+
+test('call 2 text has typographic hyphens and quotes made plain', async () => {
+  groq(tool('low_stock', {}), text('GADGET ASK\u2011CHECK\u20111 \u2010 \u2012 it\u2019s \u2018ok\u2019'));
+  const r = await run(staff(), 'what is low?');
+  assert.equal(r.answer, "GADGET ASK-CHECK-1 - - it's 'ok'");
+  const [saved] = await db.query('SELECT answer FROM invex.ask_history').then((x) => x.rows);
+  assert.equal(saved.answer, r.answer);
 });
 
 test('an answer with an invented number is replaced', async () => {

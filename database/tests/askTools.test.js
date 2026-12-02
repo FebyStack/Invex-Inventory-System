@@ -40,6 +40,26 @@ test('toGroqTools has the Groq shape', () => {
   }
 });
 
+test('optional parameters accept null in the Groq schema, required ones do not', () => {
+  const props = (name) => toGroqTools(toolsForRole('super_admin'), 'super_admin').find((t) => t.function.name === name).function.parameters.properties;
+  const p = props('orders');
+  assert.deepEqual(p.location.type, ['string', 'null']);
+  assert.deepEqual(p.days.type, ['integer', 'null']);
+  assert.deepEqual(p.type.type, ['string', 'null']);
+  assert.ok(p.type.enum.includes(null));
+  assert.equal(props('stock_of_product').product.type, 'string');
+  assert.equal(props('top_movers').direction.type, 'string');
+  assert.ok(!props('top_movers').direction.enum.includes(null));
+});
+
+test('validateArgs treats null like a missing key', () => {
+  assert.deepEqual(validateArgs(getTool('low_stock'), { location: null }), { ok: true, args: {} });
+  assert.deepEqual(validateArgs(getTool('expiring_batches'), { days: null, location: null }), { ok: true, args: { days: 30 } });
+  assert.deepEqual(validateArgs(getTool('orders'), { type: null }), { ok: true, args: { days: 30 } });
+  assert.deepEqual(validateArgs(getTool('stock_of_product'), { product: null }), { ok: false });
+  assert.deepEqual(validateArgs(getTool('top_movers'), { direction: null }), { ok: false });
+});
+
 test('every description ends with Bisaya trigger phrases', () => {
   for (const t of TOOLS) assert.match(t.description, /Bisaya: .+\.$/, t.name);
 });

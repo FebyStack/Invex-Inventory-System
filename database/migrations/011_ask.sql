@@ -2,7 +2,7 @@
 -- Idempotent. Tests: database/tests/ask.test.js (pnpm test).
 
 -- Units sent out (OUT orders, by source location) in the last p_days days, per product and location.
--- Only stock rows with a location SKU count. p_location_id NULL = every location.
+-- Only stock rows with a location SKU count; sku is that row's own location SKU. p_location_id NULL = every location.
 CREATE OR REPLACE FUNCTION invex.fn_top_movers(
     p_location_id INTEGER,
     p_days        INTEGER DEFAULT 30,
@@ -20,7 +20,7 @@ RETURNS TABLE (
 )
 LANGUAGE sql STABLE SET search_path = '' AS $$
     SELECT m.* FROM (
-    SELECT p.id AS product_id, p.sku, p.name AS product_name, l.id AS location_id, l.name AS location_name,
+    SELECT p.id AS product_id, ps.location_sku AS sku, p.name AS product_name, l.id AS location_id, l.name AS location_name,
            COALESCE((
                SELECT SUM(oi.quantity)
                  FROM invex.order_items oi

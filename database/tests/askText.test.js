@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { detectLang, line, chooseSystem, wordSystem, numbersGrounded } = require('../../backend/services/askText');
 
-const KEYS = ['cant_answer', 'cant_answer_admin', 'read_only', 'forbidden_location', 'unknown_location', 'which_location', 'product_not_found', 'which_product', 'no_rows', 'found', 'private_activity', 'private_audit', 'navigate', 'needs_migration', 'rate_limited', 'ai_busy', 'ai_unavailable', 'ai_off'];
+const KEYS = ['cant_answer', 'cant_answer_admin', 'cant_answer_sub', 'read_only', 'forbidden_location', 'unknown_location', 'which_location', 'product_not_found', 'which_product', 'no_rows', 'found', 'private_activity', 'private_audit', 'navigate', 'needs_migration', 'rate_limited', 'ai_busy', 'ai_unavailable', 'ai_off'];
 const VARS = { loc: 'A', text: 't', codes: 'A, B', list: 'x, y', label: 'l', n: 3, page: 'Orders', file: '011_ask.sql', s: 9 };
 
 test('detectLang finds Bisaya and Tagalog', () => {
@@ -25,9 +25,26 @@ test('lines fill placeholders and leave none', () => {
   for (const k of KEYS) for (const lang of ['en', 'ceb']) assert.ok(!line(k, lang, VARS).includes('{'), `${k} ${lang}`);
 });
 
-test('the admin refusal extends the base one', () => {
-  assert.ok(line('cant_answer_admin', 'en').startsWith(line('cant_answer', 'en').slice(0, -1)));
-  assert.ok(line('cant_answer_admin', 'ceb').endsWith('ug activity o audit history.'));
+test('the refusal lists grow by role without a double conjunction', () => {
+  const tail = {
+    en: { cant_answer: 'fast or slow movers, and opening a page.', cant_answer_sub: 'fast or slow movers, opening a page, and activity at your location.',
+      cant_answer_admin: 'fast or slow movers, opening a page, and activity or audit history.' },
+    ceb: { cant_answer: 'kusog o hinay mahalin, ug pag-abli og page.', cant_answer_sub: 'kusog o hinay mahalin, pag-abli og page, ug activity sa imong location.',
+      cant_answer_admin: 'kusog o hinay mahalin, pag-abli og page, ug activity o audit history.' },
+  };
+  for (const lang of ['en', 'ceb']) {
+    for (const [key, end] of Object.entries(tail[lang])) {
+      const text = line(key, lang);
+      assert.ok(text.endsWith(end), `${key} ${lang}: ${text}`);
+      assert.equal((text.match(lang === 'en' ? /\band\b/g : /\bug\b/g) || []).length, 1, `${key} ${lang}: ${text}`);
+    }
+  }
+});
+
+test('the Bisaya small-words line is only in the Bisaya prompt', () => {
+  assert.ok(wordSystem('ceb').includes("'sulod sa' not 'in'"));
+  assert.ok(wordSystem('ceb').includes("'Nahalin' means sold."));
+  assert.ok(!wordSystem('en').includes('Nahalin'));
 });
 
 test('the Bisaya voice block is only in the Bisaya prompt', () => {

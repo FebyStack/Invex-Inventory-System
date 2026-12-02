@@ -70,6 +70,14 @@ it('only orders inside the window count', async () => {
   assert.equal((await movers(ids.storeA, 60, 10, false))[0].units_out, '130');
 });
 
+it('each row carries the SKU of its own stock row', async () => {
+  await arrange();
+  const r = await movers(null, 30, 10, false);
+  const skuAt = (product, loc) => r.find((x) => x.product_name === product && x.location_name === loc).sku;
+  assert.equal(skuAt('WIDGET', 'Store A'), 'W-A');
+  assert.equal(skuAt('WIDGET', 'Store B'), 'W-B');
+});
+
 it('a null location means every location', async () => {
   await arrange();
   await order('OUT', ids.widget, ids.storeB, 9);

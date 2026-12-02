@@ -50,7 +50,7 @@ const word = async ({ question, lang, tool, args, rows }) => {
       max_tokens: 250,
       temperature: 0.2,
     });
-    text = String(reply.content ?? '').trim().slice(0, MAX_ANSWER_CHARS);
+    text = String(reply.content ?? '').replace(/[\u2010-\u2012]/g, '-').replace(/[\u2018\u2019]/g, '\'').trim().slice(0, MAX_ANSWER_CHARS);
   } catch {
     return null;
   }
@@ -82,8 +82,8 @@ async function ask({ user, question, history }) {
     lang,
     remembered: Boolean(hit),
   });
-  const cantAnswer = () => reply('cant_answer',
-    `${line(user.role === ROLES.SUPER_ADMIN ? 'cant_answer_admin' : 'cant_answer', lang)} ${line('read_only', lang)}`);
+  const refusalKey = { [ROLES.SUPER_ADMIN]: 'cant_answer_admin', [ROLES.SUB_ADMIN]: 'cant_answer_sub' }[user.role] ?? 'cant_answer';
+  const cantAnswer = () => reply('cant_answer', `${line(refusalKey, lang)} ${line('read_only', lang)}`);
   // Only successful answers are saved; a failed save never fails the question.
   const save = async (toolName, args, rowsHash, answer) => {
     if (past.length > 0) return;

@@ -1,0 +1,238 @@
+/* .form-grid and .combobox* are also defined in locations.css / adjustments.css: scope them to this page. */
+.products-page .form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.product-info { display: flex; flex-direction: column; }
+.product-name { font-weight: 500; color: var(--fg-1); letter-spacing: -0.005em; }
+.product-sku {
+  font-family: 'DM Mono', monospace;
+  font-size: 10.5px;
+  color: var(--fg-3);
+  margin-top: 3px;
+  letter-spacing: 0.04em;
+}
+.product-sku::before { content: '['; color: var(--fg-4); }
+.product-sku::after  { content: ']'; color: var(--fg-4); }
+
+/* Bin-card thumbnail — barcode strip + amber edge */
+.product-thumb {
+  width: 30px; height: 30px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-3);
+  margin-right: 12px;
+  vertical-align: middle;
+  position: relative;
+  flex-shrink: 0;
+  border-left: 2px solid var(--accent-line);
+}
+.product-thumb svg { width: 13px; height: 13px; }
+.product-thumb::after {
+  content: '';
+  position: absolute;
+  left: 4px; right: 4px;
+  bottom: 3px;
+  height: 2px;
+  background: repeating-linear-gradient(
+    to right,
+    var(--fg-4) 0 1px,
+    transparent 1px 2px,
+    var(--fg-4) 2px 3px,
+    transparent 3px 5px
+  );
+  opacity: 0.45;
+  border-radius: 1px;
+}
+.sku-preview {
+  margin-top: 6px;
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  color: var(--fg-4);
+}
+
+/* Multi-select location picker */
+.multi-select-wrap {
+  position: relative;
+}
+.multi-select-btn {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  text-align: left;
+  color: var(--fg-2);
+}
+.multi-select-btn svg {
+  flex-shrink: 0;
+  opacity: 0.5;
+}
+.multi-select-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: var(--surface-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  z-index: 20;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 4px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+}
+.multi-select-option {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--fg-2);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  transition: background 120ms ease;
+}
+.multi-select-option:hover {
+  background: var(--hover);
+}
+.multi-select-option input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  flex-shrink: 0;
+  accent-color: #7C7CFF;
+}
+.multi-select-option .loc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.multi-select-option .loc-label {
+  flex: 1;
+  color: var(--fg-1);
+}
+.multi-select-option .loc-code {
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+  color: var(--fg-4);
+}
+
+/* Expiry date input — slightly larger for usability */
+#expiry_date {
+  height: 44px;
+  font-size: 15px;
+  padding: 0 14px;
+  max-width: 280px;
+}
+
+/* ── Combobox (Searchable Units) ── */
+.products-page .combobox { position: relative; }
+.products-page .combobox-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--surface-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+}
+.products-page .combobox-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--fg-1);
+  transition: background 80ms ease;
+}
+.products-page .combobox-option:hover,
+.products-page .combobox-option.active {
+  background: var(--hover);
+}
+.products-page .combobox-option .opt-label { flex: 1; }
+.products-page .combobox-option .opt-category {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-4);
+  background: rgba(255,255,255,0.03);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.products-page .combobox-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-4);
+}
+
+/* ── Stock history page (was an inline <style> in stock-history.html; scoped so its generic names can't clash) ── */
+.stock-history-page .history-header { display: flex; align-items: center; gap: 16px; margin-bottom: 24px; }
+.stock-history-page .back-btn {
+  width: 34px; height: 34px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 150ms ease;
+}
+.stock-history-page .back-btn:hover { background: var(--hover); color: var(--fg-1); }
+.stock-history-page .product-info h2 { font-size: 16px; font-weight: 500; color: var(--fg-1); }
+.stock-history-page .product-info .sku { font-size: 12px; color: var(--fg-4); font-family: 'DM Mono', monospace; margin-top: 2px; }
+.stock-history-page .timeline { position: relative; padding-left: 32px; }
+.stock-history-page .timeline::before {
+  content: '';
+  position: absolute;
+  left: 11px; top: 0; bottom: 0;
+  width: 1px;
+  background: var(--border);
+}
+.stock-history-page .timeline-item {
+  position: relative;
+  padding: 16px 20px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  transition: border-color 150ms ease;
+}
+.stock-history-page .timeline-item:hover { border-color: var(--border-strong); }
+.stock-history-page .timeline-dot {
+  position: absolute;
+  left: -27px; top: 20px;
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: var(--fg-3);
+  border: 2px solid var(--bg);
+}
+.stock-history-page .timeline-dot.dot-in { background: var(--success); }
+.stock-history-page .timeline-dot.dot-out { background: var(--danger); }
+.stock-history-page .timeline-dot.dot-adjustment { background: var(--warning); }
+.stock-history-page .timeline-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.stock-history-page .timeline-main { flex: 1; }
+.stock-history-page .timeline-type { font-size: 13px; font-weight: 500; color: var(--fg-1); }
+.stock-history-page .timeline-meta { font-size: 11px; color: var(--fg-4); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 12px; }
+.stock-history-page .timeline-meta span { display: inline-flex; align-items: center; gap: 4px; }
+.stock-history-page .timeline-qty { font-family: 'DM Mono', monospace; font-size: 14px; font-weight: 500; white-space: nowrap; }
+.stock-history-page .timeline-qty.positive { color: var(--success); }
+.stock-history-page .timeline-qty.negative { color: var(--danger); }
+.stock-history-page .timeline-notes { font-size: 12px; color: var(--fg-3); margin-top: 6px; font-style: italic; }
+.stock-history-page .filter-bar { display: flex; gap: 10px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
+.stock-history-page .empty-state { text-align: center; padding: 60px 20px; color: var(--fg-4); font-size: 13px; }

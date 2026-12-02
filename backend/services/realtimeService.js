@@ -1,7 +1,6 @@
 const { WebSocketServer } = require('ws');
-const jwt = require('jsonwebtoken');
 const url = require('url');
-const config = require('../src/config/env');
+const { resolveToken } = require('../middleware/authMiddleware');
 
 // Heartbeat keeps idle proxies from killing the socket and lets the server
 // notice half-open connections (no PONG within the interval => terminate).
@@ -10,15 +9,15 @@ const HEARTBEAT_MS = 30_000;
 let wss = null;
 
 /**
- * Verify the JWT supplied in the WebSocket upgrade URL.
- * Returns the decoded payload or null if invalid/missing.
+ * Verify the token supplied in the WebSocket upgrade URL (same rules as the HTTP API).
+ * Resolves to the user, or null if invalid/missing.
  */
-function authFromRequest(req) {
+async function authFromRequest(req) {
   try {
     const { query } = url.parse(req.url, true);
     const raw = query && query.token;
     if (!raw) return null;
-    return jwt.verify(raw, config.jwt.secret);
+    return await resolveToken(raw);
   } catch {
     return null;
   }
@@ -39,17 +38,30 @@ function init(httpServer) {
     const { pathname } = url.parse(req.url);
     if (pathname !== '/ws') return;
 
-    const user = authFromRequest(req);
-    if (!user) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
-    }
+    // The token check is async: a client that drops the connection meanwhile must not crash the process.
+    const onSocketError = () => socket.destroy();
+    socket.on('error', onSocketError);
 
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      ws.user = { id: user.id, username: user.username, role: user.role };
-      ws.isAlive = true;
-      wss.emit('connection', ws, req);
+    authFromRequest(req).then((user) => {
+      if (socket.destroyed) return;
+      if (!user) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      // Same rule as the HTTP API: no location, no inventory notifications.
+      if (user.role !== 'super_admin' && user.location_id == null) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      socket.removeListener('error', onSocketError); // ws attaches its own handlers from here on
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.user = { id: user.id, username: user.username, role: user.role };
+        ws.isAlive = true;
+        wss.emit('connection', ws, req);
+      });
     });
   });
 

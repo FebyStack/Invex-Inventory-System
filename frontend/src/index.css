@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@import "./styles/style.css";
+@import "./styles/sidebar.css";
+@import "./styles/notifications.css";
+@import "./styles/role-guard.css";
+@import "./styles/tables.css";
+@import "./styles/forms.css";
+@import "./styles/lists.css";
+@import "./styles/dashboard.css";
+@import "./styles/products.css";
+@import "./styles/orders.css";
+@import "./styles/locations.css";
+@import "./styles/categories.css";
+@import "./styles/reports.css";
+@import "./styles/adjustments.css";
+@import "./styles/import-export.css";
+@import "./styles/reason-codes.css";
+@import "./styles/alerts.css";
+
+#root { min-height: 100vh; width: 100%; }

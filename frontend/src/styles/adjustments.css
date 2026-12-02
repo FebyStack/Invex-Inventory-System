@@ -1,0 +1,119 @@
+/* Shared class names (.combobox*, .empty-state, .status-low-stock) are scoped to this page: all page stylesheets are bundled together. */
+.adjustments-page .empty-state {
+  text-align: center;
+  padding: 60px 20px;
+  color: var(--fg-4);
+  font-size: 13px;
+}
+
+.qty-up {
+  color: var(--success);
+}
+
+.qty-down {
+  color: var(--danger);
+}
+
+.qty-transfer {
+  color: var(--accent);
+}
+
+.adjustments-page .status-low-stock {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ── Searchable product combobox ── */
+.adjustments-page .combobox { position: relative; }
+
+.adjustments-page .combobox-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+}
+body.light .adjustments-page .combobox-panel { box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12); }
+
+.adjustments-page .combobox-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--fg-1);
+  transition: background 80ms ease;
+}
+.adjustments-page .combobox-option:hover,
+.adjustments-page .combobox-option.active {
+  background: var(--hover);
+}
+.adjustments-page .combobox-option.recommended {
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.20);
+}
+body.light .adjustments-page .combobox-option.recommended {
+  background: rgba(220, 38, 38, 0.06);
+  border-color: rgba(220, 38, 38, 0.18);
+}
+.adjustments-page .combobox-option.recommended.active {
+  background: rgba(248, 113, 113, 0.14);
+}
+.adjustments-page .combobox-option .opt-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.adjustments-page .combobox-option .opt-name {
+  font-weight: 500;
+  color: var(--fg-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.adjustments-page .combobox-option .opt-sku {
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  color: var(--fg-4);
+  letter-spacing: 0.02em;
+}
+.adjustments-page .combobox-option .opt-meta {
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  color: var(--fg-3);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.adjustments-page .combobox-option .opt-tag {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-right: 6px;
+}
+.adjustments-page .combobox-option mark {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.adjustments-page .combobox-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-4);
+}
+
+.adjustments-page .combobox-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--fg-4);
+}
+.adjustments-page .combobox-hint.warn { color: var(--warning); }

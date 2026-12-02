@@ -36,6 +36,22 @@ const getUserById = async (id) => {
 };
 
 /**
+ * Get a single active user by email (case-insensitive). Used to map Supabase Auth users to Invex profiles.
+ */
+const getByEmail = async (email) => {
+  const result = await query(
+    `SELECT u.id, u.username, u.full_name, u.email, u.role, u.location_id, u.created_at,
+            l.name AS location_name
+     FROM invex.users u
+     LEFT JOIN invex.locations l ON u.location_id = l.id
+     WHERE LOWER(u.email) = LOWER($1) AND u.is_deleted = FALSE
+     LIMIT 1`,
+    [email]
+  );
+  return result.rows[0] || null;
+};
+
+/**
  * Create a new user. Hashes the password before storing.
  * @param {object} data - { username, full_name, email, password, role }
  */
@@ -157,6 +173,14 @@ const updatePasswordHash = async (id, hashedPassword) => {
 };
 
 /**
+ * Hard-delete a row created moments ago whose sign-in account could not be made (nothing references it yet).
+ * Everything else uses softDeleteUser.
+ */
+const deleteNewUser = async (id) => {
+  await query('DELETE FROM invex.users WHERE id = $1', [id]);
+};
+
+/**
  * Soft-delete a user by setting is_deleted = TRUE.
  * The deleted_at timestamp is set automatically by the database trigger.
  */
@@ -173,9 +197,11 @@ const softDeleteUser = async (id) => {
 module.exports = {
   getAllUsers,
   getUserById,
+  getByEmail,
   createUser,
   updateUser,
   softDeleteUser,
+  deleteNewUser,
   findByUsernameWithPassword,
   usernameExists,
   createWithHashedPassword,

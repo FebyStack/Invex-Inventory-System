@@ -1,23 +1,39 @@
+const fs = require('fs');
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
+
+const parseBoolean = (value, defaultValue = false) => {
+  if (value === undefined) return defaultValue;
+  return String(value).toLowerCase() === 'true';
+};
+
+const databaseUrl = process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || '';
+
+const sslCaPath = process.env.DB_SSL_CA;
+const sslCa = sslCaPath
+  ? fs.readFileSync(path.resolve(__dirname, '../..', sslCaPath), 'utf8')
+  : undefined;
+
+// Supabase/hosted Postgres requires SSL. DATABASE_URL users can still override with DB_SSL=false for local URLs.
+const useSsl = parseBoolean(process.env.DB_SSL, Boolean(databaseUrl));
 
 module.exports = {
   port: process.env.PORT || 3000,
   nodeEnv: process.env.NODE_ENV || 'development',
+  corsOrigin: process.env.CORS_ORIGIN || '',
 
   db: {
+    connectionString: databaseUrl || undefined,
     host: process.env.DB_HOST || 'localhost',
     port: parseInt(process.env.DB_PORT, 10) || 5432,
     database: process.env.DB_NAME || 'invex',
     user: process.env.DB_USER || 'postgres',
     password: process.env.DB_PASSWORD || '',
-    // Supabase and other hosted databases need SSL: set DB_SSL=true. The server certificate is always verified;
-    // for Supabase, set DB_SSL_CA to its CA certificate (path relative to backend/), see docs/supabase-setup.md.
-    ssl: process.env.DB_SSL === 'true'
+    // Supabase and other hosted databases need SSL: set DB_SSL=true. For Supabase, keep DB_SSL_CA=certs/supabase-ca.crt.
+    ssl: useSsl
       ? {
         rejectUnauthorized: true,
-        ...(process.env.DB_SSL_CA
-          && { ca: require('fs').readFileSync(path.resolve(__dirname, '../..', process.env.DB_SSL_CA), 'utf8') }),
+        ...(sslCa && { ca: sslCa }),
       }
       : false,
     // Hosted poolers allow few connections per project; keep this small when four people share one database.
@@ -27,6 +43,12 @@ module.exports = {
   jwt: {
     secret: process.env.JWT_SECRET || 'default-secret-change-me',
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  },
+
+  supabase: {
+    url: process.env.SUPABASE_URL || '',
+    publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || '',
+    secretKey: process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '',
   },
 
   upload: {

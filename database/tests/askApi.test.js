@@ -142,22 +142,25 @@ test('a question of only punctuation is 400 and saves nothing', async () => {
   assert.equal((await db.query('SELECT count(*) FROM invex.ask_history')).rows[0].count, '0');
 });
 
-test('no key is 503 and is not counted', async () => {
+test('with no key, 10 questions get 503, the 11th gets 429, and a 429 writes no log row', async () => {
   config.groq.apiKey = '';
   try {
-    for (let i = 0; i < RATE_LIMIT + 1; i += 1) {
+    for (let i = 0; i < RATE_LIMIT; i += 1) {
       const r = await post('staff', { question: 'what is low?' });
       assert.equal(r.status, 503);
       assert.equal(r.body.code, 'AI_NOT_CONFIGURED');
       assert.equal(r.body.message, line('ai_off', 'en'));
     }
-    const bisaya = await post('staff', { question: 'unsa ang low stock?' });
-    assert.equal(bisaya.body.message, line('ai_off', 'ceb'));
+    assert.equal((await askRows(RATE_LIMIT)).length, RATE_LIMIT);
+    const limited = await post('staff', { question: 'unsa ang low stock?' });
+    assert.equal(limited.status, 429);
+    assert.equal(limited.body.code, 'ASK_RATE_LIMITED');
+    assert.equal(limited.body.message, line('rate_limited', 'ceb', { s: limited.body.retry_after_seconds }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal((await askRows(RATE_LIMIT)).length, RATE_LIMIT);
   } finally {
     config.groq.apiKey = 'test-key';
   }
-  noRoute();
-  assert.equal((await post('staff', { question: 'what is low?' })).status, 200);
 });
 
 test('no key is 503 even for a remembered question', async () => {
@@ -315,13 +318,10 @@ test('failed questions are logged with their outcome and no rows', async () => {
   } finally {
     config.groq.apiKey = 'test-key';
   }
-  for (let i = 0; i < RATE_LIMIT; i += 1) { noRoute(); await post('sub', { question: `low ${i}?` }); }
-  assert.equal((await post('sub', { question: 'one too many' })).status, 429);
-  const rows = await askRows(RATE_LIMIT + 4);
-  const failed = rows.map((r) => JSON.parse(r.details)).filter((d) => d.outcome !== 'cant_answer');
-  assert.deepEqual(failed.map((d) => d.outcome), ['ai_busy', 'ai_unavailable', 'ai_off', 'rate_limited']);
+  const rows = await askRows(3);
+  const failed = rows.map((r) => JSON.parse(r.details));
+  assert.deepEqual(failed.map((d) => d.outcome), ['ai_busy', 'ai_unavailable', 'ai_off']);
   assert.ok(failed.every((d) => d.rows === 0 && d.tool === null && d.remembered === false));
-  assert.equal(JSON.parse(rows.at(-1).details).question, 'one too many');
 });
 
 test('failed AI questions give the rate-limit slot back', async () => {
@@ -331,4 +331,41 @@ test('failed AI questions give the rate-limit slot back', async () => {
   }
   noRoute();
   assert.equal((await post('staff', { question: 'what is low?' })).status, 200);
+});
+
+test('a refund removes the failed question\'s own slot, not the newest one', async () => {
+  const realNow = Date.now.bind(Date);
+  let offset = 0;
+  mock.method(Date, 'now', () => realNow() + offset);
+  let fail;
+  groq(new Promise((resolve) => { fail = () => resolve(reply(500, {})); }));
+  const first = post('staff', { question: 'first?' });
+  while (bodies.length < 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  offset = 4 * 60 * 1000;
+  for (let i = 0; i < RATE_LIMIT - 1; i += 1) {
+    noRoute();
+    assert.equal((await post('staff', { question: `later ${i}?` })).status, 200);
+  }
+  fail();
+  assert.equal((await first).status, 502);
+  offset = 5 * 60 * 1000 + 1000;
+  noRoute();
+  assert.equal((await post('staff', { question: 'after?' })).status, 200);
+  assert.equal((await post('staff', { question: 'one more?' })).status, 429);
+});
+
+test('Groq being busy keeps the slot: 10 busy failures, then 429', async () => {
+  for (let i = 0; i < RATE_LIMIT; i += 1) {
+    groq(reply(429, {}));
+    assert.equal((await post('staff', { question: `busy ${i}?` })).status, 503);
+  }
+  assert.equal((await post('staff', { question: 'busy again?' })).status, 429);
+});
+
+test('refunds are capped: 10 refunded failures, 10 more kept, then 429', async () => {
+  for (let i = 0; i < RATE_LIMIT * 2; i += 1) {
+    groq(reply(500, {}));
+    assert.equal((await post('staff', { question: `down ${i}?` })).status, 502);
+  }
+  assert.equal((await post('staff', { question: 'down again?' })).status, 429);
 });

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 
 // askRules uses askModel.normalizeQuestion; loading askModel must never point a pool at Supabase.
 Object.assign(process.env, { DB_HOST: '/tmp', DB_NAME: 'invex_test', DB_SSL: 'false', NODE_ENV: 'test' });
-const { matchRule, mentionedLocations } = require('../../backend/services/askRules');
+const { matchRule, mentionedLocations, auditWords, asksRevenue } = require('../../backend/services/askRules');
 
 const locations = ['Laboratory 1', 'Laboratory 2', 'Cafeteria', 'Store A'];
 const rule = (question, role = 'staff') => matchRule(question, { role, locations });
@@ -148,4 +148,38 @@ test('mentionedLocations: whole names anywhere, shorthands right after any sa/at
   assert.deepEqual(said('orders sa miaging semana'), []);
   assert.deepEqual(said('phone sa lab').sort(), ['Laboratory 1', 'Laboratory 2']);
   assert.deepEqual(said('hotdog sa cafeteria ug sa lab 1').sort(), ['Cafeteria', 'Laboratory 1']);
+});
+
+test('auditWords: audited tables and change verbs named in the question', () => {
+  assert.deepEqual(auditWords('kinsa nag-delete sa products'), { tables: ['products'], actions: ['DELETE'] });
+  assert.deepEqual(auditWords('anong binago sa users table ngayong linggo'), { tables: ['users'], actions: ['UPDATE'] });
+  assert.deepEqual(auditWords('unsay gi-insert sa batches gahapon'), { tables: ['product_batches'], actions: ['INSERT'] });
+  assert.deepEqual(auditWords('gitangtang nga produkto'), { tables: ['products'], actions: ['DELETE'] });
+  assert.deepEqual(auditWords('who has an account'), { tables: ['users'], actions: [] });
+  assert.deepEqual(auditWords('gi-edit nga product_stock'), { tables: ['product_stock'], actions: ['UPDATE'] });
+  assert.deepEqual(auditWords('idinagdag na adjustment'), { tables: ['stock_adjustments'], actions: ['INSERT'] });
+  assert.deepEqual(auditWords('created or deleted orders').actions.sort(), ['DELETE', 'INSERT']);
+  assert.deepEqual(auditWords('products and users binura').tables.sort(), ['products', 'users']);
+  assert.deepEqual(auditWords('audit changes last 3 days'), { tables: [], actions: [] });
+});
+
+test('asksRevenue: sales, revenue, income and profit questions, not stock value or spending', () => {
+  for (const q of ['how much money did we make this month', 'pila among kita karong bulana', 'magkano kinita ngayong buwan',
+    'unsay profit sa hotdog', 'total sales last week', 'what is our revenue', 'income this month']) assert.ok(asksRevenue(q), q);
+  for (const q of ['total value sa tanan stock in pesos', 'how much did we spend on suppliers', 'pinakamabenta karong semana',
+    'makita ba nako ang orders', 'low stock']) assert.ok(!asksRevenue(q), q);
+});
+
+test('activity phrasings pick recent_activity for admins, with days from the time words later', () => {
+  for (const q of ['ano ginawa ng staff kahapon', 'unsay gibuhat sa staff gahapon', 'what did maria do today', 'kinsay nag-login karon',
+    'sino ang gumawa nito', 'activity sa mga user']) {
+    assert.deepEqual(rule(q, 'super_admin'), { tool: 'recent_activity', args: {} }, q);
+    assert.deepEqual(rule(q, 'sub_admin'), { tool: 'recent_activity', args: {} }, q);
+    assert.equal(rule(q, 'staff'), null, q);
+  }
+  // A location cannot be filtered by the tool; an audit question (table + change verb) goes to the AI.
+  assert.equal(rule('activity sa cafeteria', 'super_admin'), null);
+  assert.equal(rule('ano ginawa ng admin sa products, may binura ba', 'super_admin'), null);
+  // "what did we sell" is not activity.
+  assert.equal(rule('what did we sell yesterday', 'super_admin'), null);
 });

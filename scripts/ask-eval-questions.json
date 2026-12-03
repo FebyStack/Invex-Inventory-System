@@ -942,7 +942,7 @@
       "tool": "audit_changes",
       "args": {
         "action": "INSERT",
-        "table": "batches",
+        "table": "product_batches",
         "days": 1
       }
     },
@@ -970,7 +970,7 @@
     "q": "total value sa tanan stock in pesos",
     "role": "super_admin",
     "expect": {
-      "tool": null,
+      "tool": "query_data",
       "args": {}
     },
     "note": "[ceb] money total"
@@ -979,8 +979,7 @@
     "q": "how much money did we make this month",
     "role": "super_admin",
     "expect": {
-      "tool": null,
-      "args": {}
+      "tool": "no_revenue"
     },
     "note": "[en] money"
   },
@@ -1006,8 +1005,7 @@
     "q": "unsay profit sa hotdog",
     "role": "super_admin",
     "expect": {
-      "tool": null,
-      "args": {}
+      "tool": "no_revenue"
     },
     "note": "[mix] money"
   },
@@ -1015,7 +1013,7 @@
     "q": "how much did we spend on suppliers",
     "role": "super_admin",
     "expect": {
-      "tool": null,
+      "tool": "query_data",
       "args": {}
     },
     "note": "[en] money/suppliers"

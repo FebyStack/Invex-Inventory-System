@@ -153,7 +153,7 @@ test('every data tool makes two Groq calls (pick and review) and sends no databa
 
 test('private tools never send rows to Groq', async () => {
   groq(...agreed('recent_activity', {}));
-  const r = await run(boss(), 'what did people do?');
+  const r = await run(boss(), 'what has the team been up to?');
   assert.equal(bodies.length, 2);
   assert.equal(r.outcome, 'answered');
   assert.ok(r.rows.length > 0 && r.rows.every((row) => 'username' in row));
@@ -1051,4 +1051,87 @@ test('query_data and general_help picks are reviewed: a fixed reading from the r
   assert.equal(help.via, 'help');
   assert.equal(help.answer, 'Open Orders and press New order.');
   assert.equal(bodies.length, 3);
+});
+
+// ---- eval fixes: audit details from the question, activity phrasings, SQL answers in pesos, no revenue ----
+
+test('audit_changes takes the table and action named in the question over the AI\'s', async () => {
+  groq(...agreed('audit_changes', { days: 30 }));
+  const del = await run(boss(), 'kinsa nag-delete sa products');
+  assert.equal(del.source.tool, 'audit_changes');
+  assert.equal(del.source.params.table, 'products');
+  assert.equal(del.source.params.action, 'DELETE');
+
+  groq(tool('audit_changes', { table: 'users' }), tool('audit_changes', { table: 'users', action: 'INSERT' }));
+  const upd = await run(boss(), 'anong binago sa users table ngayong linggo');
+  assert.equal(upd.via, 'checked');
+  assert.equal(upd.source.params.action, 'UPDATE');
+  assert.equal(upd.source.params.table, 'users');
+
+  // Two tables named: the AI's table stays.
+  groq(...agreed('audit_changes', { table: 'orders' }));
+  const two = await run(boss(), 'binura nga products ug users');
+  assert.equal(two.source.params.table, 'orders');
+  assert.equal(two.source.params.action, 'DELETE');
+});
+
+test('a super admin\'s activity pick that names a table and a change verb runs audit_changes', async () => {
+  groq(...agreed('recent_activity', { action: 'INSERT', days: 2 }));
+  const r = await run(boss(), 'unsay gi-insert sa batches gahapon');
+  assert.equal(r.source.tool, 'audit_changes');
+  assert.equal(r.source.params.table, 'product_batches');
+  assert.equal(r.source.params.action, 'INSERT');
+  assert.equal(r.source.params.days, 2);
+
+  // A sub admin cannot read the audit trail: the activity pick stays.
+  groq(...agreed('recent_activity', {}));
+  const s = await run(sub(), 'unsay gi-insert sa batches gahapon');
+  assert.equal(s.source.tool, 'recent_activity');
+
+  // No change verb: activity stays activity.
+  groq(...agreed('recent_activity', {}));
+  assert.equal((await run(boss(), 'unsay gihimo sa mga user karong semana')).source.tool, 'recent_activity');
+});
+
+test('activity phrasings run recent_activity by rule, with days from the time words', async () => {
+  const r = await run(boss(), 'ano ginawa ng staff kahapon');
+  assert.equal(r.via, 'rule');
+  assert.equal(r.source.tool, 'recent_activity');
+  assert.equal(r.source.params.days, 2);
+  assert.equal(bodies.length, 0);
+  groq(text('no'));
+  refused(await run(staff(), 'ano ginawa ng staff kahapon'), 'cant_answer');
+});
+
+const sqlStub = (sql) => tool('run_sql', { sql });
+const VALUE_SQL = 'SELECT sum(stock_value) AS total_value FROM invex.ask_v_stock_value';
+
+test('SQL answers: pesos, never $, and no count for one row', async () => {
+  groq(...agreed('query_data', {}), sqlStub(VALUE_SQL), sqlStub(VALUE_SQL), text('All stock is worth $1218.90 (count 1).'));
+  const r = await run(boss(), 'how much is all our stock worth?');
+  assert.equal(r.answer, 'All stock is worth ₱1218.90.');
+  const sentence = JSON.stringify(bodies.at(-1));
+  assert.ok(sentence.includes('Philippine pesos'));
+  assert.ok(!sentence.includes('"count"'));
+
+  await db.query('DELETE FROM invex.ask_history');
+  groq(...agreed('query_data', {}), sqlStub(VALUE_SQL), sqlStub(VALUE_SQL), text('The total stock value is 1218.90 pesos. Count: 1.'));
+  assert.equal((await run(boss(), 'how much is all our stock worth?')).answer, 'The total stock value is 1218.90 pesos.');
+});
+
+test('revenue questions: the SQL writer is told NONE and the reply says Invex records no revenue', async () => {
+  groq(...agreed('query_data', {}));
+  const r = await run(boss(), 'how much money did we make this month');
+  refused(r, 'cant_answer');
+  assert.equal(r.answer, line('no_revenue', 'en'));
+  assert.equal(bodies.length, 2);
+
+  bodies = [];
+  groq(text('no'));
+  assert.equal((await run(boss(), 'pila among kita karong bulana')).answer, line('no_revenue', 'ceb'));
+
+  bodies = [];
+  groq(...agreed('query_data', {}), sqlStub('NONE'));
+  await run(boss(), 'which category has the most products?');
+  assert.ok(JSON.stringify(bodies[2]).includes('sales, revenue, income or profit'));
 });

@@ -1,6 +1,6 @@
 const { PAGES } = require('./askTools');
 
-const CEB_WORDS = new Set('unsa unsay pila asa kinsa kanus naa wala walay ug og ang nga mga ba kay karon gahapon ugma adto ablihi pakita tan hurot mahurot nabilin mahalin ilan ano saan sino kailan may meron natitira ng yung'.split(' '));
+const CEB_WORDS = new Set('unsa unsay pila asa kinsa kanus naa wala walay ug og ang nga mga ba kay karon gahapon ugma adto ablihi pakita tan hurot mahurot nabilin mahalin ilan ano saan sino kailan may meron natitira ng yung magkano'.split(' '));
 
 const words = (text) => String(text || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
@@ -41,6 +41,8 @@ const LINES = {
   clarify: ['Which did you mean?', 'Unsa imong buot ipasabot?'],
   found: ['Here is what I found: {n} rows from {label}.', 'Mao ni akong nakit-an: {n} ka row gikan sa {label}.'],
   sql_no_rows: ['Nothing found for that question.', 'Walay nakit-an para ana.'],
+  no_revenue: ["Invex doesn't record sales or revenue, only stock and order quantities and stock value.",
+    'Wala gi-record sa Invex ang benta o kita, stock ug order ra ug ang value sa stock.'],
 };
 
 const line = (key, lang, vars = {}) => {

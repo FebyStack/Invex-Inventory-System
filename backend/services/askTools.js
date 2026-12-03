@@ -83,7 +83,7 @@ const TOOLS = [
   }),
   tool({
     name: 'recent_activity', label: 'Recent activity', private: true,
-    description: 'Latest activity log entries. Bisaya: kinsa ang nag-usab, unsay gihimo karon, ulahing activity.',
+    description: 'Latest activity log entries: what users did, who logged in. English: what did X do, who logged in, activity of. Tagalog: ano ginawa ng, sino ang gumawa, sino ang nag-login. Bisaya: unsay gibuhat sa, kinsay nag-login, activity sa, kinsa ang nag-usab, unsay gihimo karon, ulahing activity.',
     parameters: { action: str('Activity action, for example STOCK_IN.'), days: int('Look-back in days.', 1, 365, 7), limit: int('How many rows.', 1, 50, 20) },
     roles: ADMINS,
     columns: [col('created_at', 'Time'), col('username', 'User'), col('action', 'Action'), col('entity_type', 'Entity'), col('entity_id', 'Entity ID'), col('location_name', 'Location')],

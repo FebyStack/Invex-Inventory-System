@@ -2,7 +2,7 @@
 // matchRule(question, { role, locations }) -> { tool, args } | null. Never guesses: two tools, two locations,
 // or a trailing "sa/at/in ..." that is neither a location nor a time word all give null (the checked AI path).
 const { normalizeQuestion, isShorthand } = require('../models/askModel');
-const { PAGES } = require('./askTools');
+const { PAGES, getTool } = require('./askTools');
 const { readTime } = require('./askTime');
 
 const FAST = ['pinakakusog mahalin', 'pinakakusog', 'pinakamabenta', 'kusog mahalin', 'best seller', 'best sellers', 'bestseller', 'fast moving', 'fast movers', 'top selling'];
@@ -27,6 +27,36 @@ const WRITE_TRANSFER = /(?:^| )transfer (?:ang )?\d/;
 // Unit words of a time phrase that readTime does not know ("next 2 months", "this year"): the time would be dropped.
 const TIME_UNIT = /(?:^| )(?:week|weeks|month|months|year|years|linggo|semana|semanaha|buwan|bulan|bulana|tuig|taon|adlaw|araw|day|days|tomorrow|bukas|ugma|kagabi)(?: |$)/;
 const TOP_N = /(?:^| )(?:top (\d+)|(\d+) ka pinakakusog)(?: |$)/;
+
+// "Who did what": the activity log (admins only; sub admins see their own location). No location filter exists.
+const ACTIVITY = ['unsay gibuhat sa', 'unsay gibuhat ni', 'ano ginawa ng', 'ano ang ginawa ng', 'anong ginawa ng', 'kinsay nag login',
+  'kinsa ang nag login', 'sino ang gumawa', 'sino ang nag login', 'activity sa'];
+const WHAT_DID = /(?:^| )what did (?!we |i |you )\S+(?: \S+)? do(?: |$)/;
+
+// Audit trail words (table_name values the triggers in 005_audit_logs.sql write) and change verbs, on normalised text.
+const AUDIT_TABLES = {
+  products: ['products', 'produkto'], users: ['users', 'user', 'account', 'accounts'], orders: ['orders', 'order'],
+  product_batches: ['batches', 'batch'], product_stock: ['stock', 'product stock'], stock_adjustments: ['adjustments', 'adjustment'],
+};
+const AUDIT_ACTIONS = {
+  DELETE: ['delete', 'deleted', 'gitangtang', 'binura', 'tinanggal', 'removed'],
+  UPDATE: ['binago', 'gibag o', 'gi usab', 'gi edit', 'changed', 'updated', 'edited'],
+  INSERT: ['gi insert', 'gidugang', 'nagdagdag', 'idinagdag', 'added', 'inserted', 'created'],
+};
+const named = (q, map) => Object.keys(map).filter((k) => has(q, map[k]));
+/** auditWords(question) -> { tables, actions }: every audited table and change action the question names. */
+const auditWords = (question) => {
+  const q = ` ${normalizeQuestion(question)} `;
+  return { tables: named(q, AUDIT_TABLES), actions: named(q, AUDIT_ACTIONS) };
+};
+
+// Sales, revenue, income or profit: Invex records stock values and order quantities, never sale prices.
+const REVENUE = ['revenue', 'sales', 'income', 'profit', 'profits', 'earnings', 'earned', 'kinita', 'kumita', 'ginansya', 'benta',
+  'money did we make', 'money do we make', 'made money', 'make money'];
+const asksRevenue = (question) => {
+  const q = ` ${normalizeQuestion(question)} `;
+  return has(q, REVENUE) || (has(q, ['kita']) && has(q, ['pila', 'magkano', 'how much']));
+};
 
 const OPEN = ['adto ta sa', 'adto sa', 'ablihi ang', 'ablihi', 'open the', 'open', 'go to'];
 // Longest first, so "pila pay nabilin nga" wins over a shorter phrase inside it.
@@ -125,6 +155,13 @@ function matchRule(question, { role, locations = [] }) {
   }
 
   if (has(q, WRITE) || WRITE_TRANSFER.test(q)) return null;
+
+  if (has(q, ACTIVITY) || WHAT_DID.test(q)) {
+    const words = auditWords(question);
+    const audit = words.tables.length > 0 && words.actions.length > 0;
+    if (!getTool('recent_activity').roles.includes(role) || audit || findLocations(q, locations).names.size > 0) return null;
+    return { tool: 'recent_activity', args: {} };
+  }
   if (TIME_UNIT.test(q) && readTime(question) === null) return null;
 
   // Movement and transfer phrases win over the generic "stock sa X" pattern.
@@ -162,4 +199,4 @@ function matchRule(question, { role, locations = [] }) {
   return { tool, args };
 }
 
-module.exports = { matchRule, mentionedLocations };
+module.exports = { matchRule, mentionedLocations, auditWords, asksRevenue };

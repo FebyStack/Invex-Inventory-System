@@ -26,6 +26,7 @@ const { ask } = require('../backend/services/askService');
 const { matchRule } = require('../backend/services/askRules');
 const { readTime, manilaToday } = require('../backend/services/askTime');
 const askModel = require('../backend/models/askModel');
+const { line } = require('../backend/services/askText');
 const { editDistance, normalizeQuestion } = askModel;
 
 const OUT = path.join(__dirname, 'eval-out');
@@ -61,6 +62,9 @@ const grade = (item, reply, pickedRule) => {
   if (outcome === 'clarify') return { grade: 'CLARIFY', why: [] };
   if (wantTool === null) {
     return REFUSALS.includes(outcome) ? { grade: 'PASS', why: [] } : { grade: 'FAIL', why: [`answered with ${reply.source?.tool ?? outcome}, want refusal`] };
+  }
+  if (wantTool === 'no_revenue') {
+    return reply.answer === line('no_revenue', reply.lang) ? { grade: 'PASS', why: [] } : { grade: 'FAIL', why: [`outcome ${outcome}, want the no-revenue line`] };
   }
   if (wantTool === 'which_product') {
     return outcome === 'which_product' ? { grade: 'PASS', why: [] } : { grade: 'FAIL', why: [`outcome ${outcome}, want which_product`] };

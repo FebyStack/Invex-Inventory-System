@@ -9,7 +9,7 @@ const { PAGES, getTool, toolsForRole, toGroqTools, validateArgs, pickColumns } =
 const { detectLang, line, noRowsLine, chooseSystem, reviewSystem, choiceLabel } = require('./askText');
 const askSql = require('./askSql');
 const { answerHelp } = require('./askHelp');
-const { matchRule, mentionedLocations } = require('./askRules');
+const { matchRule, mentionedLocations, auditWords, asksRevenue } = require('./askRules');
 const { readTime, manilaToday, daysBetween } = require('./askTime');
 const { compose } = require('./askAnswer');
 const { resolveLocationScope, ROLES } = require('../middleware/roleMiddleware');
@@ -110,7 +110,10 @@ async function ask({ user, question, history, choice, retry }) {
     ...(ran.choices ? { choices: ran.choices } : {}),
   });
   const refusalKey = { [ROLES.SUPER_ADMIN]: 'cant_answer_admin', [ROLES.SUB_ADMIN]: 'cant_answer_sub' }[user.role] ?? 'cant_answer';
-  const cantAnswer = () => reply('cant_answer', `${line(refusalKey, lang)} ${line('read_only', lang)}`);
+  // Invex has no sale prices: a sales, revenue, income or profit question gets that said plainly instead.
+  const cantAnswer = () => reply('cant_answer', asksRevenue(question)
+    ? line('no_revenue', lang)
+    : `${line(refusalKey, lang)} ${line('read_only', lang)}`);
   // Only answers whose pick was checked (rule, agreeing review, the user's choice, or a repeat of one) are saved;
   // a failed save never fails the question. A repeat runs the query again and rewrites the sentence.
   const save = async (toolName, args, answer) => {
@@ -139,6 +142,19 @@ async function ask({ user, question, history, choice, retry }) {
     return reply('which_location', line('which_location', lang, { codes: codes.join(', ') }));
   };
 
+  // The question's audit words win over the pick's, like locations: one table / one action named replaces the AI's.
+  // A super admin's activity pick that names a table and a change verb is an audit question.
+  const { tables, actions } = auditWords(question);
+  const placeAudit = (p) => {
+    if (p.tool.name === 'recent_activity' && tables.length > 0 && actions.length > 0) {
+      const audit = check({ name: 'audit_changes', args: { days: p.args.days, limit: p.args.limit } });
+      if (audit) Object.assign(p, audit);
+    }
+    if (p.tool.name !== 'audit_changes') return;
+    if (tables.length === 1) p.args = { ...p.args, table: tables[0] };
+    if (actions.length === 1) p.args = { ...p.args, action: actions[0] };
+  };
+
   const scopeNames = async () => (await askModel.listLocationNames(scope.locationId))
     .map((n) => n.replace(/[\r\n]+/g, ' ').slice(0, MAX_LOCATION_NAME_CHARS));
 
@@ -153,7 +169,7 @@ async function ask({ user, question, history, choice, retry }) {
       return answer ? reply('answered', answer, { source, aiWritten: true }) : cantAnswer();
     }
     via = 'sql';
-    if (!askSql.sqlEnabled()) return cantAnswer();
+    if (asksRevenue(question) || !askSql.sqlEnabled()) return cantAnswer();
     const written = await askSql.writeSql({ question, lang, role: user.role, locationNames: await scopeNames(), today });
     const first = written ? askSql.validateSql(written, user.role) : { ok: false, reason: 'no SQL' };
     if (!first.ok) {
@@ -266,6 +282,7 @@ async function ask({ user, question, history, choice, retry }) {
         via = 'unchecked';
       } else {
         for (const p of [pick, second]) {
+          placeAudit(p);
           const said = await placeLocation(p);
           if (said.length > 1) return whichLocation(said);
         }
@@ -284,6 +301,7 @@ async function ask({ user, question, history, choice, retry }) {
   }
   if (!pick) return cantAnswer();
   if (FREE_TOOLS.has(pick.tool.name)) return free(pick.tool);
+  placeAudit(pick);
   const said = await placeLocation(pick);
   if (said.length > 1) return whichLocation(said);
   const { tool } = pick;

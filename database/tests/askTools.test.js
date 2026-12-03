@@ -131,3 +131,8 @@ test('links point at React routes', () => {
   assert.equal(getTool('product_movements').link({ product }), '/stock-history?product_id=7');
   for (const t of TOOLS.filter((x) => x.run)) assert.match(t.link({ product, args: {} }), /^\/[a-z-]+/);
 });
+
+test('recent_activity lists activity phrasings in three languages', () => {
+  const d = getTool('recent_activity').description;
+  for (const p of ['unsay gibuhat sa', 'ano ginawa ng', 'what did', 'kinsay nag-login', 'sino ang gumawa', 'activity sa']) assert.ok(d.includes(p), p);
+});

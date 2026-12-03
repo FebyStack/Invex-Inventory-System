@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { detectLang, line, noRowsLine, chooseSystem } = require('../../backend/services/askText');
 
-const KEYS = ['cant_answer', 'cant_answer_admin', 'cant_answer_sub', 'read_only', 'forbidden_location', 'unknown_location', 'which_location', 'product_not_found', 'which_product', 'no_rows', 'private_activity', 'private_audit', 'navigate', 'needs_migration', 'rate_limited', 'ai_busy', 'ai_unavailable', 'ai_off'];
+const KEYS = ['cant_answer', 'cant_answer_admin', 'cant_answer_sub', 'read_only', 'forbidden_location', 'unknown_location', 'which_location', 'product_not_found', 'which_product', 'no_rows', 'private_activity', 'private_audit', 'navigate', 'needs_migration', 'rate_limited', 'ai_busy', 'ai_unavailable', 'ai_off', 'no_revenue'];
 const VARS = { loc: 'A', text: 't', codes: 'A, B', list: 'x, y', label: 'l', n: 3, page: 'Orders', file: '011_ask.sql', s: 9 };
 
 test('detectLang finds Bisaya and Tagalog', () => {
@@ -157,4 +157,10 @@ test('numbersGrounded no longer takes digits from inside a SKU', () => {
   const rows2 = [{ product_name: 'Hotdog', sku: 'CAFETE-01-002', current_stock: 6 }];
   assert.equal(numbersGrounded('Naa pay 2 ka Hotdog.', { rows: rows2, params: {}, rowCount: 1 }), false);
   assert.equal(numbersGrounded('Naa pay 6 ka Hotdog (CAFETE-01-002).', { rows: rows2, params: {}, rowCount: 1 }), true);
+});
+
+test('no_revenue says Invex records no sales or revenue, in both languages', () => {
+  assert.equal(line('no_revenue', 'en'), "Invex doesn't record sales or revenue, only stock and order quantities and stock value.");
+  assert.equal(line('no_revenue', 'ceb'), 'Wala gi-record sa Invex ang benta o kita, stock ug order ra ug ang value sa stock.');
+  assert.equal(detectLang('magkano kinita'), 'ceb');
 });

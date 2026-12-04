@@ -77,10 +77,10 @@ const validChoiceAndRetry = (body) => {
     && isPlainObject(choice.params);
 };
 
-// POST /api/ask  { question, history?, choice?, retry? }
+// POST /api/ask  { question, history?, choice?, retry?, rejected? }  (rejected: { tool, params } shown before retry)
 const postAsk = async (req, res) => {
   const { user } = req;
-  const { history, choice, retry } = req.body ?? {};
+  const { history, choice, retry, rejected } = req.body ?? {};
   const raw = req.body?.question;
   const lang = langOf(raw);
   const question = typeof raw === 'string' ? raw.trim() : '';
@@ -102,7 +102,9 @@ const postAsk = async (req, res) => {
 
   let result;
   try {
-    result = await ask({ user, question, history, choice: choice && { tool: choice.tool, params: choice.params }, retry: retry === true });
+    result = await ask({
+      user, question, history, choice: choice && { tool: choice.tool, params: choice.params }, retry: retry === true, rejected,
+    });
   } catch (err) {
     const key = AI_LINES[err.extra?.code];
     if (err.name === 'HttpError' && key) {

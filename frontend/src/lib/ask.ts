@@ -22,8 +22,12 @@ export type AskResult = {
 };
 /** `chosen`: index of the clarify choice already sent from this exchange. */
 export type Exchange = { question: string; result?: AskResult; error?: string; chosen?: number };
-/** Sent with a clarify choice (`choice`) or after "Not this" (`retry`); both go with an empty history. */
-export type AskExtra = { choice?: { tool: string; params: Record<string, unknown> }; retry?: boolean };
+/** Sent with a clarify choice (`choice`) or after "Not this" (`retry`, with the pick it `rejected`); both go with an empty history. */
+export type AskExtra = {
+  choice?: { tool: string; params: Record<string, unknown> };
+  retry?: boolean;
+  rejected?: { tool: string; params: Record<string, unknown> };
+};
 
 export const getAskInfo = () =>
   apiJson<{ data: { ai_configured: boolean; recent: string[] } }>('/ask').then((r) => r.data);

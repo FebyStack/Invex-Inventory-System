@@ -172,12 +172,14 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
 
   const go = (to: string) => { onClose(); navigate(to); };
 
-  // A clarify choice (i) or "Not this" (no i): the same question again as the next exchange, with an empty history.
+  // A clarify choice (i) or "Not this" (no i, sending the pick it rejects for the log): the same question again as the
+  // next exchange, with an empty history.
   // The pressed button turns disabled, so focus goes to the input (read-only while asking), as after a typed question.
   function rerun(x: Exchange, i?: number) {
     if (askStore.get().asking) return;
     inputRef.current?.focus({ preventScroll: true });
-    if (i === undefined) send(x.question, [], { retry: true });
+    const shown = x.result?.source;
+    if (i === undefined) send(x.question, [], { retry: true, ...(shown ? { rejected: { tool: shown.tool, params: shown.params } } : {}) });
     else choose(x, i);
   }
 

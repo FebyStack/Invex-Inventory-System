@@ -426,6 +426,16 @@ test('retry over HTTP asks again without the remembered pick, and the log carrie
   assert.deepEqual(rows.map((row) => JSON.parse(row.details).via), ['rule', 'checked']);
 });
 
+test('retry over HTTP logs ASK_WRONG with the pick the overlay sent when memory has none', async () => {
+  await db.query(`DELETE FROM invex.activity_logs WHERE action = 'ASK_WRONG'`);
+  await db.query('DELETE FROM invex.ask_history');
+  groq(tool('low_stock', {}), tool('low_stock', {}));
+  const r = await post('staff', { question: 'hello there', retry: true, rejected: { tool: 'general_help', params: { x: 1 } } });
+  assert.equal(r.status, 200);
+  const rows = (await db.query(`SELECT details FROM invex.activity_logs WHERE action = 'ASK_WRONG'`)).rows;
+  assert.deepEqual(rows.map((row) => JSON.parse(row.details)), [{ question: 'hello there', tool: 'general_help', params: {}, lang: 'en' }]);
+});
+
 test('an AI-written SQL answer: aiWritten and via over HTTP, sql only for a super admin, sql in every log row', async () => {
   const sql = 'SELECT product, on_hand FROM invex.ask_v_stock WHERE on_hand > 0 ORDER BY product LIMIT 50';
   const run = (who) => {

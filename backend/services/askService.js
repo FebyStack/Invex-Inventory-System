@@ -14,6 +14,7 @@ const { readTime, manilaToday, daysBetween } = require('./askTime');
 const { compose } = require('./askAnswer');
 const { resolveLocationScope, ROLES } = require('../middleware/roleMiddleware');
 const { HttpError } = require('../src/utils/transaction');
+const { logActivity } = require('../src/utils/logger');
 
 const MAX_ROWS = 50;
 const MAX_HISTORY = 3;
@@ -43,6 +44,14 @@ const sanitizeHistory = (raw) => (Array.isArray(raw) ? raw : [])
       params: checked.ok ? checked.args : {},
     };
   });
+
+/** The pick the overlay showed when the user said "Not this": a known tool and re-validated params, else null. */
+const sanitizeRejected = (raw) => {
+  const tool = isPlainObject(raw) && typeof raw.tool === 'string' ? getTool(raw.tool) : undefined;
+  if (!tool) return null;
+  const checked = validateArgs(tool, raw.params);
+  return { tool: tool.name, params: checked.ok ? checked.args : {} };
+};
 
 // A pick's arguments as one comparable string: keys sorted, text compared without case.
 const canon = (args) => JSON.stringify(Object.keys(args).sort().map((k) => [k, typeof args[k] === 'string' ? args[k].toLowerCase() : args[k]]));
@@ -82,10 +91,11 @@ const applyTime = (tool, args, question, today) => {
 };
 
 /**
- * ask({ user: { id, role, location_id }, question, history, choice, retry }) → Result (see the accuracy report).
+ * ask({ user: { id, role, location_id }, question, history, choice, retry, rejected }) → Result (see the accuracy report).
  * choice: { tool, params } from a clarify reply (no Groq call). retry: forget the remembered pick and ask again.
+ * rejected: { tool, params } the overlay showed on retry, logged only when memory has no pick for the question.
  */
-async function ask({ user, question, history, choice, retry }) {
+async function ask({ user, question, history, choice, retry, rejected }) {
   const lang = detectLang(question);
   const scope = resolveLocationScope({ user }, null);
   if (!scope.ok) {
@@ -98,6 +108,13 @@ async function ask({ user, question, history, choice, retry }) {
   const today = manilaToday();
   // Retry: the remembered pick was wrong. It comes from the server's memory, never from the browser.
   const wrong = retry ? await askModel.forget(user.id, norm) : null;
+  // "Dili mao" / "Not this" is its own log event, with the pick being rejected (memory's, else what the overlay showed).
+  if (retry) {
+    const shown = wrong ?? sanitizeRejected(rejected);
+    await logActivity(user.id, 'ASK_WRONG', 'ask', null, {
+      question, tool: shown?.tool ?? null, params: shown?.params ?? null, lang,
+    }, user.location_id ?? null);
+  }
   // Follow-ups are never looked up or saved: their meaning depends on the earlier exchanges.
   const hit = past.length === 0 && !retry && !choice ? await askModel.getRemembered(user.id, norm) : null;
 

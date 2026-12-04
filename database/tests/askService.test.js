@@ -736,6 +736,36 @@ test('retry without a remembered pick answers fresh with no hint', async () => {
   assert.ok(!bodies[0].messages[0].content.includes('the user said that was wrong'));
 });
 
+const wrongRows = async () => (await db.query(`SELECT user_id, entity_type, details FROM invex.activity_logs
+  WHERE action = 'ASK_WRONG' ORDER BY id`)).rows.map((r) => ({ ...r, details: JSON.parse(r.details) }));
+
+test('retry logs ASK_WRONG with the remembered pick being rejected', async () => {
+  await db.query(`DELETE FROM invex.activity_logs WHERE action = 'ASK_WRONG'`);
+  await run(staff(), 'what is low?');
+  groq(...agreed('expiring_batches', {}));
+  await ask2(staff(), 'what is low?', { retry: true, rejected: { tool: 'orders', params: {} } });
+  const [row, ...more] = await wrongRows();
+  assert.equal(more.length, 0);
+  assert.equal(row.user_id, ids.staffa);
+  assert.equal(row.entity_type, 'ask');
+  // Memory wins over what the overlay sent.
+  assert.deepEqual(row.details, { question: 'what is low?', tool: 'low_stock', params: {}, lang: 'en' });
+});
+
+test('retry without a remembered pick logs ASK_WRONG with the overlay\'s pick, re-validated, or tool null', async () => {
+  await db.query(`DELETE FROM invex.activity_logs WHERE action = 'ASK_WRONG'`);
+  groq(...agreed('low_stock', {}), ...agreed('low_stock', {}), ...agreed('low_stock', {}));
+  // Each answer is remembered; clear it so every retry finds no memory row.
+  for (const rejected of [{ tool: 'expiring_batches', params: { days: 9999, sql: 'x' } }, { tool: 'drop_tables', params: {} }, undefined]) {
+    await ask2(staff(), 'anything to reorder?', { retry: true, rejected });
+    await db.query('DELETE FROM invex.ask_history');
+  }
+  const rows = await wrongRows();
+  assert.deepEqual(rows.map((r) => [r.details.tool, r.details.params]), [
+    ['expiring_batches', { days: 365 }], [null, null], [null, null]]);
+  assert.ok(rows.every((r) => r.details.question === 'anything to reorder?' && r.details.lang === 'en'));
+});
+
 test('expired questions run status expired, by rule and over any AI pick; expiring questions never do', async () => {
   for (const q of ['gae sab ko atong mga na expired na', 'expired na', 'i meant to say that its expired. NOt expiring']) {
     const r = await run(boss(), q);

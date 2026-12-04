@@ -67,8 +67,8 @@ module.exports = {
   groq: {
     apiKey: process.env.GROQ_API_KEY || '',
     model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
-    // The forecast summary has its own model: GROQ_MODEL is Ask's, and a reasoning model can spend the 400-token cap.
-    forecastModel: process.env.GROQ_FORECAST_MODEL || process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+    // The forecast summary may use its own model (GROQ_FORECAST_MODEL); default is the same current model as Ask.
+    forecastModel: process.env.GROQ_FORECAST_MODEL || process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
   },
 
   upload: {

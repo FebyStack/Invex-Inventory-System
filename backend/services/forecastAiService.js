@@ -38,7 +38,9 @@ async function generate(rows, horizon, location, today) {
   if (reply.failed || typeof summary !== 'string' || !summary.trim()) {
     throw new HttpError(502, 'The AI service is unavailable right now.', { code: 'AI_UNAVAILABLE' });
   }
-  return { summary: summary.trim().slice(0, MAX_CHARS), model };
+  // gpt-oss writes non-breaking hyphens (dates, SKUs) and curly quotes; plain ones keep them copyable and searchable.
+  const clean = summary.replace(/[\u2010-\u2012]/g, '-').replace(/[\u2018\u2019]/g, "'").trim();
+  return { summary: clean.slice(0, MAX_CHARS), model };
 }
 
 module.exports = { generate, MAX_ROWS, MAX_CHARS };

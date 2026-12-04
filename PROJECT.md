@@ -47,7 +47,7 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
 
 The Forecast page uses outbound order history to estimate daily usage, run-out dates, and reorder quantities by product and location. It requires migration `database/migrations/010_forecast.sql` and supports 7, 14, 30, 60, and 90 days. AI summaries are optional and use the server-side Groq key. CSV and Excel exports use the same location scope as the page. The demo history script accepts an explicit local database and leaves stock quantities unchanged. "Today" and order days are Asia/Manila dates
 in SQL and in the Groq prompt; `trend` is NULL until a product has 28 days of OUT history. The summary model is
-`GROQ_FORECAST_MODEL` (falls back to `GROQ_MODEL`, then `llama-3.3-70b-versatile`) through `backend/services/groqClient.js`.
+`GROQ_FORECAST_MODEL` (falls back to `GROQ_MODEL`, then `openai/gpt-oss-120b`; Groq retired `llama-3.3-70b-versatile`) through `backend/services/groqClient.js`.
 Demo history on a local copy only: `DB_HOST=/tmp DB_NAME=<copy> node scripts/seed-demo-history.js [--clear]`.
 010 is unapplied on Supabase `invex-sg` (apply only when Febriel says so).
 

@@ -280,3 +280,20 @@ test('Groq 429 is AI_BUSY; a 500 or a timeout is AI_UNAVAILABLE', async () => {
     config.groq.apiKey = '';
   }
 });
+
+test('the summary uses plain hyphens and quotes, and the default model is a current one', async () => {
+  assert.notEqual(config.groq.forecastModel, 'llama-3.3-70b-versatile'); // retired by Groq; every call would fail
+  const rows = [{ product_id: 1, product_name: 'Hotdog', sku: 'L1‑01‑005', unit_of_measure: 'pcs', location_id: 1,
+    location_name: 'Store A', on_hand: 1, reorder_level: 10, avg_daily_usage: 0.8, days_left: 1,
+    runs_out_on: '2026-12-05', suggested_reorder: 24, trend: null }];
+  const original = global.fetch;
+  config.groq.apiKey = 'stub';
+  global.fetch = () => Promise.resolve(Response.json({ choices: [{ message: { content: 'Hotdog runs out on 2026‑12‑05 (it’s low).' } }] }));
+  try {
+    const { summary } = await ai.generate(rows, 30, 'Store A', '2026-12-04');
+    assert.equal(summary, "Hotdog runs out on 2026-12-05 (it's low).");
+  } finally {
+    global.fetch = original;
+    config.groq.apiKey = '';
+  }
+});

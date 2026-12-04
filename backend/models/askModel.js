@@ -115,8 +115,11 @@ const expiringBatches = ({ days, locationId }) => rowsOf(
      JOIN invex.products p ON p.id = pb.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = pb.location_id AND l.is_deleted = FALSE
      LEFT JOIN invex.product_stock ps ON ps.product_id = pb.product_id AND ps.location_id = pb.location_id
-    WHERE pb.is_deleted = FALSE AND pb.quantity > 0
+    WHERE pb.is_deleted = FALSE
       AND pb.expiry_date <= (now() AT TIME ZONE 'Asia/Manila')::date + $1::int
+      -- Upcoming batches count whatever their recorded quantity (the Reports page lists them too, and batch
+      -- quantities are often left at 0); a batch already past its date counts only while it still holds stock.
+      AND (pb.expiry_date >= (now() AT TIME ZONE 'Asia/Manila')::date OR pb.quantity > 0)
       AND ($2::int IS NULL OR pb.location_id = $2)
     ORDER BY pb.expiry_date, p.name LIMIT ${MAX_ROWS}`, [days, locationId]);
 

@@ -103,11 +103,16 @@ test('stockOfProduct is scoped', async () => {
   assert.equal((await model.stockOfProduct(ids.widget, null)).length, 2);
 });
 
-test('expiringBatches skips empty batches and includes the window', async () => {
+test('expiringBatches counts upcoming batches even at quantity 0, and skips expired empty ones', async () => {
+  await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
+                  VALUES ($1, $2, 'LOT-GONE', 0, CURRENT_DATE - 40), ($1, $2, 'LOT-STALE', 2, CURRENT_DATE - 40)`, [ids.widget, ids.storeA]);
   const rows = await model.expiringBatches({ days: 30, locationId: ids.storeA });
   const lots = rows.map((r) => r.batch_no);
   assert.ok(lots.includes('LOT-SOON'));
-  assert.ok(!lots.includes('LOT-EMPTY'));
+  assert.ok(lots.includes('LOT-EMPTY')); // upcoming, recorded quantity 0: still expiring
+  assert.ok(!lots.includes('LOT-GONE')); // expired and empty: nothing left
+  assert.ok(lots.includes('LOT-STALE')); // expired but still holds stock
+  await db.query(`DELETE FROM invex.product_batches WHERE batch_no IN ('LOT-GONE', 'LOT-STALE')`);
   assert.ok(!lots.includes('LOT-1'));
   const soon = rows.find((r) => r.batch_no === 'LOT-SOON');
   assert.equal(soon.days_until_expiry, 5);

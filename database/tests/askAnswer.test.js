@@ -89,11 +89,11 @@ test('expiring: one batch, in days, today, already expired', () => {
 test('expiring: several batches lead with the count, first by days left', () => {
   both({ tool: 'expiring_batches', args: { days: 30 }, locationName: 'Laboratory 1',
     rows: [batch('Milk', 'M-2', 5, 20), batch('Bag', 'B-1', 3, 12)] },
-  '2 ka batch ang ma-expire sulod sa 30 ka adlaw sa Laboratory 1. Pinakauna ang Bag, batch B-1, ma-expire sulod sa 12 ka adlaw.',
-  '2 batches expire within 30 days at Laboratory 1. First: Bag, batch B-1, expires in 12 days.');
+  '2 ka batch (2 ka produkto) ang ma-expire sulod sa 30 ka adlaw sa Laboratory 1. Pinakauna ang Bag, batch B-1, ma-expire sulod sa 12 ka adlaw.',
+  '2 batches (2 products) expire within 30 days at Laboratory 1. First: Bag, batch B-1, expires in 12 days.');
   both({ tool: 'expiring_batches', args: { days: 7 }, rows: [batch('Milk', 'M-2', 5, 2), batch('Bag', 'B-1', 3, -1)] },
-    '2 ka batch ang ma-expire sulod sa 7 ka adlaw. Pinakauna ang Bag, batch B-1, na-expire na 1 ka adlaw ang nilabay. Naay na-expire na.',
-    '2 batches expire within 7 days. First: Bag, batch B-1, expired 1 days ago. Some have already expired.');
+    '2 ka batch (2 ka produkto) ang ma-expire sulod sa 7 ka adlaw. Pinakauna ang Bag, batch B-1, na-expire na 1 ka adlaw ang nilabay. Naay na-expire na.',
+    '2 batches (2 products) expire within 7 days. First: Bag, batch B-1, expired 1 days ago. Some have already expired.');
 });
 
 test('expiring: one batch always names its own location', () => both(
@@ -218,8 +218,8 @@ test('orders describe the window that was actually read', () => {
 test('expiring batches over a named window', () => both(
   { tool: 'expiring_batches', args: { days: 29 }, rows: [batch('Bag', 'B-1', 3, 12), batch('Cup', 'C-1', 2, 20)],
     locationName: 'Laboratory 1', window: { from: '2026-12-02', to: '2026-12-31', name: 'this_month' } },
-  '2 ka batch ang ma-expire karong bulana (Dec 2–Dec 31) sa Laboratory 1. Pinakauna ang Bag, batch B-1, ma-expire sulod sa 12 ka adlaw.',
-  '2 batches expire this month (Dec 2–Dec 31) at Laboratory 1. First: Bag, batch B-1, expires in 12 days.'));
+  '2 ka batch (2 ka produkto) ang ma-expire karong bulana (Dec 2–Dec 31) sa Laboratory 1. Pinakauna ang Bag, batch B-1, ma-expire sulod sa 12 ka adlaw.',
+  '2 batches (2 products) expire this month (Dec 2–Dec 31) at Laboratory 1. First: Bag, batch B-1, expires in 12 days.'));
 
 test('top movers counted back from today say so', () => both(
   { tool: 'top_movers', args: { direction: 'fast', days: 7 },
@@ -227,3 +227,8 @@ test('top movers counted back from today say so', () => both(
     window: { days: 7, counted: true } },
   'Pinakakusog mahalin ang Hotdog: 4 ka nahalin sulod sa 7 ka adlaw. Giihap pabalik gikan karon.',
   'Fastest seller: Hotdog, 4 sold in the last 7 days. Counted back from today.'));
+
+test('expiring: a batch with no recorded quantity is named without a count', () => both(
+  { tool: 'expiring_batches', args: { days: 30 }, rows: [batch('Extension', 'INIT-1', 0, 27)] },
+  'Usa ka batch ang ma-expire sulod sa 27 ka adlaw: Extension, batch INIT-1 sa Laboratory 1.',
+  'One batch expires in 27 days: Extension, batch INIT-1 at Laboratory 1.'));

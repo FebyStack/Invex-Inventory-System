@@ -28,8 +28,8 @@ const parseCSV = (filePath) => {
  * @param {Array} data - Array of objects
  * @returns {string} CSV formatted string
  */
-const toCSV = (data) => {
-  return Papa.unparse(data);
+const toCSV = (data, options) => {
+  return Papa.unparse(data, options);
 };
 
 module.exports = {

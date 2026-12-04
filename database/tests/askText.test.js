@@ -1,3 +1,4 @@
+require('./env');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { detectLang, line, noRowsLine, chooseSystem } = require('../../backend/services/askText');

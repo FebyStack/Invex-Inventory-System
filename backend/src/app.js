@@ -65,7 +65,7 @@ app.use('/api/auth', authRoutes);
 app.use(
   ['/api/products', '/api/categories', '/api/suppliers', '/api/orders', '/api/batches', '/api/adjustments',
     '/api/transfers', '/api/locations', '/api/reports', '/api/import', '/api/export', '/api/users',
-    '/api/reason-codes', '/api/notifications', '/api/dashboard', '/api/activity-logs', '/api/audit-logs', '/api/ask'],
+    '/api/reason-codes', '/api/notifications', '/api/dashboard', '/api/activity-logs', '/api/audit-logs', '/api/ask', '/api/forecast'],
   authenticate,
   requireAssignedLocation
 );
@@ -87,6 +87,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api/ask', askRoutes);
+app.use('/api/forecast', require('../routes/forecastRoute'));
 
 // ---------------------
 // Health Check

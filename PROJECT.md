@@ -31,7 +31,7 @@ start a second server on it (`PORT=3100 DB_NAME=invex_smoke NOTIF_SCAN_INTERVAL_
 `backend/.env`), register a user, promote it to `super_admin` in SQL, then
 `INVEX_URL=http://localhost:3100 INVEX_USER=<user> INVEX_PASS=<pw> ./scripts/smoke-test.sh`. Drop `invex_smoke` after.
 Since 2026-11-27 `backend/.env` points at Supabase, so `DB_NAME` alone is NOT enough: start the test server with
-`PORT=3100 DB_HOST=/tmp DB_PORT=5432 DB_NAME=invex_smoke DB_USER=postgres DB_SSL=false DB_SSL_CA= SUPABASE_URL= SUPABASE_SECRET_KEY= NOTIF_SCAN_INTERVAL_MS=0 node server.js`
+`PORT=3100 DB_HOST=/tmp DB_PORT=5432 DB_NAME=invex_smoke DB_USER=postgres DB_SSL=false DB_SSL_CA= SUPABASE_URL= SUPABASE_SECRET_KEY= NOTIF_SCAN_INTERVAL_MS=0 JWT_SECRET=<random 64 hex> node server.js`
 (`/tmp` is the local Postgres socket, no password needed; the empty `SUPABASE_*` keep the test scripts on JWT sign-in). Three checks to run on it: `scripts/smoke-test.sh` (39),
 `node scripts/run-postman.js` (96, `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
 `INVEX_STAFF_PASS`/`INVEX_STAFF_PASS_NEW`/`INVEX_USER_PASS`, any policy-valid throwaway values; see `.env.example`), and
@@ -42,6 +42,14 @@ setup in `docs/TEAM-SETUP.md`); Febriel's old local database is `inventory_db` (
 `DB_*`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `UPLOAD_DIR`, `MAX_FILE_SIZE`. Fresh setup: restore the team's
 pgAdmin script (schema + data, not committed). Building from `database/database.sql` + every file in
 `database/migrations/` (including `004b`) gives the same schema, with "already exists" noise from `database.sql`.
+
+## Stock forecast
+
+The Forecast page uses outbound order history to estimate daily usage, run-out dates, and reorder quantities by product and location. It requires migration `database/migrations/010_forecast.sql` and supports 7, 14, 30, 60, and 90 days. AI summaries are optional and use the server-side Groq key. CSV and Excel exports use the same location scope as the page. The demo history script accepts an explicit local database and leaves stock quantities unchanged. "Today" and order days are Asia/Manila dates
+in SQL and in the Groq prompt; `trend` is NULL until a product has 28 days of OUT history. The summary model is
+`GROQ_FORECAST_MODEL` (falls back to `GROQ_MODEL`, then `openai/gpt-oss-120b`; Groq retired `llama-3.3-70b-versatile`) through `backend/services/groqClient.js`.
+Demo history on a local copy only: `DB_HOST=/tmp DB_NAME=<copy> node scripts/seed-demo-history.js [--clear]`.
+010 is unapplied on Supabase `invex-sg` (apply only when Febriel says so).
 
 ## Architecture (and why)
 
@@ -236,7 +244,9 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
 - `DELETE /api/adjustments/:id` answers 500 when the stock can no longer be reversed (orders answer 400).
   `POST /api/locations/import-stock` with an unknown location and `POST /api/products` with an unknown category answer
   500 from the foreign key.
-- JWT secret falls back to `default-secret-change-me` when `backend/.env` has none.
+- `JWT_SECRET` (32+ characters) is required when Supabase Auth is not configured: servers without `SUPABASE_URL` +
+  `SUPABASE_SECRET_KEY` refuse to start without it (no default since 2026-12-04). Tests set a random one in
+  `database/tests/env.js`; a local test server needs `JWT_SECRET=<random 64 hex>` on its command line.
 
 ## Decisions
 

@@ -1,9 +1,7 @@
 // backend/services/askService.js against the throwaway test database, with Groq stubbed at fetch. Run: pnpm test
 const { test, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
-const { DB, ASK_DB, rebuild, seed, connect } = require('./setup');
+const { DB, ASK_DB, rebuild, seed, connect, applyMigration } = require('./setup');
 const { arrange } = require('./askFixture');
 
 // Point the backend's pool at invex_test. Values already in process.env win over backend/.env (Supabase).
@@ -354,9 +352,7 @@ test('a missing migration is explained', async () => {
     refused(r, 'needs_migration');
     assert.ok(r.answer.includes('011_ask.sql'));
   } finally {
-    execFileSync('psql', ['-h', DB.host, '-p', String(DB.port), '-U', DB.user, '-q', '-v', 'ON_ERROR_STOP=1',
-      '-d', DB.database, '-f', path.join(__dirname, '../migrations/011_ask.sql')],
-    { env: { ...process.env, PGPASSWORD: DB.password } });
+    applyMigration('011_ask.sql');
   }
 });
 
@@ -374,9 +370,7 @@ test('memory is skipped, not fatal, while 011 is not applied', async () => {
     assert.ok(warn.mock.callCount() <= 1);
   } finally {
     warn.mock.restore();
-    execFileSync('psql', ['-h', DB.host, '-p', String(DB.port), '-U', DB.user, '-q', '-v', 'ON_ERROR_STOP=1',
-      '-d', DB.database, '-f', path.join(__dirname, '../migrations/011_ask.sql')],
-    { env: { ...process.env, PGPASSWORD: DB.password } });
+    applyMigration('011_ask.sql');
   }
 });
 

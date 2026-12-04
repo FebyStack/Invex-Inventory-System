@@ -1,4 +1,5 @@
 // backend/services/askAnswer.js: the answer sentence is written from the rows. No database, no Groq. Run: pnpm test
+require('./env');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { compose } = require('../../backend/services/askAnswer');

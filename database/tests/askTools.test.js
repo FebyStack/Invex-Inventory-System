@@ -1,3 +1,4 @@
+require('./env');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { TOOLS, toolsForRole, getTool, toGroqTools, validateArgs, pickColumns } = require('../../backend/services/askTools');

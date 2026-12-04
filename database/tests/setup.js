@@ -4,6 +4,7 @@
 //
 // Needs a local PostgreSQL and the psql / createdb / dropdb commands. Defaults fit macOS (socket in /tmp,
 // user postgres, no password); elsewhere set TEST_DB_HOST=localhost and TEST_DB_PASSWORD.
+require('./env');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,17 +24,23 @@ if (!/^(\/|localhost$|127\.0\.0\.1$)/.test(DB.host)) {
   throw new Error(`Refusing to run database tests against ${DB.host}: local PostgreSQL only.`);
 }
 
+const run = (cmd, args) => execFileSync(cmd, ['-h', DB.host, '-p', String(DB.port), '-U', DB.user, ...args], {
+  cwd: root,
+  env: { ...process.env, PGPASSWORD: DB.password },
+});
+
+function applyMigration(file) {
+  run('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-d', DB.database, '-f', 'database/migrations/' + file]);
+}
+
 function rebuild() {
-  const run = (cmd, args) => execFileSync(cmd, ['-h', DB.host, '-p', String(DB.port), '-U', DB.user, ...args], {
-    env: { ...process.env, PGPASSWORD: DB.password },
-  });
   run('dropdb', ['--if-exists', DB.database]);
   run('createdb', [DB.database]);
   // database.sql is three versions pasted together; its "already exists" errors are expected (PROJECT.md).
-  run('psql', ['-q', '-d', DB.database, '-f', path.join(root, 'database/database.sql')]);
+  run('psql', ['-q', '-d', DB.database, '-f', 'database/database.sql']);
   const dir = path.join(root, 'database/migrations');
   for (const file of fs.readdirSync(dir).filter((f) => /^0.*\.sql$/.test(f)).sort()) {
-    run('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-d', DB.database, '-f', path.join(dir, file)]);
+    applyMigration(file);
   }
   // Roles are cluster-wide: this local test password is the reader's password on this local PostgreSQL only.
   run('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-d', DB.database, '-c', `ALTER ROLE ${ASK_DB.user} PASSWORD '${ASK_DB.password}'`]);
@@ -68,4 +75,4 @@ async function connect() {
   return db;
 }
 
-module.exports = { DB, ASK_DB, rebuild, seed, connect };
+module.exports = { DB, ASK_DB, rebuild, seed, connect, applyMigration };

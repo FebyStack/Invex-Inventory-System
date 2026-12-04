@@ -22,14 +22,13 @@ const parseToolCall = (call) => {
 };
 
 /**
- * One chat completion. Throws HttpError 503 AI_NOT_CONFIGURED / 503 AI_BUSY / 502 AI_UNAVAILABLE.
+ * One chat completion (model defaults to GROQ_MODEL). Throws HttpError 503 AI_NOT_CONFIGURED / 503 AI_BUSY / 502 AI_UNAVAILABLE.
  * A bad tool call from the model (400 failed_generation, or unparsable arguments) resolves with failed: true.
  */
-const chat = async ({ messages, tools, tool_choice, max_tokens, temperature }) => {
+const chat = async ({ messages, tools, tool_choice, max_tokens, temperature, model = groq.model }) => {
   if (!isConfigured()) {
     throw new HttpError(503, 'The AI service is not configured.', { code: 'AI_NOT_CONFIGURED' });
   }
-  const model = groq.model;
   const body = { model, messages, max_tokens, temperature };
   // gpt-oss is a reasoning model: low effort keeps it fast and leaves max_tokens for the answer.
   if (model.startsWith('openai/gpt-oss')) body.reasoning_effort = 'low';

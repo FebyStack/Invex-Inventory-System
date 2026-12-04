@@ -16,6 +16,7 @@ const nav = [
   ['Orders','/orders','M16 11V7l5 5-5 5v-4H8v-2h8zM8 13v4l-5-5 5-5v4h8v2H8z'],
   ['Adjustments','/adjustments','M12 2L2 22h20L12 2zm0 3.8l7.2 14.2H4.8L12 5.8zM11 10h2v5h-2v-5zm0 6h2v2h-2v-2z'],
   ['Reports','/reports','M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z'],
+  ['Forecast','/forecast','M3 17l6-6 4 4 8-8v4h2V3h-8v2h4l-6 6-4-4-8 8z'],
   ['Import/Export','/import-export','M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z'],
 ] as const;
 

@@ -41,7 +41,7 @@ INVEX_PASS=<admin password> ./scripts/smoke-test.sh   # needs curl and jq, serve
 Configuration is `backend/.env` (gitignored). Keys: `PORT`, `NODE_ENV`, `DB_HOST`, `DB_PORT`, `DB_NAME`,
 `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `UPLOAD_DIR`, `MAX_FILE_SIZE`. Optional: `SMTP_HOST`,
 `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `NOTIF_SCAN_INTERVAL_MS` (0 turns the scanner
-off). If `JWT_SECRET` is missing the code falls back to a default string, so always set it.
+off). Without Supabase Auth the server refuses to start unless `JWT_SECRET` is at least 32 characters.
 
 Database setup, two ways:
 

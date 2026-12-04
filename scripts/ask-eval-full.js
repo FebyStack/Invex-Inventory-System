@@ -2,7 +2,7 @@
 // Run: node scripts/ask-eval-full.js   (resumes from scripts/eval-out/results.jsonl; output in scripts/eval-out/)
 Object.assign(process.env, {
   DB_HOST: '/tmp', DB_PORT: '5432', DB_NAME: 'invex_ask', DB_USER: 'postgres', DB_PASSWORD: '', DB_SSL: 'false', DB_SSL_CA: '',
-  SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', ASK_DB_USER: 'invex_ask_reader', ASK_DB_PASSWORD: 'test-only',
+  SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', JWT_SECRET: require('crypto').randomBytes(32).toString('hex'), ASK_DB_USER: 'invex_ask_reader', ASK_DB_PASSWORD: 'test-only',
 });
 if (!(process.env.DB_HOST.startsWith('/') || ['localhost', '127.0.0.1'].includes(process.env.DB_HOST))) {
   console.error('Refusing to run: DB_HOST is not local.');

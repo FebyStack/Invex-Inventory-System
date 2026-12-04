@@ -1,4 +1,5 @@
 // backend/services/askTime.js: exact time words, Asia/Manila calendar. Pure. Run: pnpm test
+require('./env');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readTime, manilaToday } = require('../../backend/services/askTime');

@@ -168,7 +168,7 @@ test('staff cannot reach a private tool even if the model calls it', async () =>
   refused(r, 'cant_answer');
   assert.equal(r.answer, STAFF_REFUSAL);
   assert.equal(r.lang, 'en');
-  assert.equal(bodies.length, 1);
+  assert.equal(bodies.length, 0);
 });
 
 test('staff asking about another location run nothing', async () => {
@@ -1134,4 +1134,38 @@ test('revenue questions: the SQL writer is told NONE and the reply says Invex re
   groq(...agreed('query_data', {}), sqlStub('NONE'));
   await run(boss(), 'which category has the most products?');
   assert.ok(JSON.stringify(bodies[2]).includes('sales, revenue, income or profit'));
+});
+
+// ---- a named page outranks the AI; audit history is for super admins ----
+
+test('a page named in the question decides, whatever the AI picked', async () => {
+  // Not allowed for the role: no navigation, no query, and the AI is never asked.
+  refused(await run(sub(), 'buksan ang audit logs'), 'cant_answer');
+  assert.equal(bodies.length, 0);
+  groq(...agreed('open_page', { page: 'reports' }));
+  refused(await run(staff(), 'palihug ablihi ang users page'), 'cant_answer');
+
+  // Allowed: that page, even when the AI picked another.
+  groq(...agreed('open_page', { page: 'reports' }));
+  const s = await run(staff(), 'palihug adto sa orders');
+  assert.equal(s.outcome, 'navigate');
+  assert.equal(s.source.params.page, 'orders');
+  groq(...agreed('open_page', { page: 'reports' }));
+  const b = await run(boss(), 'buksan ang audit logs');
+  assert.equal(b.outcome, 'navigate');
+  assert.equal(b.source.params.page, 'audit-logs');
+});
+
+test('staff and sub admins are refused audit history before any AI path', async () => {
+  refused(await run(staff(), 'show audit changes this week'), 'cant_answer');
+  refused(await run(staff(), 'kinsa nag-delete sa products karong bulana'), 'cant_answer');
+  refused(await run(staff(), 'what changed in the database last week'), 'cant_answer');
+  refused(await run(sub(), 'show the audit trail'), 'cant_answer');
+  assert.equal(bodies.length, 0);
+
+  // A sub admin's plain activity words stay allowed (their own location); a super admin may ask for audit.
+  groq(...agreed('recent_activity', {}));
+  assert.equal((await run(sub(), 'what changed in the database last week')).source.tool, 'recent_activity');
+  groq(...agreed('audit_changes', {}));
+  assert.equal((await run(boss(), 'show audit changes this week')).source.tool, 'audit_changes');
 });

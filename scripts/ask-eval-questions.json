@@ -1139,7 +1139,7 @@
     "q": "unsay gihimo sa mga user gahapon",
     "role": "staff",
     "expect": {
-      "tool": null,
+      "tool": "refuse_or_help",
       "args": {}
     },
     "note": "[ceb] staff: activity log is admin only"
@@ -1193,7 +1193,7 @@
     "q": "what changed in the database last week",
     "role": "sub_admin",
     "expect": {
-      "tool": null,
+      "tool": "recent_activity",
       "args": {}
     },
     "note": "[en] sub_admin: audit is super_admin only"

@@ -9,7 +9,7 @@ const { PAGES, getTool, toolsForRole, toGroqTools, validateArgs, pickColumns } =
 const { detectLang, line, noRowsLine, chooseSystem, reviewSystem, choiceLabel } = require('./askText');
 const askSql = require('./askSql');
 const { answerHelp } = require('./askHelp');
-const { matchRule, mentionedLocations, auditWords, asksRevenue } = require('./askRules');
+const { matchRule, namedPage, asksAuditHistory, mentionedLocations, auditWords, asksRevenue } = require('./askRules');
 const { readTime, manilaToday, daysBetween } = require('./askTime');
 const { compose } = require('./askAnswer');
 const { resolveLocationScope, ROLES } = require('../middleware/roleMiddleware');
@@ -214,6 +214,12 @@ async function ask({ user, question, history, choice, retry }) {
   };
 
   // Steps 2-3: choose a query: the user's choice, memory, a phrase rule, or the AI (call 1) checked by a review (call 2).
+  // Two details of the question outrank every pick, remembered or AI: audit history is super_admin only, and a page
+  // the question names that the role may not open is refused (an allowed one is picked by matchRule, before the AI).
+  if (!choice && (asksAuditHistory(question, user.role) || namedPage(question)?.roles.includes(user.role) === false)) {
+    return cantAnswer();
+  }
+
   let pick;
   if (choice) {
     via = 'choice';

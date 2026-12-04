@@ -58,7 +58,8 @@ const asksRevenue = (question) => {
   return has(q, REVENUE) || (has(q, ['kita']) && has(q, ['pila', 'magkano', 'how much']));
 };
 
-const OPEN = ['adto ta sa', 'adto sa', 'ablihi ang', 'ablihi', 'open the', 'open', 'go to'];
+const OPEN = ['adto ta sa', 'adto sa', 'adto', 'ablihi ang', 'ablihi', 'buksan ang', 'buksan', 'open the', 'open', 'go to', 'pumunta sa', 'punta sa'];
+const OPEN_FILLER = /^(?:(?:ang|sa|ta|ng|the|to) )+/;
 // Longest first, so "pila pay nabilin nga" wins over a shorter phrase inside it.
 const MOVEMENT = ['lihok sa stock sa', 'lihok sa stock ng', 'lihok sa', 'movements of', 'movement of', 'movements sa', 'movement sa', 'movements ng',
   'history of', 'history sa', 'history ng', 'kasaysayan sa', 'kasaysayan ng', 'nahitabo sa'];
@@ -69,6 +70,28 @@ const CONNECTOR = /\s+(?:sa|sulod|ng|nga|ang|in|at|for|of|within|last|the)$/i;
 const PREPS = new Set(['sa', 'at', 'in', 'for']);
 
 const has = (q, phrases) => phrases.some((p) => q.includes(` ${p} `));
+
+/** namedPage(question) -> the PAGES entry an "open X" command names (by key or label, anywhere in the question), or null. */
+const namedPage = (question) => {
+  const q = ` ${normalizeQuestion(question)} `;
+  for (const verb of OPEN) {
+    const at = q.indexOf(` ${verb} `);
+    if (at === -1) continue;
+    const name = q.slice(at + verb.length + 2).trim().replace(OPEN_FILLER, '').replace(/ page$/, '');
+    const page = PAGES.find((p) => normalizeQuestion(p.key) === name || normalizeQuestion(p.label) === name);
+    if (page) return page;
+  }
+  return null;
+};
+
+// Audit history is super_admin only. Everyone below it is refused these; a sub_admin's plain activity words stay allowed.
+const AUDIT_WORD = /(?:^| )audits?(?: |$)/;
+const AUDIT_WHO = /(?:^| )(?:kinsay? nag (?:usab|delete|edit)|who (?:changed|deleted|edited)|what changed in the (?:database|db))(?: |$)/;
+const asksAuditHistory = (question, role) => {
+  if (role === 'super_admin') return false;
+  const q = normalizeQuestion(question);
+  return AUDIT_WORD.test(q) || (role === 'staff' && AUDIT_WHO.test(q));
+};
 
 // Location names whose words the text is exactly, else whose shorthand it is ("Store B" never also means "Store A").
 const locationsIn = (text, locations) => {
@@ -146,13 +169,9 @@ const productOf = (question, q, locations, phrases) => {
 function matchRule(question, { role, locations = [] }) {
   const q = ` ${normalizeQuestion(question)} `;
 
-  // "open X" / "adto sa X": the whole question is the command and a page the role may open.
-  const verb = OPEN.find((v) => q.startsWith(` ${v} `));
-  if (verb) {
-    const name = q.slice(verb.length + 2).trim().replace(/ page$/, '');
-    const page = PAGES.find((p) => normalizeQuestion(p.key) === name || normalizeQuestion(p.label) === name);
-    if (page) return page.roles.includes(role) ? { tool: 'open_page', args: { page: page.key } } : null;
-  }
+  // "open X" / "adto sa X": a page the role may open.
+  const page = namedPage(question);
+  if (page) return page.roles.includes(role) ? { tool: 'open_page', args: { page: page.key } } : null;
 
   if (has(q, WRITE) || WRITE_TRANSFER.test(q)) return null;
 
@@ -199,4 +218,4 @@ function matchRule(question, { role, locations = [] }) {
   return { tool, args };
 }
 
-module.exports = { matchRule, mentionedLocations, auditWords, asksRevenue };
+module.exports = { matchRule, namedPage, asksAuditHistory, mentionedLocations, auditWords, asksRevenue };

@@ -243,6 +243,28 @@ test('untracked products keep their batches untouched', async () => {
   assert.deepEqual(await batches(ids.gadget, ids.storeA), { 'G-1': 3 });
 });
 
+test('an untracked product still honours a named batch on IN and its delete', async () => {
+  const created = await inOrder(ids.storeA, { product_id: ids.empty, quantity: 5, batch_no: 'U-1', expiry_date: '2027-04-04' });
+  assert.deepEqual(await batches(ids.empty, ids.storeA), { 'U-1': 5 });
+  await ok('DELETE', `/orders/${created.data.id}`);
+  assert.deepEqual(await batches(ids.empty, ids.storeA), { 'U-1': 0 });
+});
+
+test('an untracked product still honours a named batch on /api/transfers', async () => {
+  await inOrder(ids.storeA, { product_id: ids.empty, quantity: 4, batch_no: 'U-1', expiry_date: '2027-04-04' });
+  await inOrder(ids.storeA, { product_id: ids.empty, quantity: 3, batch_no: 'U-2', expiry_date: '2027-01-01' });
+  const u1 = (await one(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND location_id = $2 AND batch_no = 'U-1'`,
+    [ids.empty, ids.storeA])).id;
+  await ok('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB,
+    product_id: ids.empty, batch_id: u1, quantity: 3 });
+  assert.deepEqual(await batches(ids.empty, ids.storeA), { 'U-1': 1, 'U-2': 3 });
+  assert.deepEqual(await batches(ids.empty, ids.storeB), { 'U-1': 3 });
+  // No hint: an untracked product's batches stay as they are.
+  await ok('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB, product_id: ids.empty, quantity: 1 });
+  assert.deepEqual(await batches(ids.empty, ids.storeA), { 'U-1': 1, 'U-2': 3 });
+  assert.deepEqual(await batches(ids.empty, ids.storeB), { 'U-1': 3 });
+});
+
 test('014 backfill closes drift and is a no-op when run again', async () => {
   await db.query(`UPDATE invex.product_batches SET quantity = quantity + 5
                    WHERE product_id = $1 AND location_id = $2 AND batch_no = 'INIT-MED'`, [ids.med, ids.storeA]);

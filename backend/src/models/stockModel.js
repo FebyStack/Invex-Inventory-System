@@ -156,6 +156,8 @@ const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE', 'TRANSFER'];
  * Batches of a tracked product (track_expiry) follow its stock: after every movement the non-deleted batches at a
  * location add up to product_stock.quantity there. Called inside the movement's transaction, after the stock UPDATE
  * (which holds the product_stock row lock). Never throws on a shortfall: a removal stops at 0.
+ * An explicitly named batch is always honoured; for an untracked product it is the only batch touched (`tracked`
+ * false limits every rule below to the hinted batch).
  */
 const isTracked = async (client, productId) => {
   const result = await client.query('SELECT track_expiry FROM invex.products WHERE id = $1', [productId]);
@@ -174,19 +176,20 @@ const hintedBatchNo = async (client, productId, locationId, hint) => {
 
 // Add to the hinted batch, else the INIT batch, else the earliest-expiring one, else a new INIT-<sku> copying the
 // product's earliest INIT expiry; with no expiry anywhere (or a soft-deleted INIT row in the way) nothing is added.
-const addToBatches = async (client, productId, locationId, qty, batchNo) => {
+const addToBatches = async (client, productId, locationId, qty, batchNo, tracked) => {
   const target = await client.query(
     `SELECT id FROM invex.product_batches
-      WHERE product_id = $1 AND location_id = $2 AND is_deleted = FALSE
+      WHERE product_id = $1 AND location_id = $2 AND is_deleted = FALSE AND ($4::boolean OR batch_no = $3::text)
       ORDER BY COALESCE(batch_no = $3::text, FALSE) DESC, (batch_no LIKE 'INIT-%') DESC, expiry_date, id
       LIMIT 1
       FOR UPDATE`,
-    [productId, locationId, batchNo]
+    [productId, locationId, batchNo, tracked]
   );
   if (target.rows[0]) {
     await client.query('UPDATE invex.product_batches SET quantity = quantity + $2 WHERE id = $1', [target.rows[0].id, qty]);
     return;
   }
+  if (!tracked) return;
   await client.query(
     `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
      SELECT p.id, $2, 'INIT-' || p.sku, $3,
@@ -205,13 +208,14 @@ const addToBatches = async (client, productId, locationId, qty, batchNo) => {
 
 // Take from the hinted batch first (up to what it holds), the rest first-expiring-first, never below 0.
 // Returns the pieces taken: [{ batch_no, expiry_date, qty }].
-const takeFromBatches = async (client, productId, locationId, qty, batchNo) => {
+const takeFromBatches = async (client, productId, locationId, qty, batchNo, tracked) => {
   const result = await client.query(
     `SELECT id, batch_no, expiry_date::text AS expiry_date, quantity FROM invex.product_batches
       WHERE product_id = $1 AND location_id = $2 AND is_deleted = FALSE AND quantity > 0
+        AND ($4::boolean OR batch_no = $3::text)
       ORDER BY COALESCE(batch_no = $3::text, FALSE) DESC, expiry_date, id
       FOR UPDATE`,
-    [productId, locationId, batchNo]
+    [productId, locationId, batchNo, tracked]
   );
   const pieces = [];
   let left = qty;
@@ -228,8 +232,8 @@ const takeFromBatches = async (client, productId, locationId, qty, batchNo) => {
 // Move batches with a transfer: the pieces taken at the source land under the same batch_no at the destination
 // (an existing destination batch keeps its own expiry); anything the source batches could not cover, or a piece
 // whose batch_no is soft-deleted there, goes by the add rule.
-const transferBatches = async (client, productId, source, destination, qty, batchNo) => {
-  const pieces = await takeFromBatches(client, productId, source, qty, batchNo);
+const transferBatches = async (client, productId, source, destination, qty, batchNo, tracked) => {
+  const pieces = await takeFromBatches(client, productId, source, qty, batchNo, tracked);
   let rest = qty;
   for (const piece of pieces) {
     const merged = await client.query(
@@ -243,20 +247,22 @@ const transferBatches = async (client, productId, source, destination, qty, batc
     );
     if (merged.rowCount > 0) rest -= piece.qty;
   }
-  if (rest > 0) await addToBatches(client, productId, destination, rest, null);
+  if (rest > 0 && tracked) await addToBatches(client, productId, destination, rest, null, tracked);
 };
 
 /**
  * Keep a tracked product's batches at one location in step with a stock change there (op 'add' | 'remove').
  * `hint` ({ id }) names a preferred batch; it is ignored unless it belongs to this product at this location.
- * Returns at once for untracked products.
+ * For an untracked product only the hinted batch moves; with no valid hint it returns at once.
  */
 const syncBatches = async (client, op, productId, locationId, qty, hint) => {
   const amount = Number(qty);
-  if (!(amount > 0) || !(await isTracked(client, productId))) return;
+  if (!(amount > 0)) return;
   const batchNo = await hintedBatchNo(client, productId, locationId, hint);
-  if (op === 'add') await addToBatches(client, productId, locationId, amount, batchNo);
-  else await takeFromBatches(client, productId, locationId, amount, batchNo);
+  const tracked = await isTracked(client, productId);
+  if (!tracked && !batchNo) return;
+  if (op === 'add') await addToBatches(client, productId, locationId, amount, batchNo, tracked);
+  else await takeFromBatches(client, productId, locationId, amount, batchNo, tracked);
 };
 
 /**
@@ -278,9 +284,10 @@ const applyMovement = async (client, type, { productId, from, to, qty, batch }, 
 
   if (type === 'TRANSFER') {
     const amount = Number(qty);
-    if (amount > 0 && await isTracked(client, productId)) {
-      const batchNo = await hintedBatchNo(client, productId, from, batch);
-      await transferBatches(client, productId, reverse ? to : from, reverse ? from : to, amount, batchNo);
+    const batchNo = await hintedBatchNo(client, productId, from, batch);
+    const tracked = await isTracked(client, productId);
+    if (amount > 0 && (tracked || batchNo)) {
+      await transferBatches(client, productId, reverse ? to : from, reverse ? from : to, amount, batchNo, tracked);
     }
   } else {
     const [[operation, side]] = steps;

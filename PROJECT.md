@@ -78,7 +78,7 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
 - **Batches follow stock** (2026-12-04): for `track_expiry` products, `applyMovement` (optional `batch: { id }` hint)
   calls `stockModel.syncBatches` after the stock UPDATE, so non-deleted batches at a location sum to its stock. Add:
   hinted batch → INIT → earliest expiry → new `INIT-<sku>` copying the earliest INIT expiry → skip. Remove: hint first,
-  then first-expiring-first, clamped at 0 (never an error). TRANSFER keeps batch numbers. Untracked products: batches
+  then first-expiring-first, clamped at 0 (never an error). TRANSFER keeps batch numbers. Untracked products: only an explicitly named batch moves, else batches
   untouched. `invex.vw_batch_drift` lists what is out of step; `014_batch_backfill.sql` closes the old gap (Supabase
   runbook `~/Desktop/Invex/supabase-014.sql`, not applied as of 2026-12-04).
 - **Notification scans**: stock writes call `notificationService.requestScan()` (never throws). `runScan` runs one scan

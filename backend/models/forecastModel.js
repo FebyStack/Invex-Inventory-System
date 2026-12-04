@@ -7,17 +7,18 @@ async function list(locationId, horizon) {
            CASE WHEN avg_daily_usage IS NOT NULL THEN
              GREATEST(0, CEIL(avg_daily_usage * $2::integer) - on_hand)::integer
            END AS suggested_reorder,
-           CASE
-             WHEN avg_daily_usage IS NULL THEN NULL
-             WHEN usage_last_14 > usage_prev_14 * 1.25 THEN 'up'
-             WHEN usage_last_14 < usage_prev_14 * 0.75 THEN 'down'
-             ELSE 'steady'
-           END AS trend
+           trend
       FROM invex.vw_stock_forecast
      WHERE ($1::integer IS NULL OR location_id = $1)
      ORDER BY days_left NULLS LAST, product_name, location_name, product_id
   `, [locationId, horizon]);
   return rows;
+}
+
+// The same Asia/Manila date the view counts from, for the Groq prompt.
+async function today() {
+  const { rows } = await query("SELECT to_char((now() AT TIME ZONE 'Asia/Manila')::date, 'YYYY-MM-DD') AS today");
+  return rows[0].today;
 }
 
 async function getSummary(locationId, horizon) {
@@ -26,7 +27,7 @@ async function getSummary(locationId, horizon) {
            generated_at > now() - interval '10 minutes' AS cooling_down
     FROM invex.forecast_summaries
     WHERE COALESCE(location_id, 0) = COALESCE($1::integer, 0)
-      AND horizon_days = $2 AND summary_date = CURRENT_DATE
+      AND horizon_days = $2 AND summary_date = (now() AT TIME ZONE 'Asia/Manila')::date
   `, [locationId, horizon]);
   return rows[0] ?? null;
 }
@@ -44,4 +45,4 @@ async function saveSummary(client, locationId, horizon, summary, model, userId) 
   return rows[0] ?? null;
 }
 
-module.exports = { list, getSummary, saveSummary };
+module.exports = { list, today, getSummary, saveSummary };

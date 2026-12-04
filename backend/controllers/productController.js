@@ -163,6 +163,7 @@ exports.createProduct = async (req, res, next) => {
           quantity: initQty,
           location_sku: created.sku,
         });
+        await stockModel.syncBatches(client, 'add', created.id, locationId, initQty);
       }
 
       return created;

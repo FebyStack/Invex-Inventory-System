@@ -122,13 +122,6 @@ exports.createTransfer = async (req, res, next) => {
         throw new HttpError(400, 'Insufficient stock at source location');
       }
 
-      await stockModel.applyMovement(client, 'TRANSFER', {
-        productId: product_id,
-        from: from_location_id,
-        to: to_location_id,
-        qty: transferQuantity,
-      });
-
       if (batch_id) {
         const sourceBatch = await transferModel.lockSourceBatch(client, batch_id, product_id, from_location_id);
         if (!sourceBatch) {
@@ -138,28 +131,16 @@ exports.createTransfer = async (req, res, next) => {
         if (sourceBatch.quantity < transferQuantity) {
           throw new HttpError(400, 'Insufficient stock at source location');
         }
-
-        await transferModel.decrementBatchAtLocation(client, batch_id, from_location_id, transferQuantity);
-
-        const destinationBatch = await transferModel.findDestinationBatch(
-          client,
-          sourceBatch.product_id,
-          to_location_id,
-          sourceBatch.batch_no,
-          sourceBatch.expiry_date
-        );
-        if (destinationBatch) {
-          await transferModel.incrementBatch(client, destinationBatch.id, transferQuantity);
-        } else {
-          await transferModel.createBatchAtLocation(client, {
-            product_id: sourceBatch.product_id,
-            location_id: to_location_id,
-            batch_no: sourceBatch.batch_no,
-            quantity: transferQuantity,
-            expiry_date: sourceBatch.expiry_date,
-          });
-        }
       }
+
+      // Moves the stock and, for a tracked product, the batches (the chosen batch first).
+      await stockModel.applyMovement(client, 'TRANSFER', {
+        productId: product_id,
+        from: from_location_id,
+        to: to_location_id,
+        qty: transferQuantity,
+        batch: { id: batch_id },
+      });
 
       const created = await transferModel.insertTransferLog(client, {
         from_location_id,

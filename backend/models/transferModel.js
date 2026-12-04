@@ -83,60 +83,6 @@ const lockSourceBatch = async (client, batch_id, product_id, location_id) => {
 };
 
 /**
- * Decrease a batch's quantity at the source location (after a transfer).
- */
-const decrementBatchAtLocation = async (client, batch_id, location_id, quantity) => {
-  await client.query(
-    `UPDATE invex.product_batches
-     SET quantity = quantity - $2
-     WHERE id = $1 AND location_id = $3`,
-    [batch_id, quantity, location_id]
-  );
-};
-
-/**
- * Find a matching destination batch (same batch_no + expiry) so we can
- * merge transferred quantity into it instead of creating a duplicate.
- */
-const findDestinationBatch = async (client, product_id, location_id, batch_no, expiry_date) => {
-  const result = await client.query(
-    `SELECT id
-     FROM invex.product_batches
-     WHERE product_id = $1
-       AND location_id = $2
-       AND batch_no = $3
-       AND expiry_date = $4
-       AND is_deleted = FALSE
-     LIMIT 1`,
-    [product_id, location_id, batch_no, expiry_date]
-  );
-  return result.rows[0] || null;
-};
-
-/**
- * Add quantity to an existing batch by id.
- */
-const incrementBatch = async (client, batch_id, quantity) => {
-  await client.query(
-    `UPDATE invex.product_batches
-     SET quantity = quantity + $2
-     WHERE id = $1`,
-    [batch_id, quantity]
-  );
-};
-
-/**
- * Create a fresh batch row at the destination location.
- */
-const createBatchAtLocation = async (client, { product_id, location_id, batch_no, quantity, expiry_date }) => {
-  await client.query(
-    `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [product_id, location_id, batch_no, quantity, expiry_date]
-  );
-};
-
-/**
  * Insert a location_transfer_logs row. Returns the inserted record.
  */
 const insertTransferLog = async (client, { from_location_id, to_location_id, product_id, batch_id, quantity, transferred_by, notes }) => {
@@ -177,10 +123,6 @@ module.exports = {
   getTransferById,
   lockSourceStock,
   lockSourceBatch,
-  decrementBatchAtLocation,
-  findDestinationBatch,
-  incrementBatch,
-  createBatchAtLocation,
   insertTransferLog,
   softDeleteTransfer,
 };

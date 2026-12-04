@@ -94,7 +94,7 @@ const softDeleteAdjustment = async (id, client) => {
   const result = await client.query(
     `UPDATE invex.stock_adjustments SET is_deleted = TRUE
      WHERE id = $1 AND is_deleted = FALSE
-     RETURNING id, product_id, location_id, to_location_id, adjustment_type, quantity_change`,
+     RETURNING id, product_id, location_id, to_location_id, batch_id, adjustment_type, quantity_change`,
     [id]
   );
   return result.rows[0] || null;

@@ -56,10 +56,6 @@ function Answer({ x, asking, go, rerun }: AnswerProps) {
       )}
       {source && result.outcome !== 'navigate' && (
         <div className="ask-card">
-          <p className="ask-meta">
-            <span className="ask-label">{source.label}</span>
-            {Object.entries(source.params).map(([k, v]) => <span key={k}>{k}: {String(v ?? '')}</span>)}
-          </p>
           {rows.length > 0 && (
             <div className="ask-scroll" tabIndex={0} role="region" aria-label={source.label}>
               <table>
@@ -83,16 +79,10 @@ function Answer({ x, asking, go, rerun }: AnswerProps) {
           </p>
         </div>
       )}
-      {(result.aiWritten || result.sql || ran) && (
+      {(result.aiWritten || ran) && (
         <div className="ask-after">
           {result.aiWritten && (
             <p className="ask-ai">{ceb ? 'Gisulat sa AI' : 'AI-written'}{!help && (ceb ? ' · tan-awa ang table' : ' · check the table')}</p>
-          )}
-          {result.sql && (
-            <details className="ask-sql">
-              <summary>{ceb ? 'Ipakita ang query' : 'Show query'}</summary>
-              <pre>{result.sql}</pre>
-            </details>
           )}
           {ran && (
             <button type="button" className="ask-retry" disabled={asking} onClick={() => rerun(x)}>{ceb ? 'Dili mao' : 'Not this'}</button>

@@ -103,11 +103,23 @@ test('stockOfProduct is scoped', async () => {
   assert.equal((await model.stockOfProduct(ids.widget, null)).length, 2);
 });
 
-test('expiringBatches skips empty batches and includes the window', async () => {
+test('expiringBatches: expiring is upcoming only (any quantity), expired is past expiry with stock, newest first', async () => {
+  await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
+                  VALUES ($1, $2, 'LOT-GONE', 0, CURRENT_DATE - 40), ($1, $2, 'LOT-STALE', 2, CURRENT_DATE - 40),
+                         ($1, $2, 'LOT-RECENT', 1, CURRENT_DATE - 3)`, [ids.widget, ids.storeA]);
   const rows = await model.expiringBatches({ days: 30, locationId: ids.storeA });
   const lots = rows.map((r) => r.batch_no);
+  const expired = await model.expiringBatches({ days: null, locationId: ids.storeA, status: 'expired' });
+  const recent = await model.expiringBatches({ days: 10, locationId: ids.storeA, status: 'expired' });
+  const elsewhere = await model.expiringBatches({ days: null, locationId: ids.storeB, status: 'expired' });
+  await db.query(`DELETE FROM invex.product_batches WHERE batch_no IN ('LOT-GONE', 'LOT-STALE', 'LOT-RECENT')`);
   assert.ok(lots.includes('LOT-SOON'));
-  assert.ok(!lots.includes('LOT-EMPTY'));
+  assert.ok(lots.includes('LOT-EMPTY')); // upcoming, recorded quantity 0: still expiring
+  assert.ok(!lots.includes('LOT-GONE') && !lots.includes('LOT-STALE') && !lots.includes('LOT-RECENT')); // already expired
+  assert.deepEqual(expired.map((r) => r.batch_no), ['LOT-RECENT', 'LOT-STALE']); // empty LOT-GONE left out; newest first
+  assert.ok(expired.every((r) => r.days_until_expiry < 0 && r.quantity > 0));
+  assert.deepEqual(recent.map((r) => r.batch_no), ['LOT-RECENT']); // expired within the last 10 days
+  assert.ok(elsewhere.every((r) => r.location_name !== 'Store A')); // location scope
   assert.ok(!lots.includes('LOT-1'));
   const soon = rows.find((r) => r.batch_no === 'LOT-SOON');
   assert.equal(soon.days_until_expiry, 5);
@@ -237,4 +249,70 @@ test('topMovers keeps the best seller first', async () => {
   const fast = await model.topMovers({ direction: 'fast', days: 30, locationId: null, limit: 10 });
   const out = fast.map((r) => r.units_out);
   assert.deepEqual(out, [...out].sort((a, b) => b - a));
+});
+
+// ---- accuracy: typo-tolerant products, location shorthands, exact date ranges, retry ----
+
+test('findProducts falls back to near spellings, inside the scope only', async () => {
+  assert.deepEqual((await model.findProducts('gadgt', ids.storeA)).map((r) => [r.name, r.sku]), [['GADGET', 'G-A']]);
+  assert.deepEqual((await model.findProducts('wdget', ids.storeA)).map((r) => r.name), ['WIDGET']);
+  assert.deepEqual((await model.findProducts('W-C', ids.storeB)).map((r) => r.name), ['WIDGET']);
+  assert.deepEqual((await model.findProducts('widgte pro', null)).map((r) => r.name), ['WIDGET PRO']);
+  // WIDGET PRO is stocked at Store B only: a near spelling never reaches another branch.
+  assert.deepEqual(await model.findProducts('widgte pro', ids.storeA), []);
+  assert.deepEqual(await model.findProducts('widgte pr', ids.storeA), []);
+  // Names of 6 letters or fewer allow one edit; longer names two.
+  assert.deepEqual(await model.findProducts('gdgte', ids.storeA), []);
+  assert.deepEqual((await model.findProducts('gidget', null)).map((r) => r.name).sort(), ['GADGET', 'WIDGET']);
+  assert.deepEqual(await model.findProducts('zzzzzz', null), []);
+});
+
+test('two swapped letters count as one typo (Damerau-Levenshtein)', async () => {
+  assert.deepEqual((await model.findProducts('gadegt', ids.storeA)).map((r) => r.name), ['GADGET']);
+  assert.deepEqual((await model.findProducts('gadgte', ids.storeA)).map((r) => r.name), ['GADGET']);
+  assert.deepEqual(await model.findProducts('gadgte', ids.storeB), []);
+  assert.deepEqual(await model.findProducts('agdegt', ids.storeA), []);
+});
+
+const withLabs = async (fn) => {
+  const add = async (name, code) => (await db.query(
+    `INSERT INTO invex.locations (name, code, type) VALUES ($1, $2, 'store') RETURNING id`, [name, code])).rows[0].id;
+  const labs = { lab1: await add('Laboratory 1', 'LB1'), lab2: await add('Laboratory 2', 'LB2'), cafe: await add('Cafeteria', 'CF') };
+  try {
+    await fn(labs);
+  } finally {
+    const all = Object.values(labs);
+    await db.query('DELETE FROM invex.product_stock WHERE location_id = ANY($1)', [all]);
+    await db.query('DELETE FROM invex.locations WHERE id = ANY($1)', [all]);
+  }
+};
+
+test('findLocations understands shorthands, never picking one of several', async () => {
+  await withLabs(async () => {
+    const names = async (text) => (await model.findLocations(text)).map((r) => r.name).sort();
+    for (const text of ['lab 2', 'lab2', 'Lab 2', 'LAB-2', 'labratory 2']) assert.deepEqual(await names(text), ['Laboratory 2'], text);
+    assert.deepEqual(await names('lab'), ['Laboratory 1', 'Laboratory 2']);
+    for (const text of ['cafe', 'caf', 'Cafeteria']) assert.deepEqual(await names(text), ['Cafeteria'], text);
+    assert.deepEqual(await names('store'), ['Store A', 'Store B']);
+    for (const text of ['lab 3', 'la', 'cafx 2']) assert.deepEqual(await names(text), [], text);
+  });
+});
+
+test('orders and productMovements take an exact Manila date range', async () => {
+  const { rows: [{ from, to }] } = await db.query(
+    `SELECT to_char((now() AT TIME ZONE 'Asia/Manila')::date - 3, 'YYYY-MM-DD') AS from,
+            to_char((now() AT TIME ZONE 'Asia/Manila')::date - 2, 'YYYY-MM-DD') AS to`);
+  const rows = await model.orders({ from, to, locationId: ids.storeA });
+  assert.deepEqual(rows.map((r) => r.order_type).sort(), ['OUT', 'TRANSFER']);
+  assert.deepEqual(await model.orders({ from: to, to, type: 'OUT', locationId: ids.storeA }), []);
+  const moves = await model.productMovements({ productId: ids.empty, from, to, locationId: ids.storeA });
+  assert.deepEqual(moves.map((r) => r.quantity_change), [-20]);
+  assert.deepEqual(await model.productMovements({ productId: ids.empty, from: to, to, locationId: ids.storeA }), []);
+});
+
+test('forget deletes and returns the remembered pick', async () => {
+  await model.remember(ids.staffa, entry('to forget'));
+  assert.deepEqual(await model.forget(ids.staffa, 'to forget'), { tool: 'stock_of_product', params: { product: 'widget', n: 1 } });
+  assert.equal(await model.getRemembered(ids.staffa, 'to forget'), null);
+  assert.equal(await model.forget(ids.staffa, 'to forget'), null);
 });

@@ -3,6 +3,7 @@ const fs = require('fs');
 const csvHelper = require('../src/utils/csvHelper');
 const excelHelper = require('../src/utils/excelHelper');
 const productModel = require('../models/productModel');
+const stockModel = require('../src/models/stockModel');
 const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
 const { logActivity } = require('../src/utils/logger');
@@ -247,6 +248,7 @@ const commitImportedProducts = async (req, res, next) => {
             quantity: r.initial_quantity,
             location_sku: productSku,
           });
+          await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity);
         }
 
         imported.push({ id: productId, sku: productSku, name: r.name });

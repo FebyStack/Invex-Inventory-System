@@ -46,6 +46,13 @@ module.exports = {
     poolMax: parseInt(process.env.DB_POOL_MAX, 10) || 10,
   },
 
+  // Ask Invex's AI-written SQL logs in as its own read-only role (migration 013); host, port, database and SSL as db.
+  // Empty user: custom questions are off.
+  askDb: {
+    user: process.env.ASK_DB_USER || '',
+    password: process.env.ASK_DB_PASSWORD || '',
+  },
+
   jwt: {
     secret: jwtSecret,
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',

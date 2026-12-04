@@ -79,6 +79,12 @@ The Forecast page uses outbound order history to estimate daily usage, run-out d
 - **Stock movements**: `stockModel.MOVEMENTS` is the one table of what IN / OUT / INCREASE / DECREASE / TRANSFER do to
   stock; `stockModel.applyMovement(client, type, { productId, from, to, qty }, { reverse })` applies or undoes one.
   Mirror this table when writing the PL/pgSQL procedures.
+- **Batches follow stock** (2026-12-04): for `track_expiry` products, `applyMovement` (optional `batch: { id }` hint)
+  calls `stockModel.syncBatches` after the stock UPDATE, so non-deleted batches at a location sum to its stock. Add:
+  hinted batch → INIT → earliest expiry → new `INIT-<sku>` copying the earliest INIT expiry → skip. Remove: hint first,
+  then first-expiring-first, clamped at 0 (never an error). TRANSFER keeps batch numbers. Untracked products: only an explicitly named batch moves, else batches
+  untouched. `invex.vw_batch_drift` lists what is out of step; `014_batch_backfill.sql` closes the old gap (Supabase
+  runbook `~/Desktop/Invex/supabase-014.sql`, not applied as of 2026-12-04).
 - **Notification scans**: stock writes call `notificationService.requestScan()` (never throws). `runScan` runs one scan
   at a time and queues at most one rerun.
 - **Frontend**: React + Vite + TypeScript in `frontend/src` (Leo, 2026-11-30; the old HTML pages are kept untouched in
@@ -253,4 +259,12 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   `leo-fixes` (PR into `leo`): pool export, no super_admin fallback, id-based account link, safe register, refresh,
   `/ws`, change password, admin user sync, server-side location gate, no-location pop-up, pnpm workspace.
 
-last Claude session: 2026-12-01 (leo-fixes, then admin-only-accounts: sign-up closed in Supabase mode + Users page)
+- 2026-12-02: Ask Invex answers in layers: phrase rules, then a fixed query checked by a review call, then
+  `query_data` (Groq writes one SELECT over the `invex.ask_v_*` views, a second call reviews it, `askSql.validateSql`
+  checks it, it runs as `invex_ask_reader` in a READ ONLY transaction with a 3 s timeout), then `general_help` (a
+  free answer from `backend/services/askHelpGuide.md`, no data). Money views return rows for super admins only.
+  The reader role is only a hard wall while no function call gets through: the app login can `SET ROLE` back via
+  `set_config('role', ...)`, so validation allow-lists functions and runSql re-checks role and scope after the query.
+  Migration 012 (also `~/Desktop/Invex/supabase-012.sql`) must be run on Supabase by Febriel.
+
+last Claude session: 2026-12-02 (ask-overlay-tweaks: Ask layers 3 and 4, migration 012)

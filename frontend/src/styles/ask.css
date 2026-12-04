@@ -81,10 +81,10 @@
 .ask-overlay,
 .ask-overlay * { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
 
-/* Left edge at a third of the width; the prompt line at a third of the height. The bottom space lets the newest
+/* Left-aligned with a page gutter; the prompt line at a third of the height. The bottom space lets the newest
    question scroll up to that line. */
 .ask-overlay .ask-column {
-  margin-left: calc(100% / 3);
+  margin-left: clamp(48px, 11vw, 176px);
   max-width: 880px;
   padding: var(--ask-top) 48px 50vh 0;
   transform: translateY(var(--ask-lift)) scale(var(--ask-scale));
@@ -231,6 +231,79 @@
   border-bottom-color: var(--border-strong);
 }
 .ask-overlay td { color: var(--fg-1); font-variant-numeric: tabular-nums; }
+
+.ask-overlay th.is-num,
+.ask-overlay td.is-num { text-align: right; }
+
+/* Clarify: one quiet button per choice, under the answer line. */
+.ask-overlay .ask-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  transition: opacity 360ms var(--ask-ease), transform 360ms var(--ask-ease);
+  transition-delay: 90ms;
+}
+.ask-overlay .ask-choice {
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-1);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease, transform 100ms ease-out;
+}
+.ask-overlay .ask-choice:hover:not(:disabled) { background: var(--hover); }
+.ask-overlay .ask-choice:active:not(:disabled) { transform: scale(0.97); }
+.ask-overlay .ask-choice:disabled { cursor: default; opacity: 0.45; }
+.ask-overlay .ask-choice.is-chosen { opacity: 1; border-color: var(--accent-line); color: var(--accent); }
+.ask-overlay .ask-choice:focus-visible,
+.ask-overlay .ask-retry:focus-visible,
+.ask-overlay .ask-sql summary:focus-visible { outline: 1px solid var(--accent-line); outline-offset: 3px; }
+
+/* Under an answer: the AI-written mark, the query (super admins) and "Not this". */
+.ask-overlay .ask-after {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1.25rem;
+  margin-top: 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--fg-4);
+  transition: opacity 360ms var(--ask-ease), transform 360ms var(--ask-ease);
+  transition-delay: 140ms;
+}
+.ask-overlay .ask-sql { flex-basis: 100%; order: 1; }
+.ask-overlay .ask-sql summary { width: fit-content; cursor: pointer; }
+.ask-overlay .ask-sql summary:hover { color: var(--fg-2); }
+.ask-overlay .ask-sql pre {
+  margin-top: 0.5rem;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--fg-3);
+}
+.ask-overlay .ask-retry {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-4);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+.ask-overlay .ask-retry:hover:not(:disabled) { color: var(--fg-1); }
+.ask-overlay .ask-retry:disabled { cursor: default; opacity: 0.45; }
+@starting-style {
+  .ask-overlay .ask-choices,
+  .ask-overlay .ask-after { opacity: 0; transform: translateY(var(--ask-lift)); }
+}
 
 .ask-overlay .ask-open { color: var(--accent); }
 .ask-overlay .ask-open:hover { text-decoration: underline; }

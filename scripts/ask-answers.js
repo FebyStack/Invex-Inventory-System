@@ -17,10 +17,9 @@ if (db.connectionString || db.host !== '/tmp' || db.database !== 'invex_ask') th
 const { pool, query } = require('../backend/src/config/db');
 const askModel = require('../backend/models/askModel');
 const { ask } = require('../backend/services/askService');
-const { line } = require('../backend/services/askText');
 
-// Each question is two Groq calls, and a busy call 2 silently falls back to the fixed line: stay under 8000 tokens a minute.
-const GAP_MS = 20000;
+// Each question is one Groq call (choosing the query); the sentence is written by the server. Stay under the rate limit.
+const GAP_MS = 10000;
 const QUESTIONS = [
   'unsa nga mga produkto ang hapit na mahurot?',
   'unsay mga ma-expire ani nga bulan?',
@@ -46,8 +45,7 @@ async function main() {
     for (const [i, question] of QUESTIONS.entries()) {
       if (i > 0) await sleep(GAP_MS);
       const r = await ask({ user, question, history: [] });
-      const fallback = r.answer === line('found', r.lang, { n: r.rows.length, label: r.source?.label }) ? ', fixed line: call 2 failed or named a number not in the rows' : '';
-      console.log(`Q: ${question}\nA: ${r.answer}\n   (${r.outcome}, ${r.source?.tool ?? 'no tool'}, ${r.rows.length} rows${fallback})\n`);
+      console.log(`Q: ${question}\nA: ${r.answer}\n   (${r.outcome}, ${r.source?.tool ?? 'no tool'}, ${r.rows.length} rows)\n`);
     }
   } finally {
     await query('DELETE FROM invex.product_batches WHERE id = $1', [batchId]);

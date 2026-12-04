@@ -29,7 +29,7 @@ const tool = (t) => ({ private: false, needsProduct: false, migration: null, ...
 const TOOLS = [
   tool({
     name: 'stock_of_product', label: 'Stock of a product',
-    description: 'How much stock of one product is on hand, and its reorder level. Bisaya: pila pa ang nabilin, naa pay stock, tagpila ang ma-stock.',
+    description: 'How much stock of one product is on hand, and its reorder level. Use it for every question about how many of one product are left or whether it is still in stock. English: how many ... left, do we still have, is there any ... left. Tagalog: ilan pa, ilan na lang, meron pa ba, may natitira pa ba. Bisaya: pila pa ang nabilin, pila nalang, naa pa ba, naa pay stock.',
     parameters: { product: str('Product name or SKU.'), location },
     required: ['product'], roles: ALL, needsProduct: true,
     columns: [...stockColumns, col('on_hand', 'On hand'), col('reorder_level', 'Reorder level')],
@@ -47,12 +47,16 @@ const TOOLS = [
   }),
   tool({
     name: 'expiring_batches', label: 'Expiring batches',
-    description: 'Batches that expire within a number of days, including expired ones that still have stock. Bisaya: unsay ma-expire, hapit na ma-expire, expired na.',
-    parameters: { days: int('Look-ahead in days.', 1, 365, 30), location },
+    description: 'Batch expiry, with status "expiring" (the default: batches that expire from today up to a number of days ahead) or "expired" (batches already past their expiry date that still hold stock; days then means expired within the last days, only when the question gives a time). Expiring, English: what expires this month, expiring soon; Tagalog: ano ang mag-e-expire, malapit nang mag-expire. Expired, English: what has expired, already expired, past expiry; Tagalog: ano ang nag-expire na, expired na. Bisaya: unsay ma-expire, hapit na ma-expire (expiring); unsay na-expire na, expired na, lapas na sa expiry (expired).',
+    parameters: {
+      status: { type: 'string', enum: ['expiring', 'expired'], description: 'expiring (default) or expired.' },
+      days: int('Look-ahead in days (expiring), or look-back (expired).', 1, 365, 30),
+      location,
+    },
     roles: ALL,
     columns: [...stockColumns.slice(0, 2), col('batch_no', 'Batch'), stockColumns[2], col('quantity', 'Quantity'), col('expiry_date', 'Expiry date'), col('days_until_expiry', 'Days left')],
     link: () => '/batches',
-    run: ({ args, locationId }) => askModel.expiringBatches({ days: args.days, locationId }),
+    run: ({ args, locationId }) => askModel.expiringBatches({ days: args.days, locationId, status: args.status }),
   }),
   tool({
     name: 'product_movements', label: 'Product movements',
@@ -61,7 +65,7 @@ const TOOLS = [
     required: ['product'], roles: ALL, needsProduct: true,
     columns: [col('movement_date', 'Date'), ...stockColumns, col('quantity_change', 'Change'), col('source_type', 'Type')],
     link: ({ product }) => `/stock-history?product_id=${product.id}`,
-    run: ({ args, product, locationId }) => askModel.productMovements({ productId: product.id, days: args.days, locationId }),
+    run: ({ args, product, locationId }) => askModel.productMovements({ productId: product.id, days: args.days, from: args.from, to: args.to, locationId }),
   }),
   tool({
     name: 'orders', label: 'Orders',
@@ -70,7 +74,7 @@ const TOOLS = [
     roles: ALL,
     columns: [col('order_date', 'Date'), col('order_type', 'Type'), col('reference_no', 'Reference'), col('source_location_name', 'From'), col('destination_location_name', 'To'), col('item_count', 'Items'), col('total_quantity', 'Total quantity')],
     link: () => '/orders',
-    run: ({ args, locationId }) => askModel.orders({ type: args.type, days: args.days, locationId }),
+    run: ({ args, locationId }) => askModel.orders({ type: args.type, days: args.days, from: args.from, to: args.to, locationId }),
   }),
   tool({
     name: 'top_movers', label: 'Fast or slow movers',
@@ -83,7 +87,7 @@ const TOOLS = [
   }),
   tool({
     name: 'recent_activity', label: 'Recent activity', private: true,
-    description: 'Latest activity log entries. Bisaya: kinsa ang nag-usab, unsay gihimo karon, ulahing activity.',
+    description: 'Latest activity log entries: what users did, who logged in. English: what did X do, who logged in, activity of. Tagalog: ano ginawa ng, sino ang gumawa, sino ang nag-login. Bisaya: unsay gibuhat sa, kinsay nag-login, activity sa, kinsa ang nag-usab, unsay gihimo karon, ulahing activity.',
     parameters: { action: str('Activity action, for example STOCK_IN.'), days: int('Look-back in days.', 1, 365, 7), limit: int('How many rows.', 1, 50, 20) },
     roles: ADMINS,
     columns: [col('created_at', 'Time'), col('username', 'User'), col('action', 'Action'), col('entity_type', 'Entity'), col('entity_id', 'Entity ID'), col('location_name', 'Location')],
@@ -104,6 +108,17 @@ const TOOLS = [
     description: 'Open a page of the app. Bisaya: ablihi ang, ipakita ang page, adto sa.',
     parameters: { page: { type: 'string', enum: PAGES.map((p) => p.key) } },
     required: ['page'], roles: ALL, columns: [],
+  }),
+  // Layers 3 and 4 run no fixed query: askService sends them to askSql (an AI-written SELECT over the ask views) and askHelp.
+  tool({
+    name: 'query_data', label: 'Custom query',
+    description: 'ONLY when none of the other tools can answer; never for the stock of one product, low stock, expiry, orders, movements or fast/slow sellers. Other questions about the inventory data: totals, counts, lists, comparisons, categories, products, batches, adjustments, order lines. Bisaya: pila tanan, ilista ang, itandi.',
+    parameters: {}, roles: ALL, columns: [],
+  }),
+  tool({
+    name: 'general_help', label: 'Help',
+    description: 'Questions that are not about the inventory data: how to use Invex, inventory advice, greetings. Bisaya: unsaon pag, giunsa, kumusta.',
+    parameters: {}, roles: ALL, columns: [],
   }),
 ];
 

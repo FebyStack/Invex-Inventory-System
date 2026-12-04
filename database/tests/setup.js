@@ -17,6 +17,8 @@ const DB = {
   password: process.env.TEST_DB_PASSWORD || '',
   database: 'invex_test',
 };
+// Ask's AI-written SQL logs in as this role (migration 013); the tests give it a local-only password.
+const ASK_DB = { user: 'invex_ask_reader', password: 'test-only' };
 if (!/^(\/|localhost$|127\.0\.0\.1$)/.test(DB.host)) {
   throw new Error(`Refusing to run database tests against ${DB.host}: local PostgreSQL only.`);
 }
@@ -33,6 +35,8 @@ function rebuild() {
   for (const file of fs.readdirSync(dir).filter((f) => /^0.*\.sql$/.test(f)).sort()) {
     run('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-d', DB.database, '-f', path.join(dir, file)]);
   }
+  // Roles are cluster-wide: this local test password is the reader's password on this local PostgreSQL only.
+  run('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-d', DB.database, '-c', `ALTER ROLE ${ASK_DB.user} PASSWORD '${ASK_DB.password}'`]);
 }
 
 // Rows every test starts from: two stores, three products, one batch.
@@ -64,4 +68,4 @@ async function connect() {
   return db;
 }
 
-module.exports = { DB, rebuild, seed, connect };
+module.exports = { DB, ASK_DB, rebuild, seed, connect };

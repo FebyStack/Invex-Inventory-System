@@ -6,36 +6,96 @@ const MAX_ROWS = 51;
 const rowsOf = async (sql, params) => (await query(sql, params)).rows;
 const escapeLike = (text) => text.replace(/[\\%_]/g, '\\$&');
 
-const findLocations = (text) => rowsOf(
-  `SELECT id, name, code FROM invex.locations
-    WHERE is_deleted = FALSE AND (lower(name) = lower($1) OR lower(code) = lower($1))
-    ORDER BY name LIMIT ${MAX_ROWS}`, [String(text).trim()]);
+// Damerau-Levenshtein distance (two swapped neighbours count as one edit: "hotdgo" -> "Hotdog"),
+// for near spellings of products and location shorthands.
+const editDistance = (a, b) => {
+  let before = [];
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], before[j - 2] + 1);
+    }
+    [before, prev] = [prev, cur];
+  }
+  return prev[b.length];
+};
+
+// "lab 2" / "lab2" / "labratory 2" -> "Laboratory 2"; "caf" -> "Cafeteria". Both sides lose case, spaces and
+// punctuation; the typed letters (3 or more) must start the name's letters (one typo allowed from 4 letters),
+// and a typed trailing number must equal the name's.
+const compact = (s) => {
+  const [, letters, num] = String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').match(/^(.*?)(\d+)?$/u);
+  return { letters, num: num ?? null };
+};
+const isShorthand = (typed, name) => {
+  const t = compact(typed);
+  const n = compact(name);
+  if (t.letters.length < 3 || (t.num !== null && t.num !== n.num)) return false;
+  if (n.letters.startsWith(t.letters)) return true;
+  return t.letters.length >= 4
+    && [-1, 0, 1].some((k) => editDistance(t.letters, n.letters.slice(0, t.letters.length + k)) <= 1);
+};
+
+const findLocations = async (text) => {
+  const exact = await rowsOf(
+    `SELECT id, name, code FROM invex.locations
+      WHERE is_deleted = FALSE AND (lower(name) = lower($1) OR lower(code) = lower($1))
+      ORDER BY name LIMIT ${MAX_ROWS}`, [String(text).trim()]);
+  if (exact.length > 0) return exact;
+  const all = await rowsOf('SELECT id, name, code FROM invex.locations WHERE is_deleted = FALSE ORDER BY name');
+  return all.filter((l) => isShorthand(text, l.name)).slice(0, MAX_ROWS);
+};
 
 const listLocationNames = async (locationId) => (await rowsOf(
   `SELECT name FROM invex.locations
     WHERE is_deleted = FALSE AND ($1::int IS NULL OR id = $1) ORDER BY name`, [locationId])).map((r) => r.name);
 
+// Products in scope whose name or SKU is a near spelling of the text: edit distance 2, or 1 for 6 characters or fewer.
+const nearProducts = async (text, locationId) => {
+  const typed = text.toLowerCase();
+  const all = locationId != null
+    ? await rowsOf(
+      `SELECT p.id, p.name, ps.location_sku AS sku, ARRAY[ps.location_sku] AS skus
+         FROM invex.products p
+         JOIN invex.product_stock ps ON ps.product_id = p.id AND ps.location_id = $1 AND ps.location_sku IS NOT NULL
+        WHERE p.is_deleted = FALSE`, [locationId])
+    : await rowsOf(
+      `SELECT p.id, p.name, p.sku,
+              p.sku || ARRAY(SELECT ps.location_sku FROM invex.product_stock ps
+                              WHERE ps.product_id = p.id AND ps.location_sku IS NOT NULL) AS skus
+         FROM invex.products p WHERE p.is_deleted = FALSE`);
+  const distance = (p) => Math.min(...[p.name, ...p.skus].filter(Boolean).map((c) => {
+    const d = editDistance(typed, c.toLowerCase());
+    return d <= (c.length <= 6 ? 1 : 2) ? d : Infinity;
+  }));
+  return all.map((p) => ({ p, d: distance(p) })).filter((x) => x.d !== Infinity)
+    .sort((a, b) => a.d - b.d || a.p.name.localeCompare(b.p.name))
+    .slice(0, 6).map(({ p: { id, name, sku } }) => ({ id, name, sku }));
+};
+
 const findProducts = async (text, locationId) => {
   const trimmed = String(text).trim();
   if (!trimmed) return [];
   const pattern = escapeLike(trimmed);
-  if (locationId != null) {
-    return rowsOf(
+  const found = locationId != null
+    ? await rowsOf(
       `SELECT p.id, p.name, ps.location_sku AS sku
          FROM invex.products p
          JOIN invex.product_stock ps ON ps.product_id = p.id AND ps.location_id = $2 AND ps.location_sku IS NOT NULL
         WHERE p.is_deleted = FALSE
           AND (p.name ILIKE '%' || $1 || '%' ESCAPE '\\' OR ps.location_sku ILIKE '%' || $1 || '%' ESCAPE '\\')
-        ORDER BY (lower(p.name) = lower($3)) DESC, p.name LIMIT 6`, [pattern, locationId, trimmed]);
-  }
-  return rowsOf(
-    `SELECT p.id, p.name, p.sku
-       FROM invex.products p
-      WHERE p.is_deleted = FALSE
-        AND (p.name ILIKE '%' || $1 || '%' ESCAPE '\\' OR p.sku ILIKE '%' || $1 || '%' ESCAPE '\\'
-             OR EXISTS (SELECT 1 FROM invex.product_stock ps
-                         WHERE ps.product_id = p.id AND ps.location_sku ILIKE '%' || $1 || '%' ESCAPE '\\'))
-      ORDER BY (lower(p.name) = lower($2)) DESC, p.name LIMIT 6`, [pattern, trimmed]);
+        ORDER BY (lower(p.name) = lower($3)) DESC, p.name LIMIT 6`, [pattern, locationId, trimmed])
+    : await rowsOf(
+      `SELECT p.id, p.name, p.sku
+         FROM invex.products p
+        WHERE p.is_deleted = FALSE
+          AND (p.name ILIKE '%' || $1 || '%' ESCAPE '\\' OR p.sku ILIKE '%' || $1 || '%' ESCAPE '\\'
+               OR EXISTS (SELECT 1 FROM invex.product_stock ps
+                           WHERE ps.product_id = p.id AND ps.location_sku ILIKE '%' || $1 || '%' ESCAPE '\\'))
+        ORDER BY (lower(p.name) = lower($2)) DESC, p.name LIMIT 6`, [pattern, trimmed]);
+  return found.length > 0 ? found : nearProducts(trimmed, locationId);
 };
 
 const stockOfProduct = (productId, locationId) => rowsOf(
@@ -47,31 +107,43 @@ const stockOfProduct = (productId, locationId) => rowsOf(
     WHERE ps.product_id = $1 AND ps.location_sku IS NOT NULL AND ($2::int IS NULL OR ps.location_id = $2)
     ORDER BY l.name LIMIT ${MAX_ROWS}`, [productId, locationId]);
 
-const expiringBatches = ({ days, locationId }) => rowsOf(
-  `SELECT p.name AS product_name, COALESCE(ps.location_sku, p.sku) AS sku, pb.batch_no, l.name AS location_name, pb.quantity,
+// expiring: expiry from today to today + days, any recorded quantity (batch quantities are often left at 0).
+// expired: past expiry and still holding stock, newest expiry first; days (or null for no limit) looks back.
+const expiringBatches = ({ days, locationId, status = 'expiring' }) => rowsOf(
+  `WITH t AS (SELECT (now() AT TIME ZONE 'Asia/Manila')::date AS today)
+   SELECT p.name AS product_name, COALESCE(ps.location_sku, p.sku) AS sku, pb.batch_no, l.name AS location_name, pb.quantity,
           to_char(pb.expiry_date, 'YYYY-MM-DD') AS expiry_date,
-          (pb.expiry_date - CURRENT_DATE)::int AS days_until_expiry
-     FROM invex.product_batches pb
+          (pb.expiry_date - t.today)::int AS days_until_expiry
+     FROM t, invex.product_batches pb
      JOIN invex.products p ON p.id = pb.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = pb.location_id AND l.is_deleted = FALSE
      LEFT JOIN invex.product_stock ps ON ps.product_id = pb.product_id AND ps.location_id = pb.location_id
-    WHERE pb.is_deleted = FALSE AND pb.quantity > 0
-      AND pb.expiry_date <= CURRENT_DATE + $1::int
+    WHERE pb.is_deleted = FALSE
+      AND CASE WHEN $3::text = 'expired'
+               THEN pb.expiry_date < t.today AND pb.quantity > 0 AND ($1::int IS NULL OR pb.expiry_date >= t.today - $1::int)
+               ELSE pb.expiry_date BETWEEN t.today AND t.today + $1::int END
       AND ($2::int IS NULL OR pb.location_id = $2)
-    ORDER BY pb.expiry_date, p.name LIMIT ${MAX_ROWS}`, [days, locationId]);
+    ORDER BY CASE WHEN $3::text = 'expired' THEN pb.expiry_date END DESC, pb.expiry_date, p.name LIMIT ${MAX_ROWS}`,
+  [days ?? null, locationId, status]);
 
-const productMovements = ({ productId, days, locationId }) => rowsOf(
+// A naive TIMESTAMP column as an Asia/Manila calendar date, whatever the session time zone is.
+const manilaDate = (col) => `((${col} AT TIME ZONE current_setting('TimeZone')) AT TIME ZONE 'Asia/Manila')::date`;
+
+// from/to ('YYYY-MM-DD', inclusive, Manila) replace the days window when given.
+const productMovements = ({ productId, days, from = null, to = null, locationId }) => rowsOf(
   `SELECT m.movement_date, p.name AS product_name, COALESCE(ps.location_sku, p.sku) AS sku, l.name AS location_name,
           m.quantity_change::int AS quantity_change, m.source_type
      FROM invex.stock_movements m
      JOIN invex.products p ON p.id = m.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = m.location_id AND l.is_deleted = FALSE
      LEFT JOIN invex.product_stock ps ON ps.product_id = m.product_id AND ps.location_id = m.location_id
-    WHERE m.product_id = $1 AND m.movement_date > now() - make_interval(days => $2::int)
+    WHERE m.product_id = $1
+      AND CASE WHEN $4::date IS NULL THEN m.movement_date > now() - make_interval(days => $2::int)
+               ELSE ${manilaDate('m.movement_date')} BETWEEN $4::date AND $5::date END
       AND ($3::int IS NULL OR m.location_id = $3)
-    ORDER BY m.movement_date DESC LIMIT ${MAX_ROWS}`, [productId, days, locationId]);
+    ORDER BY m.movement_date DESC LIMIT ${MAX_ROWS}`, [productId, from ? null : days, locationId, from, to]);
 
-const orders = ({ type, days, locationId }) => rowsOf(
+const orders = ({ type, days, from = null, to = null, locationId }) => rowsOf(
   `SELECT o.order_date, o.order_type, o.reference_no,
           sl.name AS source_location_name, dl.name AS destination_location_name,
           COUNT(oi.id)::int AS item_count, COALESCE(SUM(oi.quantity), 0)::int AS total_quantity
@@ -79,11 +151,13 @@ const orders = ({ type, days, locationId }) => rowsOf(
      LEFT JOIN invex.locations sl ON sl.id = o.source_location_id
      LEFT JOIN invex.locations dl ON dl.id = o.destination_location_id
      LEFT JOIN invex.order_items oi ON oi.order_id = o.id AND oi.is_deleted = FALSE
-    WHERE o.is_deleted = FALSE AND o.order_date > now() - make_interval(days => $2::int)
+    WHERE o.is_deleted = FALSE
+      AND CASE WHEN $4::date IS NULL THEN o.order_date > now() - make_interval(days => $2::int)
+               ELSE ${manilaDate('o.order_date')} BETWEEN $4::date AND $5::date END
       AND ($1::text IS NULL OR o.order_type = $1)
       AND ($3::int IS NULL OR o.source_location_id = $3 OR o.destination_location_id = $3)
     GROUP BY o.id, sl.name, dl.name
-    ORDER BY o.order_date DESC, o.id DESC LIMIT ${MAX_ROWS}`, [type ?? null, days, locationId]);
+    ORDER BY o.order_date DESC, o.id DESC LIMIT ${MAX_ROWS}`, [type ?? null, from ? null : days, locationId, from, to]);
 
 // Fast movers leave out products that sold nothing; slow movers keep them.
 const topMovers = ({ direction, days, locationId, limit = 10 }) => rowsOf(
@@ -148,11 +222,16 @@ const remember = withoutMemory(undefined, async (userId, { norm, question, tool,
        (SELECT id FROM invex.ask_history WHERE user_id = $1 ORDER BY last_used_at DESC, id DESC LIMIT 50)`, [userId]);
 });
 
+// Retry: the user said this remembered pick was wrong. Deletes the row and returns { tool, params }, or null.
+const forget = withoutMemory(null, async (userId, norm) => (await rowsOf(
+  'DELETE FROM invex.ask_history WHERE user_id = $1 AND question_norm = $2 RETURNING tool, params',
+  [userId, norm]))[0] ?? null);
+
 const recentQuestions = withoutMemory([], async (userId, limit = 5) => (await rowsOf(
   'SELECT question FROM invex.ask_history WHERE user_id = $1 ORDER BY last_used_at DESC, id DESC LIMIT $2',
   [userId, limit])).map((r) => r.question));
 
 module.exports = {
   findLocations, listLocationNames, findProducts, stockOfProduct, expiringBatches, productMovements, orders,
-  topMovers, recentActivity, auditChanges, normalizeQuestion, getRemembered, remember, recentQuestions,
+  topMovers, recentActivity, auditChanges, normalizeQuestion, getRemembered, remember, forget, recentQuestions, isShorthand, editDistance,
 };

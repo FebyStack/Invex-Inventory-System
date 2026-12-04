@@ -1,23 +1,31 @@
-// Ask Invex: answers one question. The model only picks one of the fixed queries in askTools; this file
-// re-checks the role and location on every question (remembered and forged ones too) before anything runs.
-// Database reads go through the pool one statement at a time, so no connection is held while Groq answers.
-const crypto = require('node:crypto');
+// Ask Invex: answers one question, in layers. The model picks one of the fixed queries in askTools (checked by a
+// review), or query_data (layer 3: an AI-written SELECT over the ask views, askSql), or general_help (layer 4: a free
+// answer from the help guide that sees no data, askHelp). This file re-checks the role and location on every question
+// (remembered and forged ones too) before anything runs. Fixed answers are written by the server from the rows
+// (askAnswer.compose). No connection is held while Groq answers.
 const groqClient = require('./groqClient');
 const askModel = require('../models/askModel');
 const { PAGES, getTool, toolsForRole, toGroqTools, validateArgs, pickColumns } = require('./askTools');
-const { detectLang, line, noRowsLine, chooseSystem, wordSystem, numbersGrounded } = require('./askText');
+const { detectLang, line, noRowsLine, chooseSystem, reviewSystem, choiceLabel } = require('./askText');
+const askSql = require('./askSql');
+const { answerHelp } = require('./askHelp');
+const { matchRule, namedPage, asksAuditHistory, mentionedLocations, auditWords, asksRevenue, asksExpired } = require('./askRules');
+const { readTime, manilaToday, daysBetween } = require('./askTime');
+const { compose } = require('./askAnswer');
 const { resolveLocationScope, ROLES } = require('../middleware/roleMiddleware');
 const { HttpError } = require('../src/utils/transaction');
+const { logActivity } = require('../src/utils/logger');
 
 const MAX_ROWS = 50;
-const MAX_ANSWER_CHARS = 1000;
 const MAX_HISTORY = 3;
 const MAX_QUESTION_CHARS = 300;
 const MAX_LOCATION_NAME_CHARS = 60;
 const MISSING_OBJECT = new Set(['42P01', '42883']); // undefined_table, undefined_function
 
+// Layers 3 and 4: run when the review agrees or also picks one of them; a fixed tool from the review asks which.
+const FREE_TOOLS = new Set(['query_data', 'general_help']);
+
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const hashRows = (rows) => crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 
 /**
  * History comes from the browser, so it is untrusted: the last 3 entries with a question, the question cut to 300,
@@ -37,29 +45,57 @@ const sanitizeHistory = (raw) => (Array.isArray(raw) ? raw : [])
     };
   });
 
-/** Call 2: one short sentence from the rows. null when Groq fails, says nothing, or names a number not in the data. */
-const word = async ({ question, lang, tool, args, rows }) => {
-  // Column labels ("On hand"), not keys ("current_stock"), so the model does not echo raw keys back.
-  const labelled = rows.map((row) => Object.fromEntries(tool.columns.map((c) => [c.label, row[c.key]])));
-  let text;
-  try {
-    const reply = await groqClient.chat({
-      messages: [
-        { role: 'system', content: wordSystem(lang) },
-        { role: 'user', content: `${question}\n\n${JSON.stringify({ source: tool.label, params: args, count: rows.length, rows: labelled })}` },
-      ],
-      max_tokens: 250,
-      temperature: 0.2,
-    });
-    text = String(reply.content ?? '').replace(/[\u2010-\u2012]/g, '-').replace(/[\u2018\u2019]/g, '\'').trim().slice(0, MAX_ANSWER_CHARS);
-  } catch {
-    return null;
-  }
-  return text && numbersGrounded(text, { rows, params: args, rowCount: rows.length }) ? text : null;
+/** The pick the overlay showed when the user said "Not this": a known tool and re-validated params, else null. */
+const sanitizeRejected = (raw) => {
+  const tool = isPlainObject(raw) && typeof raw.tool === 'string' ? getTool(raw.tool) : undefined;
+  if (!tool) return null;
+  const checked = validateArgs(tool, raw.params);
+  return { tool: tool.name, params: checked.ok ? checked.args : {} };
 };
 
-/** ask({ user: { id, role, location_id }, question, history }) → Result (see the task 6 report). */
-async function ask({ user, question, history }) {
+// A pick's arguments as one comparable string: keys sorted, text compared without case.
+const canon = (args) => JSON.stringify(Object.keys(args).sort().map((k) => [k, typeof args[k] === 'string' ? args[k].toLowerCase() : args[k]]));
+const samePick = (a, b) => a.tool.name === b.tool.name && canon(a.args) === canon(b.args);
+
+/**
+ * Time words in the question replace the model's days: an exact { from, to } for orders and product_movements,
+ * days up to the range end for expiry, days counted back from today for everything else. Returns { args, window }.
+ */
+const applyTime = (tool, args, question, today) => {
+  const days = tool.parameters.days;
+  if (!days) return { args, window: null };
+  const clampDays = (n) => Math.min(days.maximum, Math.max(days.minimum, n));
+  if (tool.name === 'expiring_batches' && args.status === 'expired') {
+    // Expired: no lower bound unless a time word reaches back ("karon" / today reaches back none).
+    const { days: _, ...rest } = args;
+    const past = readTime(question, { today });
+    const back = past ? past.days ?? daysBetween(past.from, today) : 0;
+    return back > 0 ? { args: { ...rest, days: clampDays(back) }, window: { days: clampDays(back) } } : { args: rest, window: null };
+  }
+  const t = readTime(question, { today, ahead: tool.name === 'expiring_batches' });
+  const clamp = (n) => Math.min(days.maximum, Math.max(days.minimum, n));
+  if (!t) return { args, window: { days: args.days } };
+  if (t.days) return { args: { ...args, days: clamp(t.days) }, window: { days: clamp(t.days) } };
+  if (tool.name === 'orders' || tool.name === 'product_movements') {
+    const { days: _, ...rest } = args;
+    return { args: { ...rest, from: t.from, to: t.to }, window: t };
+  }
+  if (tool.name === 'expiring_batches') {
+    if (t.to < today) return { args, window: { days: args.days } };
+    // 0 = expires today; the schema's minimum of 1 is for the model, this window is exact.
+    const ahead = Math.min(days.maximum, daysBetween(today, t.to));
+    return { args: { ...args, days: ahead }, window: { ...t, from: today } };
+  }
+  const back = clamp(daysBetween(t.from, today) + 1);
+  return { args: { ...args, days: back }, window: { days: back, counted: true } };
+};
+
+/**
+ * ask({ user: { id, role, location_id }, question, history, choice, retry, rejected }) → Result (see the accuracy report).
+ * choice: { tool, params } from a clarify reply (no Groq call). retry: forget the remembered pick and ask again.
+ * rejected: { tool, params } the overlay showed on retry, logged only when memory has no pick for the question.
+ */
+async function ask({ user, question, history, choice, retry, rejected }) {
   const lang = detectLang(question);
   const scope = resolveLocationScope({ user }, null);
   if (!scope.ok) {
@@ -69,9 +105,20 @@ async function ask({ user, question, history }) {
   const norm = askModel.normalizeQuestion(question);
   const past = sanitizeHistory(history);
   const allowed = toolsForRole(user.role);
+  const today = manilaToday();
+  // Retry: the remembered pick was wrong. It comes from the server's memory, never from the browser.
+  const wrong = retry ? await askModel.forget(user.id, norm) : null;
+  // "Dili mao" / "Not this" is its own log event, with the pick being rejected (memory's, else what the overlay showed).
+  if (retry) {
+    const shown = wrong ?? sanitizeRejected(rejected);
+    await logActivity(user.id, 'ASK_WRONG', 'ask', null, {
+      question, tool: shown?.tool ?? null, params: shown?.params ?? null, lang,
+    }, user.location_id ?? null);
+  }
   // Follow-ups are never looked up or saved: their meaning depends on the earlier exchanges.
-  const hit = past.length === 0 ? await askModel.getRemembered(user.id, norm) : null;
+  const hit = past.length === 0 && !retry && !choice ? await askModel.getRemembered(user.id, norm) : null;
 
+  let via = null;
   const reply = (outcome, answer, ran = {}) => ({
     answer,
     source: ran.source ?? null,
@@ -82,36 +129,152 @@ async function ask({ user, question, history }) {
     outcome,
     lang,
     remembered: Boolean(hit),
+    via,
+    aiWritten: ran.aiWritten ?? false,
+    ...(ran.sql ? { sql: ran.sql } : {}),
+    ...(ran.choices ? { choices: ran.choices } : {}),
   });
   const refusalKey = { [ROLES.SUPER_ADMIN]: 'cant_answer_admin', [ROLES.SUB_ADMIN]: 'cant_answer_sub' }[user.role] ?? 'cant_answer';
-  const cantAnswer = () => reply('cant_answer', `${line(refusalKey, lang)} ${line('read_only', lang)}`);
-  // Only successful answers are saved; a failed save never fails the question.
-  const save = async (toolName, args, rowsHash, answer) => {
-    if (past.length > 0) return;
+  // Invex has no sale prices: a sales, revenue, income or profit question gets that said plainly instead.
+  const cantAnswer = () => reply('cant_answer', asksRevenue(question)
+    ? line('no_revenue', lang)
+    : `${line(refusalKey, lang)} ${line('read_only', lang)}`);
+  // Only answers whose pick was checked (rule, agreeing review, the user's choice, or a repeat of one) are saved;
+  // a failed save never fails the question. A repeat runs the query again and rewrites the sentence.
+  const save = async (toolName, args, answer) => {
+    if (past.length > 0 || via === 'unchecked') return;
     try {
-      await askModel.remember(user.id, { norm, question, tool: toolName, params: args, rowsHash, answer });
+      await askModel.remember(user.id, { norm, question, tool: toolName, params: args, rowsHash: null, answer });
     } catch (err) {
       console.error('Ask Invex: could not remember a question:', err.message);
     }
   };
 
-  // Steps 2-3: choose a query (call 1), unless this exact question was answered before.
-  let call;
-  if (hit) {
-    call = { name: hit.tool, args: hit.params };
+  let allNames;
+  const allLocations = async () => (allNames ??= await askModel.listLocationNames(null));
+  // The question's own location wins over the pick's (the AI often leaves it out; call 1 sees only the allowed
+  // names): exactly one mentioned replaces args.location. Returns the mentioned names; more than one = ask which.
+  // The product's own words are skipped, so a product named like a location is not read as one.
+  const placeLocation = async (p) => {
+    if (!p.tool.parameters.location) return [];
+    const text = p.args.product ? ` ${norm} `.replace(` ${askModel.normalizeQuestion(p.args.product)} `, ' ') : norm;
+    const said = mentionedLocations(text, await allLocations());
+    if (said.length === 1) p.args = { ...p.args, location: said[0] };
+    return said;
+  };
+  const whichLocation = async (said) => {
+    const codes = (await Promise.all(said.map((n) => askModel.findLocations(n)))).flat().map((l) => l.code);
+    return reply('which_location', line('which_location', lang, { codes: codes.join(', ') }));
+  };
+
+  // The question's audit words win over the pick's, like locations: one table / one action named replaces the AI's.
+  // A super admin's activity pick that names a table and a change verb is an audit question.
+  const { tables, actions } = auditWords(question);
+  // Expired or expiring is read from the question, never taken from the AI or memory.
+  const expired = asksExpired(question);
+  const placeStatus = (p) => {
+    if (p.tool.name !== 'expiring_batches') return;
+    const { status: _, ...rest } = p.args;
+    p.args = expired ? { ...rest, status: 'expired' } : rest;
+  };
+  const placeAudit = (p) => {
+    if (p.tool.name === 'recent_activity' && tables.length > 0 && actions.length > 0) {
+      const audit = check({ name: 'audit_changes', args: { days: p.args.days, limit: p.args.limit } });
+      if (audit) Object.assign(p, audit);
+    }
+    if (p.tool.name !== 'audit_changes') return;
+    if (tables.length === 1) p.args = { ...p.args, table: tables[0] };
+    if (actions.length === 1) p.args = { ...p.args, action: actions[0] };
+  };
+
+  const scopeNames = async () => (await askModel.listLocationNames(scope.locationId))
+    .map((n) => n.replace(/[\r\n]+/g, ' ').slice(0, MAX_LOCATION_NAME_CHARS));
+
+  // Layer 4: a free answer from the help guide, no data. Layer 3: write SQL, validate, review, validate the fix,
+  // run it as the reader role, then a sentence whose numbers must come from the rows. A query_data pick is remembered
+  // as the tool only; a repeat writes the SQL again. SQL errors never reach the user and are logged without data.
+  const free = async (tool) => {
+    const source = { tool: tool.name, label: tool.label, private: false, params: {}, link: null };
+    if (tool.name === 'general_help') {
+      via = 'help';
+      const answer = await answerHelp({ question, lang, role: user.role });
+      return answer ? reply('answered', answer, { source, aiWritten: true }) : cantAnswer();
+    }
+    via = 'sql';
+    if (asksRevenue(question) || !askSql.sqlEnabled()) return cantAnswer();
+    const written = await askSql.writeSql({ question, lang, role: user.role, locationNames: await scopeNames(), today });
+    const first = written ? askSql.validateSql(written, user.role) : { ok: false, reason: 'no SQL' };
+    if (!first.ok) {
+      console.warn(`Ask Invex: SQL refused (${first.reason}).`);
+      return cantAnswer();
+    }
+    const fix = await askSql.reviewSql({ question, sql: first.sql, role: user.role, today });
+    const second = fix && fix !== first.sql ? askSql.validateSql(fix, user.role) : null;
+    const sql = second?.ok ? second.sql : first.sql;
+    let result;
+    try {
+      result = await askSql.runSql(sql, { locationId: scope.locationId, role: user.role });
+    } catch (err) {
+      console.error(`Ask Invex: SQL failed (${err.code ?? 'no code'}).`);
+      return cantAnswer();
+    }
+    const rows = result.rows.slice(0, MAX_ROWS);
+    const ran = {
+      source,
+      columns: result.columns.map((key) => ({ key, label: key })),
+      rows,
+      truncated: result.rows.length > MAX_ROWS,
+      locationId: scope.locationId,
+      aiWritten: true,
+      sql,
+    };
+    const answer = rows.length === 0
+      ? line('sql_no_rows', lang)
+      : (await askSql.answerRows({ question, lang, rows, columns: result.columns }))
+        ?? line('found', lang, { n: rows.length, label: 'Invex data' });
+    await save(tool.name, {}, answer);
+    return reply(rows.length === 0 ? 'no_rows' : 'answered', answer, ran);
+  };
+
+  // Step 4 for every pick: the role may use the tool, the arguments pass the schema, a page is one the role may open.
+  const check = (call) => {
+    const tool = call && allowed.find((t) => t.name === call.name);
+    const checked = tool ? validateArgs(tool, call.args) : { ok: false };
+    if (!checked.ok) return null;
+    if (tool.name === 'open_page' && !PAGES.find((p) => p.key === checked.args.page)?.roles.includes(user.role)) return null;
+    return { tool, args: checked.args };
+  };
+
+  // Steps 2-3: choose a query: the user's choice, memory, a phrase rule, or the AI (call 1) checked by a review (call 2).
+  // Two details of the question outrank every pick, remembered or AI: audit history is super_admin only, and a page
+  // the question names that the role may not open is refused (an allowed one is picked by matchRule, before the AI).
+  if (!choice && (asksAuditHistory(question, user.role) || namedPage(question)?.roles.includes(user.role) === false)) {
+    return cantAnswer();
+  }
+
+  let pick;
+  if (choice) {
+    via = 'choice';
+    pick = check({ name: choice.tool, args: choice.params });
+  } else if (hit) {
+    via = 'memory';
+    pick = check({ name: hit.tool, args: hit.params });
   } else {
-    const chosen = await groqClient.chat({
-      messages: [
-        {
-          role: 'system',
-          content: chooseSystem({
-            role: user.role,
-            today: new Date().toLocaleDateString('en-CA'),
-            locationNames: (await askModel.listLocationNames(scope.locationId))
-              .map((n) => n.replace(/[\r\n]+/g, ' ').slice(0, MAX_LOCATION_NAME_CHARS)),
-            lang,
-          }),
-        },
+    const rule = matchRule(question, { role: user.role, locations: await allLocations() });
+    const rulePick = rule && check({ name: rule.tool, args: rule.args });
+    const isWrong = (p) => wrong && p.tool.name === wrong.tool && canon(p.args) === canon(wrong.params ?? {});
+    if (rulePick && !isWrong(rulePick)) {
+      via = 'rule';
+      pick = rulePick;
+    } else {
+      const context = {
+        role: user.role,
+        today,
+        locationNames: await scopeNames(),
+        lang,
+        hint: wrong ? `Not ${wrong.tool} ${JSON.stringify(wrong.params ?? {})}; the user said that was wrong.` : undefined,
+      };
+      const conversation = [
         ...past.flatMap((h) => [
           { role: 'user', content: h.question },
           {
@@ -120,32 +283,77 @@ async function ask({ user, question, history }) {
           },
         ]),
         { role: 'user', content: question },
-      ],
-      tools: toGroqTools(allowed, user.role),
-      tool_choice: 'auto',
-      max_tokens: 300,
-      temperature: 0,
-    });
-    // The model's own text is never shown: the fixed refusal is safer than free text.
-    if (chosen.failed || chosen.toolCalls.length === 0) return cantAnswer();
-    [call] = chosen.toolCalls;
+      ];
+      const tools = toGroqTools(allowed, user.role);
+      const chosen = await groqClient.chat({
+        messages: [{ role: 'system', content: chooseSystem(context) }, ...conversation],
+        tools,
+        tool_choice: 'auto',
+        max_tokens: 300,
+        temperature: 0,
+      });
+      // The model's own text is never shown: the fixed refusal is safer than free text.
+      if (chosen.failed || chosen.toolCalls.length === 0) return cantAnswer();
+      pick = check(chosen.toolCalls[0]);
+      if (!pick) return cantAnswer();
+
+      // Call 2 doubts call 1. A failed review never blocks the user: the first pick runs, unchecked.
+      let second = null;
+      try {
+        const reviewed = await groqClient.chat({
+          messages: [{
+            role: 'system',
+            content: reviewSystem({ ...context, tool: pick.tool.name, args: pick.args, label: pick.tool.label }),
+          }, ...conversation],
+          tools,
+          tool_choice: 'required',
+          max_tokens: 300,
+          temperature: 0,
+        });
+        if (!reviewed.failed) second = check(reviewed.toolCalls[0]);
+      } catch {
+        second = null;
+      }
+      // query_data / general_help run unless the review reads the question as a fixed tool.
+      if (FREE_TOOLS.has(pick.tool.name) && (!second || FREE_TOOLS.has(second.tool.name))) return free(pick.tool);
+      if (!second) {
+        via = 'unchecked';
+      } else {
+        for (const p of [pick, second]) {
+          placeAudit(p);
+          placeStatus(p);
+          const said = await placeLocation(p);
+          if (said.length > 1) return whichLocation(said);
+        }
+        const a = { tool: pick.tool, ...applyTime(pick.tool, pick.args, question, today) };
+        const b = { tool: second.tool, ...applyTime(second.tool, second.args, question, today) };
+        if (!samePick(a, b)) {
+          // They disagree: run nothing, remember nothing, ask the user.
+          const choices = [a, b].map((p) => ({
+            label: choiceLabel(lang, p.tool.name, p.args, p.window), tool: p.tool.name, params: p.args,
+          }));
+          return reply('clarify', line('clarify', lang), { choices });
+        }
+        via = 'checked';
+      }
+    }
   }
+  if (!pick) return cantAnswer();
+  if (FREE_TOOLS.has(pick.tool.name)) return free(pick.tool);
+  placeAudit(pick);
+  placeStatus(pick);
+  const said = await placeLocation(pick);
+  if (said.length > 1) return whichLocation(said);
+  const { tool } = pick;
+  const { args, window } = applyTime(tool, pick.args, question, today);
 
-  // Step 4: the role may use the tool, and the arguments pass the schema.
-  const tool = allowed.find((t) => t.name === call.name);
-  if (!tool) return cantAnswer();
-  const checked = validateArgs(tool, call.args);
-  if (!checked.ok) return cantAnswer();
-  const { args } = checked;
-
-  // Step 4a: open_page runs no query; the page must be one the role can open.
+  // Step 4a: open_page runs no query.
   if (tool.name === 'open_page') {
     const page = PAGES.find((p) => p.key === args.page);
-    if (!page || !page.roles.includes(user.role)) return cantAnswer();
     const result = reply('navigate', line('navigate', lang, { page: page.label }), {
       source: { tool: tool.name, label: tool.label, private: tool.private, params: args, link: page.route },
     });
-    await save(tool.name, args, hashRows([]), result.answer);
+    await save(tool.name, args, result.answer);
     return result;
   }
 
@@ -193,35 +401,31 @@ async function ask({ user, question, history }) {
     throw err;
   }
   const rows = pickColumns(tool, found.slice(0, MAX_ROWS));
-  const rowsHash = hashRows(rows);
+  const label = args.status === 'expired' ? 'Expired batches' : tool.label;
   const ran = {
-    source: { tool: tool.name, label: tool.label, private: tool.private, params: args, link: tool.link(ctx) },
+    source: { tool: tool.name, label, private: tool.private, params: args, link: tool.link(ctx) },
     columns: tool.columns,
     rows,
     truncated: found.length > MAX_ROWS,
     locationId,
   };
 
-  // Step 8: nothing found, no call 2.
-  if (rows.length === 0) {
-    const loc = locationId == null ? null : (await askModel.listLocationNames(locationId))[0];
-    const result = reply('no_rows', noRowsLine(lang, { tool: tool.name, args, product, loc, label: tool.label }), ran);
-    await save(tool.name, args, rowsHash, result.answer);
-    return result;
-  }
+  // Step 8: the one queried location's name, or null for all locations.
+  const loc = locationId == null ? null : (await askModel.listLocationNames(locationId))[0];
 
-  // Steps 9-10: private rows never go to Groq; unchanged rows reuse the saved sentence; otherwise call 2.
+  // Step 9: nothing found, the fixed line for the tool; private rows, a count only; otherwise the server writes the sentence.
+  let outcome = 'answered';
   let answer;
-  if (tool.private) {
+  if (rows.length === 0) {
+    outcome = 'no_rows';
+    answer = noRowsLine(lang, { tool: tool.name, args, product, loc, label, window });
+  } else if (tool.private) {
     answer = line(tool.name === 'audit_changes' ? 'private_audit' : 'private_activity', lang, { n: rows.length });
-  } else if (hit && hit.rows_hash === rowsHash && hit.answer) {
-    answer = hit.answer;
   } else {
-    answer = await word({ question, lang, tool, args, rows });
+    answer = compose({ tool: tool.name, args, rows, lang, locationName: loc, window: window ?? undefined });
   }
-  // Step 11: the server's plain sentence is saved as null, so a later repeat tries call 2 again.
-  await save(tool.name, args, rowsHash, answer);
-  return reply('answered', answer ?? line('found', lang, { n: rows.length, label: tool.label }), ran);
+  await save(tool.name, args, answer);
+  return reply(outcome, answer, ran);
 }
 
-module.exports = { ask, sanitizeHistory, MAX_ROWS, MAX_ANSWER_CHARS, MAX_QUESTION_CHARS };
+module.exports = { ask, sanitizeHistory, MAX_ROWS, MAX_QUESTION_CHARS };

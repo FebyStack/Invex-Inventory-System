@@ -2,13 +2,13 @@
 // with Groq stubbed at fetch. Run: pnpm test
 const { test, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { DB, rebuild, seed, connect } = require('./setup');
+const { DB, ASK_DB, rebuild, seed, connect } = require('./setup');
 const { arrange } = require('./askFixture');
 
 // Point the backend's pool at invex_test and use the backend's own JWTs. Values already in process.env win over backend/.env.
 Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
-  DB_SSL: 'false', NODE_ENV: 'test', SUPABASE_URL: '', SUPABASE_SECRET_KEY: '',
+  DB_SSL: 'false', NODE_ENV: 'test', ASK_DB_USER: ASK_DB.user, ASK_DB_PASSWORD: ASK_DB.password, SUPABASE_URL: '', SUPABASE_SECRET_KEY: '',
 });
 const jwt = require('jsonwebtoken');
 const { pool } = require('../../backend/src/config/db');
@@ -164,7 +164,7 @@ test('with no key, 10 questions get 503, the 11th gets 429, and a 429 writes no 
 });
 
 test('no key is 503 even for a remembered question', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+  groq(tool('low_stock', {}));
   assert.equal((await post('staff', { question: 'what is low?' })).status, 200);
   config.groq.apiKey = '';
   try {
@@ -177,13 +177,15 @@ test('no key is 503 even for a remembered question', async () => {
 });
 
 test('answers over HTTP with the outcome, language and memory flag', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+  groq(tool('low_stock', {}));
   const r = await post('staff', { question: 'what is low?' });
   assert.equal(r.status, 200);
   assert.equal(r.body.success, true);
   assert.deepEqual(Object.keys(r.body.data).sort(),
-    ['answer', 'columns', 'lang', 'outcome', 'remembered', 'rows', 'source', 'truncated']);
-  assert.equal(r.body.data.answer, 'GADGET is low.');
+    ['aiWritten', 'answer', 'columns', 'lang', 'outcome', 'remembered', 'rows', 'source', 'truncated', 'via']);
+  assert.equal(r.body.data.answer, '1 product is below reorder level at Store A. Lowest: GADGET, with 5 left. Order na bay.');
+  assert.equal(r.body.data.via, 'rule');
+  assert.equal(bodies.length, 0);
   assert.equal(r.body.data.outcome, 'answered');
   assert.equal(r.body.data.lang, 'en');
   assert.equal(r.body.data.remembered, false);
@@ -191,7 +193,7 @@ test('answers over HTTP with the outcome, language and memory flag', async () =>
   assert.ok(r.body.data.rows.some((row) => row.product_name === 'GADGET'));
   const again = await post('staff', { question: 'What is low??' });
   assert.equal(again.body.data.remembered, true);
-  assert.equal(again.body.data.answer, 'GADGET is low.');
+  assert.equal(again.body.data.answer, r.body.data.answer);
 });
 
 test('the eleventh question in 5 minutes is 429, with a Bisaya message for a Bisaya question', async () => {
@@ -221,7 +223,7 @@ test('bad questions are not counted against the limit', async () => {
 });
 
 test('one ASK row is logged per question', async () => {
-  groq(tool('low_stock', {}), text('GADGET is low, so reorder it.'));
+  groq(tool('low_stock', {}));
   const r = await post('staff', { question: 'what is low?' });
   assert.equal(r.status, 200);
   let rows = [];
@@ -241,11 +243,11 @@ test('one ASK row is logged per question', async () => {
   assert.equal(details.lang, 'en');
   assert.equal(details.remembered, false);
   assert.equal(details.rows, r.body.data.rows.length);
-  assert.ok(!row.details.includes('reorder it'));
+  assert.ok(!row.details.includes('Order na bay'));
 });
 
 test('the log carries the location the query ran with', async () => {
-  groq(tool('low_stock', { location: 'Store B' }), text('Here.'));
+  groq(tool('low_stock', { location: 'Store B' }));
   const r = await post('boss', { question: 'what is low at Store B?' });
   assert.equal(r.status, 200);
   await new Promise((resolve) => setTimeout(resolve, 300));
@@ -264,7 +266,7 @@ test('history from the browser is accepted and bounded', async () => {
 
 test('Groq being busy is 503 AI_BUSY in the question\'s language', async () => {
   groq(reply(429, {}));
-  const r = await post('staff', { question: 'unsa ang low stock?' });
+  const r = await post('staff', { question: 'unsa may kulang diri?' });
   assert.equal(r.status, 503);
   assert.equal(r.body.code, 'AI_BUSY');
   assert.equal(r.body.message, line('ai_busy', 'ceb'));
@@ -272,7 +274,7 @@ test('Groq being busy is 503 AI_BUSY in the question\'s language', async () => {
 
 test('Groq being down is 502 AI_UNAVAILABLE', async () => {
   groq(reply(500, {}));
-  const r = await post('staff', { question: 'what is low?' });
+  const r = await post('staff', { question: 'anything to reorder?' });
   assert.equal(r.status, 502);
   assert.equal(r.body.code, 'AI_UNAVAILABLE');
   assert.equal(r.body.message, line('ai_unavailable', 'en'));
@@ -289,7 +291,7 @@ test('a bad question answers in the language of the question, with a code', asyn
 
 test('a question padded with spaces past 300 is trimmed once and remembered', async () => {
   const core = 'q'.repeat(290);
-  groq(tool('low_stock', {}), text('GADGET is low.'));
+  groq(tool('low_stock', {}), tool('low_stock', {}));
   const r = await post('staff', { question: `${' '.repeat(15)}${core}${' '.repeat(15)}` });
   assert.equal(r.status, 200);
   assert.ok(bodies[0].messages.some((m) => m.role === 'user' && m.content === core));
@@ -310,8 +312,8 @@ const askRows = async (count) => {
 
 test('failed questions are logged with their outcome and no rows', async () => {
   groq(reply(429, {}), reply(500, {}));
-  assert.equal((await post('staff', { question: 'what is low?' })).status, 503);
-  assert.equal((await post('staff', { question: 'what is low here?' })).status, 502);
+  assert.equal((await post('staff', { question: 'anything to reorder?' })).status, 503);
+  assert.equal((await post('staff', { question: 'anything to reorder here?' })).status, 502);
   config.groq.apiKey = '';
   try {
     assert.equal((await post('staff', { question: 'what is low there?' })).status, 503);
@@ -327,7 +329,7 @@ test('failed questions are logged with their outcome and no rows', async () => {
 test('failed AI questions give the rate-limit slot back', async () => {
   for (let i = 0; i < RATE_LIMIT; i += 1) {
     groq(reply(500, {}));
-    assert.equal((await post('staff', { question: `what is low ${i}?` })).status, 502);
+    assert.equal((await post('staff', { question: `reorder check ${i}?` })).status, 502);
   }
   noRoute();
   assert.equal((await post('staff', { question: 'what is low?' })).status, 200);
@@ -368,4 +370,92 @@ test('refunds are capped: 10 refunded failures, 10 more kept, then 429', async (
     assert.equal((await post('staff', { question: `down ${i}?` })).status, 502);
   }
   assert.equal((await post('staff', { question: 'down again?' })).status, 429);
+});
+
+// ---- accuracy: clarify, choice, retry ----
+
+test('choice and retry must be well formed', async () => {
+  const bad = [
+    { choice: 'low_stock' }, { choice: [] }, { choice: null }, { choice: { tool: 5, params: {} } },
+    { choice: { tool: 'low_stock' } }, { choice: { tool: 'low_stock', params: 'x' } }, { choice: { tool: 'low_stock', params: [] } },
+    { choice: { tool: 'x'.repeat(51), params: {} } }, { retry: 'yes' }, { retry: 1 },
+    { retry: true, choice: { tool: 'low_stock', params: {} } },
+  ];
+  for (const extra of bad) {
+    const r = await post('staff', { question: 'anything to reorder?', ...extra });
+    assert.equal(r.status, 400, JSON.stringify(extra));
+    assert.equal(r.body.code, 'ASK_INVALID_CHOICE');
+  }
+  assert.equal(bodies.length, 0);
+  noRoute();
+  assert.equal((await post('staff', { question: 'hello there', retry: false })).status, 200);
+});
+
+test('a clarify reply carries the choices, and posting one answers with no Groq call', async () => {
+  groq(tool('low_stock', {}), tool('stock_of_product', { product: 'gadget' }));
+  const r = await post('staff', { question: 'gadget situation?' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.data.outcome, 'clarify');
+  assert.equal(r.body.data.via, null);
+  assert.deepEqual(r.body.data.choices, [
+    { label: 'Low stock', tool: 'low_stock', params: {} },
+    { label: 'Stock of gadget', tool: 'stock_of_product', params: { product: 'gadget' } },
+  ]);
+  const [, picked] = r.body.data.choices;
+  const before = bodies.length;
+  const answered = await post('staff', { question: 'gadget situation?', choice: { tool: picked.tool, params: picked.params } });
+  assert.equal(bodies.length, before);
+  assert.equal(answered.body.data.outcome, 'answered');
+  assert.equal(answered.body.data.via, 'choice');
+  assert.equal(answered.body.data.source.tool, 'stock_of_product');
+  assert.ok(!('choices' in answered.body.data));
+  const forged = await post('staff', { question: 'gadget situation?', choice: { tool: 'audit_changes', params: {} } });
+  assert.equal(forged.status, 200);
+  assert.equal(forged.body.data.outcome, 'cant_answer');
+});
+
+test('retry over HTTP asks again without the remembered pick, and the log carries via', async () => {
+  assert.equal((await post('staff', { question: 'what is low?' })).body.data.via, 'rule');
+  groq(tool('expiring_batches', {}), tool('expiring_batches', {}));
+  const r = await post('staff', { question: 'what is low?', retry: true });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.data.via, 'checked');
+  assert.equal(r.body.data.source.tool, 'expiring_batches');
+  assert.ok(bodies[0].messages[0].content.includes('Not low_stock {}; the user said that was wrong.'));
+  const rows = await askRows(2);
+  assert.deepEqual(rows.map((row) => JSON.parse(row.details).via), ['rule', 'checked']);
+});
+
+test('retry over HTTP logs ASK_WRONG with the pick the overlay sent when memory has none', async () => {
+  await db.query(`DELETE FROM invex.activity_logs WHERE action = 'ASK_WRONG'`);
+  await db.query('DELETE FROM invex.ask_history');
+  groq(tool('low_stock', {}), tool('low_stock', {}));
+  const r = await post('staff', { question: 'hello there', retry: true, rejected: { tool: 'general_help', params: { x: 1 } } });
+  assert.equal(r.status, 200);
+  const rows = (await db.query(`SELECT details FROM invex.activity_logs WHERE action = 'ASK_WRONG'`)).rows;
+  assert.deepEqual(rows.map((row) => JSON.parse(row.details)), [{ question: 'hello there', tool: 'general_help', params: {}, lang: 'en' }]);
+});
+
+test('an AI-written SQL answer: aiWritten and via over HTTP, sql only for a super admin, sql in every log row', async () => {
+  const sql = 'SELECT product, on_hand FROM invex.ask_v_stock WHERE on_hand > 0 ORDER BY product LIMIT 50';
+  const run = (who) => {
+    groq(tool('query_data', {}), tool('query_data', {}), tool('run_sql', { sql }), tool('run_sql', { sql }), text('Here they are.'));
+    return post(who, { question: 'which products have stock?' });
+  };
+  const s = await run('staff');
+  assert.equal(s.status, 200);
+  assert.equal(s.body.data.via, 'sql');
+  assert.equal(s.body.data.aiWritten, true);
+  assert.equal('sql' in s.body.data, false);
+  const b = await run('boss');
+  assert.equal(b.body.data.sql, sql);
+  const rows = await askRows(2);
+  assert.deepEqual(rows.map((row) => JSON.parse(row.details).sql), [sql, sql]);
+  assert.ok(rows.every((row) => !row.details.includes('GADGET')));
+});
+
+test('a fixed answer says aiWritten: false over HTTP', async () => {
+  const r = await post('staff', { question: 'what is low?' });
+  assert.equal(r.body.data.aiWritten, false);
+  assert.equal('sql' in r.body.data, false);
 });

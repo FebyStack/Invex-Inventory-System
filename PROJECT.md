@@ -249,4 +249,12 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   `leo-fixes` (PR into `leo`): pool export, no super_admin fallback, id-based account link, safe register, refresh,
   `/ws`, change password, admin user sync, server-side location gate, no-location pop-up, pnpm workspace.
 
-last Claude session: 2026-12-01 (leo-fixes, then admin-only-accounts: sign-up closed in Supabase mode + Users page)
+- 2026-12-02: Ask Invex answers in layers: phrase rules, then a fixed query checked by a review call, then
+  `query_data` (Groq writes one SELECT over the `invex.ask_v_*` views, a second call reviews it, `askSql.validateSql`
+  checks it, it runs as `invex_ask_reader` in a READ ONLY transaction with a 3 s timeout), then `general_help` (a
+  free answer from `backend/services/askHelpGuide.md`, no data). Money views return rows for super admins only.
+  The reader role is only a hard wall while no function call gets through: the app login can `SET ROLE` back via
+  `set_config('role', ...)`, so validation allow-lists functions and runSql re-checks role and scope after the query.
+  Migration 012 (also `~/Desktop/Invex/supabase-012.sql`) must be run on Supabase by Febriel.
+
+last Claude session: 2026-12-02 (ask-overlay-tweaks: Ask layers 3 and 4, migration 012)

@@ -153,11 +153,125 @@ const ORDER_TYPES = ['IN', 'OUT', 'TRANSFER'];
 const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE', 'TRANSFER'];
 
 /**
+ * Batches of a tracked product (track_expiry) follow its stock: after every movement the non-deleted batches at a
+ * location add up to product_stock.quantity there. Called inside the movement's transaction, after the stock UPDATE
+ * (which holds the product_stock row lock). Never throws on a shortfall: a removal stops at 0.
+ * An explicitly named batch is always honoured; for an untracked product it is the only batch touched (`tracked`
+ * false limits every rule below to the hinted batch).
+ */
+const isTracked = async (client, productId) => {
+  const result = await client.query('SELECT track_expiry FROM invex.products WHERE id = $1', [productId]);
+  return result.rows[0]?.track_expiry === true;
+};
+
+// batch_no of the hinted batch, only when it belongs to this product at this location.
+const hintedBatchNo = async (client, productId, locationId, hint) => {
+  if (!hint?.id) return null;
+  const result = await client.query(
+    'SELECT batch_no FROM invex.product_batches WHERE id = $1 AND product_id = $2 AND location_id = $3',
+    [hint.id, productId, locationId]
+  );
+  return result.rows[0]?.batch_no ?? null;
+};
+
+// Add to the hinted batch, else the INIT batch, else the earliest-expiring one, else a new INIT-<sku> copying the
+// product's earliest INIT expiry; with no expiry anywhere (or a soft-deleted INIT row in the way) nothing is added.
+const addToBatches = async (client, productId, locationId, qty, batchNo, tracked) => {
+  const target = await client.query(
+    `SELECT id FROM invex.product_batches
+      WHERE product_id = $1 AND location_id = $2 AND is_deleted = FALSE AND ($4::boolean OR batch_no = $3::text)
+      ORDER BY COALESCE(batch_no = $3::text, FALSE) DESC, (batch_no LIKE 'INIT-%') DESC, expiry_date, id
+      LIMIT 1
+      FOR UPDATE`,
+    [productId, locationId, batchNo, tracked]
+  );
+  if (target.rows[0]) {
+    await client.query('UPDATE invex.product_batches SET quantity = quantity + $2 WHERE id = $1', [target.rows[0].id, qty]);
+    return;
+  }
+  if (!tracked) return;
+  await client.query(
+    `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
+     SELECT p.id, $2, 'INIT-' || p.sku, $3,
+            (SELECT MIN(expiry_date) FROM invex.product_batches
+              WHERE product_id = p.id AND batch_no LIKE 'INIT-%' AND is_deleted = FALSE)
+       FROM invex.products p
+      WHERE p.id = $1
+        AND EXISTS (SELECT 1 FROM invex.product_batches
+                     WHERE product_id = p.id AND batch_no LIKE 'INIT-%' AND is_deleted = FALSE)
+     ON CONFLICT (product_id, location_id, batch_no)
+     DO UPDATE SET quantity = invex.product_batches.quantity + EXCLUDED.quantity
+     WHERE invex.product_batches.is_deleted = FALSE`,
+    [productId, locationId, qty]
+  );
+};
+
+// Take from the hinted batch first (up to what it holds), the rest first-expiring-first, never below 0.
+// Returns the pieces taken: [{ batch_no, expiry_date, qty }].
+const takeFromBatches = async (client, productId, locationId, qty, batchNo, tracked) => {
+  const result = await client.query(
+    `SELECT id, batch_no, expiry_date::text AS expiry_date, quantity FROM invex.product_batches
+      WHERE product_id = $1 AND location_id = $2 AND is_deleted = FALSE AND quantity > 0
+        AND ($4::boolean OR batch_no = $3::text)
+      ORDER BY COALESCE(batch_no = $3::text, FALSE) DESC, expiry_date, id
+      FOR UPDATE`,
+    [productId, locationId, batchNo, tracked]
+  );
+  const pieces = [];
+  let left = qty;
+  for (const batch of result.rows) {
+    if (left === 0) break;
+    const take = Math.min(left, batch.quantity);
+    await client.query('UPDATE invex.product_batches SET quantity = quantity - $2 WHERE id = $1', [batch.id, take]);
+    pieces.push({ batch_no: batch.batch_no, expiry_date: batch.expiry_date, qty: take });
+    left -= take;
+  }
+  return pieces;
+};
+
+// Move batches with a transfer: the pieces taken at the source land under the same batch_no at the destination
+// (an existing destination batch keeps its own expiry); anything the source batches could not cover, or a piece
+// whose batch_no is soft-deleted there, goes by the add rule.
+const transferBatches = async (client, productId, source, destination, qty, batchNo, tracked) => {
+  const pieces = await takeFromBatches(client, productId, source, qty, batchNo, tracked);
+  let rest = qty;
+  for (const piece of pieces) {
+    const merged = await client.query(
+      `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (product_id, location_id, batch_no)
+       DO UPDATE SET quantity = invex.product_batches.quantity + EXCLUDED.quantity
+       WHERE invex.product_batches.is_deleted = FALSE
+       RETURNING id`,
+      [productId, destination, piece.batch_no, piece.qty, piece.expiry_date]
+    );
+    if (merged.rowCount > 0) rest -= piece.qty;
+  }
+  if (rest > 0 && tracked) await addToBatches(client, productId, destination, rest, null, tracked);
+};
+
+/**
+ * Keep a tracked product's batches at one location in step with a stock change there (op 'add' | 'remove').
+ * `hint` ({ id }) names a preferred batch; it is ignored unless it belongs to this product at this location.
+ * For an untracked product only the hinted batch moves; with no valid hint it returns at once.
+ */
+const syncBatches = async (client, op, productId, locationId, qty, hint) => {
+  const amount = Number(qty);
+  if (!(amount > 0)) return;
+  const batchNo = await hintedBatchNo(client, productId, locationId, hint);
+  const tracked = await isTracked(client, productId);
+  if (!tracked && !batchNo) return;
+  if (op === 'add') await addToBatches(client, productId, locationId, amount, batchNo, tracked);
+  else await takeFromBatches(client, productId, locationId, amount, batchNo, tracked);
+};
+
+/**
  * Apply one stock movement inside the caller's transaction (pass `{ reverse: true }` to undo it).
  * `from` is the source location (the only location for INCREASE / DECREASE), `to` the destination.
+ * `batch` ({ id }) is an optional batch hint for the batch sync (for TRANSFER it names a batch at `from`).
  * Returns the stock row of the last step. Throws "Insufficient stock ..." when a removal cannot be covered.
  */
-const applyMovement = async (client, type, { productId, from, to, qty }, { reverse = false } = {}) => {
+const applyMovement = async (client, type, { productId, from, to, qty, batch }, { reverse = false } = {}) => {
   const steps = MOVEMENTS[type];
   if (!steps) throw new Error(`Unknown stock movement type: ${type}`);
 
@@ -167,6 +281,19 @@ const applyMovement = async (client, type, { productId, from, to, qty }, { rever
     const locationId = side === 'to' ? to : from;
     stock = await (adds ? incrementStock : decrementStock)(productId, locationId, qty, client);
   }
+
+  if (type === 'TRANSFER') {
+    const amount = Number(qty);
+    const batchNo = await hintedBatchNo(client, productId, from, batch);
+    const tracked = await isTracked(client, productId);
+    if (amount > 0 && (tracked || batchNo)) {
+      await transferBatches(client, productId, reverse ? to : from, reverse ? from : to, amount, batchNo, tracked);
+    }
+  } else {
+    const [[operation, side]] = steps;
+    const adds = (operation === 'add') !== reverse;
+    await syncBatches(client, adds ? 'add' : 'remove', productId, side === 'to' ? to : from, qty, batch);
+  }
   return stock;
 };
 
@@ -175,6 +302,7 @@ module.exports = {
   ORDER_TYPES,
   ADJUSTMENT_TYPES,
   applyMovement,
+  syncBatches,
   getStockByProduct,
   getStockByLocation,
   incrementStock,

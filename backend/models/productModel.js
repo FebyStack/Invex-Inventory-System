@@ -362,12 +362,17 @@ const findPrimaryLocationId = async (product_id) => {
 
 /**
  * Insert an INIT batch using a SKU pulled from the products row inline —
- * used by updateProduct when no INIT batch yet exists.
+ * used by updateProduct when no INIT batch yet exists. It holds the stock there that no other batch covers.
  */
 const insertInitialBatchFromProductSku = async (product_id, location_id, expiry_date) => {
   await query(
     `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-     VALUES ($1, $2, 'INIT-' || (SELECT sku FROM invex.products WHERE id = $1), 0, $3)`,
+     VALUES ($1, $2, 'INIT-' || (SELECT sku FROM invex.products WHERE id = $1),
+             GREATEST(0,
+               COALESCE((SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2), 0)
+               - COALESCE((SELECT SUM(quantity) FROM invex.product_batches
+                            WHERE product_id = $1 AND location_id = $2 AND is_deleted = FALSE), 0)),
+             $3)`,
     [product_id, location_id, expiry_date]
   );
 };

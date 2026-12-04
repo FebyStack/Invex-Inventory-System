@@ -137,7 +137,6 @@ exports.createOrder = async (req, res, next) => {
             product_id: item.product_id,
             location_id: destination_location_id,
             batch_no: item.batch_no,
-            quantity: item.quantity,
             expiry_date: item.expiry_date,
           });
           batchId = batch.id;
@@ -158,6 +157,7 @@ exports.createOrder = async (req, res, next) => {
           from: source_location_id,
           to: destination_location_id,
           qty: item.quantity,
+          batch: { id: batchId },
         });
         itemSkuRefs.push(stock.location_sku);
 
@@ -244,6 +244,7 @@ exports.deleteOrder = async (req, res, next) => {
           from: order.source_location_id,
           to: order.destination_location_id,
           qty: item.quantity,
+          batch: { id: item.batch_id },
         }, { reverse: true });
       }
 

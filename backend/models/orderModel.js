@@ -42,18 +42,17 @@ const updateOrderReference = async (client, id, reference_no) => {
 };
 
 /**
- * Create or update a product batch (UPSERT) for IN orders.
+ * Create or update a product batch (UPSERT) for IN orders. Its quantity stays as it is: the stock movement's
+ * batch sync adds the delivered quantity (stockModel.syncBatches).
  */
-const createBatch = async (client, { product_id, location_id, batch_no, quantity, expiry_date }) => {
+const createBatch = async (client, { product_id, location_id, batch_no, expiry_date }) => {
   const result = await client.query(
     `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-     VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (product_id, location_id, batch_no) 
-     DO UPDATE SET 
-       quantity = invex.product_batches.quantity + EXCLUDED.quantity,
-       expiry_date = EXCLUDED.expiry_date
+     VALUES ($1, $2, $3, 0, $4)
+     ON CONFLICT (product_id, location_id, batch_no)
+     DO UPDATE SET expiry_date = EXCLUDED.expiry_date
      RETURNING id, batch_no, expiry_date`,
-    [product_id, location_id, batch_no, quantity, expiry_date]
+    [product_id, location_id, batch_no, expiry_date]
   );
   return result.rows[0];
 };

@@ -218,7 +218,7 @@ exports.importStock = async (req, res, next) => {
           notes: notes || 'Imported via Locations page',
           user_id: req.user.id,
         });
-        await stockModel.incrementStock(product_id, a.location_id, a.quantity, client);
+        await stockModel.applyMovement(client, 'INCREASE', { productId: product_id, from: a.location_id, qty: a.quantity });
         adjustments.push(adj);
       }
       return adjustments;

@@ -147,6 +147,7 @@ exports.createAdjustment = async (req, res, next) => {
         from: location_id,
         to: to_location_id,
         qty,
+        batch: { id: batch_id },
       });
 
       return { adjustment: created, productName: name };
@@ -198,6 +199,7 @@ exports.deleteAdjustment = async (req, res, next) => {
         from: row.location_id,
         to: row.to_location_id,
         qty: row.quantity_change,
+        batch: { id: row.batch_id },
       }, { reverse: true });
 
       return row;

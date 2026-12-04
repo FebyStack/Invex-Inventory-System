@@ -103,16 +103,23 @@ test('stockOfProduct is scoped', async () => {
   assert.equal((await model.stockOfProduct(ids.widget, null)).length, 2);
 });
 
-test('expiringBatches counts upcoming batches even at quantity 0, and skips expired empty ones', async () => {
+test('expiringBatches: expiring is upcoming only (any quantity), expired is past expiry with stock, newest first', async () => {
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-                  VALUES ($1, $2, 'LOT-GONE', 0, CURRENT_DATE - 40), ($1, $2, 'LOT-STALE', 2, CURRENT_DATE - 40)`, [ids.widget, ids.storeA]);
+                  VALUES ($1, $2, 'LOT-GONE', 0, CURRENT_DATE - 40), ($1, $2, 'LOT-STALE', 2, CURRENT_DATE - 40),
+                         ($1, $2, 'LOT-RECENT', 1, CURRENT_DATE - 3)`, [ids.widget, ids.storeA]);
   const rows = await model.expiringBatches({ days: 30, locationId: ids.storeA });
   const lots = rows.map((r) => r.batch_no);
+  const expired = await model.expiringBatches({ days: null, locationId: ids.storeA, status: 'expired' });
+  const recent = await model.expiringBatches({ days: 10, locationId: ids.storeA, status: 'expired' });
+  const elsewhere = await model.expiringBatches({ days: null, locationId: ids.storeB, status: 'expired' });
+  await db.query(`DELETE FROM invex.product_batches WHERE batch_no IN ('LOT-GONE', 'LOT-STALE', 'LOT-RECENT')`);
   assert.ok(lots.includes('LOT-SOON'));
   assert.ok(lots.includes('LOT-EMPTY')); // upcoming, recorded quantity 0: still expiring
-  assert.ok(!lots.includes('LOT-GONE')); // expired and empty: nothing left
-  assert.ok(lots.includes('LOT-STALE')); // expired but still holds stock
-  await db.query(`DELETE FROM invex.product_batches WHERE batch_no IN ('LOT-GONE', 'LOT-STALE')`);
+  assert.ok(!lots.includes('LOT-GONE') && !lots.includes('LOT-STALE') && !lots.includes('LOT-RECENT')); // already expired
+  assert.deepEqual(expired.map((r) => r.batch_no), ['LOT-RECENT', 'LOT-STALE']); // empty LOT-GONE left out; newest first
+  assert.ok(expired.every((r) => r.days_until_expiry < 0 && r.quantity > 0));
+  assert.deepEqual(recent.map((r) => r.batch_no), ['LOT-RECENT']); // expired within the last 10 days
+  assert.ok(elsewhere.every((r) => r.location_name !== 'Store A')); // location scope
   assert.ok(!lots.includes('LOT-1'));
   const soon = rows.find((r) => r.batch_no === 'LOT-SOON');
   assert.equal(soon.days_until_expiry, 5);

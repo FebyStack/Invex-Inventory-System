@@ -10,7 +10,7 @@ const SLOW = ['pinakahinay mahalin', 'hinay mahalin', 'slow moving', 'slow mover
 const PHRASES = {
   low_stock: ['hapit na mahurot', 'ubos na', 'kulang og stock', 'kulang ug stock', 'low stock', 'malapit nang maubos', 'running low',
     'what is low', 'what s low', 'kinahanglan i order', 'need to order'],
-  expiring_batches: ['ma expire', 'mo expire', 'mag e expire', 'expire', 'expired', 'expiring', 'expiry'],
+  expiring_batches: ['ma expire', 'mo expire', 'mag e expire', 'expire', 'expired', 'expiring', 'expiry', 'naexpire'],
   orders: ['order', 'orders', 'transfer', 'transfers', 'gibalhin', 'ibinalhin', 'inilipat', 'nisulod', 'nigawas', 'lumabas', 'nilabas',
     'pumasok', 'received', 'incoming', 'outgoing'],
   top_movers: [...FAST, ...SLOW],
@@ -70,6 +70,15 @@ const CONNECTOR = /\s+(?:sa|sulod|ng|nga|ang|in|at|for|of|within|last|the)$/i;
 const PREPS = new Set(['sa', 'at', 'in', 'for']);
 
 const has = (q, phrases) => phrases.some((p) => q.includes(` ${p} `));
+
+// Already expired (past tense), unless a negation sits right before it ("not expired", "wala pa na-expire").
+const EXPIRED = /(?<=^| )(?:expired|naexpire|na expire|nag expire|lapas na|past (?:the |its )?expiry)(?= |$)/g;
+const NEGATED = /(?:^| )(?:not|dili|wala|hindi|di|isn t|aren t)(?: pa| pay| yet)? $/;
+/** asksExpired(question) -> true when it asks about batches already expired, not ones about to expire. */
+const asksExpired = (question) => {
+  const q = normalizeQuestion(question);
+  return [...q.matchAll(EXPIRED)].some((m) => !NEGATED.test(q.slice(0, m.index)));
+};
 
 /** namedPage(question) -> the PAGES entry an "open X" command names (by key or label, anywhere in the question), or null. */
 const namedPage = (question) => {
@@ -211,6 +220,7 @@ function matchRule(question, { role, locations = [] }) {
     }
   }
   if (hasProduct) args.product = product;
+  if (tool === 'expiring_batches' && asksExpired(question)) args.status = 'expired';
 
   const { names, tail } = findLocations(q, locations);
   if (names.size > 1 || (tail === 'other' && !hasProduct)) return null;
@@ -218,4 +228,4 @@ function matchRule(question, { role, locations = [] }) {
   return { tool, args };
 }
 
-module.exports = { matchRule, namedPage, asksAuditHistory, mentionedLocations, auditWords, asksRevenue };
+module.exports = { matchRule, namedPage, asksAuditHistory, mentionedLocations, auditWords, asksRevenue, asksExpired };

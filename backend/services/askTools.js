@@ -47,12 +47,16 @@ const TOOLS = [
   }),
   tool({
     name: 'expiring_batches', label: 'Expiring batches',
-    description: 'Batches that expire within a number of days, including expired ones that still have stock. Bisaya: unsay ma-expire, hapit na ma-expire, expired na.',
-    parameters: { days: int('Look-ahead in days.', 1, 365, 30), location },
+    description: 'Batch expiry, with status "expiring" (the default: batches that expire from today up to a number of days ahead) or "expired" (batches already past their expiry date that still hold stock; days then means expired within the last days, only when the question gives a time). Expiring, English: what expires this month, expiring soon; Tagalog: ano ang mag-e-expire, malapit nang mag-expire. Expired, English: what has expired, already expired, past expiry; Tagalog: ano ang nag-expire na, expired na. Bisaya: unsay ma-expire, hapit na ma-expire (expiring); unsay na-expire na, expired na, lapas na sa expiry (expired).',
+    parameters: {
+      status: { type: 'string', enum: ['expiring', 'expired'], description: 'expiring (default) or expired.' },
+      days: int('Look-ahead in days (expiring), or look-back (expired).', 1, 365, 30),
+      location,
+    },
     roles: ALL,
     columns: [...stockColumns.slice(0, 2), col('batch_no', 'Batch'), stockColumns[2], col('quantity', 'Quantity'), col('expiry_date', 'Expiry date'), col('days_until_expiry', 'Days left')],
     link: () => '/batches',
-    run: ({ args, locationId }) => askModel.expiringBatches({ days: args.days, locationId }),
+    run: ({ args, locationId }) => askModel.expiringBatches({ days: args.days, locationId, status: args.status }),
   }),
   tool({
     name: 'product_movements', label: 'Product movements',

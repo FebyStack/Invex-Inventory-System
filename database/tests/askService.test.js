@@ -736,6 +736,29 @@ test('retry without a remembered pick answers fresh with no hint', async () => {
   assert.ok(!bodies[0].messages[0].content.includes('the user said that was wrong'));
 });
 
+test('expired questions run status expired, by rule and over any AI pick; expiring questions never do', async () => {
+  for (const q of ['gae sab ko atong mga na expired na', 'expired na', 'i meant to say that its expired. NOt expiring']) {
+    const r = await run(boss(), q);
+    assert.equal(r.via, 'rule', q);
+    assert.deepEqual(r.source.params, { status: 'expired' }, q);
+    assert.equal(r.source.label, 'Expired batches');
+    assert.ok(r.rows.every((row) => row.days_until_expiry < 0 && row.quantity > 0), q);
+  }
+  // The AI says expiring for an expired question, and expired for an expiring one: the question wins both times.
+  groq(...agreed('expiring_batches', { status: 'expiring', days: 30 }));
+  const past = await run(boss(), 'lapas na ba sa expiry?');
+  assert.equal(past.via, 'checked');
+  assert.equal(past.source.params.status, 'expired');
+  assert.equal(past.source.params.days, undefined);
+  groq(...agreed('expiring_batches', { status: 'expired' }));
+  const ahead = await run(boss(), 'unsay mga batch nga hapit na, dili pa expired');
+  assert.equal(ahead.source.params.status, undefined);
+  assert.equal(ahead.source.label, 'Expiring batches');
+  // A time word bounds how far back; none or "karon" means no bound.
+  const week = await run(boss(), 'unsay na-expire sulod sa 7 ka adlaw');
+  assert.deepEqual(week.source.params, { status: 'expired', days: 7 });
+});
+
 test('time words override the AI\'s days with the exact window', async () => {
   groq(...agreed('orders', { days: 30 }));
   const r = await run(boss(), 'what came through in the last 4 days?');

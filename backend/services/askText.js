@@ -72,7 +72,8 @@ const span = (lang, w, style = 'past') => {
 const NO_ROWS = {
   stock_of_product: [({ product }, at) => `${product.name} has no stock${at}.`, ({ product }, at) => `Wala nay stock ang ${product.name}${at}.`],
   low_stock: [(_, at) => `Nothing is below reorder level${at}.`, (_, at) => `Walay produkto nga ubos sa reorder level${at}.`],
-  expiring_batches: [({ w }, at) => `No batch expires ${w('next')}${at}.`, ({ w }, at) => `Walay batch nga ma-expire ${w()}${at}.`],
+  expiring_batches: [({ args, w }, at) => (args.status === 'expired' ? `No expired batch still holds stock${at}.` : `No batch expires ${w('next')}${at}.`),
+    ({ args, w }, at) => (args.status === 'expired' ? `Walay na-expire nga batch nga naa pay stock${at}.` : `Walay batch nga ma-expire ${w()}${at}.`)],
   product_movements: [({ w, product }, at) => `No stock movement for ${product.name} ${w()}${at}.`,
     ({ w, product }, at) => `Walay lihok sa stock sa ${product.name} ${w()}${at}.`],
   orders: [({ args, w }, at) => `No ${args.type === 'TRANSFER' ? 'transfers' : 'orders'} ${w()}${at}.`,
@@ -93,7 +94,7 @@ const noRowsLine = (lang, { tool, args, product, loc, label, window }) => {
 const CHOICES = {
   stock_of_product: (a) => [`Stock of ${a.product}`, `Stock sa ${a.product}`],
   low_stock: () => ['Low stock', 'Low stock'],
-  expiring_batches: () => ['Expiring batches', 'Ma-expire nga batch'],
+  expiring_batches: (a) => (a.status === 'expired' ? ['Expired batches', 'Na-expire nga batch'] : ['Expiring batches', 'Ma-expire nga batch']),
   product_movements: (a) => [`Movements of ${a.product}`, `Lihok sa stock sa ${a.product}`],
   orders: (a) => ({ TRANSFER: ['Transfers', 'Mga transfer'], IN: ['Incoming orders', 'Order nga nisulod'],
     OUT: ['Outgoing orders', 'Order nga nigawas'] }[a.type] ?? ['Orders', 'Mga order']),
@@ -110,7 +111,7 @@ const choiceLabel = (lang, tool, args, window) => {
   const base = CHOICES[tool](args, PAGES.find((p) => p.key === args.page)?.label)[ceb ? 1 : 0];
   const at = args.location ? `${ceb ? ' sa ' : ' at '}${args.location}` : '';
   const w = window ?? (args.days === undefined ? null : { days: args.days });
-  return `${base}${at}${w ? ` ${span(lang, w, tool === 'expiring_batches' ? 'ahead' : 'past')}` : ''}`;
+  return `${base}${at}${w ? ` ${span(lang, w, tool === 'expiring_batches' && args.status !== 'expired' ? 'ahead' : 'past')}` : ''}`;
 };
 
 const chooseSystem = ({ role, today, locationNames, lang, hint }) => [

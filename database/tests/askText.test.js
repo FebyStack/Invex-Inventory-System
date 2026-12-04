@@ -50,6 +50,7 @@ const NO_ROWS = [
   ['stock_of_product', {}, 'Wala nay stock ang Hotdog{L}.', 'Hotdog has no stock{L}.'],
   ['low_stock', {}, 'Walay produkto nga ubos sa reorder level{L}.', 'Nothing is below reorder level{L}.'],
   ['expiring_batches', { days: 14 }, 'Walay batch nga ma-expire sulod sa 14 ka adlaw{L}.', 'No batch expires in the next 14 days{L}.'],
+  ['expiring_batches', { status: 'expired' }, 'Walay na-expire nga batch nga naa pay stock{L}.', 'No expired batch still holds stock{L}.'],
   ['product_movements', { days: 30 }, 'Walay lihok sa stock sa Hotdog sulod sa 30 ka adlaw{L}.', 'No stock movement for Hotdog in the last 30 days{L}.'],
   ['orders', { days: 7 }, 'Walay order sulod sa 7 ka adlaw{L}.', 'No orders in the last 7 days{L}.'],
   ['orders', { days: 7, type: 'IN' }, 'Walay order sulod sa 7 ka adlaw{L}.', 'No orders in the last 7 days{L}.'],
@@ -98,6 +99,9 @@ test('the clarify line and choice labels, in both languages', () => {
   assert.equal(choiceLabel('en', 'stock_of_product', { product: 'Hotdog', location: 'Cafeteria' }), 'Stock of Hotdog at Cafeteria');
   assert.equal(choiceLabel('en', 'orders', { type: 'TRANSFER', days: 30 }), 'Transfers in the last 30 days');
   assert.equal(choiceLabel('en', 'expiring_batches', { days: 7 }), 'Expiring batches within 7 days');
+  assert.equal(choiceLabel('en', 'expiring_batches', { status: 'expired' }), 'Expired batches');
+  assert.equal(choiceLabel('ceb', 'expiring_batches', { status: 'expired', days: 7 }), 'Na-expire nga batch sulod sa 7 ka adlaw');
+  assert.equal(choiceLabel('en', 'expiring_batches', { status: 'expired', days: 7 }), 'Expired batches in the last 7 days');
   assert.equal(choiceLabel('en', 'open_page', { page: 'stock-history' }), 'Open Stock History');
   assert.equal(choiceLabel('en', 'query_data', {}), 'Custom question');
   assert.equal(choiceLabel('ceb', 'query_data', {}), 'Lain nga pangutana');

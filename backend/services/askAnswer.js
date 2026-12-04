@@ -45,34 +45,41 @@ const SENTENCES = {
       + `Lowest: ${names}, ${q === 0 ? 'with none left.' : `with ${q} left.`} Order na bay.`;
   },
 
-  expiring_batches: ({ rows, ceb, lead, w }) => {
+  expiring_batches: ({ args, rows, ceb, lead, w }) => {
     const sorted = [...rows].sort((a, b) => int(a.days_until_expiry) - int(b.days_until_expiry));
+    // One batch always names its own location.
+    const own = (r) => (r.location_name ? (ceb ? ` sa ${r.location_name}` : ` at ${r.location_name}`) : '');
+    const k = new Set(sorted.map((r) => r.product_name)).size;
+    const of = ceb ? ` (${k === 1 ? 'usa' : k} ka produkto)` : ` (${k} ${k === 1 ? 'product' : 'products'})`;
+    if (args.status === 'expired') {
+      // Expired batches always hold stock; the most recent expiry leads.
+      const last = sorted[sorted.length - 1];
+      const { product_name: p, batch_no: b } = last;
+      const d = -int(last.days_until_expiry);
+      const q = int(last.quantity);
+      if (sorted.length === 1) {
+        return ceb ? `Usa ka batch ang na-expire na: ${q} ka ${p}, batch ${b}${own(last)}, ${d} ka adlaw ang nilabay.`
+          : `One batch has expired: ${q} ${p}, batch ${b}${own(last)}, ${d} days ago.`;
+      }
+      return ceb ? `${sorted.length} ka batch${of} ang na-expire na ug naa pay stock${lead}. Pinakabag-o ang ${p}, batch ${b}, na-expire ${d} ka adlaw ang nilabay, ${q} pa ang nabilin.`
+        : `${sorted.length} batches${of} have expired and still hold stock${lead}. Most recent: ${p}, batch ${b}, expired ${d} days ago, ${q} left.`;
+    }
     const [first] = sorted;
     const d = int(first.days_until_expiry);
     let phrase;
-    if (d < 0) phrase = ceb ? `na-expire na ${-d} ka adlaw ang nilabay` : `expired ${-d} days ago`;
-    else if (d === 0) phrase = ceb ? 'ma-expire karon' : 'expires today';
+    if (d === 0) phrase = ceb ? 'ma-expire karon' : 'expires today';
     else phrase = ceb ? `ma-expire sulod sa ${d} ka adlaw` : `expires in ${d} days`;
     const p = first.product_name;
     const b = first.batch_no;
-    let text;
     if (sorted.length === 1) {
       const qty = int(first.quantity);
-      // One batch always names its own location.
-      const loc = first.location_name ? (ceb ? ` sa ${first.location_name}` : ` at ${first.location_name}`) : '';
       // A batch whose recorded quantity is 0 is named without a count.
       const what = qty > 0 ? (ceb ? `${qty} ka ${p}` : `${qty} ${p}`) : p;
-      text = ceb ? `Usa ka batch ang ${phrase}: ${what}, batch ${b}${loc}.` : `One batch ${phrase}: ${what}, batch ${b}${loc}.`;
-    } else {
-      // "How many products expire?": say the batches and the different products they belong to.
-      const k = new Set(sorted.map((r) => r.product_name)).size;
-      const of = ceb ? ` (${k === 1 ? 'usa' : k} ka produkto)` : ` (${k} ${k === 1 ? 'product' : 'products'})`;
-      text = ceb ? `${sorted.length} ka batch${of} ang ma-expire ${w('ahead')}${lead}. Pinakauna ang ${p}, batch ${b}, ${phrase}.`
-        : `${sorted.length} batches${of} expire ${w('ahead')}${lead}. First: ${p}, batch ${b}, ${phrase}.`;
-      // A single batch already says it expired; with several, flag that some have.
-      if (sorted.some((r) => int(r.days_until_expiry) < 0)) text += ceb ? ' Naay na-expire na.' : ' Some have already expired.';
+      return ceb ? `Usa ka batch ang ${phrase}: ${what}, batch ${b}${own(first)}.` : `One batch ${phrase}: ${what}, batch ${b}${own(first)}.`;
     }
-    return text;
+    // "How many products expire?": say the batches and the different products they belong to.
+    return ceb ? `${sorted.length} ka batch${of} ang ma-expire ${w('ahead')}${lead}. Pinakauna ang ${p}, batch ${b}, ${phrase}.`
+      : `${sorted.length} batches${of} expire ${w('ahead')}${lead}. First: ${p}, batch ${b}, ${phrase}.`;
   },
 
   product_movements: ({ rows, ceb, lead, w }) => {

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 
 // askRules uses askModel.normalizeQuestion; loading askModel must never point a pool at Supabase.
 Object.assign(process.env, { DB_HOST: '/tmp', DB_NAME: 'invex_test', DB_SSL: 'false', NODE_ENV: 'test' });
-const { matchRule, mentionedLocations, auditWords, asksRevenue } = require('../../backend/services/askRules');
+const { matchRule, mentionedLocations, auditWords, asksRevenue, asksExpired } = require('../../backend/services/askRules');
 
 const locations = ['Laboratory 1', 'Laboratory 2', 'Cafeteria', 'Store A'];
 const rule = (question, role = 'staff') => matchRule(question, { role, locations });
@@ -24,7 +24,12 @@ const TABLE = [
   // expiring_batches
   ['unsa ang ma-expire?', { tool: 'expiring_batches', args: {} }],
   ['mo-expire sulod sa 7 ka adlaw', { tool: 'expiring_batches', args: {} }],
-  ['expired batches sa cafe', { tool: 'expiring_batches', args: { location: 'Cafeteria' } }],
+  ['expired batches sa cafe', { tool: 'expiring_batches', args: { location: 'Cafeteria', status: 'expired' } }],
+  ['gae sab ko atong mga na expired na', { tool: 'expiring_batches', args: { status: 'expired' } }],
+  ['expired na', { tool: 'expiring_batches', args: { status: 'expired' } }],
+  ['i meant to say that its expired. NOt expiring', { tool: 'expiring_batches', args: { status: 'expired' } }],
+  ['unsay ma-expire karong bulana', { tool: 'expiring_batches', args: {} }],
+  ['expiring, not expired', { tool: 'expiring_batches', args: {} }],
   ['what is expiring this month?', { tool: 'expiring_batches', args: {} }],
   ['ano ang mag-e-expire?', { tool: 'expiring_batches', args: {} }],
   // orders
@@ -182,4 +187,16 @@ test('activity phrasings pick recent_activity for admins, with days from the tim
   assert.equal(rule('ano ginawa ng admin sa products, may binura ba', 'super_admin'), null);
   // "what did we sell" is not activity.
   assert.equal(rule('what did we sell yesterday', 'super_admin'), null);
+});
+
+test('asksExpired: past-tense expiry forms, unless a negation sits right before them', () => {
+  for (const q of ['gae sab ko atong mga na expired na', 'expired na', 'i meant to say that its expired. NOt expiring', 'na-expire na',
+    'naexpire ba', 'nag-expire na', 'nag expire na ang gatas', 'lapas na sa expiry', 'nag-expired', 'already expired', 'past expiry',
+    'expired na ba?', 'expired, not expiring']) {
+    assert.equal(asksExpired(q), true, q);
+  }
+  for (const q of ['unsay ma-expire karong bulana', 'not expired', 'dili expired', 'wala pa na-expire', 'expiring, not expired',
+    'mag-expire na ba', 'not yet expired', 'hindi pa expired', 'what is expiring this month?']) {
+    assert.equal(asksExpired(q), false, q);
+  }
 });

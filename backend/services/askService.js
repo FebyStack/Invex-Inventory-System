@@ -9,7 +9,7 @@ const { PAGES, getTool, toolsForRole, toGroqTools, validateArgs, pickColumns } =
 const { detectLang, line, noRowsLine, chooseSystem, reviewSystem, choiceLabel } = require('./askText');
 const askSql = require('./askSql');
 const { answerHelp } = require('./askHelp');
-const { matchRule, namedPage, asksAuditHistory, mentionedLocations, auditWords, asksRevenue } = require('./askRules');
+const { matchRule, namedPage, asksAuditHistory, mentionedLocations, auditWords, asksRevenue, asksExpired } = require('./askRules');
 const { readTime, manilaToday, daysBetween } = require('./askTime');
 const { compose } = require('./askAnswer');
 const { resolveLocationScope, ROLES } = require('../middleware/roleMiddleware');
@@ -55,6 +55,14 @@ const samePick = (a, b) => a.tool.name === b.tool.name && canon(a.args) === cano
 const applyTime = (tool, args, question, today) => {
   const days = tool.parameters.days;
   if (!days) return { args, window: null };
+  const clampDays = (n) => Math.min(days.maximum, Math.max(days.minimum, n));
+  if (tool.name === 'expiring_batches' && args.status === 'expired') {
+    // Expired: no lower bound unless a time word reaches back ("karon" / today reaches back none).
+    const { days: _, ...rest } = args;
+    const past = readTime(question, { today });
+    const back = past ? past.days ?? daysBetween(past.from, today) : 0;
+    return back > 0 ? { args: { ...rest, days: clampDays(back) }, window: { days: clampDays(back) } } : { args: rest, window: null };
+  }
   const t = readTime(question, { today, ahead: tool.name === 'expiring_batches' });
   const clamp = (n) => Math.min(days.maximum, Math.max(days.minimum, n));
   if (!t) return { args, window: { days: args.days } };
@@ -145,6 +153,13 @@ async function ask({ user, question, history, choice, retry }) {
   // The question's audit words win over the pick's, like locations: one table / one action named replaces the AI's.
   // A super admin's activity pick that names a table and a change verb is an audit question.
   const { tables, actions } = auditWords(question);
+  // Expired or expiring is read from the question, never taken from the AI or memory.
+  const expired = asksExpired(question);
+  const placeStatus = (p) => {
+    if (p.tool.name !== 'expiring_batches') return;
+    const { status: _, ...rest } = p.args;
+    p.args = expired ? { ...rest, status: 'expired' } : rest;
+  };
   const placeAudit = (p) => {
     if (p.tool.name === 'recent_activity' && tables.length > 0 && actions.length > 0) {
       const audit = check({ name: 'audit_changes', args: { days: p.args.days, limit: p.args.limit } });
@@ -289,6 +304,7 @@ async function ask({ user, question, history, choice, retry }) {
       } else {
         for (const p of [pick, second]) {
           placeAudit(p);
+          placeStatus(p);
           const said = await placeLocation(p);
           if (said.length > 1) return whichLocation(said);
         }
@@ -308,6 +324,7 @@ async function ask({ user, question, history, choice, retry }) {
   if (!pick) return cantAnswer();
   if (FREE_TOOLS.has(pick.tool.name)) return free(pick.tool);
   placeAudit(pick);
+  placeStatus(pick);
   const said = await placeLocation(pick);
   if (said.length > 1) return whichLocation(said);
   const { tool } = pick;
@@ -367,8 +384,9 @@ async function ask({ user, question, history, choice, retry }) {
     throw err;
   }
   const rows = pickColumns(tool, found.slice(0, MAX_ROWS));
+  const label = args.status === 'expired' ? 'Expired batches' : tool.label;
   const ran = {
-    source: { tool: tool.name, label: tool.label, private: tool.private, params: args, link: tool.link(ctx) },
+    source: { tool: tool.name, label, private: tool.private, params: args, link: tool.link(ctx) },
     columns: tool.columns,
     rows,
     truncated: found.length > MAX_ROWS,
@@ -383,7 +401,7 @@ async function ask({ user, question, history, choice, retry }) {
   let answer;
   if (rows.length === 0) {
     outcome = 'no_rows';
-    answer = noRowsLine(lang, { tool: tool.name, args, product, loc, label: tool.label, window });
+    answer = noRowsLine(lang, { tool: tool.name, args, product, loc, label, window });
   } else if (tool.private) {
     answer = line(tool.name === 'audit_changes' ? 'private_audit' : 'private_activity', lang, { n: rows.length });
   } else {

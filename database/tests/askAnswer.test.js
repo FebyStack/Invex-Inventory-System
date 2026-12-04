@@ -73,17 +73,13 @@ test('low stock: one product, and at most two lowest named', () => {
 
 // ---- expiring_batches ----
 
-test('expiring: one batch, in days, today, already expired', () => {
+test('expiring: one batch, in days or today', () => {
   both({ tool: 'expiring_batches', args: { days: 30 }, rows: [batch('Bag', 'ASK-CHECK-1', 3, 12)] },
     'Usa ka batch ang ma-expire sulod sa 12 ka adlaw: 3 ka Bag, batch ASK-CHECK-1 sa Laboratory 1.',
     'One batch expires in 12 days: 3 Bag, batch ASK-CHECK-1 at Laboratory 1.');
   both({ tool: 'expiring_batches', args: { days: 30 }, rows: [batch('Bag', 'B-1', 3, 0)] },
     'Usa ka batch ang ma-expire karon: 3 ka Bag, batch B-1 sa Laboratory 1.',
     'One batch expires today: 3 Bag, batch B-1 at Laboratory 1.');
-  // One batch already says it expired, so no "some have expired" note.
-  both({ tool: 'expiring_batches', args: { days: 30 }, rows: [batch('Bag', 'B-1', 3, -4)] },
-    'Usa ka batch ang na-expire na 4 ka adlaw ang nilabay: 3 ka Bag, batch B-1 sa Laboratory 1.',
-    'One batch expired 4 days ago: 3 Bag, batch B-1 at Laboratory 1.');
 });
 
 test('expiring: several batches lead with the count, first by days left', () => {
@@ -91,9 +87,9 @@ test('expiring: several batches lead with the count, first by days left', () => 
     rows: [batch('Milk', 'M-2', 5, 20), batch('Bag', 'B-1', 3, 12)] },
   '2 ka batch (2 ka produkto) ang ma-expire sulod sa 30 ka adlaw sa Laboratory 1. Pinakauna ang Bag, batch B-1, ma-expire sulod sa 12 ka adlaw.',
   '2 batches (2 products) expire within 30 days at Laboratory 1. First: Bag, batch B-1, expires in 12 days.');
-  both({ tool: 'expiring_batches', args: { days: 7 }, rows: [batch('Milk', 'M-2', 5, 2), batch('Bag', 'B-1', 3, -1)] },
-    '2 ka batch (2 ka produkto) ang ma-expire sulod sa 7 ka adlaw. Pinakauna ang Bag, batch B-1, na-expire na 1 ka adlaw ang nilabay. Naay na-expire na.',
-    '2 batches (2 products) expire within 7 days. First: Bag, batch B-1, expired 1 days ago. Some have already expired.');
+  both({ tool: 'expiring_batches', args: { days: 7 }, rows: [batch('Milk', 'M-2', 5, 2), batch('Bag', 'B-1', 3, 0)] },
+    '2 ka batch (2 ka produkto) ang ma-expire sulod sa 7 ka adlaw. Pinakauna ang Bag, batch B-1, ma-expire karon.',
+    '2 batches (2 products) expire within 7 days. First: Bag, batch B-1, expires today.');
 });
 
 test('expiring: one batch always names its own location', () => both(
@@ -232,3 +228,21 @@ test('expiring: a batch with no recorded quantity is named without a count', () 
   { tool: 'expiring_batches', args: { days: 30 }, rows: [batch('Extension', 'INIT-1', 0, 27)] },
   'Usa ka batch ang ma-expire sulod sa 27 ka adlaw: Extension, batch INIT-1 sa Laboratory 1.',
   'One batch expires in 27 days: Extension, batch INIT-1 at Laboratory 1.'));
+
+// ---- expired batches (status expired: past expiry, still holding stock) ----
+
+test('expired: one batch', () => {
+  both({ tool: 'expiring_batches', args: { status: 'expired' }, rows: [batch('Milk', 'M-1', 4, -6)] },
+    'Usa ka batch ang na-expire na: 4 ka Milk, batch M-1 sa Laboratory 1, 6 ka adlaw ang nilabay.',
+    'One batch has expired: 4 Milk, batch M-1 at Laboratory 1, 6 days ago.');
+});
+
+test('expired: several batches lead with the most recent expiry', () => {
+  const rows = [batch('Milk', 'M-1', 4, -40), batch('Bag', 'B-1', 2, -3), batch('Milk', 'M-2', 1, -10)];
+  both({ tool: 'expiring_batches', args: { status: 'expired' }, rows, locationName: 'Laboratory 1' },
+    '3 ka batch (2 ka produkto) ang na-expire na ug naa pay stock sa Laboratory 1. Pinakabag-o ang Bag, batch B-1, na-expire 3 ka adlaw ang nilabay, 2 pa ang nabilin.',
+    '3 batches (2 products) have expired and still hold stock at Laboratory 1. Most recent: Bag, batch B-1, expired 3 days ago, 2 left.');
+  both({ tool: 'expiring_batches', args: { status: 'expired', days: 14 }, rows: [batch('Milk', 'M-1', 4, -5), batch('Milk', 'M-2', 1, -9)] },
+    '2 ka batch (usa ka produkto) ang na-expire na ug naa pay stock. Pinakabag-o ang Milk, batch M-1, na-expire 5 ka adlaw ang nilabay, 4 pa ang nabilin.',
+    '2 batches (1 product) have expired and still hold stock. Most recent: Milk, batch M-1, expired 5 days ago, 4 left.');
+});

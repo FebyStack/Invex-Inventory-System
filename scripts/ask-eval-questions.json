@@ -1251,5 +1251,38 @@
       "args": {}
     },
     "note": "[ceb] vague: should ask which one"
+  },
+  {
+    "q": "gae sab ko atong mga na expired na",
+    "role": "staff",
+    "expect": {
+      "tool": "expiring_batches",
+      "args": {
+        "status": "expired"
+      }
+    },
+    "note": "[ceb] real question 2026-12-04: already expired, not expiring"
+  },
+  {
+    "q": "expired na",
+    "role": "staff",
+    "expect": {
+      "tool": "expiring_batches",
+      "args": {
+        "status": "expired"
+      }
+    },
+    "note": "[ceb] real question 2026-12-04"
+  },
+  {
+    "q": "i meant to say that its expired. NOt expiring",
+    "role": "staff",
+    "expect": {
+      "tool": "expiring_batches",
+      "args": {
+        "status": "expired"
+      }
+    },
+    "note": "[en] real question 2026-12-04: expired, not expiring"
   }
 ]

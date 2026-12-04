@@ -107,21 +107,24 @@ const stockOfProduct = (productId, locationId) => rowsOf(
     WHERE ps.product_id = $1 AND ps.location_sku IS NOT NULL AND ($2::int IS NULL OR ps.location_id = $2)
     ORDER BY l.name LIMIT ${MAX_ROWS}`, [productId, locationId]);
 
-const expiringBatches = ({ days, locationId }) => rowsOf(
-  `SELECT p.name AS product_name, COALESCE(ps.location_sku, p.sku) AS sku, pb.batch_no, l.name AS location_name, pb.quantity,
+// expiring: expiry from today to today + days, any recorded quantity (batch quantities are often left at 0).
+// expired: past expiry and still holding stock, newest expiry first; days (or null for no limit) looks back.
+const expiringBatches = ({ days, locationId, status = 'expiring' }) => rowsOf(
+  `WITH t AS (SELECT (now() AT TIME ZONE 'Asia/Manila')::date AS today)
+   SELECT p.name AS product_name, COALESCE(ps.location_sku, p.sku) AS sku, pb.batch_no, l.name AS location_name, pb.quantity,
           to_char(pb.expiry_date, 'YYYY-MM-DD') AS expiry_date,
-          (pb.expiry_date - (now() AT TIME ZONE 'Asia/Manila')::date)::int AS days_until_expiry
-     FROM invex.product_batches pb
+          (pb.expiry_date - t.today)::int AS days_until_expiry
+     FROM t, invex.product_batches pb
      JOIN invex.products p ON p.id = pb.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = pb.location_id AND l.is_deleted = FALSE
      LEFT JOIN invex.product_stock ps ON ps.product_id = pb.product_id AND ps.location_id = pb.location_id
     WHERE pb.is_deleted = FALSE
-      AND pb.expiry_date <= (now() AT TIME ZONE 'Asia/Manila')::date + $1::int
-      -- Upcoming batches count whatever their recorded quantity (the Reports page lists them too, and batch
-      -- quantities are often left at 0); a batch already past its date counts only while it still holds stock.
-      AND (pb.expiry_date >= (now() AT TIME ZONE 'Asia/Manila')::date OR pb.quantity > 0)
+      AND CASE WHEN $3::text = 'expired'
+               THEN pb.expiry_date < t.today AND pb.quantity > 0 AND ($1::int IS NULL OR pb.expiry_date >= t.today - $1::int)
+               ELSE pb.expiry_date BETWEEN t.today AND t.today + $1::int END
       AND ($2::int IS NULL OR pb.location_id = $2)
-    ORDER BY pb.expiry_date, p.name LIMIT ${MAX_ROWS}`, [days, locationId]);
+    ORDER BY CASE WHEN $3::text = 'expired' THEN pb.expiry_date END DESC, pb.expiry_date, p.name LIMIT ${MAX_ROWS}`,
+  [days ?? null, locationId, status]);
 
 // A naive TIMESTAMP column as an Asia/Manila calendar date, whatever the session time zone is.
 const manilaDate = (col) => `((${col} AT TIME ZONE current_setting('TimeZone')) AT TIME ZONE 'Asia/Manila')::date`;

@@ -53,7 +53,8 @@ async function generateSummary(req, res) {
 
   const rows = await model.list(locationId, horizon);
   const locationName = locationId ? await locationModel.getNameById(locationId) : 'All locations';
-  const { summary, model: modelName } = await ai.generate(rows, horizon, locationName);
+  const today = await model.today();
+  const { summary, model: modelName } = await ai.generate(rows, horizon, locationName, today);
   const entry = await withTransaction(async client => {
     const saved = await model.saveSummary(client, locationId, horizon, summary, modelName, req.user.id);
     if (!saved) return null;

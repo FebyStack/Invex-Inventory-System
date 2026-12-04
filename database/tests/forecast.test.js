@@ -1,4 +1,4 @@
-const { before, after, test } = require('node:test');
+const { before, after, test, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const { DB, rebuild, seed, connect } = require('./setup');
@@ -14,7 +14,8 @@ Object.assign(process.env, {
 const app = require('../../backend/src/app');
 const config = require('../../backend/src/config/env');
 const { pool } = require('../../backend/src/config/db');
-const { GROQ_URL } = require('../../backend/services/forecastAiService');
+const { GROQ_URL, TIMEOUT_MS } = require('../../backend/services/groqClient');
+const ai = require('../../backend/services/forecastAiService');
 const { assertLocal, seedDemo, clearDemo } = require('../../scripts/seed-demo-history');
 
 let db, ids, server, base;
@@ -30,16 +31,36 @@ function request(path, { token = auth(), body } = {}) {
   });
 }
 
+// daysAgo counts back from today's Asia/Manila date, the day the forecast counts from (noon, so no time zone edge).
 async function addOrder(location, product, quantity, daysAgo, type = 'OUT') {
   const { rows: [order] } = await db.query(`
     INSERT INTO invex.orders (order_type, user_id, source_location_id, destination_location_id, order_date)
     VALUES ($4::varchar, $1,  CASE WHEN $4::varchar = 'OUT' THEN $2::int END,
-                     CASE WHEN $4::varchar = 'IN' THEN $2::int END, CURRENT_DATE - $3::int)
+                     CASE WHEN $4::varchar = 'IN' THEN $2::int END,
+                     ((now() AT TIME ZONE 'Asia/Manila')::date - $3::int + time '12:00')
+                       AT TIME ZONE 'Asia/Manila' AT TIME ZONE current_setting('TimeZone'))
     RETURNING id
   `, [ids.user, location, daysAgo, type]);
-  await db.query('INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) VALUES ($1, $2, $3, 10)',
+  const { rows: [item] } = await db.query(
+    'INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) VALUES ($1, $2, $3, 10) RETURNING id',
     [order.id, product, quantity]);
+  return { order: order.id, item: item.id };
 }
+
+// Runs work inside a transaction that is always rolled back, so the shared fixture rows stay as they are.
+async function rolledBack(work) {
+  await db.query('BEGIN');
+  try {
+    await work();
+  } finally {
+    await db.query('ROLLBACK');
+  }
+}
+
+const gadgetA = async (historyDays) => (await db.query(`
+  SELECT invex.fn_avg_daily_usage($1, $2${historyDays ? ', $3' : ''})::float8 AS usage,
+         (SELECT trend FROM invex.vw_stock_forecast WHERE product_id = $1 AND location_id = $2) AS trend
+`, [ids.gadget, ids.storeA, ...(historyDays ? [historyDays] : [])])).rows[0];
 
 before(async () => {
   rebuild();
@@ -111,6 +132,7 @@ test('API and exports enforce location scope and validate the horizon', async ()
 test('AI summary is optional, validates responses, saves once and enforces cooldown', async () => {
   assert.equal((await request('/forecast/summary', { body: {} })).status, 503);
   assert.equal((await (await request('/forecast/summary')).json()).data, null);
+  const { rows: [{ today }] } = await db.query("SELECT to_char((now() AT TIME ZONE 'Asia/Manila')::date, 'YYYY-MM-DD') AS today");
   const original = global.fetch;
   let content = ' ';
   let calls = 0;
@@ -122,6 +144,7 @@ test('AI summary is optional, validates responses, saves once and enforces coold
     const { products } = JSON.parse(messages[1].content);
     assert.equal(products[0].sku, 'E-A');
     assert.equal(products.some(row => row.sku === 'G-A'), false);
+    assert.equal(JSON.parse(messages[1].content).today, today);
     assert.equal('unit_price' in products[0], false);
     return Promise.resolve(Response.json({ choices: [{ message: { content } }] }));
   };
@@ -168,5 +191,92 @@ test('demo history is confined to local copies and leaves stock quantities uncha
     assert.equal(await total(), initial);
   } finally {
     await db.query('ROLLBACK');
+  }
+});
+
+test('trend stays null until there are 28 days of history', async () => {
+  await rolledBack(async () => {
+    for (let day = 0; day < 20; day++) await addOrder(ids.storeA, ids.gadget, 1, day);
+    assert.deepEqual(await gadgetA(), { usage: 1, trend: null });
+    for (let day = 20; day < 28; day++) await addOrder(ids.storeA, ids.gadget, 1, day);
+    assert.deepEqual(await gadgetA(), { usage: 1, trend: 'steady' });
+    const { rows } = await db.query('SELECT trend FROM invex.vw_stock_forecast WHERE product_id = $1', [ids.widget]);
+    assert.ok(rows.every(row => row.trend === null), 'widget has 14 days of history');
+  });
+});
+
+test('usage counts at most the last 90 days, or p_history_days', async () => {
+  await rolledBack(async () => {
+    await addOrder(ids.storeA, ids.gadget, 1000, 200);
+    await addOrder(ids.storeA, ids.gadget, 90, 0);
+    assert.equal((await gadgetA()).usage, 1);
+    assert.equal((await gadgetA(30)).usage, 3);
+  });
+});
+
+test('soft-deleted orders and order items are not demand', async () => {
+  await rolledBack(async () => {
+    await addOrder(ids.storeA, ids.gadget, 28, 13);
+    const order = await addOrder(ids.storeA, ids.gadget, 500, 5);
+    const item = await addOrder(ids.storeA, ids.gadget, 700, 4);
+    await db.query('UPDATE invex.orders SET is_deleted = true WHERE id = $1', [order.order]);
+    await db.query('UPDATE invex.order_items SET is_deleted = true WHERE id = $1', [item.item]);
+    assert.equal((await gadgetA()).usage, 2);
+  });
+});
+
+test('the Groq request is capped at 30 rows of allowed fields and the reply at 1,500 characters', async () => {
+  const rows = Array.from({ length: 35 }, (_, i) => ({
+    product_id: i, product_name: `P${i}`, sku: `S${i}`, unit_of_measure: 'pcs', location_id: 1,
+    location_name: 'Store A', on_hand: 10, reorder_level: 5, avg_daily_usage: 1, days_left: 35 - i,
+    runs_out_on: '2026-12-31', suggested_reorder: 20, trend: null, unit_price: 99,
+  }));
+  const original = global.fetch;
+  let body;
+  config.groq.apiKey = 'stub';
+  global.fetch = (url, init) => {
+    body = JSON.parse(init.body);
+    return Promise.resolve(Response.json({ choices: [{ message: { content: `  ${'x'.repeat(2000)}  ` } }] }));
+  };
+  try {
+    const { summary, model } = await ai.generate(rows, 30, 'Store A', '2026-12-04');
+    assert.equal(summary, 'x'.repeat(1500));
+    assert.equal(model, config.groq.forecastModel);
+    assert.equal(body.model, config.groq.forecastModel);
+    assert.equal(body.max_tokens, 400);
+    const input = JSON.parse(body.messages[1].content);
+    assert.deepEqual(Object.keys(input), ['location', 'horizon_days', 'today', 'products']);
+    assert.equal(input.today, '2026-12-04');
+    assert.equal(input.products.length, 30);
+    assert.equal(input.products[0].sku, 'S34');
+    assert.deepEqual(Object.keys(input.products[0]).sort(), ['days_left', 'name', 'on_hand', 'runs_out_on', 'sku',
+      'suggested_reorder', 'trend', 'unit', 'used_per_day']);
+  } finally {
+    global.fetch = original;
+    config.groq.apiKey = '';
+  }
+});
+
+test('Groq 429 is AI_BUSY; a 500 or a timeout is AI_UNAVAILABLE', async () => {
+  const rows = [{ product_name: 'P', sku: 'S', avg_daily_usage: 1, days_left: 3, trend: null }];
+  const original = global.fetch;
+  config.groq.apiKey = 'stub';
+  const failsWith = (code) => (error) => error.extra.code === code;
+  try {
+    global.fetch = () => Promise.resolve(Response.json({ error: { message: 'rate limit' } }, { status: 429 }));
+    await assert.rejects(ai.generate(rows, 30, 'Store A', '2026-12-04'), failsWith('AI_BUSY'));
+    global.fetch = () => Promise.resolve(Response.json({ error: { message: 'boom' } }, { status: 500 }));
+    await assert.rejects(ai.generate(rows, 30, 'Store A', '2026-12-04'), failsWith('AI_UNAVAILABLE'));
+    mock.timers.enable({ apis: ['setTimeout'] });
+    global.fetch = (url, init) => new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+    const pending = ai.generate(rows, 30, 'Store A', '2026-12-04');
+    mock.timers.tick(TIMEOUT_MS);
+    await assert.rejects(pending, failsWith('AI_UNAVAILABLE'));
+  } finally {
+    mock.timers.reset();
+    global.fetch = original;
+    config.groq.apiKey = '';
   }
 });

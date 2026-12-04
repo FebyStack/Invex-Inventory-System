@@ -4,7 +4,7 @@ const jwt = require('jsonwebtoken');
 const { DB, rebuild, seed, connect } = require('./setup');
 
 Object.assign(process.env, {
-  NODE_ENV: 'test', JWT_SECRET: 'local-forecast-test-secret-at-least-32-characters',
+  NODE_ENV: 'test',
   DATABASE_URL: '', SUPABASE_DB_URL: '', SUPABASE_URL: '', SUPABASE_SECRET_KEY: '',
   SUPABASE_SERVICE_ROLE_KEY: '', DB_HOST: DB.host, DB_PORT: String(DB.port),
   DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,

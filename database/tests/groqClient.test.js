@@ -1,3 +1,4 @@
+require('./env');
 const { test, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const config = require('../../backend/src/config/env');

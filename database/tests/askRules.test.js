@@ -1,4 +1,5 @@
 // backend/services/askRules.js: phrase rules that pick a query before any AI call. Pure, no database. Run: pnpm test
+require('./env');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 

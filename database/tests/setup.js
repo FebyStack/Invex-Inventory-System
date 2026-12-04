@@ -4,6 +4,7 @@
 //
 // Needs a local PostgreSQL and the psql / createdb / dropdb commands. Defaults fit macOS (socket in /tmp,
 // user postgres, no password); elsewhere set TEST_DB_HOST=localhost and TEST_DB_PASSWORD.
+require('./env');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');

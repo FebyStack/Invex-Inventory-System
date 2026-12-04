@@ -8,7 +8,7 @@
 // Run: node scripts/ask-answers.js
 Object.assign(process.env, {
   DB_HOST: '/tmp', DB_PORT: '5432', DB_NAME: 'invex_ask', DB_USER: 'postgres', DB_PASSWORD: '', DB_SSL: 'false', DB_SSL_CA: '',
-  SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', DATABASE_URL: '', SUPABASE_DB_URL: '', NODE_ENV: 'test',
+  SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', JWT_SECRET: require('crypto').randomBytes(32).toString('hex'), DATABASE_URL: '', SUPABASE_DB_URL: '', NODE_ENV: 'test',
 });
 const { db } = require('../backend/src/config/env');
 

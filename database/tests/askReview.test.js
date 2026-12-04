@@ -1,4 +1,5 @@
 // scripts/ask-review.js: grouping and the report, from rows in memory. No database. Run: pnpm test
+require('./env');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 

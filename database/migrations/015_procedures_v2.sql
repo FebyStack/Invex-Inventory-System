@@ -212,6 +212,16 @@ BEGIN
 END;
 $$;
 
+-- New functions are executable by PUBLIC by default. These change stock or lock rows: only the app's login (their
+-- owner) calls them, so the read-only invex_ask_reader and Supabase's API roles cannot.
+REVOKE EXECUTE ON FUNCTION
+    invex.fn_batches_add(INTEGER, INTEGER, INTEGER, TEXT, BOOLEAN),
+    invex.fn_batches_take(INTEGER, INTEGER, INTEGER, TEXT, BOOLEAN, INTEGER),
+    invex.fn_sync_batches(TEXT, INTEGER, INTEGER, INTEGER, INTEGER),
+    invex.fn_move_batches(INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, BOOLEAN),
+    invex.fn_validate_stock_out(INTEGER, INTEGER, INTEGER)
+FROM PUBLIC;
+
 -- ---------------------------------------------------------------- the five procedures
 -- None of them commits: the caller opens the transaction, so a RAISE undoes everything the procedure did.
 -- Each one records p_user_id as the author of its audit rows (app.user_id, read by fn_audit_row).

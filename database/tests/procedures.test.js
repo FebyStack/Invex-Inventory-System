@@ -242,3 +242,12 @@ it('the procedures record their user as the author of the audit rows', async () 
                                  AND changed_at >= now() - interval '1 minute' AND changed_by IS NOT NULL`);
   assert.deepEqual(authors, [{ changed_by: ids.user }]);
 });
+
+it('only the app\'s login may run the stock functions; the read-only Ask login may not', async () => {
+  const callable = await rows(`SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                                WHERE n.nspname = 'invex'
+                                  AND p.proname IN ('fn_batches_add', 'fn_batches_take', 'fn_sync_batches',
+                                                    'fn_move_batches', 'fn_validate_stock_out')
+                                  AND has_function_privilege('invex_ask_reader', p.oid, 'EXECUTE')`);
+  assert.deepEqual(callable, []);
+});

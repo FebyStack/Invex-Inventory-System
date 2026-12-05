@@ -172,9 +172,9 @@
 }
 .needs-row {
   display: grid;
-  grid-template-columns: 1fr 140px 100px 80px;
+  grid-template-columns: 4px 1fr 140px 100px 80px;
   align-items: center;
-  padding: 14px 18px;
+  padding: 14px 18px 14px 0;
   border-bottom: 1px solid var(--border);
   font-size: 13px;
   gap: 12px;
@@ -186,7 +186,7 @@
   background: var(--warning);
   margin-left: 0;
 }
-
+.needs-row.critical::before { background: var(--danger); }
 .needs-row.ok::before       { background: var(--success); }
 
 .needs-name { color: var(--fg-1); font-weight: 500; }

@@ -102,14 +102,14 @@ const getStockByCategory = async () => {
   const result = await query(`
     SELECT
       c.name AS category_name,
+      c.color AS category_color,
       COALESCE(SUM(ps.quantity), 0)::bigint AS total_quantity
     FROM invex.categories c
     LEFT JOIN invex.products p ON c.id = p.category_id AND p.is_deleted = FALSE
     LEFT JOIN invex.product_stock ps ON p.id = ps.product_id
     WHERE c.is_deleted = FALSE
-    GROUP BY c.name
-    HAVING COALESCE(SUM(ps.quantity), 0) > 0
-    ORDER BY total_quantity DESC
+    GROUP BY c.id, c.name, c.color
+    ORDER BY total_quantity DESC, c.name ASC
   `);
   return result.rows;
 };

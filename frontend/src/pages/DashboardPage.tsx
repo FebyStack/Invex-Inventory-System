@@ -10,7 +10,7 @@ import { Skeleton, SkeletonCards } from '@/components/Skeleton';
 type Summary = { totalProducts: number; lowStock: number; outOfStock: number; ordersThisWeek: number; ordersLastWeek: number; activeLocations: number; productsAdded7d: number };
 type Point = { date: string; in: number; out: number };
 type Activity = { movement_date: string; product_name: string; quantity_change: number; source_type: string };
-type Category = { category_name: string; total_quantity: number | string };
+type Category = { category_name: string; category_color?: string | null; total_quantity: number | string };
 type Dashboard = { summary: Summary; recentActivity: Activity[]; charts: { stockMovementSeries: Point[]; stockByCategory: Category[] } };
 type LowStock = { product_id: number; product_name: string; sku: string; current_stock: number | string; reorder_level: number };
 
@@ -99,27 +99,40 @@ function AreaChart({ series, days }: { series: Point[]; days: number }) {
   );
 }
 
-// Inventory bin-tag palette from the old dashboard.
-const PALETTE = ['#F5F5F1', '#B4B4B0', '#8E8E92', '#7892A3', '#9AA8B8', '#6F7E8A', '#C7C7C3', '#5F6368'];
+// Fallback only when a category has no saved color.
+const PALETTE = ['#7892A3', '#88A37C', '#C97879', '#9088B0', '#B68563', '#6F7E8A', '#A7A7A2', '#5F6368'];
 
 function CategoryDonut({ categories }: { categories: Category[] }) {
-  const data = categories.map((c) => ({ name: c.category_name, value: Number(c.total_quantity || 0) })).filter((c) => c.value > 0);
+  const data = categories.map((c, i) => ({
+    name: c.category_name,
+    value: Number(c.total_quantity || 0),
+    color: c.category_color || PALETTE[i % PALETTE.length],
+  }));
   if (data.length === 0) {
-    return <svg id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }}><text x="140" y="140" textAnchor="middle" fill="var(--fg-4)" fontSize="12">No stock data</text></svg>;
+    return <svg id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }}><text x="140" y="140" textAnchor="middle" fill="var(--fg-4)" fontSize="12">No categories</text></svg>;
   }
   const total = data.reduce((s, d) => s + d.value, 0);
   const cx = 140, cy = 140, r = 100, ir = 64;
   // Each slice starts where the previous ones end, beginning at 12 o'clock.
-  const starts = data.map((_, i) => -Math.PI / 2 + (data.slice(0, i).reduce((sum, d) => sum + d.value, 0) / total) * Math.PI * 2);
+  const starts = data.map((_, i) => -Math.PI / 2 + (data.slice(0, i).reduce((sum, d) => sum + d.value, 0) / (total || 1)) * Math.PI * 2);
   const slices = data.map((d, i) => {
+    if (total === 0) {
+      const slice = (Math.PI * 2) / data.length;
+      const a0 = -Math.PI / 2 + i * slice;
+      const a1 = a0 + slice - 0.0001;
+      const p = (rad: number, a: number) => `${cx + rad * Math.cos(a)},${cy + rad * Math.sin(a)}`;
+      const dPath = `M${p(r, a0)} A${r},${r} 0 ${slice > Math.PI ? 1 : 0} 1 ${p(r, a1)} L${p(ir, a1)} A${ir},${ir} 0 ${slice > Math.PI ? 1 : 0} 0 ${p(ir, a0)} Z`;
+      return <path key={d.name} d={dPath} fill={d.color} opacity="0.92"><title>{`${d.name}: ${fmtNum(d.value)}`}</title></path>;
+    }
     const slice = (d.value / total) * Math.PI * 2;
+    if (slice <= 0) return null;
     const a0 = starts[i], a1 = a0 + slice;
     const large = slice > Math.PI ? 1 : 0;
     // A single category is a full ring: stop just short of 2π so the arc still draws.
     const b1 = data.length === 1 ? a1 - 0.0001 : a1;
     const p = (rad: number, a: number) => `${cx + rad * Math.cos(a)},${cy + rad * Math.sin(a)}`;
     const dPath = `M${p(r, a0)} A${r},${r} 0 ${large} 1 ${p(r, b1)} L${p(ir, b1)} A${ir},${ir} 0 ${large} 0 ${p(ir, a0)} Z`;
-    return <path key={d.name} d={dPath} fill={PALETTE[i % PALETTE.length]} opacity="0.92"><title>{`${d.name}: ${fmtNum(d.value)}`}</title></path>;
+    return <path key={d.name} d={dPath} fill={d.color} opacity="0.92"><title>{`${d.name}: ${fmtNum(d.value)}`}</title></path>;
   });
   return (
     <>
@@ -129,12 +142,12 @@ function CategoryDonut({ categories }: { categories: Category[] }) {
         <text x={cx} y={cy + 16} textAnchor="middle" fill="var(--fg-4)" fontSize="11" fontFamily="DM Mono, monospace" letterSpacing="0.5">UNITS</text>
       </svg>
       <div id="pie-legend" style={{ flex: 1, paddingLeft: 32, maxHeight: 280, overflowY: 'auto' }}>
-        {data.map((d, i) => (
+        {data.map((d) => (
           <div key={d.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
-            <span style={{ width: 10, height: 10, borderRadius: 2, background: PALETTE[i % PALETTE.length], flexShrink: 0 }} />
+            <span style={{ width: 10, height: 10, borderRadius: 2, background: d.color, flexShrink: 0 }} />
             <span style={{ flex: 1, color: 'var(--fg-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
             <span style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 12, color: 'var(--fg-3)' }}>{fmtNum(d.value)}</span>
-            <span style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 11, color: 'var(--fg-4)', minWidth: 42, textAlign: 'right' }}>{((d.value / total) * 100).toFixed(1)}%</span>
+            <span style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 11, color: 'var(--fg-4)', minWidth: 42, textAlign: 'right' }}>{total > 0 ? ((d.value / total) * 100).toFixed(1) : '0.0'}%</span>
           </div>
         ))}
       </div>
@@ -250,15 +263,8 @@ export default function DashboardPage() {
                 </span>
               </div>
               <div className="needs-list" id="alerts-container">
-                {low.loading && !low.data ? Array.from({length:4}).map((_,i)=>(
-                  <div className="needs-row" key={i} aria-hidden="true">
-                    <div><Skeleton width="55%" height={12} /></div>
-                    <div><Skeleton width={90} height={12} /></div>
-                    <div><Skeleton width={60} height={12} style={{ marginLeft: 'auto' }} /></div>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}><Skeleton width={58} height={24} radius={999} /></div>
-                  </div>
-                )) : low.error ? note('Could not load alerts.')
-                  : !low.data ? note('Could not load alerts.')
+                {low.error ? note('Could not load alerts.')
+                  : !low.data ? note('Scanning for alerts…')
                   : items.length === 0 ? note('All stock levels healthy', '32px')
                   : items.slice(0, 6).map((p) => {
                     const stock = Number(p.current_stock || 0);

@@ -96,8 +96,8 @@ Demo history on a local copy only: `DB_HOST=/tmp DB_NAME=<copy> node scripts/see
   runbook `~/Desktop/Invex/supabase-014.sql`; `vw_batch_drift` exists on Supabase 2026-12-04, so 014 was run).
 - **Notification scans**: stock writes call `notificationService.requestScan()` (never throws). `runScan` runs one scan
   at a time and queues at most one rerun.
-- **Frontend**: React + Vite + TypeScript in `frontend/src` (Leo, 2026-11-30; the old HTML pages are kept untouched in
-  `frontend-legacy/`). Token, refresh token and user live in `sessionStorage` (`src/lib/session.ts`). Every call goes
+- **Frontend**: React + Vite + TypeScript in `frontend/src` (Leo, 2026-11-30; the old HTML pages in `frontend-legacy/`
+  were deleted 2026-12-05, see git history). Token, refresh token and user live in `sessionStorage` (`src/lib/session.ts`). Every call goes
   through `src/lib/api.ts`: a 401 `TOKEN_*`/`AUTH_FAILED` refreshes once (one refresh at a time) and retries, else ends
   the session; 403 `NO_LOCATION_ASSIGNMENT` raises the blocking pop-up (`src/components/NoLocationDialog.tsx`, shown
   by `AppLayout` with the page unmounted and the layout `inert`; Check again re-reads `/api/auth/me`).
@@ -231,6 +231,10 @@ Demo history on a local copy only: `DB_HOST=/tmp DB_NAME=<copy> node scripts/see
   `Invex AI Forecasting Implementation Plan (React)`. Nothing built yet. Local branch `admin-only-accounts` (closes
   sign-up in Supabase mode + React Users page) is committed but not pushed. Do not run Leo's original `leo` branch
   with the Supabase keys set: it hands out super_admin (fixed only in PR #9).
+
+- 2026-12-05 cleanup: removed `frontend-legacy/`, the Postman app exports (`postman/collections`, `postman/globals`,
+  `postman/.postman`, duplicate `postman/postman/`), root `Invex_Full_API_Collection.json`, local `backend/node_modules`.
+  Kept `postman/Invex_Collection.json` (used by `scripts/run-postman.js`) and `docs/` (gitignored, local only).
 
 ## Secrets in git history (found 2026-11-27, not rewritten)
 

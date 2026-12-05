@@ -13,7 +13,7 @@ an audit trail, views and a read-only role.
 |---|---|
 | Backend | Node.js + Express (`server.js`, `backend/`) |
 | Database | PostgreSQL, schema `invex` (`database/`). The team shares one database on Supabase. |
-| Frontend | React + Vite + TypeScript (`frontend/`). The old plain-HTML pages are in `frontend-legacy/`. |
+| Frontend | React + Vite + TypeScript (`frontend/`). |
 | Sign-in | Supabase Auth when it is configured, otherwise the backend's own JWT |
 | AI | Groq, for Ask Invex and the forecast summaries. Optional: without a key those two features are off. |
 

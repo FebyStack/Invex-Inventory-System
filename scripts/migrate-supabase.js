@@ -50,8 +50,8 @@ const shouldSkip = async (client) => {
   return rows.length > 0;
 };
 
-// database.sql is a concatenated dump and may emit benign "already exists" errors.
-// Fall back to statement-by-statement execution so we can skip duplicates.
+// database.sql builds an empty database cleanly, but on one that already has the schema (--force) its CREATEs
+// raise "already exists". Fall back to statement-by-statement execution so we can skip those.
 const BENIGN_CODES = new Set(['42P07', '42710', '42P06', '42701', '42P16', '42723']);
 const splitStatements = (sql) => {
   const out = [];

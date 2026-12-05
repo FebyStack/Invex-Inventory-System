@@ -435,15 +435,15 @@ INSERT INTO invex.reason_codes (code, description, adjustment_type) VALUES
 
 
 -- Apply to all soft-deletable tables
-ALTER TABLE invex.categories        ADD COLUMN deleted_at TIMESTAMP;
-ALTER TABLE invex.suppliers         ADD COLUMN deleted_at TIMESTAMP;
-ALTER TABLE invex.locations         ADD COLUMN deleted_at TIMESTAMP;
-ALTER TABLE invex.reason_codes      ADD COLUMN deleted_at TIMESTAMP;
-ALTER TABLE invex.users             ADD COLUMN deleted_at TIMESTAMP;
-ALTER TABLE invex.products          ADD COLUMN deleted_at TIMESTAMP;
-ALTER TABLE invex.product_batches   ADD COLUMN deleted_at TIMESTAMP;
-ALTER TABLE invex.orders            ADD COLUMN deleted_at TIMESTAMP;
-ALTER TABLE invex.stock_adjustments ADD COLUMN deleted_at TIMESTAMP;
+ALTER TABLE invex.categories        ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE invex.suppliers         ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE invex.locations         ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE invex.reason_codes      ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE invex.users             ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE invex.products          ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE invex.product_batches   ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE invex.orders            ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE invex.stock_adjustments ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
 
 
 -- ============================================================
@@ -500,45 +500,6 @@ $$ LANGUAGE plpgsql;
 
 -- Apply trigger to all soft-delete tables
 
-CREATE TRIGGER trg_categories_soft_delete
-BEFORE UPDATE ON invex.categories
-FOR EACH ROW EXECUTE FUNCTION invex.set_deleted_at();
-
-CREATE TRIGGER trg_suppliers_soft_delete
-BEFORE UPDATE ON invex.suppliers
-FOR EACH ROW EXECUTE FUNCTION invex.set_deleted_at();
-
-CREATE TRIGGER trg_locations_soft_delete
-BEFORE UPDATE ON invex.locations
-FOR EACH ROW EXECUTE FUNCTION invex.set_deleted_at();
-
-CREATE TRIGGER trg_reason_codes_soft_delete
-BEFORE UPDATE ON invex.reason_codes
-FOR EACH ROW EXECUTE FUNCTION invex.set_deleted_at();
-
-CREATE TRIGGER trg_users_soft_delete
-BEFORE UPDATE ON invex.users
-FOR EACH ROW EXECUTE FUNCTION invex.set_deleted_at();
-
-CREATE TRIGGER trg_products_soft_delete
-BEFORE UPDATE ON invex.products
-FOR EACH ROW EXECUTE FUNCTION invex.set_deleted_at();
-
-CREATE TRIGGER trg_batches_soft_delete
-BEFORE UPDATE ON invex.product_batches
-FOR EACH ROW EXECUTE FUNCTION invex.set_deleted_at();
-
-CREATE TRIGGER trg_orders_soft_delete
-BEFORE UPDATE ON invex.orders
-FOR EACH ROW EXECUTE FUNCTION invex.set_deleted_at();
-
-CREATE TRIGGER trg_adjustments_soft_delete
-BEFORE UPDATE ON invex.stock_adjustments
-FOR EACH ROW EXECUTE FUNCTION invex.set_deleted_at();
-
-CREATE TRIGGER trg_order_items_soft_delete
-BEFORE UPDATE ON invex.order_items
-FOR EACH ROW EXECUTE FUNCTION invex.set_deleted_at();
 
 -- ============================================================
 -- 4. PREVENT REFERENCING SOFT-DELETED RECORDS
@@ -573,9 +534,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trg_products_refs
-BEFORE INSERT OR UPDATE ON invex.products
-FOR EACH ROW EXECUTE FUNCTION invex.trg_products_check_refs();
 
 -- ORDERS → supplier, user
 
@@ -591,9 +549,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trg_orders_refs
-BEFORE INSERT OR UPDATE ON invex.orders
-FOR EACH ROW EXECUTE FUNCTION invex.trg_orders_check_refs();
 
 -- ORDER ITEMS → product
 
@@ -605,9 +560,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trg_order_items_refs
-BEFORE INSERT OR UPDATE ON invex.order_items
-FOR EACH ROW EXECUTE FUNCTION invex.trg_order_items_check_refs();
 
 -- ============================================================
 -- 5. SAFE DEFAULT VIEWS (USE THESE IN YOUR APP)
@@ -674,8 +626,6 @@ SELECT
     sa.notes
 FROM invex.stock_adjustments sa
 WHERE sa.is_deleted = FALSE;
-
-
 
 
 --new added feature for locations to support multi locations--

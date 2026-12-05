@@ -36,8 +36,8 @@ function applyMigration(file) {
 function rebuild() {
   run('dropdb', ['--if-exists', DB.database]);
   run('createdb', [DB.database]);
-  // database.sql is three versions pasted together; its "already exists" errors are expected (PROJECT.md).
-  run('psql', ['-q', '-d', DB.database, '-f', 'database/database.sql']);
+  // database.sql builds an empty database without errors, so any error here stops the run.
+  run('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-d', DB.database, '-f', 'database/database.sql']);
   const dir = path.join(root, 'database/migrations');
   for (const file of fs.readdirSync(dir).filter((f) => /^0.*\.sql$/.test(f)).sort()) {
     applyMigration(file);

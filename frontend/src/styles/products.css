@@ -7,7 +7,7 @@
 .product-info { display: flex; flex-direction: column; }
 .product-name { font-weight: 500; color: var(--fg-1); letter-spacing: -0.005em; }
 .product-sku {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 10.5px;
   color: var(--fg-3);
   margin-top: 3px;
@@ -16,7 +16,7 @@
 .product-sku::before { content: '['; color: var(--fg-4); }
 .product-sku::after  { content: ']'; color: var(--fg-4); }
 
-/* Bin-card thumbnail — barcode strip + amber edge */
+/* Bin-card thumbnail — barcode strip + neutral edge */
 .product-thumb {
   width: 30px; height: 30px;
   border-radius: 4px;
@@ -30,7 +30,7 @@
   vertical-align: middle;
   position: relative;
   flex-shrink: 0;
-  border-left: 2px solid var(--accent-line);
+
 }
 .product-thumb svg { width: 13px; height: 13px; }
 .product-thumb::after {
@@ -51,7 +51,7 @@
 }
 .sku-preview {
   margin-top: 6px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 11px;
   color: var(--fg-4);
 }
@@ -121,7 +121,7 @@
   color: var(--fg-1);
 }
 .multi-select-option .loc-code {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 10px;
   color: var(--fg-4);
 }
@@ -171,7 +171,7 @@
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--fg-4);
-  background: rgba(255,255,255,0.03);
+  background: var(--hover);
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -196,7 +196,7 @@
 }
 .stock-history-page .back-btn:hover { background: var(--hover); color: var(--fg-1); }
 .stock-history-page .product-info h2 { font-size: 16px; font-weight: 500; color: var(--fg-1); }
-.stock-history-page .product-info .sku { font-size: 12px; color: var(--fg-4); font-family: 'DM Mono', monospace; margin-top: 2px; }
+.stock-history-page .product-info .sku { font-size: 12px; color: var(--fg-4); font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; margin-top: 2px; }
 .stock-history-page .timeline { position: relative; padding-left: 32px; }
 .stock-history-page .timeline::before {
   content: '';
@@ -230,7 +230,7 @@
 .stock-history-page .timeline-type { font-size: 13px; font-weight: 500; color: var(--fg-1); }
 .stock-history-page .timeline-meta { font-size: 11px; color: var(--fg-4); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 12px; }
 .stock-history-page .timeline-meta span { display: inline-flex; align-items: center; gap: 4px; }
-.stock-history-page .timeline-qty { font-family: 'DM Mono', monospace; font-size: 14px; font-weight: 500; white-space: nowrap; }
+.stock-history-page .timeline-qty { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; font-size: 14px; font-weight: 500; white-space: nowrap; }
 .stock-history-page .timeline-qty.positive { color: var(--success); }
 .stock-history-page .timeline-qty.negative { color: var(--danger); }
 .stock-history-page .timeline-notes { font-size: 12px; color: var(--fg-3); margin-top: 6px; font-style: italic; }

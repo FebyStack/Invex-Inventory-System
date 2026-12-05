@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { Modal } from '@/components/Modal';
+import Select from '@/components/Select';
+import { TableSkeletonRows } from '@/components/Skeleton';
 
 type Audit = {
   id: number; table_name: string; record_id: number | string | null; action: 'INSERT' | 'UPDATE' | 'DELETE';
@@ -18,7 +20,7 @@ const TONE = { INSERT: 'tone-positive', UPDATE: 'tone-warning', DELETE: 'tone-ne
 const muted = { color: 'var(--fg-4)' };
 const pre = {
   margin: 0, padding: 12, maxHeight: '50vh', overflow: 'auto', fontSize: 11, lineHeight: 1.5,
-  fontFamily: "'DM Mono', monospace", background: 'var(--bg-2, rgba(127,127,127,.08))', borderRadius: 6,
+  fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", background: 'var(--bg-2, rgba(127,127,127,.08))', borderRadius: 6,
   whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const,
 };
 
@@ -49,13 +51,13 @@ export default function AuditLogsPage() {
   const rows = logs.data?.rows ?? [];
   const total = logs.data?.total ?? 0;
   const last = Math.min((page + 1) * PAGE_SIZE, total);
-  const count = logs.loading ? 'Loading…' : logs.error ? '' : `Showing ${total === 0 ? 0 : page * PAGE_SIZE + 1}-${last} of ${total} logs`;
+  const count = logs.loading ? 'Loading' : logs.error ? '' : `Showing ${total === 0 ? 0 : page * PAGE_SIZE + 1}-${last} of ${total} logs`;
 
   return (
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">12</span><span>Audit &middot; Trail</span></div>
+          <div className="header-eyebrow"><span>Audit &middot; Trail</span></div>
           <h1>Audit Logs</h1>
           <p>Immutable record of every insert, update and delete, with the row before and after</p>
         </div>
@@ -65,28 +67,24 @@ export default function AuditLogsPage() {
       </header>
 
       <section className="page-shell" style={{ paddingTop: 32 }}>
-        <div className="list-toolbar" style={{ margin: '0 32px 16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
-          <select className="form-control" aria-label="Table" value={draft.table_name} onChange={set('table_name')}>
-            <option value="">All tables</option>
-            {TABLES.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
-          <select className="form-control" aria-label="Action" value={draft.action} onChange={set('action')}>
-            <option value="">All actions</option>
-            {ACTIONS.map((a) => <option key={a} value={a}>{a}</option>)}
-          </select>
+        <div className="list-toolbar audit-filters" style={{ padding: 0, marginBottom: 16, display: 'grid', gridTemplateColumns: 'minmax(180px, 220px) minmax(180px, 220px) minmax(160px, 200px) minmax(160px, 200px) auto', gap: 12, alignItems: 'end', justifyContent: 'start' }}>
+          <Select ariaLabel="Table" value={draft.table_name} onChange={(v) => setDraft((f) => ({ ...f, table_name: v }))}
+            options={[{ value: '', label: 'All tables' }, ...TABLES.map((t) => ({ value: t, label: t }))]} />
+          <Select ariaLabel="Action" value={draft.action} onChange={(v) => setDraft((f) => ({ ...f, action: v }))}
+            options={[{ value: '', label: 'All actions' }, ...ACTIONS.map((a) => ({ value: a, label: a }))]} />
           <input type="date" className="form-control" title="Start date" aria-label="Start date" value={draft.start_date} onChange={set('start_date')} />
           <input type="date" className="form-control" title="End date" aria-label="End date" value={draft.end_date} onChange={set('end_date')} />
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, justifySelf: 'start' }}>
             <button className="btn btn-primary" onClick={apply}>Apply filters</button>
             <button className="btn btn-ghost" onClick={reset}>Reset</button>
           </div>
         </div>
 
-        <div className="section-head">
+        <div className="section-head" style={{ padding: '0 0 14px' }}>
           <div><div className="title">Row changes</div><div className="sub">{count}</div></div>
         </div>
 
-        <div className="list-wrap" style={{ margin: '0 32px' }}>
+        <div className="list-wrap" style={{ padding: 0 }}>
           <div className="table-container">
             <table className="list-table">
               <thead>
@@ -96,7 +94,7 @@ export default function AuditLogsPage() {
                 </tr>
               </thead>
               <tbody>
-                {logs.loading ? <tr><td colSpan={6} className="list-loading">Loading audit records…</td></tr>
+                {logs.loading ? <TableSkeletonRows rows={8} cols={[{w:'55%'},{w:70,pill:70},{w:40},{w:'45%'},{w:'75%'},{w:64,right:true}]} />
                   : logs.error ? <tr><td colSpan={6} className="list-loading">{logs.error}</td></tr>
                   : rows.length === 0 ? <tr><td colSpan={6} className="list-loading">No audit records found matching criteria.</td></tr>
                   : rows.map((r) => (
@@ -119,7 +117,7 @@ export default function AuditLogsPage() {
           </div>
         </div>
 
-        <div style={{ margin: '16px 32px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ margin: '16px 0 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ fontSize: 12, ...muted }}>Page {page + 1}</div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn btn-ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>&larr; Previous</button>

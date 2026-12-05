@@ -15,7 +15,6 @@
   align-items: center;
   gap: 12px;
   padding: 16px 32px;
-  border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
 .search {
@@ -63,7 +62,7 @@
   right: 12px;
   top: 50%;
   transform: translateY(-50%);
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 10px;
   color: var(--fg-4);
   border: 1px solid var(--border);
@@ -81,7 +80,6 @@
   align-items: center;
   gap: 8px;
   padding: 16px 32px;
-  border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
 .tab-bar button {
@@ -109,7 +107,7 @@
 .tab-bar button .count-pill {
   font-size: 10px;
   color: var(--fg-4);
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   letter-spacing: 0.04em;
   padding: 1px 5px;
   border: 1px solid var(--border);
@@ -123,14 +121,14 @@
 }
 
 /* ── List table (consistent with sidebar/style.css table look) ──────────── */
-.list-wrap { padding: 0 32px; }
+.list-wrap { padding: 0 32px; overflow-x: auto; }
 .list-table {
   width: 100%;
   border-collapse: collapse;
 }
 .list-table th {
-  font-size: 10px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--fg-3);
@@ -138,12 +136,13 @@
   text-align: left;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
-  background: transparent;
+  background: #181A1F;
 }
+body.light .list-table th { background: #ECEEF2; }
 .list-table td {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--fg-2);
   vertical-align: middle;
 }
@@ -151,8 +150,8 @@
 .list-table tbody tr:hover { background: var(--hover); }
 
 .list-table td.mono,
-.list-table td .mono { font-family: 'DM Mono', monospace; }
-.list-table td.num { text-align: right; font-family: 'DM Mono', monospace; color: var(--fg-1); }
+.list-table td .mono { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; }
+.list-table td.num { text-align: right; font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; color: var(--fg-1); }
 .list-table td.muted { color: var(--fg-3); font-size: 12px; }
 .list-table td.dim { color: var(--fg-4); font-size: 12px; }
 .list-table td.right { text-align: right; }
@@ -161,14 +160,14 @@
 .list-table .name { color: var(--fg-1); font-weight: 500; }
 .list-table .sub  {
   font-size: 10px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-4);
   margin-top: 2px;
   letter-spacing: 0.04em;
 }
 /* Bracketed SKU column variant — apply class to the cell holding the SKU */
 .list-table td.sku {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 11px;
   color: var(--fg-2);
   letter-spacing: 0.04em;
@@ -177,27 +176,7 @@
 .list-table td.sku::before { content: '['; color: var(--fg-4); }
 .list-table td.sku::after  { content: ']'; color: var(--fg-4); }
 
-/* Row index — subtle counter on hover, gives a manifest-row feel */
-.list-table tbody { counter-reset: row; }
-.list-table tbody tr { counter-increment: row; position: relative; }
-.list-table tbody tr td:first-child {
-  position: relative;
-}
-.list-table tbody tr td:first-child::before {
-  content: counter(row, decimal-leading-zero);
-  position: absolute;
-  left: -2px;
-  top: 50%;
-  transform: translateY(-50%);
-  font-family: 'DM Mono', monospace;
-  font-size: 9px;
-  color: var(--fg-4);
-  opacity: 0;
-  letter-spacing: 0.06em;
-  transition: opacity 120ms ease;
-  pointer-events: none;
-}
-.list-table tbody tr:hover td:first-child::before { opacity: 0.55; }
+
 
 /* ── Avatar circle (square initials) ──────────── */
 .avatar-circle {
@@ -239,7 +218,7 @@
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   font-weight: 500;
@@ -262,41 +241,23 @@
 .pill.danger  { color: var(--danger); }
 .pill.info    { color: var(--accent); }
 
-/* ── Stats strip (3-4 col) ──────────── */
+/* ── Stats cards (3-4 col) ──────────── */
 .stats-strip {
   display: grid;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  gap: 16px;
+  border: none;
 }
 .stats-strip.cols-3 { grid-template-columns: repeat(3, 1fr); }
 .stats-strip.cols-4 { grid-template-columns: repeat(4, 1fr); }
 .stats-strip .stat {
-  padding: 24px;
-  border-right: 1px solid var(--border);
-}
-.stats-strip .stat:last-child { border-right: none; }
-.stats-strip .stat {
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
   position: relative;
 }
-.stats-strip .stat::before {
-  content: '';
-  position: absolute;
-  top: 22px;
-  bottom: 22px;
-  left: 14px;
-  width: 2px;
-  background: var(--fg-4);
-  opacity: 0.40;
-  border-radius: 1px;
-}
-.stats-strip .stat[data-tag="amber"]::before { background: var(--tag-amber); opacity: 0.75; }
-.stats-strip .stat[data-tag="warn"]::before  { background: var(--warning);   opacity: 0.85; }
-.stats-strip .stat[data-tag="steel"]::before { background: var(--tag-steel); opacity: 0.7; }
-.stats-strip .stat[data-tag="sage"]::before  { background: var(--tag-sage);  opacity: 0.7; }
-.stats-strip .stat[data-tag="rose"]::before  { background: var(--tag-rose);  opacity: 0.75; }
-.stats-strip .stat[data-tag="violet"]::before{ background: var(--tag-violet);opacity: 0.75; }
-.stats-strip .stat[data-tag="success"]::before { background: var(--success); opacity: 0.85; }
-.stats-strip .stat[data-tag="danger"]::before  { background: var(--danger);  opacity: 0.85; }
+.stats-strip .stat:last-child { border-right: 1px solid var(--border); }
+.stats-strip .stat::before { content: none !important; display: none !important; }
 .stats-strip .stat-label {
   font-size: 10px;
   font-weight: 500;
@@ -304,17 +265,15 @@
   letter-spacing: 0.10em;
   text-transform: uppercase;
   margin-bottom: 14px;
-  padding-left: 14px;
 }
 .stats-strip .stat-value {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 30px;
   font-weight: 500;
   color: var(--fg-1);
   letter-spacing: -0.04em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  padding-left: 14px;
 }
 .stats-strip .stat-value.success { color: var(--success); }
 .stats-strip .stat-value.warning { color: var(--warning); }
@@ -323,8 +282,7 @@
   font-size: 10.5px;
   color: var(--fg-4);
   margin-top: 8px;
-  padding-left: 14px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -396,7 +354,7 @@
   border-radius: 6px;
   padding: 10px 14px;
   margin: 4px 0;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 11px;
   line-height: 1.65;
   color: var(--fg-2);
@@ -432,7 +390,7 @@
   padding: 4px 10px;
   border-radius: 5px;
   font-size: 11px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-3);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -462,7 +420,7 @@
 .json-count {
   color: var(--fg-4);
   font-size: 10px;
-  border-left: 1px solid var(--border);
+
   padding-left: 6px;
 }
 

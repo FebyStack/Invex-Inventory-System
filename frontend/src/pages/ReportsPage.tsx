@@ -1,10 +1,12 @@
 import { useState, type CSSProperties } from 'react';
+import Select from '@/components/Select';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { downloadFile } from '@/lib/download';
 import { fmtDate } from '@/lib/format';
 import { ErrorText } from '@/components/Modal';
+import { TableSkeletonRows } from '@/components/Skeleton';
 
 type LowStock = { product_id: number; sku: string; product_name: string; location_name: string | null; current_stock: number; reorder_level: number };
 type Expiring = { batch_no: string | null; sku: string; product_name: string; location_name: string; quantity: number; expiry_date: string; days_until_expiry: number };
@@ -31,9 +33,11 @@ function expiryBadge(daysLeft: number) {
 }
 
 /** The loading / error / empty line under a report table. */
-function Status({ q, empty }: { q: Query; empty: string }) {
-  const text = q.error ? `Failed to load. ${q.error}` : q.loading && !q.data ? 'Loading…' : q.data?.length === 0 ? empty : '';
-  return text ? <div className="empty-state">{text}</div> : null;
+function Status({ q, empty, cols = 6 }: { q: Query; empty: string; cols?: number }) {
+  if (q.error) return <div className="empty-state" role="alert">{`Failed to load. ${q.error}`}</div>;
+  if (q.loading && !q.data) return <table aria-hidden="true" style={{ width: '100%' }}><tbody><TableSkeletonRows rows={5} cols={Array.from({length: cols}).map((_,i)=>({ w: i===0 ? '65%' : '55%' }))} /></tbody></table>;
+  if (q.data?.length === 0) return <div className="empty-state">{empty}</div>;
+  return null;
 }
 
 export default function ReportsPage() {
@@ -74,16 +78,18 @@ export default function ReportsPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">08</span><span>Analytics &middot; Stock posture</span></div>
+          <div className="header-eyebrow"><span>Analytics &middot; Stock posture</span></div>
           <h1>Reports</h1>
           <p>Live cuts of value, throughput, and exception lists</p>
         </div>
         <div className="header-actions">
-          <select className="form-control" style={{ width: 200, height: 36, fontSize: 13 }} aria-label="Location"
-            value={locationId} onChange={(e) => setLocationId(e.target.value)}>
-            <option value="">All Locations</option>
-            {locations.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select>
+          <Select
+            style={{ width: 200 }}
+            ariaLabel="Location"
+            value={locationId}
+            onChange={setLocationId}
+            options={[{ value: '', label: 'All Locations' }, ...(locations.data?.map((l) => ({ value: String(l.id), label: l.name })) || [])]}
+          />
           <button className="btn btn-primary" onClick={() => exportReport('stock-report', 'xlsx')}>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
@@ -113,7 +119,7 @@ export default function ReportsPage() {
                     <td>
                       <div style={nameStyle}>{i.product_name}</div>
                       <div style={skuStyle}>{i.sku}</div>
-                      {i.location_name && <div style={{ fontSize: 10, color: 'var(--fg-3)', marginTop: 2 }}>📍 {i.location_name}</div>}
+                      {i.location_name && <div style={{ fontSize: 10, color: 'var(--fg-3)', marginTop: 2 }}>{i.location_name}</div>}
                     </td>
                     <td style={{ ...num, color: out ? 'var(--danger)' : 'var(--warning)' }}>{Number(i.current_stock) || 0}</td>
                     <td style={{ ...num, color: 'var(--fg-3)' }}>{Number(i.reorder_level) || 0}</td>
@@ -121,18 +127,23 @@ export default function ReportsPage() {
                   </tr>
                 );
               })}
+              {lowStock.loading && !lowStock.data && <TableSkeletonRows rows={6} cols={[{w:'65%',lines:2},{w:'50%'},{w:50,right:true},{w:50,right:true},{w:80,right:true},{w:90,pill:90}]} />}
             </tbody>
           </table>
           </div>
-          <Status q={lowStock} empty="All products well-stocked." />
+          {!lowStock.loading && <Status q={lowStock} empty="All products well-stocked." cols={6} />}
+          {lowStock.loading && lowStock.error && <Status q={lowStock} empty="All products well-stocked." cols={6} />}
         </div>
 
         <div className={panel('expiring')}>
           <div className="report-actions">
-            <select className="form-control" style={{ maxWidth: 150, height: 32, fontSize: 12 }} aria-label="Expiry window"
-              value={days} onChange={(e) => setDays(e.target.value)}>
-              {['7', '30', '60', '90'].map((d) => <option key={d} value={d}>Next {d} days</option>)}
-            </select>
+            <Select
+              style={{ maxWidth: 150 }}
+              ariaLabel="Expiry window"
+              value={days}
+              onChange={setDays}
+              options={['7', '30', '60', '90'].map((d) => ({ value: d, label: `Next ${d} days` }))}
+            />
           </div>
           <div className="table-container">
           <table>
@@ -148,10 +159,12 @@ export default function ReportsPage() {
                   <td>{expiryBadge(i.days_until_expiry)}</td>
                 </tr>
               ))}
+              {expiring.loading && !expiring.data && <TableSkeletonRows rows={6} cols={[{w:'65%',lines:2},{w:'45%'},{w:'45%'},{w:40,right:true},{w:'55%'},{w:90,pill:90}]} />}
             </tbody>
           </table>
           </div>
-          <Status q={expiring} empty="No batches expiring." />
+          {!expiring.loading && <Status q={expiring} empty="No batches expiring." cols={6} />}
+          {expiring.loading && expiring.error && <Status q={expiring} empty="No batches expiring." cols={6} />}
         </div>
 
         <div className={panel('stock-summary')}>
@@ -178,10 +191,12 @@ export default function ReportsPage() {
                   </td>
                 </tr>
               ))}
+              {summary.loading && !summary.data && <TableSkeletonRows rows={5} cols={[{w:'55%'},{w:40,right:true},{w:50,right:true},{w:90,right:true}]} />}
             </tbody>
           </table>
           </div>
-          <Status q={summary} empty="No locations yet." />
+          {!summary.loading && <Status q={summary} empty="No locations yet." cols={4} />}
+          {summary.loading && summary.error && <Status q={summary} empty="No locations yet." cols={4} />}
         </div>
 
         <div className={panel('movement-log')}>
@@ -207,10 +222,12 @@ export default function ReportsPage() {
                   </tr>
                 );
               })}
+              {movements.loading && !movements.data && <TableSkeletonRows rows={7} cols={[{w:'70%'},{w:'55%',lines:2},{w:'45%'},{w:60,right:true},{w:'60%'},{w:'50%'},{w:'55%'}]} />}
             </tbody>
           </table>
           </div>
-          <Status q={movements} empty="No movements yet." />
+          {!movements.loading && <Status q={movements} empty="No movements yet." cols={7} />}
+          {movements.loading && movements.error && <Status q={movements} empty="No movements yet." cols={7} />}
         </div>
       </section>
     </>

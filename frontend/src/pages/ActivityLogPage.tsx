@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
+import Select from '@/components/Select';
+import { TableSkeletonRows } from '@/components/Skeleton';
 
 type Log = {
   id: number; user_id: number | null; username: string | null; full_name: string | null; role: string | null;
@@ -81,7 +83,7 @@ function details(raw: unknown, action: string): ReactNode {
   if (action.startsWith('UPDATE')) return <>Updated details for {name ? <strong>{String(name)}</strong> : 'an entry'}.</>;
   if (action.startsWith('DELETE')) return 'Deleted entry from the system.';
   const json = JSON.stringify(parsed);
-  return <span style={{ color: 'var(--fg-4)', fontFamily: "'DM Mono', monospace", fontSize: 11 }}>{json.slice(0, 80)}{json.length > 80 ? '...' : ''}</span>;
+  return <span style={{ color: 'var(--fg-4)', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 11 }}>{json.slice(0, 80)}{json.length > 80 ? '...' : ''}</span>;
 }
 
 function entity(r: Log): ReactNode {
@@ -139,7 +141,7 @@ export default function ActivityLogPage() {
   };
 
   const rows = logs.data ?? [];
-  const count = logs.loading ? 'Loading…' : logs.error ? '' : rows.length === 0
+  const count = logs.loading ? 'Loading' : logs.error ? '' : rows.length === 0
     ? (page === 0 ? 'No matching activity.' : 'No more entries on this page.')
     : `Showing ${rows.length} entr${rows.length === 1 ? 'y' : 'ies'} (page ${page + 1}).`;
 
@@ -147,7 +149,7 @@ export default function ActivityLogPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">11</span><span>Audit &middot; Trail</span></div>
+          <div className="header-eyebrow"><span>Audit &middot; Trail</span></div>
           <h1>Activity Log</h1>
           <p>Every action performed in this workspace — logins, edits, deletes, stock movements</p>
         </div>
@@ -160,30 +162,24 @@ export default function ActivityLogPage() {
       </header>
 
       <section className="page-shell" style={{ paddingTop: 32 }}>
-        <div className="list-toolbar" style={{ margin: '0 32px 16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+        <div className="list-toolbar audit-filters" style={{ padding: 0, marginBottom: 16, display: 'grid', gridTemplateColumns: 'minmax(180px, 1.2fr) minmax(160px, 1fr) minmax(160px, 1fr) minmax(160px, 1fr) minmax(150px, 180px) minmax(150px, 180px)', gap: 12, alignItems: 'end', justifyContent: 'start' }}>
           <input type="text" className="form-control" placeholder="Search action, user, details…" aria-label="Search"
             value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
-          <select className="form-control" aria-label="User" value={filters.user_id} onChange={setFilter('user_id')}>
-            <option value="">All users</option>
-            {facets.data?.users.map((u) => <option key={u.id} value={u.id}>{`${u.full_name || u.username} (@${u.username})`}</option>)}
-          </select>
-          <select className="form-control" aria-label="Action" value={filters.action} onChange={setFilter('action')}>
-            <option value="">All actions</option>
-            {facets.data?.actions.map((a) => <option key={a} value={a}>{a}</option>)}
-          </select>
-          <select className="form-control" aria-label="Entity" value={filters.entity_type} onChange={setFilter('entity_type')}>
-            <option value="">All entities</option>
-            {facets.data?.entities.map((e) => <option key={e} value={e}>{e}</option>)}
-          </select>
+          <Select ariaLabel="User" value={filters.user_id} onChange={(v) => { setPage(0); setFilters((f) => ({ ...f, user_id: v })); }}
+            options={[{ value: '', label: 'All users' }, ...(facets.data?.users.map((u) => ({ value: String(u.id), label: `${u.full_name || u.username} (@${u.username})` })) || [])]} />
+          <Select ariaLabel="Action" value={filters.action} onChange={(v) => { setPage(0); setFilters((f) => ({ ...f, action: v })); }}
+            options={[{ value: '', label: 'All actions' }, ...(facets.data?.actions.map((a) => ({ value: a, label: a })) || [])]} />
+          <Select ariaLabel="Entity" value={filters.entity_type} onChange={(v) => { setPage(0); setFilters((f) => ({ ...f, entity_type: v })); }}
+            options={[{ value: '', label: 'All entities' }, ...(facets.data?.entities.map((e) => ({ value: e, label: e })) || [])]} />
           <input type="date" className="form-control" title="Start date" aria-label="Start date" value={filters.start_date} onChange={setFilter('start_date')} />
           <input type="date" className="form-control" title="End date" aria-label="End date" value={filters.end_date} onChange={setFilter('end_date')} />
         </div>
 
-        <div className="section-head">
+        <div className="section-head" style={{ padding: '0 0 14px' }}>
           <div><div className="title">Recent activity</div><div className="sub">{count}</div></div>
         </div>
 
-        <div className="list-wrap" style={{ margin: '0 32px' }}>
+        <div className="list-wrap" style={{ padding: 0 }}>
           <div className="table-container">
           <table className="list-table">
             <thead>
@@ -193,7 +189,7 @@ export default function ActivityLogPage() {
               </tr>
             </thead>
             <tbody>
-              {logs.loading ? <tr><td colSpan={6} className="list-loading">Loading activity…</td></tr>
+              {logs.loading ? <TableSkeletonRows rows={8} cols={[{w:'70%'},{w:72,pill:72},{w:'55%'},{w:'80%'},{w:'55%'},{w:'50%'}]} />
                 : logs.error ? <tr><td colSpan={6} className="list-loading">{logs.error}</td></tr>
                 : rows.map((r) => {
                   const userLabel = r.full_name || r.username || `User #${r.user_id}`;
@@ -232,7 +228,7 @@ export default function ActivityLogPage() {
           </div>
         )}
 
-        <div style={{ margin: '16px 32px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ margin: '16px 0 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ color: 'var(--fg-4)', fontSize: 12 }}>Page {page + 1}</div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn btn-ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</button>

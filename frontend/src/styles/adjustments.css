@@ -78,13 +78,13 @@ body.light .adjustments-page .combobox-option.recommended {
   text-overflow: ellipsis;
 }
 .adjustments-page .combobox-option .opt-sku {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 11px;
   color: var(--fg-4);
   letter-spacing: 0.02em;
 }
 .adjustments-page .combobox-option .opt-meta {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 11px;
   color: var(--fg-3);
   white-space: nowrap;
@@ -117,3 +117,26 @@ body.light .adjustments-page .combobox-option.recommended {
   color: var(--fg-4);
 }
 .adjustments-page .combobox-hint.warn { color: var(--warning); }
+.adjustments-pad { padding: 0 32px; }
+.adjustments-stats { margin: 0 32px 32px !important; }
+.adjustments-section-head { padding: 24px 32px 16px; }
+.adjustments-list { margin: 0 32px; padding: 0; }
+@media (max-width: 1024px) {
+  .adjustments-pad { padding: 0 20px; }
+  .adjustments-stats { margin: 0 20px 24px !important; }
+  .adjustments-section-head { padding: 20px 20px 14px; }
+  .adjustments-list { margin: 0 20px; }
+}
+@media (max-width: 768px) {
+  .adjustments-pad { padding: 0 16px; }
+  .adjustments-stats { margin: 0 16px 20px !important; }
+  .adjustments-section-head { padding: 16px 16px 12px; }
+  .adjustments-list { margin: 0 16px; overflow-x: auto; }
+  .adjustments-list .row.adj-row { min-width: 760px; }
+}
+@media (max-width: 480px) {
+  .adjustments-pad { padding: 0 12px; }
+  .adjustments-stats { margin: 0 12px 16px !important; }
+  .adjustments-section-head { padding: 14px 12px 10px; }
+  .adjustments-list { margin: 0 12px; }
+}

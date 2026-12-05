@@ -85,7 +85,7 @@
 
 .cat-sku {
   font-size: 10px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-4);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -125,7 +125,7 @@
   font-size: 18px;
   font-weight: 400;
   color: var(--fg-1);
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   letter-spacing: -0.02em;
   margin-top: 2px;
   font-variant-numeric: tabular-nums;

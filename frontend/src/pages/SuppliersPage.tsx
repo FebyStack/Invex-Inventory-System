@@ -3,6 +3,7 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 
 // Row shape of GET /api/suppliers ({ success, count, suppliers }) and GET /api/suppliers/:id ({ success, supplier }).
 type Supplier = {
@@ -40,7 +41,7 @@ export default function SuppliersPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">03</span><span>Catalog &middot; Vendors</span></div>
+          <div className="header-eyebrow"><span>Catalog &middot; Vendors</span></div>
           <h1>Suppliers</h1>
           <p>Vendor records, lead times, and procurement contacts</p>
         </div>
@@ -55,23 +56,33 @@ export default function SuppliersPage() {
       </header>
 
       <section className="page-shell">
-        <div className="list-toolbar">
-          <div className="search">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
-            <input type="text" placeholder="Search suppliers…" aria-label="Search suppliers" value={search} onChange={(e) => setSearch(e.target.value)} />
+        {!suppliers && !error ? (
+          <div className="list-toolbar" aria-hidden="true">
+            <Skeleton width={320} height={36} radius={6} />
+            <div className="spacer" />
+            <Skeleton width={72} height={12} />
           </div>
-          <div className="spacer" />
-          <span className="count"><strong>{filtered.length}</strong> of <span>{suppliers?.length ?? 0}</span></span>
-        </div>
+        ) : (
+          <div className="list-toolbar">
+            <div className="search">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+              <input type="text" placeholder="Search suppliers…" aria-label="Search suppliers" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
+            <div className="spacer" />
+            <span className="count"><strong>{filtered.length}</strong> of <span>{suppliers?.length ?? 0}</span></span>
+          </div>
+        )}
 
         <ErrorText message={notice || (suppliers ? error : '')} />
         <div className="list-wrap">
           <table className="list-table">
             <thead><tr><th>Supplier</th><th>Contact</th><th>Location</th><th>Phone</th><th className="right" aria-label="Actions" /></tr></thead>
             <tbody>
-              {!suppliers ? (
-                <tr><td colSpan={5} className="list-loading" role={error ? 'alert' : undefined}>{error || 'Loading suppliers…'}</td></tr>
-              ) : filtered.map((s) => (
+              {!suppliers && !error && <TableSkeletonRows rows={6} cols={[{w:'72%',lines:2,circle:30},{w:'65%',lines:2},{w:'55%'},{w:'45%'},{w:64,right:true}]} />}
+              {!suppliers && error && (
+                <tr><td colSpan={5} className="list-loading" role="alert">{error}</td></tr>
+              )}
+              {suppliers && filtered.map((s) => (
                 <tr key={s.id}>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>

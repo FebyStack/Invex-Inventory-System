@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { ApiError, apiJson } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { getUser, isSuperAdmin } from '@/lib/session';
+import Select from '@/components/Select';
+import { Skeleton } from '@/components/Skeleton';
 import '@/styles/forecast.css';
 
 type ForecastRow = {
@@ -84,6 +86,16 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
 
   return (
     <>
+      {!data && !loadError && (
+        <section className="forecast-summary" aria-label="AI summary" aria-hidden="true">
+          <div style={{width:'100%'}}>
+            <Skeleton width={110} height={14} style={{marginBottom:12}} />
+            <Skeleton width="70%" height={12} style={{marginBottom:10}} />
+            <Skeleton width="45%" height={10} />
+          </div>
+          <Skeleton width={110} height={36} radius={6} />
+        </section>
+      )}
       {data && (
         <section className="forecast-summary" aria-label="AI summary">
           <div>
@@ -99,12 +111,19 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
         </section>
       )}
       {actionError && <p role="alert">{actionError}</p>}
-      <div className="list-wrap" aria-busy={!data}>
+      <div className="list-wrap" aria-busy={!data} style={{ padding: 0 }}>
         <table className="list-table">
           <thead><tr><th>Product</th><th>On hand</th><th>Used/day</th><th>Runs out</th><th>Reorder</th><th>Status</th></tr></thead>
           <tbody>
-            {!data && [1, 2, 3].map(row => (
-              <tr key={row} aria-hidden="true">{[1, 2, 3, 4, 5, 6].map(cell => <td key={cell}><span className="forecast-skeleton" /></td>)}</tr>
+            {!data && Array.from({length:6}).map((_,row) => (
+              <tr key={row} aria-hidden="true" className="skel-row">
+                <td><div style={{minHeight:30}}><Skeleton width="68%" height={12} style={{marginBottom:8}} /><Skeleton width="45%" height={10} /></div></td>
+                <td><Skeleton width={72} height={12} /></td>
+                <td><Skeleton width={44} height={12} /></td>
+                <td><div style={{minHeight:30}}><Skeleton width={80} height={12} style={{marginBottom:8}} /><Skeleton width={96} height={10} /></div></td>
+                <td><Skeleton width={36} height={12} /></td>
+                <td><Skeleton width={110} height={24} radius={999} /></td>
+              </tr>
             ))}
             {data?.rows.length === 0 && <tr><td colSpan={6}>No stock records for this location.</td></tr>}
             {data?.rows.map(row => {
@@ -122,13 +141,12 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
             })}
           </tbody>
         </table>
-        {!data && <span role="status">Loading forecast…</span>}
       </div>
       {data && (
         <div className="forecast-footer">
           <p>Suggested reorder quantities cover the next {horizon} days based on outbound order history.</p>
-          <div className="forecast-actions">
-            <button type="button" className="forecast-download" onClick={() => void exportForecast('csv')}>Download CSV</button>
+          <div className="forecast-actions forecast-export-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => void exportForecast('csv')}>Download CSV</button>
             <button type="button" className="btn" onClick={() => void exportForecast('xlsx')}>Export Excel</button>
           </div>
         </div>
@@ -157,25 +175,37 @@ export default function ForecastPage() {
 
   const query = new URLSearchParams({ horizon: String(horizon), location_id: locationId }).toString();
   return (
-    <div className="forecast-page">
+    <>
       <header className="top-header forecast-header">
-        <h1 className="header-title">Forecast</h1>
+        <div className="header-title">
+          <div className="header-eyebrow"><span>Planning &middot; Demand</span></div>
+          <h1>Forecast</h1>
+          <p>Stock outlook and reorder suggestions</p>
+        </div>
         <div className="forecast-actions">
-          <label>Location
-            <select className="form-control" value={locationId} disabled={!allLocations} onChange={event => setLocationId(event.target.value)}>
-              <option value="">{allLocations ? 'All locations' : locationName || 'Assigned location'}</option>
-              {locations.map(location => <option value={location.id} key={location.id}>{location.name}</option>)}
-            </select>
+          <label className="forecast-control">Location
+            <Select
+              value={locationId}
+              disabled={!allLocations}
+              onChange={setLocationId}
+              options={[{ value: '', label: allLocations ? 'All locations' : (locationName || 'Assigned location') }, ...locations.map((location) => ({ value: String(location.id), label: location.name }))]}
+              ariaLabel="Location"
+            />
           </label>
-          <label>Horizon
-            <select className="form-control" value={horizon} onChange={event => setHorizon(Number(event.target.value))}>
-              {horizons.map(days => <option value={days} key={days}>{days} days</option>)}
-            </select>
+          <label className="forecast-control">Horizon
+            <Select
+              value={String(horizon)}
+              onChange={(v) => setHorizon(Number(v))}
+              options={horizons.map((days) => ({ value: String(days), label: `${days} days` }))}
+              ariaLabel="Horizon"
+            />
           </label>
         </div>
       </header>
-      {locationError && <p role="alert">{locationError}</p>}
-      <ForecastResults key={query} query={query} horizon={horizon} showLocation={allLocations && !locationId} />
-    </div>
+      <section className="page-shell forecast-page">
+        {locationError && <p role="alert">{locationError}</p>}
+        <ForecastResults key={query} query={query} horizon={horizon} showLocation={allLocations && !locationId} />
+      </section>
+    </>
   );
 }

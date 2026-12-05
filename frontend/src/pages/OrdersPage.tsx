@@ -4,6 +4,8 @@ import { useLoad } from '@/lib/useLoad';
 import { getUser, isSuperAdmin } from '@/lib/session';
 import { fmtDate } from '@/lib/format';
 import { ErrorText, Modal } from '@/components/Modal';
+import Select from '@/components/Select';
+import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 
 // Field names follow GET /api/orders and /api/products (same as frontend-legacy/js/orders.js).
 type OrderType = 'IN' | 'OUT' | 'TRANSFER';
@@ -27,9 +29,9 @@ const plus = (size: number) => (
 );
 
 function route(o: Order) {
-  if (o.order_type === 'IN') return `From: ${o.supplier_name || '—'} → ${o.destination_location_name || '—'}`;
-  if (o.order_type === 'OUT') return `${o.source_location_name || '—'} →`;
-  return `${o.source_location_name || '—'} → ${o.destination_location_name || '—'}`;
+  if (o.order_type === 'IN') return `From: ${o.supplier_name || '—'}  ${o.destination_location_name || '—'}`;
+  if (o.order_type === 'OUT') return `${o.source_location_name || '—'} `;
+  return `${o.source_location_name || '—'}  ${o.destination_location_name || '—'}`;
 }
 
 let itemKey = 0;
@@ -54,7 +56,7 @@ export default function OrdersPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">04</span><span>Movement &middot; Manifests</span></div>
+          <div className="header-eyebrow"><span>Movement &middot; Manifests</span></div>
           <h1>Orders</h1>
           <p>Inbound receipts, outbound dispatches, and internal transfers</p>
         </div>
@@ -63,65 +65,82 @@ export default function OrdersPage() {
         </div>
       </header>
 
-      <section className="page-shell orders-page">
-        <div className="order-legend" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginBottom: 24, padding: 16, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)', borderRadius: 8 }}>
-          <div>
-            <h3 style={legendHeading}>Understanding Order Types</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg-2)' }}>
-              <div><span className="pill success" style={legendPill}>IN</span> <strong>Stock In:</strong> Products arriving from suppliers into a destination location.</div>
-              <div><span className="pill info" style={legendPill}>OUT</span> <strong>Sales Order:</strong> Products being dispatched from a source location to customers.</div>
-              <div><span className="pill warning" style={legendPill}>XFER</span> <strong>Internal Transfer:</strong> Moving products between your own locations.</div>
+      <section className="page-shell orders-page" style={{ padding: '24px 32px 32px' }}>
+        {!list && !orders.error ? (
+          <>
+            <div className="order-legend" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, margin: '0 0 24px', padding: 16, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, width: '100%' }} aria-hidden="true">
+              <div><Skeleton width={180} height={10} style={{marginBottom:12}} /><Skeleton width="100%" height={12} style={{marginBottom:8}} /><Skeleton width="90%" height={12} style={{marginBottom:8}} /><Skeleton width="85%" height={12} /></div>
+              <div><Skeleton width={180} height={10} style={{marginBottom:12}} /><Skeleton width="100%" height={12} style={{marginBottom:8}} /><Skeleton width="95%" height={12} style={{marginBottom:8}} /><Skeleton width="70%" height={12} /></div>
             </div>
-          </div>
-          <div>
-            <h3 style={legendHeading}>Reference System &amp; SKUs</h3>
-            <p style={{ fontSize: 12, color: 'var(--fg-3)', lineHeight: 1.5, margin: 0 }}>
-              The <strong>Reference</strong> field uses a smart auto-naming system: <code>TYPE-SKU-ID</code>.{' '}
-              Note that <strong>SKUs are location-specific</strong>; the system automatically tracks the unique SKU assigned to a product at its source or destination to ensure physical accuracy.
-            </p>
-          </div>
-        </div>
-
-        <div className="tab-bar" id="order-tabs">
-          {TABS.map(([value, label]) => (
-            <button key={value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
-              {label} <span className="count-pill">{counts[value] ?? 0}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="list-wrap">
-          <ErrorText message={(list && orders.error) || lookups.error} />
-          <table className="list-table">
-            <thead>
-              <tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th>Items</th><th>Date</th><th>Status</th></tr>
-            </thead>
-            <tbody>
-              {!list && <tr><td colSpan={7} className="list-loading">{orders.error || 'Loading orders…'}</td></tr>}
-              {list && list.length > 0 && shown.length === 0 && <tr><td colSpan={7} className="list-loading">No orders match this tab.</td></tr>}
-              {shown.map((o) => {
-                const [label, klass] = PILL[o.order_type] ?? PILL.TRANSFER;
-                return (
-                  <tr key={o.id}>
-                    <td className="mono" style={{ fontSize: 11, color: 'var(--fg-1)', fontWeight: 500 }}>ORD-{String(o.id).padStart(5, '0')}</td>
-                    <td><span className={`pill ${klass}`}>{label}</span></td>
-                    <td className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{o.reference_no || '—'}</td>
-                    <td style={{ color: 'var(--fg-1)' }}>{route(o)}</td>
-                    <td className="num" style={{ fontWeight: 500, color: 'var(--fg-1)' }}>{o.total_quantity ?? o.item_count ?? 0}</td>
-                    <td className="muted">{fmtDate(o.order_date || o.created_at)}</td>
-                    <td><span className="pill success">COMPLETED</span></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {list?.length === 0 && (
-            <div className="list-empty">
-              <div className="title">No orders yet</div>
-              <div>Create your first purchase, sales, or transfer order.</div>
+            <div className="tab-bar" id="order-tabs" aria-hidden="true" style={{ paddingLeft: 0, paddingRight: 0 }}>
+              {['All orders','Stock in','Sales orders','Transfers'].map((label)=>(
+                <button key={label} className={label==='All orders'?'active':''} type="button" tabIndex={-1}>{label} <span className="count-pill"><span className="skel" style={{display:'inline-block',width:10,height:10,borderRadius:3,verticalAlign:'middle'}} /></span></button>
+              ))}
             </div>
-          )}
-        </div>
+            <div className="list-wrap" style={{ padding: 0 }}><table className="list-table"><thead><tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th>Items</th><th>Date</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:90},{w:56,pill:56},{w:'70%'},{w:'75%'},{w:36,right:true},{w:'60%'},{w:86,pill:86}]} /></tbody></table></div>
+          </>
+        ) : (
+          <>
+            <div className="order-legend" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, margin: '0 0 24px', padding: 16, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, width: '100%' }}>
+              <div>
+                <h3 style={legendHeading}>Understanding Order Types</h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg-2)' }}>
+                  <div><span className="pill success" style={legendPill}>IN</span> <strong>Stock In:</strong> Products arriving from suppliers into a destination location.</div>
+                  <div><span className="pill info" style={legendPill}>OUT</span> <strong>Sales Order:</strong> Products being dispatched from a source location to customers.</div>
+                  <div><span className="pill warning" style={legendPill}>XFER</span> <strong>Internal Transfer:</strong> Moving products between your own locations.</div>
+                </div>
+              </div>
+              <div>
+                <h3 style={legendHeading}>Reference System &amp; SKUs</h3>
+                <p style={{ fontSize: 12, color: 'var(--fg-3)', lineHeight: 1.5, margin: 0 }}>
+                  The <strong>Reference</strong> field uses a smart auto-naming system: <code>TYPE-SKU-ID</code>.{' '}
+                  Note that <strong>SKUs are location-specific</strong>; the system automatically tracks the unique SKU assigned to a product at its source or destination to ensure physical accuracy.
+                </p>
+              </div>
+            </div>
+
+            <div className="tab-bar" id="order-tabs" style={{ paddingLeft: 0, paddingRight: 0 }}>
+              {TABS.map(([value, label]) => (
+                <button key={value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
+                  {label} <span className="count-pill">{counts[value] ?? 0}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="list-wrap" style={{ padding: 0 }}>
+              <ErrorText message={(list && orders.error) || lookups.error} />
+              <table className="list-table">
+                <thead>
+                  <tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th>Items</th><th>Date</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                  {!list && orders.error && <tr><td colSpan={7} className="list-loading">{orders.error}</td></tr>}
+                  {list && list.length > 0 && shown.length === 0 && <tr><td colSpan={7} className="list-loading">No orders match this tab.</td></tr>}
+                  {shown.map((o) => {
+                    const [label, klass] = PILL[o.order_type] ?? PILL.TRANSFER;
+                    return (
+                      <tr key={o.id}>
+                        <td className="mono" style={{ fontSize: 11, color: 'var(--fg-1)', fontWeight: 500 }}>ORD-{String(o.id).padStart(5, '0')}</td>
+                        <td><span className={`pill ${klass}`}>{label}</span></td>
+                        <td className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{o.reference_no || '—'}</td>
+                        <td style={{ color: 'var(--fg-1)' }}>{route(o)}</td>
+                        <td className="num" style={{ fontWeight: 500, color: 'var(--fg-1)' }}>{o.total_quantity ?? o.item_count ?? 0}</td>
+                        <td className="muted">{fmtDate(o.order_date || o.created_at)}</td>
+                        <td><span className="pill success">COMPLETED</span></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {list?.length === 0 && (
+                <div className="list-empty">
+                  <div className="title">No orders yet</div>
+                  <div>Create your first purchase, sales, or transfer order.</div>
+                </div>
+              )}
+            </div>
+          </>
+        )}
 
         {/* Inside the section so the orders-page scoped dialog width applies. */}
         {creating && (
@@ -205,11 +224,8 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
           <div style={grid2}>
             <div className="form-group">
               <label htmlFor="order_type">Order type</label>
-              <select id="order_type" className="form-control" required value={type} onChange={(e) => setType(e.target.value as OrderType)}>
-                <option value="IN">Stock in (Inbound)</option>
-                <option value="OUT">Stock out (Outbound)</option>
-                <option value="TRANSFER">Internal transfer</option>
-              </select>
+              <Select id="order_type" required value={type} onChange={(v) => setType(v as OrderType)}
+                options={[{ value: 'IN', label: 'Stock in (Inbound)' }, { value: 'OUT', label: 'Stock out (Outbound)' }, { value: 'TRANSFER', label: 'Internal transfer' }]} />
             </div>
             <div className="form-group">
               <label htmlFor="reference_no">Reference</label>
@@ -221,28 +237,22 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
             {showSource && (
               <div className="form-group">
                 <label htmlFor="source_location_id">Source</label>
-                <select id="source_location_id" className="form-control" value={source} onChange={(e) => setSource(e.target.value)}>
-                  <option value="">Select source…</option>
-                  {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                </select>
+                <Select id="source_location_id" value={source} onChange={setSource}
+                  options={[{ value: '', label: 'Select source…' }, ...locations.map((l) => ({ value: String(l.id), label: l.name }))]} />
               </div>
             )}
             {showDest && (
               <div className="form-group">
                 <label htmlFor="destination_location_id">Destination</label>
-                <select id="destination_location_id" className="form-control" value={dest} onChange={(e) => setDest(e.target.value)}>
-                  <option value="">Select destination…</option>
-                  {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                </select>
+                <Select id="destination_location_id" value={dest} onChange={setDest}
+                  options={[{ value: '', label: 'Select destination…' }, ...locations.map((l) => ({ value: String(l.id), label: l.name }))]} />
               </div>
             )}
             {type === 'IN' && (
               <div className="form-group">
                 <label htmlFor="supplier_id">Supplier</label>
-                <select id="supplier_id" className="form-control" value={supplier} onChange={(e) => setSupplier(e.target.value)}>
-                  <option value="">Select supplier…</option>
-                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
+                <Select id="supplier_id" value={supplier} onChange={setSupplier}
+                  options={[{ value: '', label: 'Select supplier…' }, ...suppliers.map((s) => ({ value: String(s.id), label: s.name }))]} />
               </div>
             )}
           </div>
@@ -257,10 +267,8 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
                 <div className="item-row" key={it.key}>
                   <div className="form-group">
                     <label htmlFor={`item-product-${it.key}`}>Product</label>
-                    <select id={`item-product-${it.key}`} className="form-control product-select" required value={it.product_id} onChange={(e) => setItem(it.key, { product_id: e.target.value })}>
-                      <option value="">Select…</option>
-                      {options.map((p) => <option key={p.id} value={p.id}>{productLabel(p)}</option>)}
-                    </select>
+                    <Select id={`item-product-${it.key}`} required value={it.product_id} onChange={(v) => setItem(it.key, { product_id: v })}
+                      options={[{ value: '', label: 'Select…' }, ...options.map((p) => ({ value: String(p.id), label: productLabel(p) }))]} />
                   </div>
                   <div className="form-group">
                     <label htmlFor={`item-qty-${it.key}`}>Qty</label>
@@ -268,7 +276,7 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
                   </div>
                   <div className="form-group">
                     <label>&nbsp;</label>
-                    <button type="button" className="btn btn-ghost btn-sm remove-btn" aria-label="Remove item" onClick={() => setItems((list) => list.filter((x) => x.key !== it.key))}>✕</button>
+                    <button type="button" className="btn btn-ghost btn-sm remove-btn" aria-label="Remove item" onClick={() => setItems((list) => list.filter((x) => x.key !== it.key))}>X</button>
                   </div>
                 </div>
               ))}

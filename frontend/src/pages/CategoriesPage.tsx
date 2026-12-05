@@ -3,11 +3,12 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import { TableSkeletonRows } from '@/components/Skeleton';
 
 // GET /api/categories returns each category with product_count and total_value.
 type Category = { id: number; name: string; description: string | null; color: string | null; product_count: number | string | null; total_value: number | string | null };
 
-const PALETTE = ['#7C7CFF', '#5EEAD4', '#FBBF24', '#F472B6', '#A78BFA', '#F87171', '#4ADE80', '#60A5FA'];
+const PALETTE = ['#7C7CFF', '#5EEAD4', '#D4D4D8', '#F472B6', '#A78BFA', '#F87171', '#4ADE80', '#60A5FA'];
 const isHex = (c: unknown): c is string => typeof c === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
 
 /** The saved color, or a palette pick keyed off the name so rows without one still look right. */
@@ -17,15 +18,12 @@ function colorFor(cat: Category) {
   for (const ch of cat.name || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return PALETTE[h % PALETTE.length];
 }
-const skuFor = (name: string) => 'CAT-' + (name.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2) || 'XX'); // "Electronics" → "CAT-EL"
+const skuFor = (name: string) => 'CAT-' + (name.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2) || 'XX'); // "Electronics"  "CAT-EL"
 function formatValue(v: unknown) {
   const n = Number(v) || 0;
   if (!n) return '₱0';
   return n >= 1000 ? '₱' + Math.round(n).toLocaleString() : '₱' + n.toFixed(0);
 }
-const TagIcon = ({ size }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor"><path d="M21.41 11.58l-9-9C12.05 2.22 11.55 2 11 2H4c-1.1 0-2 .9-2 2v7c0 .55.22 1.05.59 1.42l9 9c.36.36.86.58 1.41.58.55 0 1.05-.22 1.41-.59l7-7c.37-.36.59-.86.59-1.41 0-.55-.23-1.06-.59-1.42zM5.5 7C4.67 7 4 6.33 4 5.5S4.67 4 5.5 4 7 4.67 7 5.5 6.33 7 5.5 7z" /></svg>
-);
 const PlusIcon = ({ size }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
 );
@@ -44,7 +42,7 @@ export default function CategoriesPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">02</span><span>Catalog &middot; Taxonomy</span></div>
+          <div className="header-eyebrow"><span>Catalog &middot; Taxonomy</span></div>
           <h1>Categories</h1>
           <p>Group SKUs by family for quicker location and reporting</p>
         </div>
@@ -64,51 +62,59 @@ export default function CategoriesPage() {
         </div>
 
         {!cats ? (
-          <div className="cat-loading" role={error ? 'alert' : undefined}>{error ? `Failed to load categories. ${error}` : 'Loading categories…'}</div>
+          <div className="table-container" aria-hidden="true"><table><thead><tr><th>Category</th><th>SKU</th><th>Description</th><th style={{textAlign:'right'}}>Items</th><th style={{textAlign:'right'}}>Value</th><th style={{textAlign:'right'}}>Actions</th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'60%'},{w:70},{w:'75%'},{w:30,right:true},{w:70,right:true},{w:64,right:true}]} /></tbody></table></div>
         ) : (
           <>
             <ErrorText message={error} />
             {cats.length === 0 ? (
               <div className="cat-empty">
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round"><path d="M21.41 11.58l-9-9C12.05 2.22 11.55 2 11 2H4c-1.1 0-2 .9-2 2v7c0 .55.22 1.05.59 1.42l9 9c.36.36.86.58 1.41.58.55 0 1.05-.22 1.41-.59l7-7c.37-.36.59-.86.59-1.41 0-.55-.23-1.06-.59-1.42z" /></svg>
                 <div className="title">No categories yet</div>
                 <div>Create your first category to organize products.</div>
               </div>
             ) : (
-              <div className="cat-grid">
-                {filtered.map((c) => {
-                  const color = colorFor(c);
-                  return (
-                    <div key={c.id} className="cat-card" onClick={canEdit ? () => setEditing(c) : undefined} style={canEdit ? undefined : { cursor: 'default' }}>
-                      {canEdit && (
-                        <div className="cat-actions">
-                          <button type="button" className="action-btn edit-btn" title="Edit category" aria-label={`Edit ${c.name}`} onClick={(e) => { e.stopPropagation(); setEditing(c); }}>
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
-                          </button>
-                          <button type="button" className="action-btn danger delete-btn" title="Delete category" aria-label={`Delete ${c.name}`} onClick={(e) => { e.stopPropagation(); setDeleting(c); }}>
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
-                          </button>
-                        </div>
-                      )}
-                      <div className="cat-card-head">
-                        <div className="cat-icon" style={{ background: `${color}22`, color }}><TagIcon /></div>
-                        <span className="cat-sku">{skuFor(c.name)}</span>
-                      </div>
-                      <div className="cat-name">{c.name}</div>
-                      <div className="cat-desc">{c.description || '—'}</div>
-                      <div className="cat-stats">
-                        <div className="cat-stat"><div className="cat-stat-label">Items</div><div className="cat-stat-value">{Number(c.product_count ?? 0)}</div></div>
-                        <div className="cat-stat right"><div className="cat-stat-label">Value</div><div className="cat-stat-value">{formatValue(c.total_value)}</div></div>
-                      </div>
-                    </div>
-                  );
-                })}
-                {canEdit && (
-                  <div className="cat-card add" role="button" tabIndex={0} onClick={() => setEditing('new')} onKeyDown={(e) => { if (e.key === 'Enter') setEditing('new'); }}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-                    <div className="label">New category</div>
-                  </div>
-                )}
+              <div className="table-container">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Category</th>
+                      <th>SKU</th>
+                      <th>Description</th>
+                      <th style={{ textAlign: 'right' }}>Items</th>
+                      <th style={{ textAlign: 'right' }}>Value</th>
+                      {canEdit && <th style={{ textAlign: 'right' }}>Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((c) => {
+                      const color = colorFor(c);
+                      return (
+                        <tr key={c.id}>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              <span style={{ width: 10, height: 10, borderRadius: 2, background: color, display: 'inline-block', flex: '0 0 auto' }} />
+                              <span style={{ color: 'var(--fg-1)', fontWeight: 500 }}>{c.name}</span>
+                            </div>
+                          </td>
+                          <td style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)', fontSize: 12 }}>{skuFor(c.name)}</td>
+                          <td style={{ color: 'var(--fg-3)' }}>{c.description || '—'}</td>
+                          <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{Number(c.product_count ?? 0)}</td>
+                          <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{formatValue(c.total_value)}</td>
+                          {canEdit && (
+                            <td style={{ textAlign: 'right' }}>
+                              <button type="button" className="action-btn edit-btn" title="Edit category" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                              </button>
+                              <button type="button" className="action-btn danger delete-btn" title="Delete category" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}>
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                    {filtered.length === 0 && <tr><td colSpan={canEdit ? 6 : 5} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No categories match your search.</td></tr>}
+                  </tbody>
+                </table>
               </div>
             )}
           </>

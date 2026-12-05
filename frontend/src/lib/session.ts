@@ -18,7 +18,19 @@ export const setSession = (token: string, user: InvexUser, refreshToken?: string
   setTokens(token, refreshToken);
   setUser(user);
 };
-export const clearSession = () => [TOKEN_KEY, REFRESH_KEY, USER_KEY].forEach((k) => sessionStorage.removeItem(k));
+export const clearSession = () => {
+  const user = getUser();
+  [TOKEN_KEY, REFRESH_KEY, USER_KEY].forEach((k) => sessionStorage.removeItem(k));
+  try {
+    const prefix = 'invex_ask_thread_';
+    if (user?.id !== undefined && user?.id !== null) localStorage.removeItem(`${prefix}${user.id}`);
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(prefix)) localStorage.removeItem(k);
+    }
+  } catch { /* ignore */ }
+  window.dispatchEvent(new Event('invex:session-cleared'));
+};
 
 /** Roles (same rules as backend/middleware/roleMiddleware.js): super_admin sees every location; sub_admin and staff
  *  are scoped to their own location. "Admin tier" = super_admin or sub_admin. */

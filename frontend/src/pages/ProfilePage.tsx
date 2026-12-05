@@ -41,7 +41,7 @@ function PasswordField({ id, label, value, onChange, autoComplete }: {
     <div className="form-group">
       <label htmlFor={id}>{label}</label>
       <div className="password-wrapper">
-        <input id={id} type={show ? 'text' : 'password'} className="form-control" required placeholder="••••••"
+        <input id={id} type={show ? 'text' : 'password'} className="form-control" required placeholder=""
           autoComplete={autoComplete} value={value} onChange={(e) => onChange(e.target.value)} />
         <button type="button" className="password-toggle" tabIndex={-1} aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow((s) => !s)}>
           <EyeIcon off={show} />
@@ -68,7 +68,7 @@ export default function ProfilePage() {
     setSaving(true);
     try {
       await apiJson('/auth/change-password', { method: 'PUT', body: JSON.stringify({ current_password: pw.current, new_password: pw.next }) });
-      setMsg({ tone: 'success', text: '✓ Password changed successfully.' });
+      setMsg({ tone: 'success', text: 'Password changed successfully.' });
       setPw({ current: '', next: '', confirm: '' });
     } catch (err: any) {
       setMsg({ tone: 'error', text: err.message || 'Failed to change password.' });

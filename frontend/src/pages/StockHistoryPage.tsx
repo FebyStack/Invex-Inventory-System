@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
+import { Skeleton } from '@/components/Skeleton';
+import Select from '@/components/Select';
 import { useLoad } from '@/lib/useLoad';
 
 // Field names follow GET /api/products/:id/history (stock_movements view).
@@ -33,7 +35,7 @@ export default function StockHistoryPage() {
   const shown = (history.data ?? []).filter((m) => !type || matchesType(type, (m.source_type || '').toUpperCase()));
   const status = !productId ? 'No product specified. Go back and click "View History" on a product.'
     : history.error ? history.error
-    : !history.data ? 'Loading history…'
+    : !history.data ? ''
     : shown.length === 0 ? 'No stock movements found for this product.' : '';
 
   return (
@@ -51,21 +53,27 @@ export default function StockHistoryPage() {
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
           </button>
           <div className="product-info">
-            <h2>{product.data?.name ?? (productId && product.loading ? 'Loading…' : '—')}</h2>
+            <h2>{product.data?.name ?? (productId && product.loading ? <span className="skel" style={{display:'inline-block',width:220,height:22,borderRadius:6,verticalAlign:'middle'}} /> : '—')}</h2>
             <div className="sku">{product.data ? product.data.current_sku || product.data.sku : ''}</div>
           </div>
         </div>
 
         <div className="filter-bar">
-          <select className="form-control" style={{ maxWidth: 160, height: 32, fontSize: 12 }} aria-label="Movement type" value={type} onChange={(e) => setType(e.target.value)}>
-            <option value="">All types</option>
-            <option value="ORDER">Orders</option>
-            <option value="ADJUSTMENT">Adjustments</option>
-            <option value="TRANSFER">Transfers</option>
-          </select>
+          <Select
+            style={{ maxWidth: 180 }}
+            ariaLabel="Movement type"
+            value={type}
+            onChange={setType}
+            options={[
+              { value: '', label: 'All types' },
+              { value: 'ORDER', label: 'Orders' },
+              { value: 'ADJUSTMENT', label: 'Adjustments' },
+              { value: 'TRANSFER', label: 'Transfers' },
+            ]}
+          />
         </div>
 
-        {status ? <div className="empty-state" role={history.error ? 'alert' : undefined}>{status}</div> : (
+        {history.loading && !history.data ? <div style={{padding:'16px 0'}} aria-hidden="true">{Array.from({length:5}).map((_,i)=><div key={i} style={{display:'grid',gridTemplateColumns:'60px 1fr',gap:16,padding:'16px 0',borderBottom:'1px solid var(--border)'}}><Skeleton width={44} height={44} radius={8} /><div><Skeleton width="45%" height={12} style={{marginBottom:10}} /><Skeleton width="70%" height={12} style={{marginBottom:8}} /><Skeleton width="30%" height={10} /></div></div>)}</div> : status ? <div className="empty-state" role={history.error ? 'alert' : undefined}>{status}</div> : (
           <div className="timeline">
             {shown.map((m) => {
               const src = (m.source_type || '').toUpperCase();

@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const config = require('../src/config/env');
 const supabaseAuth = require('../services/supabaseAuthService');
 const userModel = require('../models/userModel');
+const { actor } = require('../src/config/db');
 
 const authError = (statusCode, code, message) => Object.assign(new Error(message), { statusCode, code, isAuthError: true });
 
@@ -43,7 +44,8 @@ const authenticate = async (req, res, next) => {
   try {
     req.user = await resolveToken(token);
     req.authToken = token;
-    return next();
+    // The rest of this request runs as this user: database writes record them in the audit trail.
+    return actor.run(req.user.id, next);
   } catch (error) {
     if (!error.isAuthError) return next(error); // e.g. the database is down: a 500, never a sign-out
     return res.status(error.statusCode).json({ success: false, code: error.code, message: error.message });

@@ -4,6 +4,7 @@ const reasonCodeModel = require('../models/reasonCodeModel');
 const stockModel = require('../src/models/stockModel');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction } = require('../src/utils/transaction');
+const { call } = require('../src/utils/callProcedure');
 
 const normalizeLocationType = (type) => {
   if (type === undefined || type === null) return type;
@@ -208,18 +209,13 @@ exports.importStock = async (req, res, next) => {
     const results = await withTransaction(async (client) => {
       const adjustments = [];
       for (const a of valid) {
-        const adj = await adjustmentModel.createAdjustment(client, {
-          product_id,
-          location_id: a.location_id,
-          batch_id: null,
-          adjustment_type: 'INCREASE',
-          quantity_change: a.quantity,
-          reason_code_id: receive.id,
-          notes: notes || 'Imported via Locations page',
-          user_id: req.user.id,
-        });
-        await stockModel.applyMovement(client, 'INCREASE', { productId: product_id, from: a.location_id, qty: a.quantity });
-        adjustments.push(adj);
+        // sp_adjust_stock saves the adjustment, adds the stock and keeps the batches in step.
+        await stockModel.ensureLocationSku(product_id, a.location_id, client);
+        const { p_adjustment_id } = await call(client, 'sp_adjust_stock', [
+          product_id, a.location_id, 'INCREASE', a.quantity, receive.id, req.user.id,
+          notes || 'Imported via Locations page', null, null, null,
+        ]);
+        adjustments.push(await adjustmentModel.getCreatedAdjustment(client, p_adjustment_id));
       }
       return adjustments;
     });

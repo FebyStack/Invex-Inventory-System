@@ -30,6 +30,19 @@ const createOrderItem = async (client, { order_id, product_id, batch_id, quantit
   return result.rows[0];
 };
 
+/**
+ * The order row a stock procedure just wrote, read inside its transaction (same columns as createOrder).
+ */
+const getCreatedOrder = async (client, id) => {
+  const result = await client.query(
+    `SELECT id, order_type, source_location_id, destination_location_id, supplier_id, user_id, reference_no, notes, order_date
+     FROM invex.orders
+     WHERE id = $1`,
+    [id]
+  );
+  return result.rows[0];
+};
+
 const updateOrderReference = async (client, id, reference_no) => {
   const result = await client.query(
     `UPDATE invex.orders
@@ -206,6 +219,7 @@ const getOrderItems = async (orderId) => {
 
 module.exports = {
   createOrder,
+  getCreatedOrder,
   createOrderItem,
   updateOrderReference,
   createBatch,

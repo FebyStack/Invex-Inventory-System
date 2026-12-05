@@ -1,4 +1,4 @@
-const { pool } = require('../config/db');
+const { pool, actor, SET_ACTOR } = require('../config/db');
 
 /**
  * An expected failure with a ready HTTP answer, e.g. `throw new HttpError(404, 'Batch not found.')`.
@@ -31,6 +31,9 @@ const withTransaction = async (work) => {
   let rollbackError;
   try {
     await client.query('BEGIN');
+    // The signed-in user becomes the author of every audit row this transaction writes.
+    const userId = actor.getStore();
+    if (userId != null) await client.query(SET_ACTOR, [String(userId)]);
     const result = await work(client);
     await client.query('COMMIT');
     return result;

@@ -16,6 +16,19 @@ const createAdjustment = async (client, { product_id, location_id, to_location_i
 };
 
 /**
+ * The adjustment row sp_adjust_stock just wrote, read inside its transaction (same columns as createAdjustment).
+ */
+const getCreatedAdjustment = async (client, id) => {
+  const result = await client.query(
+    `SELECT id, product_id, location_id, to_location_id, batch_id, adjustment_type, quantity_change, reason_code_id, notes, user_id, adjustment_date
+     FROM invex.stock_adjustments
+     WHERE id = $1`,
+    [id]
+  );
+  return result.rows[0];
+};
+
+/**
  * Get all adjustments with optional filters.
  */
 const getAllAdjustments = async ({ product_id, location_id, adjustment_type } = {}) => {
@@ -132,6 +145,7 @@ const getProductHistory = async (productId, locationId) => {
 
 module.exports = {
   createAdjustment,
+  getCreatedAdjustment,
   getAllAdjustments,
   getAdjustmentById,
   softDeleteAdjustment,

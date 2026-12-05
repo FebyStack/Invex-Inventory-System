@@ -378,8 +378,10 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   - Sign-up left as is (Febriel: the location assignment is the approval step). Old secrets: Febriel rotates
     `DB_PASSWORD`, `JWT_SECRET` from the old `backend/.env` and the committed Postman environment passwords; history
     is not rewritten.
-  - Tests: 417/417 (new `database/tests/wiring.test.js`). **`015` is not on Supabase:** apply it after the PR merges,
-    and only when Febriel says so (`main` before the merge does not call the new functions).
+  - Tests: 417/417 (new `database/tests/wiring.test.js`). `015` is on Supabase `invex-sg` (seen 2026-12-05 read-only:
+    the five `fn_*` exist and the procedures call them), including the uncommitted local `REVOKE EXECUTE ... FROM
+    PUBLIC` on those five functions (their ACL is `postgres` only; `invex_ask_reader` and `anon` cannot run them).
+    That REVOKE and its test in `procedures.test.js` are still uncommitted on local `finish-gaps`.
 
 - 2026-12-04 (all merged except the redesign): `main` is `ad4238d` with PR #15 (Ask layers), #16 (batch syncing)
   and #17 (forecast). **PR #13 `apple-redesign` stays open: Febriel said do not merge it.** Supabase `invex-sg`

@@ -242,3 +242,15 @@ it('the procedures record their user as the author of the audit rows', async () 
                                  AND changed_at >= now() - interval '1 minute' AND changed_by IS NOT NULL`);
   assert.deepEqual(authors, [{ changed_by: ids.user }]);
 });
+
+it('only the app\'s login may run the stock functions; the Ask login and Supabase API roles may not', async () => {
+  // anon/authenticated exist only on Supabase; this covers whichever of the three roles exist.
+  const callable = await rows(`SELECT r.rolname, p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                                CROSS JOIN pg_roles r
+                                WHERE n.nspname = 'invex'
+                                  AND p.proname IN ('fn_batches_add', 'fn_batches_take', 'fn_sync_batches',
+                                                    'fn_move_batches', 'fn_validate_stock_out')
+                                  AND r.rolname IN ('invex_ask_reader', 'anon', 'authenticated')
+                                  AND has_function_privilege(r.oid, p.oid, 'EXECUTE')`);
+  assert.deepEqual(callable, []);
+});

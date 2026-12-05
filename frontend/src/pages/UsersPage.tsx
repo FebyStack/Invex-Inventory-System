@@ -46,14 +46,15 @@ export default function UsersPage() {
           <button className="btn btn-accent" onClick={() => setEditing('new')}>New user</button>
         </div>
       </header>
-      <section>
-        {error && <div role="alert" style={{ margin: '0 32px 16px', color: 'var(--danger)' }}>{error}</div>}
+      <section className="page-shell" style={{ paddingTop: 24 }}>
+        {error && <div role="alert" style={{ margin: '0 0 16px', color: 'var(--danger)' }}>{error}</div>}
         {waiting > 0 && (
-          <div role="status" style={{ margin: '0 32px 16px', color: 'var(--warning)' }}>
+          <div role="status" style={{ margin: '0 0 16px', color: 'var(--warning)' }}>
             {waiting === 1 ? '1 person is' : `${waiting} people are`} waiting for a location.
           </div>
         )}
-        <div className="list-wrap table-container">
+        <div className="list-wrap" style={{ padding: 0 }}>
+          <div className="table-container">
           {!users && !error ? <table className="list-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Location</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'60%',lines:2},{w:'70%'},{w:'45%'},{w:'55%'},{w:90,right:true}]} /></tbody></table>
           : !users ? <div className="list-loading">{error || 'Could not load users.'}</div> : (
             <table className="list-table">
@@ -79,6 +80,7 @@ export default function UsersPage() {
               </tbody>
             </table>
           )}
+          </div>
         </div>
       </section>
       {editing && <UserDialog user={editing === 'new' ? null : editing} locations={locations} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}

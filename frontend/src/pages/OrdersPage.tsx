@@ -65,23 +65,23 @@ export default function OrdersPage() {
         </div>
       </header>
 
-      <section className="page-shell orders-page">
+      <section className="page-shell orders-page" style={{ padding: '24px 32px 32px' }}>
         {!list && !orders.error ? (
           <>
-            <div className="order-legend" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginBottom: 24, padding: 16, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)', borderRadius: 8 }} aria-hidden="true">
+            <div className="order-legend" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, margin: '0 0 24px', padding: 16, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, width: '100%' }} aria-hidden="true">
               <div><Skeleton width={180} height={10} style={{marginBottom:12}} /><Skeleton width="100%" height={12} style={{marginBottom:8}} /><Skeleton width="90%" height={12} style={{marginBottom:8}} /><Skeleton width="85%" height={12} /></div>
               <div><Skeleton width={180} height={10} style={{marginBottom:12}} /><Skeleton width="100%" height={12} style={{marginBottom:8}} /><Skeleton width="95%" height={12} style={{marginBottom:8}} /><Skeleton width="70%" height={12} /></div>
             </div>
-            <div className="tab-bar" id="order-tabs" aria-hidden="true">
+            <div className="tab-bar" id="order-tabs" aria-hidden="true" style={{ paddingLeft: 0, paddingRight: 0 }}>
               {['All orders','Stock in','Sales orders','Transfers'].map((label)=>(
                 <button key={label} className={label==='All orders'?'active':''} type="button" tabIndex={-1}>{label} <span className="count-pill"><span className="skel" style={{display:'inline-block',width:10,height:10,borderRadius:3,verticalAlign:'middle'}} /></span></button>
               ))}
             </div>
-            <div className="list-wrap"><table className="list-table"><thead><tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th>Items</th><th>Date</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:90},{w:56,pill:56},{w:'70%'},{w:'75%'},{w:36,right:true},{w:'60%'},{w:86,pill:86}]} /></tbody></table></div>
+            <div className="list-wrap" style={{ padding: 0 }}><table className="list-table"><thead><tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th>Items</th><th>Date</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:90},{w:56,pill:56},{w:'70%'},{w:'75%'},{w:36,right:true},{w:'60%'},{w:86,pill:86}]} /></tbody></table></div>
           </>
         ) : (
           <>
-            <div className="order-legend" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginBottom: 24, padding: 16, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)', borderRadius: 8 }}>
+            <div className="order-legend" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, margin: '0 0 24px', padding: 16, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, width: '100%' }}>
               <div>
                 <h3 style={legendHeading}>Understanding Order Types</h3>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg-2)' }}>
@@ -99,7 +99,7 @@ export default function OrdersPage() {
               </div>
             </div>
 
-            <div className="tab-bar" id="order-tabs">
+            <div className="tab-bar" id="order-tabs" style={{ paddingLeft: 0, paddingRight: 0 }}>
               {TABS.map(([value, label]) => (
                 <button key={value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
                   {label} <span className="count-pill">{counts[value] ?? 0}</span>
@@ -107,7 +107,7 @@ export default function OrdersPage() {
               ))}
             </div>
 
-            <div className="list-wrap">
+            <div className="list-wrap" style={{ padding: 0 }}>
               <ErrorText message={(list && orders.error) || lookups.error} />
               <table className="list-table">
                 <thead>

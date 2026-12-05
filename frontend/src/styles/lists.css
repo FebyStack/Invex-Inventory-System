@@ -121,7 +121,7 @@
 }
 
 /* ── List table (consistent with sidebar/style.css table look) ──────────── */
-.list-wrap { padding: 0 32px; }
+.list-wrap { padding: 0 32px; overflow-x: auto; }
 .list-table {
   width: 100%;
   border-collapse: collapse;
@@ -138,7 +138,7 @@
   white-space: nowrap;
   background: #181A1F;
 }
-body.light .list-table th { background: #F0EFEB; }
+body.light .list-table th { background: #ECEEF2; }
 .list-table td {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);
@@ -253,7 +253,7 @@ body.light .list-table th { background: #F0EFEB; }
   padding: 20px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: linear-gradient(180deg, var(--surface) 0%, transparent 100%);
+  background: var(--surface);
   position: relative;
 }
 .stats-strip .stat:last-child { border-right: 1px solid var(--border); }

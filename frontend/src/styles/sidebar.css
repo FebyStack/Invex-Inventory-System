@@ -14,8 +14,7 @@
   flex-direction: column;
   z-index: 100;
   box-shadow: none;
-  transition: width var(--transition-speed) cubic-bezier(0.4, 0, 0.2, 1),
-    background var(--transition-speed) ease;
+  transition: width var(--transition-speed) cubic-bezier(0.4, 0, 0.2, 1);
   overflow: hidden;
   padding: 14px 8px;
   isolation: isolate;

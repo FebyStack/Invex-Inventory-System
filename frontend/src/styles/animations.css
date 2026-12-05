@@ -53,7 +53,7 @@
   --orb-warm:rgba(255,255,255,0.05); --orb-cool:rgba(120,146,163,0.07); --orb-soft:rgba(255,255,255,0.04);
 }
 body.light .auth-page{
-  --bg:#FAFAF7; --surface:#FFFFFF; --surface-elev:#FFFFFF; --border:rgba(0,0,0,0.06); --border-strong:rgba(0,0,0,0.10);
+  --bg:#F4F5F7; --surface:#FCFCFD; --surface-elev:#FFFFFF; --border:rgba(24,28,36,0.09); --border-strong:rgba(24,28,36,0.16);
   --fg-1:#0A0A0B; --fg-2:#3A3A3F; --fg-3:#6A6A6F; --fg-4:#9A9A9F; --hover:rgba(0,0,0,0.025);
   --danger:#DC2626; --success:#059669;
   --grid-dot:rgba(0,0,0,1); --grid-opacity:0.04;

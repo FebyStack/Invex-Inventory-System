@@ -45,12 +45,53 @@ export const askQuestion = (question: string, history: Exchange[], extra: AskExt
     }),
   }).then((r) => r.data);
 
-// The conversation outlives the overlay (closed or unmounted) and is cleared by a reload. It belongs to the user who
-// asked: signing in as someone else in the same tab (no reload) starts it empty, and their late answers are dropped.
-// `threadStart`: index of the first exchange asked since the overlay last opened.
+// The conversation outlives the overlay (closed or unmounted) but is temporary. It is persisted in localStorage
+// per signed-in user so refresh keeps it, and cleared on logout/user switch so no leftovers leak to next account.
 type AskState = { exchanges: Exchange[]; asking: boolean; threadStart: number };
-let state: AskState = { exchanges: [], asking: false, threadStart: 0 };
+const STORAGE_PREFIX = 'invex_ask_thread_';
+const storageKey = (id: unknown) => `${STORAGE_PREFIX}${id ?? 'anon'}`;
+
+function loadExchanges(id: unknown): Exchange[] {
+  try {
+    const raw = localStorage.getItem(storageKey(id));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => x && typeof x.question === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistExchanges(id: unknown, exchanges: Exchange[]) {
+  try {
+    localStorage.setItem(storageKey(id), JSON.stringify(exchanges.slice(-50)));
+  } catch {
+    /* ignore quota/private mode */
+  }
+}
+
+export function clearAskStorage(id?: unknown) {
+  try {
+    if (id !== undefined && id !== null) localStorage.removeItem(storageKey(id));
+    // also clear any leftover ask-thread keys (prevents cross-account leftovers)
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(STORAGE_PREFIX)) localStorage.removeItem(k);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export function clearAskSession() {
+  clearAskStorage(owner);
+  owner = undefined;
+  state = { exchanges: [], asking: false, threadStart: 0 };
+  listeners.forEach((l) => l());
+}
+
 let owner = getUser()?.id;
+let state: AskState = { exchanges: loadExchanges(owner), asking: false, threadStart: loadExchanges(owner).length };
 const listeners = new Set<() => void>();
 const set = (next: Partial<AskState>) => {
   state = { ...state, ...next };
@@ -69,8 +110,10 @@ export const askStore = {
 export function startThread() {
   const id = getUser()?.id;
   if (id !== owner) {
+    clearAskStorage(owner);
     owner = id;
-    set({ exchanges: [], asking: false, threadStart: 0 });
+    const exchanges = loadExchanges(id);
+    set({ exchanges, asking: false, threadStart: exchanges.length });
   } else {
     set({ threadStart: state.exchanges.length });
   }
@@ -81,7 +124,9 @@ export async function send(question: string, history: Exchange[], extra?: AskExt
   if (state.asking) return undefined;
   const askedBy = owner;
   const entry: Exchange = { question };
-  set({ exchanges: [...state.exchanges, entry], asking: true });
+  const next = [...state.exchanges, entry];
+  set({ exchanges: next, asking: true });
+  persistExchanges(askedBy, next);
   let done: Exchange;
   try {
     done = { question, result: await askQuestion(question, history, extra) };
@@ -89,7 +134,9 @@ export async function send(question: string, history: Exchange[], extra?: AskExt
     done = { question, error: e instanceof ApiError ? e.message : 'Could not reach the server. Try again.' };
   }
   if (owner !== askedBy) return undefined;
-  set({ exchanges: state.exchanges.map((x) => (x === entry ? done : x)), asking: false });
+  const finished = state.exchanges.map((x) => (x === entry ? done : x));
+  set({ exchanges: finished, asking: false });
+  persistExchanges(askedBy, finished);
   return done;
 }
 
@@ -98,7 +145,20 @@ export async function choose(from: Exchange, i: number) {
   const choice = from.result?.choices?.[i];
   if (!choice || state.asking || from.chosen !== undefined) return;
   const marked = { ...from, chosen: i };
-  set({ exchanges: state.exchanges.map((x) => (x === from ? marked : x)) });
+  const markedList = state.exchanges.map((x) => (x === from ? marked : x));
+  set({ exchanges: markedList });
+  persistExchanges(owner, markedList);
   const done = await send(from.question, [], { choice: { tool: choice.tool, params: choice.params } });
-  if (done?.error) set({ exchanges: state.exchanges.map((x) => (x === marked ? from : x)) });
+  if (done?.error) {
+    const reverted = state.exchanges.map((x) => (x === marked ? from : x));
+    set({ exchanges: reverted });
+    persistExchanges(owner, reverted);
+  }
+}
+
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('invex:session-cleared', () => {
+    clearAskSession();
+  });
 }

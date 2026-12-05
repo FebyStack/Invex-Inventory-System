@@ -105,7 +105,7 @@
   padding: 20px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: linear-gradient(180deg, var(--surface) 0%, transparent 100%);
+  background: var(--surface);
 }
 .loc-stat-label {
   font-size: 11px;
@@ -133,6 +133,12 @@
   align-items: baseline;
   justify-content: space-between;
   margin-bottom: 18px;
+  margin-top: 0;
+}
+.table-container + .loc-section-head,
+.loc-table + .loc-section-head,
+.bordered-list + .loc-section-head {
+  margin-top: 40px;
 }
 .loc-section-title {
   font-size: 16px;

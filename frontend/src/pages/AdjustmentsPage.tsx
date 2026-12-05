@@ -101,10 +101,10 @@ export default function AdjustmentsPage() {
         </div>
       </header>
 
-      <section className="page-shell adjustments-page" style={{ paddingTop: 32 }}>
-        <div style={{ margin: '0 32px' }}><ErrorText message={(rows && list.error) || lookups.error} /></div>
+      <section className="page-shell adjustments-page">
+        <div className="adjustments-pad"><ErrorText message={(rows && list.error) || lookups.error} /></div>
 
-        <div className="stats-strip cols-3" style={{ margin: '0 32px 32px' }}>
+        <div className="stats-strip cols-3 adjustments-stats">
           {!rows && list.loading ? <SkeletonCards count={3} minHeight={118} /> : (
             <>
               <div className="stat" data-tag="amber">
@@ -130,14 +130,14 @@ export default function AdjustmentsPage() {
           )}
         </div>
 
-        <div className="section-head">
+        <div className="section-head adjustments-section-head">
           <div>
             <div className="title">Recent adjustments</div>
             <div className="sub">Manual changes to stock levels — every adjustment is logged</div>
           </div>
         </div>
 
-        <div className="bordered-list" id="adjustments-list">
+        <div className="bordered-list adjustments-list" id="adjustments-list">
           {!rows && list.loading && <div aria-hidden="true">{Array.from({length:5}).map((_,i)=><div key={i} className="row" style={{gridTemplateColumns:'60px 1fr 1fr 140px 120px'}}><Skeleton width={40} height={36} radius={8} /><div><Skeleton width="60%" height={12} style={{marginBottom:8}} /><Skeleton width="35%" height={10} /></div><Skeleton width="50%" height={12} /><Skeleton width="70%" height={12} /><Skeleton width="80%" height={12} /></div>)}</div>}
           {!rows && !list.loading && list.error && <div className="list-loading">{list.error}</div>}
           {rows?.length === 0 && (

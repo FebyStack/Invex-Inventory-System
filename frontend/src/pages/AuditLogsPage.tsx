@@ -67,24 +67,24 @@ export default function AuditLogsPage() {
       </header>
 
       <section className="page-shell" style={{ paddingTop: 32 }}>
-        <div className="list-toolbar" style={{ margin: '0 32px 16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+        <div className="list-toolbar audit-filters" style={{ padding: 0, marginBottom: 16, display: 'grid', gridTemplateColumns: 'minmax(180px, 220px) minmax(180px, 220px) minmax(160px, 200px) minmax(160px, 200px) auto', gap: 12, alignItems: 'end', justifyContent: 'start' }}>
           <Select ariaLabel="Table" value={draft.table_name} onChange={(v) => setDraft((f) => ({ ...f, table_name: v }))}
             options={[{ value: '', label: 'All tables' }, ...TABLES.map((t) => ({ value: t, label: t }))]} />
           <Select ariaLabel="Action" value={draft.action} onChange={(v) => setDraft((f) => ({ ...f, action: v }))}
             options={[{ value: '', label: 'All actions' }, ...ACTIONS.map((a) => ({ value: a, label: a }))]} />
           <input type="date" className="form-control" title="Start date" aria-label="Start date" value={draft.start_date} onChange={set('start_date')} />
           <input type="date" className="form-control" title="End date" aria-label="End date" value={draft.end_date} onChange={set('end_date')} />
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, justifySelf: 'start' }}>
             <button className="btn btn-primary" onClick={apply}>Apply filters</button>
             <button className="btn btn-ghost" onClick={reset}>Reset</button>
           </div>
         </div>
 
-        <div className="section-head">
+        <div className="section-head" style={{ padding: '0 0 14px' }}>
           <div><div className="title">Row changes</div><div className="sub">{count}</div></div>
         </div>
 
-        <div className="list-wrap" style={{ margin: '0 32px' }}>
+        <div className="list-wrap" style={{ padding: 0 }}>
           <div className="table-container">
             <table className="list-table">
               <thead>
@@ -117,7 +117,7 @@ export default function AuditLogsPage() {
           </div>
         </div>
 
-        <div style={{ margin: '16px 32px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ margin: '16px 0 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ fontSize: 12, ...muted }}>Page {page + 1}</div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn btn-ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>&larr; Previous</button>

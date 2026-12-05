@@ -111,7 +111,7 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
         </section>
       )}
       {actionError && <p role="alert">{actionError}</p>}
-      <div className="list-wrap" aria-busy={!data}>
+      <div className="list-wrap" aria-busy={!data} style={{ padding: 0 }}>
         <table className="list-table">
           <thead><tr><th>Product</th><th>On hand</th><th>Used/day</th><th>Runs out</th><th>Reorder</th><th>Status</th></tr></thead>
           <tbody>
@@ -145,8 +145,8 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
       {data && (
         <div className="forecast-footer">
           <p>Suggested reorder quantities cover the next {horizon} days based on outbound order history.</p>
-          <div className="forecast-actions">
-            <button type="button" className="forecast-download" onClick={() => void exportForecast('csv')}>Download CSV</button>
+          <div className="forecast-actions forecast-export-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => void exportForecast('csv')}>Download CSV</button>
             <button type="button" className="btn" onClick={() => void exportForecast('xlsx')}>Export Excel</button>
           </div>
         </div>
@@ -175,11 +175,15 @@ export default function ForecastPage() {
 
   const query = new URLSearchParams({ horizon: String(horizon), location_id: locationId }).toString();
   return (
-    <div className="forecast-page">
+    <>
       <header className="top-header forecast-header">
-        <h1 className="header-title">Forecast</h1>
+        <div className="header-title">
+          <div className="header-eyebrow"><span>Planning &middot; Demand</span></div>
+          <h1>Forecast</h1>
+          <p>Stock outlook and reorder suggestions</p>
+        </div>
         <div className="forecast-actions">
-          <label>Location
+          <label className="forecast-control">Location
             <Select
               value={locationId}
               disabled={!allLocations}
@@ -188,7 +192,7 @@ export default function ForecastPage() {
               ariaLabel="Location"
             />
           </label>
-          <label>Horizon
+          <label className="forecast-control">Horizon
             <Select
               value={String(horizon)}
               onChange={(v) => setHorizon(Number(v))}
@@ -198,8 +202,10 @@ export default function ForecastPage() {
           </label>
         </div>
       </header>
-      {locationError && <p role="alert">{locationError}</p>}
-      <ForecastResults key={query} query={query} horizon={horizon} showLocation={allLocations && !locationId} />
-    </div>
+      <section className="page-shell forecast-page">
+        {locationError && <p role="alert">{locationError}</p>}
+        <ForecastResults key={query} query={query} horizon={horizon} showLocation={allLocations && !locationId} />
+      </section>
+    </>
   );
 }

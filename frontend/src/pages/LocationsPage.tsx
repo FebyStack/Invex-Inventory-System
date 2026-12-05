@@ -287,7 +287,7 @@ export default function LocationsPage() {
             <div className="loc-stats"><SkeletonCards count={5} minHeight={110} /></div>
             <div className="loc-section-head"><div><div className="loc-section-title">Stock by location</div><div className="loc-section-sub">Click any location to view its detail</div></div></div>
             <div className="table-container"><table><thead><tr><th>Location</th><th>Code</th><th style={{ textAlign: 'right' }}>Units</th><th style={{ textAlign: 'right' }}>Low</th><th style={{ textAlign: 'right' }}>Out</th><th style={{ textAlign: 'right' }}>Value</th><th></th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'60%',lines:2},{w:70},{w:50,right:true},{w:40,right:true},{w:40,right:true},{w:80,right:true},{w:20,right:true}]} /></tbody></table></div>
-            <div className="loc-section-head"><div><div className="loc-section-title">Inventory · global</div><div className="loc-section-sub">Stock summed across all locations</div></div></div>
+            <div className="loc-section-head" style={{ marginTop: 48 }}><div><div className="loc-section-title">Inventory · global</div><div className="loc-section-sub">Stock summed across all locations</div></div></div>
             <div className="table-container"><table><thead><tr><th>Product</th><th>SKU</th><th>Category</th><th style={{ textAlign: 'right' }}>Total</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'65%'},{w:90},{w:'50%'},{w:50,right:true},{w:72,pill:72}]} /></tbody></table></div>
           </>
         ) : data && summary && loc && (

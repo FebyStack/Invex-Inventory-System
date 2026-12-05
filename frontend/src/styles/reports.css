@@ -56,7 +56,7 @@
 }
 .reports-page .cat-name { color: var(--fg-1); font-weight: 500; }
 .cat-meta {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 12px;
   color: var(--fg-3);
   letter-spacing: 0.02em;
@@ -91,7 +91,7 @@
   line-height: 1;
 }
 .inv-delta {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 13px;
   letter-spacing: 0.02em;
 }

@@ -2,6 +2,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { clearSession, getUser, needsLocation } from '@/lib/session';
 import { apiFetch, NO_LOCATION_EVENT } from '@/lib/api';
 import { useEffect, useState } from 'react';
+import { ConfirmDialog } from '@/components/Modal';
 import NoLocationDialog from '@/components/NoLocationDialog';
 import NotificationsBell from '@/components/NotificationsBell';
 import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
@@ -27,6 +28,7 @@ export default function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [noLocation, setNoLocation] = useState(() => needsLocation(user));
   const [askOpen, setAskOpen] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const isAdmin = user?.role === 'super_admin';
 
   useEffect(() => {
@@ -101,13 +103,23 @@ export default function AppLayout() {
             <div className="user-avatar">{(user?.full_name||user?.username||'--').split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase()}</div>
             <div className="user-info"><div className="user-name">{user?.full_name||user?.username||'User'}</div><div className="user-role">{(user?.role||'staff').replace(/_/g,' ')}</div></div>
           </NavLink>
-          <button className="logout-btn" onClick={logout}><svg viewBox="0 0 24 24"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg><span>Logout</span></button>
+          <button className="logout-btn" onClick={() => setConfirmLogout(true)}><svg viewBox="0 0 24 24"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg><span>Logout</span></button>
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
       <main className="main-content">{noLocation ? null : <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /><Outlet /></>}</main>
     </div>
     <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
+    {confirmLogout && (
+      <ConfirmDialog
+        title="Log out"
+        text="Are you sure you want to log out? You'll need to sign in again to access Invex."
+        confirmLabel="Log out"
+        danger
+        onConfirm={logout}
+        onClose={() => setConfirmLogout(false)}
+      />
+    )}
     {noLocation && <NoLocationDialog onSignOut={logout} />}
     </>
   );

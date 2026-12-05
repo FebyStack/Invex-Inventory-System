@@ -16,7 +16,7 @@
   padding: 20px 20px 22px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: linear-gradient(180deg, var(--surface) 0%, transparent 100%);
+  background: var(--surface);
   position: relative;
 }
 
@@ -158,7 +158,7 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 18px 20px;
-  background: linear-gradient(180deg, var(--surface) 0%, transparent 100%);
+  background: var(--surface);
   position: relative;
 }
 
@@ -291,4 +291,12 @@
 @media (max-width: 768px) {
   .stat-value { font-size: 26px; }
   .section-title { flex-wrap: wrap; }
+}
+
+
+@media (max-width: 480px) {
+  .dashboard { padding: 16px 12px !important; }
+  .dash-kpi { padding: 14px; min-height: 120px; }
+  .dash-kpi-value { font-size: 28px; }
+  .dash-toolbar { flex-direction: column; align-items: flex-start; }
 }

@@ -162,7 +162,7 @@ export default function ActivityLogPage() {
       </header>
 
       <section className="page-shell" style={{ paddingTop: 32 }}>
-        <div className="list-toolbar" style={{ margin: '0 32px 16px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+        <div className="list-toolbar audit-filters" style={{ padding: 0, marginBottom: 16, display: 'grid', gridTemplateColumns: 'minmax(180px, 1.2fr) minmax(160px, 1fr) minmax(160px, 1fr) minmax(160px, 1fr) minmax(150px, 180px) minmax(150px, 180px)', gap: 12, alignItems: 'end', justifyContent: 'start' }}>
           <input type="text" className="form-control" placeholder="Search action, user, details…" aria-label="Search"
             value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
           <Select ariaLabel="User" value={filters.user_id} onChange={(v) => { setPage(0); setFilters((f) => ({ ...f, user_id: v })); }}
@@ -175,11 +175,11 @@ export default function ActivityLogPage() {
           <input type="date" className="form-control" title="End date" aria-label="End date" value={filters.end_date} onChange={setFilter('end_date')} />
         </div>
 
-        <div className="section-head">
+        <div className="section-head" style={{ padding: '0 0 14px' }}>
           <div><div className="title">Recent activity</div><div className="sub">{count}</div></div>
         </div>
 
-        <div className="list-wrap" style={{ margin: '0 32px' }}>
+        <div className="list-wrap" style={{ padding: 0 }}>
           <div className="table-container">
           <table className="list-table">
             <thead>
@@ -228,7 +228,7 @@ export default function ActivityLogPage() {
           </div>
         )}
 
-        <div style={{ margin: '16px 32px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ margin: '16px 0 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ color: 'var(--fg-4)', fontSize: 12 }}>Page {page + 1}</div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn btn-ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</button>

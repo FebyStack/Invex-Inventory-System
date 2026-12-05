@@ -1,0 +1,8 @@
+@import "tailwindcss/theme.css";
+@import "tailwindcss/utilities.css";
+@source "../**/*.{ts,tsx,html}";
+
+@theme {
+  --font-sans: "DM Sans", sans-serif;
+  --font-mono: "DM Mono", monospace;
+}

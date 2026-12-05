@@ -1,5 +1,3 @@
-@import "tailwindcss";
-
 @import "./styles/style.css";
 @import "./styles/sidebar.css";
 @import "./styles/notifications.css";
@@ -18,5 +16,13 @@
 @import "./styles/reason-codes.css";
 @import "./styles/alerts.css";
 @import "./styles/ask.css";
+@import "./styles/animations.css";
+@import "./styles/tailwind.css";
 
 #root { min-height: 100vh; width: 100%; }
+
+img {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}

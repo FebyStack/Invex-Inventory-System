@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * Centered dialog using the app's `.modal` styles. Escape and a click on the backdrop close it.
@@ -13,7 +14,9 @@ export function Modal({ title, onClose, children, width }: { title: string; onCl
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
-  return (
+  // Portal to <body>: `.main-content` is a stacking context (z-index 1), so a modal rendered inside it sits under the
+  // fixed sidebar (z-index 100) no matter how high its own z-index is.
+  return createPortal(
     <div className="modal" style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label={title}
       onMouseDown={(e) => { pressedBackdrop.current = e.target === e.currentTarget; }}
       onClick={(e) => { if (pressedBackdrop.current && e.target === e.currentTarget) onClose(); }}>
@@ -21,7 +24,8 @@ export function Modal({ title, onClose, children, width }: { title: string; onCl
         <div className="modal-header"><h2>{title}</h2></div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

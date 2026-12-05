@@ -50,7 +50,6 @@ app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 app.use(express.static(frontendDir));
 app.use('/assets', express.static(path.join(frontendDir, 'assets')));
 app.use('/assets', express.static(path.join(__dirname, '..', '..', 'frontend', 'public', 'assets')));
-app.use('/assets', express.static(path.join(__dirname, '..', '..', 'frontend-legacy', 'assets')));
 
 const dashboardRoutes = require('../routes/dashboardRoute');
 const askRoutes = require('../routes/askRoute');

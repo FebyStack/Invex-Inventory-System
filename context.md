@@ -48,7 +48,7 @@ Database setup, two ways:
 1. Restore the team's database script (schema and data): `createdb invex`, then `psql -d invex -f <script>`.
    This is the reliable way.
 2. From the repo files: `database/database.sql`, then every file in `database/migrations/` in name order
-   (`004b` included). `database.sql` prints "already exists" errors on the way; see section 11.
+   (`004b` included).
 
 Febriel's local database is named `inventory_db` (user `postgres`); teammates use `invex`. The name only
 matters in `backend/.env`.
@@ -236,8 +236,6 @@ Pages in `frontend/public`: `login`, `register`, `dashboard`, `products`, `produ
 - **`database/database.sql` plus migrations 001 to 004 are behind the database.** They lack
   `stock_adjustments.to_location_id`, the `TRANSFER` value in the CHECK constraints of `stock_adjustments` and
   `reason_codes`, and four indexes. Migration `004b_transfer_adjustments.sql` adds them; always run it.
-- `database/database.sql` is three versions pasted together and raises 22 "already exists" errors on an empty
-  database, though it still finishes.
 - Location scope is missing inside the update and delete handlers; the routes are locked to super admin
   meanwhile (section 6). The pages still show edit and delete buttons to sub admins.
 - The live database has a leftover `public.categories` table that nothing uses.

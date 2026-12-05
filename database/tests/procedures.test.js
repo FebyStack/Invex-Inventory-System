@@ -133,10 +133,11 @@ it('sp_soft_delete_product hides a product with no stock', async () => {
   assert.deepEqual(product, { is_deleted: true, stamped: true });
 });
 
-it('sp_soft_delete_product refuses a product that still has stock', async () => {
-  await refused(DELETE_PRODUCT, [ids.widget, ids.user], 'Product still has 10 in stock; move or remove it first.');
+it('sp_soft_delete_product does not look at stock on hand, like the app\'s delete', async () => {
+  await rows(DELETE_PRODUCT, [ids.widget, ids.user]);
 
-  assert.equal((await rows('SELECT is_deleted FROM invex.products WHERE id = $1', [ids.widget]))[0].is_deleted, false);
+  assert.equal((await rows('SELECT is_deleted FROM invex.products WHERE id = $1', [ids.widget]))[0].is_deleted, true);
+  assert.equal(await stockAt(ids.widget, ids.storeA), 10);
 });
 
 it('sp_soft_delete_product refuses a product that is missing or already deleted', async () => {
@@ -219,4 +220,25 @@ it('sp_process_stock_out refuses an empty item list and saves no order', async (
   await refused(STOCK_OUT, [ids.storeA, null, null, '[]', ids.user], 'An order needs at least one item.');
 
   assert.equal((await rows('SELECT count(*)::int AS n FROM invex.orders'))[0].n, 0);
+});
+
+const ON_HAND = 'SELECT invex.fn_validate_stock_out($1, $2, $3) AS on_hand';
+
+it('fn_validate_stock_out returns what is on hand, 0 where the product was never stocked', async () => {
+  assert.equal((await rows(ON_HAND, [ids.widget, ids.storeA, 3]))[0].on_hand, 10);
+  assert.equal((await rows(ON_HAND, [ids.widget, ids.storeB, 3]))[0].on_hand, 0);
+  assert.equal((await rows(ON_HAND, [999999, ids.storeA, 1]))[0].on_hand, 0);
+});
+
+it('fn_validate_stock_out refuses a quantity that is not positive', async () => {
+  await refused(ON_HAND, [ids.widget, ids.storeA, 0], 'Quantity must be greater than 0.');
+});
+
+it('the procedures record their user as the author of the audit rows', async () => {
+  await rows(TRANSFER, [ids.widget, ids.storeA, ids.storeB, 1, null, ids.user, null]);
+
+  const authors = await rows(`SELECT DISTINCT changed_by FROM invex.audit_logs
+                               WHERE table_name = 'product_stock' AND action = 'UPDATE' AND record_id IS NOT NULL
+                                 AND changed_at >= now() - interval '1 minute' AND changed_by IS NOT NULL`);
+  assert.deepEqual(authors, [{ changed_by: ids.user }]);
 });

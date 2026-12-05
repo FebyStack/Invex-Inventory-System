@@ -51,35 +51,16 @@ const getTransferById = async (id) => {
 };
 
 /**
- * Lock and read a product's stock row at a location. Used during transfer
- * validation to prevent concurrent stock races.
+ * The transfer log row sp_transfer_stock just wrote, read inside its transaction.
  */
-const lockSourceStock = async (client, product_id, location_id) => {
+const getTransferLog = async (client, id) => {
   const result = await client.query(
-    `SELECT quantity
-     FROM invex.product_stock
-     WHERE product_id = $1 AND location_id = $2
-     FOR UPDATE`,
-    [product_id, location_id]
+    `SELECT id, from_location_id, to_location_id, product_id, batch_id, quantity, transferred_by, notes, transferred_at
+     FROM invex.location_transfer_logs
+     WHERE id = $1`,
+    [id]
   );
-  return result.rows[0] || null;
-};
-
-/**
- * Lock and read a single batch row at the source location during a transfer.
- */
-const lockSourceBatch = async (client, batch_id, product_id, location_id) => {
-  const result = await client.query(
-    `SELECT id, product_id, batch_no, quantity, expiry_date
-     FROM invex.product_batches
-     WHERE id = $1
-       AND product_id = $2
-       AND location_id = $3
-       AND is_deleted = FALSE
-     FOR UPDATE`,
-    [batch_id, product_id, location_id]
-  );
-  return result.rows[0] || null;
+  return result.rows[0];
 };
 
 /**
@@ -121,8 +102,7 @@ const softDeleteTransfer = async (id) => {
 module.exports = {
   listTransfers,
   getTransferById,
-  lockSourceStock,
-  lockSourceBatch,
+  getTransferLog,
   insertTransferLog,
   softDeleteTransfer,
 };

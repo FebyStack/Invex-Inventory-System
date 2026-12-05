@@ -5,6 +5,7 @@ const reasonCodeModel = require('../models/reasonCodeModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
+const { callProcedure, call } = require('../src/utils/callProcedure');
 
 // Reason code recorded when stock is edited from the Products page. Created on first use so a
 // fresh install doesn't fail.
@@ -288,14 +289,11 @@ exports.updateProduct = async (req, res, next) => {
  */
 exports.deleteProduct = async (req, res, next) => {
   try {
-    const deleted = await productModel.softDeleteProduct(req.params.id);
-
-    if (!deleted) {
-      return res.status(404).json({ success: false, message: 'Product not found.' });
-    }
+    // sp_soft_delete_product answers 404 (through the error handler) when the product is missing or already deleted.
+    await callProcedure('sp_soft_delete_product', [req.params.id, req.user.id]);
 
     // Log activity (fire-and-forget)
-    void logActivity(req.user.id, 'DELETE_PRODUCT', 'products', deleted.id);
+    void logActivity(req.user.id, 'DELETE_PRODUCT', 'products', Number(req.params.id));
 
     return res.json({ success: true, message: 'Product deleted successfully.' });
   } catch (err) {
@@ -385,21 +383,14 @@ exports.setStock = async (req, res, next) => {
         }
       }
 
-      const created = await adjustmentModel.createAdjustment(client, {
-        product_id: productId,
-        location_id: locationId,
-        to_location_id: null,
-        batch_id: null,
-        adjustment_type: adjustmentType,
-        quantity_change: quantityChange,
-        reason_code_id: reason.id,
-        notes: `Total stock set to ${targetQuantity} from Products page (was ${currentTotal}).`,
-        user_id: req.user.id,
-      });
+      // sp_adjust_stock saves the adjustment, moves the stock and keeps the batches in step.
+      await stockModel.ensureLocationSku(productId, locationId, client);
+      const { p_adjustment_id } = await call(client, 'sp_adjust_stock', [
+        productId, locationId, adjustmentType, quantityChange, reason.id, req.user.id,
+        `Total stock set to ${targetQuantity} from Products page (was ${currentTotal}).`, null, null, null,
+      ]);
 
-      await stockModel.applyMovement(client, adjustmentType, { productId, from: locationId, qty: quantityChange });
-
-      return created;
+      return adjustmentModel.getCreatedAdjustment(client, p_adjustment_id);
     });
 
     void logActivity(req.user.id, `STOCK_${adjustmentType}`, 'products', productId, {
@@ -498,29 +489,18 @@ exports.adjustStock = async (req, res, next) => {
         const adjustmentType = delta > 0 ? 'INCREASE' : 'DECREASE';
         const quantityChange = Math.abs(delta);
 
-        const adjustment = await adjustmentModel.createAdjustment(client, {
-          product_id: productId,
-          location_id: change.location_id,
-          to_location_id: null,
-          batch_id: null,
-          adjustment_type: adjustmentType,
-          quantity_change: quantityChange,
-          reason_code_id: reason.id,
-          notes: `Set to ${change.target_quantity} from Products page (was ${currentQty}).`,
-          user_id: req.user.id,
-        });
-
-        await stockModel.applyMovement(client, adjustmentType, {
-          productId,
-          from: change.location_id,
-          qty: quantityChange,
-        });
+        // sp_adjust_stock saves the adjustment, moves the stock and keeps the batches in step.
+        await stockModel.ensureLocationSku(productId, change.location_id, client);
+        const { p_adjustment_id } = await call(client, 'sp_adjust_stock', [
+          productId, change.location_id, adjustmentType, quantityChange, reason.id, req.user.id,
+          `Set to ${change.target_quantity} from Products page (was ${currentQty}).`, null, null, null,
+        ]);
 
         done.push({
           location_id: change.location_id,
           delta,
           target_quantity: change.target_quantity,
-          adjustment_id: adjustment.id,
+          adjustment_id: p_adjustment_id,
         });
       }
       return done;

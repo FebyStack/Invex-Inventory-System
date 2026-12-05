@@ -9,6 +9,11 @@ template's sample calendar, unconfirmed).
 - Day-by-day steps per role (Nov 23 to Dec 7): second tab of the team doc;
   archive copy `~/Obsidian/Astro/Claude Code/Invex 2-Week Step-by-Step Plan.md`.
 - GitHub: `FebyStack/Invex-Inventory-System`, branch `main`.
+- System documentation (Claude doc, written 2026-12-04 from `origin/main` ad4238d):
+  https://claude.ai/artifact/72csnaHWdmLS5XvEb7P6bB
+- Codebase map (Floorplan plugin, `floorplan/`, not in git): open locally with `node floorplan/serve.mjs`.
+  Team copy: https://claude.ai/artifact/PiErMUuFGRgSzGkREoY871 (a snapshot; to refresh, update the floorplan,
+  run its `build.mjs --artifact`, and republish `floorplan/artifact.html` to that URL with `capabilities: {"sample": {}}`).
 
 ## Run
 
@@ -49,7 +54,7 @@ The Forecast page uses outbound order history to estimate daily usage, run-out d
 in SQL and in the Groq prompt; `trend` is NULL until a product has 28 days of OUT history. The summary model is
 `GROQ_FORECAST_MODEL` (falls back to `GROQ_MODEL`, then `openai/gpt-oss-120b`; Groq retired `llama-3.3-70b-versatile`) through `backend/services/groqClient.js`.
 Demo history on a local copy only: `DB_HOST=/tmp DB_NAME=<copy> node scripts/seed-demo-history.js [--clear]`.
-010 is unapplied on Supabase `invex-sg` (apply only when Febriel says so).
+010 is on Supabase `invex-sg` (seen 2026-12-04).
 
 ## Architecture (and why)
 
@@ -88,7 +93,7 @@ Demo history on a local copy only: `DB_HOST=/tmp DB_NAME=<copy> node scripts/see
   hinted batch → INIT → earliest expiry → new `INIT-<sku>` copying the earliest INIT expiry → skip. Remove: hint first,
   then first-expiring-first, clamped at 0 (never an error). TRANSFER keeps batch numbers. Untracked products: only an explicitly named batch moves, else batches
   untouched. `invex.vw_batch_drift` lists what is out of step; `014_batch_backfill.sql` closes the old gap (Supabase
-  runbook `~/Desktop/Invex/supabase-014.sql`, not applied as of 2026-12-04).
+  runbook `~/Desktop/Invex/supabase-014.sql`; `vw_batch_drift` exists on Supabase 2026-12-04, so 014 was run).
 - **Notification scans**: stock writes call `notificationService.requestScan()` (never throws). `runScan` runs one scan
   at a time and queues at most one rerun.
 - **Frontend**: React + Vite + TypeScript in `frontend/src` (Leo, 2026-11-30; the old HTML pages are kept untouched in
@@ -190,7 +195,7 @@ Demo history on a local copy only: `DB_HOST=/tmp DB_NAME=<copy> node scripts/see
   (MCP `execute_sql`, one transaction; source md5 of all 5 identical to `inventory_db`; not SECURITY DEFINER;
   anon/authenticated still have no USAGE on `invex`). Security advisor: "Function Search Path Mutable" WARN on the
   5 procedures and the 7 older trigger functions; low risk (invoker rights, every object schema-qualified); fix
-  would be `SET search_path = ''` in a new migration. No controller calls the procedures yet.
+  would be `SET search_path = ''` in a new migration. The app calls the procedures since `015` (2026-12-05).
   Local `main` is stale (1841af4) and a remote named `main` also exists, so plain `main` is ambiguous: use
   `origin/main`.
 
@@ -201,6 +206,31 @@ Demo history on a local copy only: `DB_HOST=/tmp DB_NAME=<copy> node scripts/see
   `Invex AI Forecasting Implementation Plan`. Migration will be `010_forecast.sql`. Waiting on: PR 7 merged, Febriel's
   free Groq key in `backend/.env` (`GROQ_API_KEY`), and a choice of how to run the plan. The proposal's Limitations
   line ("No demand forecasting") is Febriel's to change.
+
+- 2026-11-30 (Ask Invex, designed and planned, **nothing built**): a page where users ask questions in plain language;
+  Groq picks one of nine fixed queries, the server checks role and location, Groq words the answer, the table is
+  always shown. Design (approved): `docs/superpowers/specs/2026-11-30-ask-invex-design.md`; plan (8 tasks):
+  `docs/superpowers/plans/2026-11-30-ask-invex.md`; Obsidian copies `Invex Ask Invex Design` / `Invex Ask Invex
+  Implementation Plan`. Migration will be `011_ask.sql`. Built **after** forecasting (it reuses its Groq service).
+
+- 2026-12-01 (Forecast UI mockup): draft PR 8 (Leo: React + Vite + Tailwind in `frontend/`, old pages to
+  `frontend-legacy/`, Supabase Auth) is open with 6 blockers, so which frontend gets the Forecast and Ask Invex pages
+  is **undecided**; both plans assume the plain HTML pages. Febriel chose a standalone mockup first:
+  `~/Desktop/Invex/forecast-mockup/index.html` (outside the repo; `python3 build.py` there rebuilds it and inlines the
+  real `style.css`, `sidebar.css`, `reports.css` and sidebar). Febriel asked for it minimal (2026-12-01): only a
+  short AI summary and one table (Product, On hand, Used/day, Runs out as "In N days" + date, Reorder, Status).
+  No Trend or Days-left columns, no filters, CSV is a link under the table. Febriel approved this look 2026-12-01; design 5.5 and plan Task 6 now follow it, and
+  a frozen copy of the mockup is in `docs/superpowers/mockups/forecast/` (the plan ports from there). Sample data only.
+  Preview: launch entry `invex-forecast-mockup` (port 8766) in `~/Desktop/Invex/.claude/launch.json`.
+
+- 2026-12-01 (frontend decided: React; Supabase Auth live): Febriel chose to finish Leo's React + Supabase Auth.
+  Fixes are PR #9 (`leo-fixes` → `leo`, worktree `~/Developer/Invex-leo-fixes`). The 11 users with an email were
+  imported into Supabase Auth the same day (same passwords; bong #8 has no email, staff_user #11 shares staff #10's
+  email: fix both, then re-run `node scripts/import-users-to-supabase.js`). Forecast plan rewritten for React:
+  `docs/forecasting-plan.md` (+ .pdf) in this checkout's gitignored `docs/` (moved from the removed leo-fixes worktree 2026-12-04); Obsidian
+  `Invex AI Forecasting Implementation Plan (React)`. Nothing built yet. Local branch `admin-only-accounts` (closes
+  sign-up in Supabase mode + React Users page) is committed but not pushed. Do not run Leo's original `leo` branch
+  with the Supabase keys set: it hands out super_admin (fixed only in PR #9).
 
 ## Secrets in git history (found 2026-11-27, not rewritten)
 
@@ -226,10 +256,9 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   the live `active_categories` view predates `categories.color`; a fresh build's view includes it.
 - `backend/node_modules` is an untracked leftover; Node resolves packages from it first. Same versions as root
   except `ws`/`nodemailer` (root only). Harmless, but teammates only get root `node_modules`.
-- `database/database.sql` is three versions pasted together: 22 "already exists" errors on an empty database, still
-  finishes. Built from the files, the database lacks `stock_adjustments.to_location_id`, `TRANSFER` in two CHECKs and
-  four indexes that the live database has; `004b_transfer_adjustments.sql` adds them. Cleaning `database.sql` itself is
-  Leo's task (Nov 25).
+- `database/database.sql` builds an empty database with no errors since 2026-12-05 (branch `finish-gaps`: 9 column adds
+  made `IF NOT EXISTS`, 13 repeated triggers removed; the built schema is byte-identical to before). Built from the files, the database lacks `stock_adjustments.to_location_id`, `TRANSFER` in two CHECKs and
+  four indexes that the live database has; `004b_transfer_adjustments.sql` adds them.
 - UI transfers go through `POST /api/adjustments` (type TRANSFER); no page calls `/api/transfers`.
 - Removed 2026-11-27 (nothing required them): the five empty files in `backend/models/utils/`, the unused duplicate
   `backend/middleware/uploadMiddleware.js` (routes use `backend/src/middleware/`), `frontend/js/api.js`, `utils.js`,
@@ -259,11 +288,73 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
 - 2026-11-29: forecasting counts only OUT orders as demand (not adjustments, transfers or Products-page edits); the
   maths lives in the database (function + view), Groq's free tier only writes the summary text, and demo history is
   seeded into a local copy only, never Supabase. No Anthropic API key or paid usage.
+- 2026-11-30 (superseded 2026-12-02 by the layered design below: AI-written SQL and super-admin money questions now exist): Ask Invex uses fixed safe queries, not model-written SQL (role-based access is a requirement); Groq
+  never gets user names, prices, suppliers or notes; the query-choosing call never sees database text; no money
+  questions; conversations are not saved.
 
 - 2026-12-01: Leo's React frontend + Supabase Auth (PR #8, branch `leo`) is kept; Febriel chose to finish Supabase
   Auth rather than fall back to the JWT login, and to import existing users into Supabase. Fixes live on branch
   `leo-fixes` (PR into `leo`): pool export, no super_admin fallback, id-based account link, safe register, refresh,
   `/ws`, change password, admin user sync, server-side location gate, no-location pop-up, pnpm workspace.
+- 2026-12-02: PR #8 (`leo` → `main`) merged as `8745521` with the admin bypass (Febriel; the ruleset needs 1 approval
+  and no teammate could approve). It carries #9 (Supabase Auth fixes), #10 (sign-up closed in Supabase mode, Users
+  page) and #11 (every page ported to React, original Dashboard restored). `main` is now React + Supabase Auth, run
+  with pnpm. Tested against Supabase 2026-12-01 (login, every page, notifications, refresh; reads only). The
+  ruleset's bypass list now includes Repository admin.
+
+- 2026-12-02 (Ask Invex v2, **built**, merged into main via PR #7 on 2026-12-02; branch and worktree removed): full-screen
+  overlay (top-bar button, Ctrl+K / Cmd+K, prompt "Unsa'y atong pangutana?"); Groq picks one of nine fixed read-only
+  queries (`backend/services/askTools.js`), the server enforces role + location (`askService.js`), answers mirror the
+  question's language with Bisaya fixed lines (`askText.js`); per-user memory `invex.ask_history` in `011_ask.sql`
+  (hard-deleted, 50 per user: an exception to soft deletes). Design: `docs/superpowers/specs/2026-11-30-ask-invex-design.md`
+  section 9; plan `docs/superpowers/plans/2026-12-02-ask-invex-v2.md`.
+  - **Model:** Groq retired `llama-3.3-70b-versatile`; default is `openai/gpt-oss-120b` with `reasoning_effort: low`
+    (`GROQ_MODEL` overrides). Free tier is about 8,000 tokens/minute per key, roughly five questions a minute; a busy
+    second call falls back to the plain "Mao ni akong nakit-an" sentence (table still right).
+  - **Checks:** `pnpm test` 184/184; smoke 39/39, Postman 96/96, stock-behaviour identical to origin/main; real-Groq
+    routing check `node scripts/ask-eval.js` 24/24 (twice; takes ~6 min on the free tier); `scripts/ask-answers.js`
+    prints five real answers (local-only: needs the `invex_ask` copy and user `askstaff`). Browser-checked on
+    `invex_ask` via launch entry `invex-ask-server` (port 3130).
+  - **Known, accepted:** a wrongly routed question stays wrong on repeats until rephrased (memory keeps the routing);
+    the number check accepts any digit run in the rows, so a wrong small number can pass (table always shown); audit
+    "changed by" is "System" for app edits (nothing sets `app.user_id`); JWT mode keeps a user's location in the token
+    until they sign in again.
+  - **Voice:** kit `~/Obsidian/Humanize/brands/invex.md` (Febriel approved all six test lines 2026-12-02; they are the
+    prompt examples in `askText.js`; the kit file itself never goes in the repo).
+  - **PR #7** reviewed and fixed (83020c1: paging order, 400s, lock_timeout, honest TEST_CASES.md). Claude Code blocks Claude
+    from admin-bypass merges: Febriel merges #7 and #14 himself. (Without `011` Ask still works, memory off; `011` is now on Supabase.)
+  - **2026-12-02 merged:** PR #7 (audit logs + Ask, #14 was stacked into it) is on `main` as `b0f18c4`. `005` + `009` applied to
+    local `inventory_db`; on Supabase Febriel ran them in the SQL editor (verified 2026-12-02: table, 3 views, 21 triggers; anon still has no USAGE on `invex`). Check:
+    `audit_logs` and `vw_audit_trail` exist, 21 non-internal triggers in schema `invex` (16 before).
+  - **Open (old list, partly done):** merge PR #7, then retarget the Ask PR to `main`; after PR #13 (redesign) merges, move the Ask button into its
+    `topbar-actions` slot and restyle the Audit Logs page; `011` applied to Supabase by Febriel 2026-12-02 (verified: `ask_history`, `fn_top_movers` returns rows, no anon/authenticated access).
+  - **Local launch entries** in `~/Desktop/Invex/.claude/launch.json` now all carry the full local override (they used to
+    set only `DB_NAME`, which connects to Supabase).
+
+- 2026-12-02 (Ask accuracy + answers everything, branch `ask-overlay-tweaks`, worktree `~/Developer/Invex-askfix`,
+  PR #15, merged 2026-12-04): layered answers per Febriel: (1) phrase rules `askRules.js` (+ exact time words `askTime.js`,
+  location shorthands like "lab 2", typo-tolerant products) → fixed queries; (2) AI pick reviewed by a second AI call,
+  disagreement → user picks between two readings (`clarify`); (3) other data questions → AI-written read-only SQL over
+  branch-scoped `invex.ask_v_*` views (migration `012`), run on its own login `invex_ask_reader` (migration `013`,
+  env `ASK_DB_USER` / `ASK_DB_PASSWORD`; unset = custom questions off), validated + reviewed, table shown, marked
+  AI-written; (4) non-data questions → help chat from `askHelpGuide.md`, never with data. Answers for (1)-(2) are
+  server-written (`askAnswer.js`), not AI. Money (prices, value) super admins only. Overlay: left-aligned, follow-up
+  prompt "Unsa'y laing pangutana?" / "What else?", "Open <page> →", "Dili mao" retry, choice buttons.
+  - **Groq free tier:** 200,000 tokens/day/key on `openai/gpt-oss-120b`; a rule-matched question costs 0, an AI-picked
+    one ~3,300 (pick + review). Don't run evals on demo day; use a fresh key for the demo.
+  - **Tests:** `pnpm test` 359/359; free rules check `node scripts/ask-eval-rules.js` (47/120 matched, 0 wrong);
+    real-model run `node scripts/ask-eval-full.js` (resumes; results in `scripts/eval-out/`, git-ignored): **120/120 pass** on 2026-12-04 (rules 49, AI-checked, refusals, SQL, help).
+  - **Supabase:** run `~/Desktop/Invex/supabase-012-013.sql` (views + reader login), then set the reader's password
+    (manual line in that file) and put `ASK_DB_USER=invex_ask_reader.<project-ref>` + password in each `backend/.env`.
+    **Applied on `invex-sg` 2026-12-05** (Febriel said to). Verified: `invex_ask_reader` reads only the ten `ask_v_*`
+    views, writes nothing, belongs to no role, read-only + 3 s timeout. **It has no password yet**, so custom
+    AI-written questions stay off until Febriel sets one and fills `ASK_DB_USER` / `ASK_DB_PASSWORD`. Also confirmed:
+    no anon/authenticated access to `invex`, schema not exposed through the Supabase API.
+
+- 2026-12-04 cleanup: GitHub keeps only `main`, `ask-overlay-tweaks` (PR #15), `batch-quantities` (PR #16),
+  `apple-redesign` (PR #13), plus Lev's `feature/stock-forecast` (no PR yet) and stale `my-new-feature`. Worktrees:
+  `~/Developer/Invex-askfix` (#15), `~/Developer/Invex-batches` (#16), `~/Developer/Invex-redesign` (#13).
+  Claude Code blocks Claude from admin-bypass merges: Febriel merges.
 
 - 2026-12-02: Ask Invex answers in layers: phrase rules, then a fixed query checked by a review call, then
   `query_data` (Groq writes one SELECT over the `invex.ask_v_*` views, a second call reviews it, `askSql.validateSql`
@@ -273,4 +364,27 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   `set_config('role', ...)`, so validation allow-lists functions and runSql re-checks role and scope after the query.
   Migration 012 (also `~/Desktop/Invex/supabase-012.sql`) must be run on Supabase by Febriel.
 
-last Claude session: 2026-12-02 (ask-overlay-tweaks: Ask layers 3 and 4, migration 012)
+- 2026-12-05, branch `finish-gaps` (the "What is not finished" list in the system documentation):
+  - **Procedures wired in.** Migration `015_procedures_v2.sql` rewrites the five procedures to match the app (batch
+    sync, no stock-on-hand check on product delete), adds `fn_validate_stock_out`, and moves the batch rules into
+    the database (`fn_sync_batches`, `fn_move_batches`, `fn_batches_add`, `fn_batches_take`); `stockModel.js` now
+    calls those. IN/OUT orders, `/api/transfers`, adjustments, Products quick edits, Locations stock import and
+    product delete call the procedures (`callProcedure` / `call`; `before` makes location SKUs, `after` reads back).
+    Still JS: order/adjustment reversal, TRANSFER orders, CSV product import (same database batch functions).
+  - **Audit author.** `authenticate` runs the request inside `actor` (AsyncLocalStorage, `backend/src/config/db.js`);
+    `withTransaction` and single audited writes set `app.user_id`, so `audit_logs.changed_by` is the signed-in user.
+  - Wrong codes fixed: adjustment undo with stock gone → 400; stock import with an unknown location → 409.
+  - `database.sql` cleaned (above); test setup now builds it with `ON_ERROR_STOP=1`. `README.md` added.
+  - Sign-up left as is (Febriel: the location assignment is the approval step). Old secrets: Febriel rotates
+    `DB_PASSWORD`, `JWT_SECRET` from the old `backend/.env` and the committed Postman environment passwords; history
+    is not rewritten.
+  - Tests: 417/417 (new `database/tests/wiring.test.js`). **`015` is not on Supabase:** apply it after the PR merges,
+    and only when Febriel says so (`main` before the merge does not call the new functions).
+
+- 2026-12-04 (all merged except the redesign): `main` is `ad4238d` with PR #15 (Ask layers), #16 (batch syncing)
+  and #17 (forecast). **PR #13 `apple-redesign` stays open: Febriel said do not merge it.** Supabase `invex-sg`
+  checked read-only the same day: `010`, `011` and `014`'s `vw_batch_drift` are present; `012`/`013` are not
+  (17 tables, 14 views, 21 triggers, 5 procedures, 10 functions). Whole-system write-up:
+  `~/Desktop/Invex/Invex-Documentation.md`; Obsidian `Invex System Documentation`.
+
+last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

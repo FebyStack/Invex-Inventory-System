@@ -4,6 +4,7 @@ const stockModel = require('../src/models/stockModel');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction } = require('../src/utils/transaction');
+const { callProcedure } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
 
 const ORDER_REF_PREFIX = {
@@ -20,6 +21,39 @@ const buildGeneratedReference = (orderType, orderId, itemSkuRefs) => {
   const multiSuffix = itemSkuRefs.length > 1 ? `+${itemSkuRefs.length - 1}` : '';
   const idSuffix = String(orderId).padStart(5, '0');
   return `${prefix}-${compactSku}${multiSuffix}-${idSuffix}`.slice(0, 50);
+};
+
+/**
+ * An IN or OUT order is one stored procedure (sp_process_stock_in / sp_process_stock_out): the order, its lines,
+ * the stock and the batches. The location SKUs are made first; a missing reference number is generated after.
+ * Returns the saved order row.
+ */
+const createStockOrder = (user, { order_type, source_location_id, destination_location_id, supplier_id, reference_no, notes, items }) => {
+  const incoming = order_type === 'IN';
+  const locationId = incoming ? destination_location_id : source_location_id;
+  const lines = JSON.stringify(items.map((item) => ({
+    product_id: item.product_id,
+    quantity: item.quantity,
+    unit_price: item.unit_price,
+    // A batch is only made for a stock-in line that names both.
+    ...(incoming && item.batch_no && item.expiry_date ? { batch_no: item.batch_no, expiry_date: item.expiry_date } : {}),
+  })));
+  const params = incoming
+    ? [locationId, supplier_id || null, reference_no || null, notes || null, lines, user.id, null]
+    : [locationId, reference_no || null, notes || null, lines, user.id, null];
+  const skus = [];
+
+  return callProcedure(incoming ? 'sp_process_stock_in' : 'sp_process_stock_out', params, {
+    before: async (client) => {
+      for (const item of items) skus.push(await stockModel.ensureLocationSku(item.product_id, locationId, client));
+    },
+    after: async (client, { p_order_id }) => {
+      if (!reference_no) {
+        await orderModel.updateOrderReference(client, p_order_id, buildGeneratedReference(order_type, p_order_id, skus.filter(Boolean)));
+      }
+      return orderModel.getCreatedOrder(client, p_order_id);
+    },
+  });
 };
 
 /**
@@ -114,8 +148,9 @@ exports.createOrder = async (req, res, next) => {
       }
     }
 
-    const order = await withTransaction(async (client) => {
-      // 1. Create the main order record
+    // IN and OUT run as one stored procedure. A TRANSFER order has no procedure: each line moves with
+    // stockModel.applyMovement (the same database batch rules) and is logged as a transfer.
+    const order = order_type !== 'TRANSFER' ? await createStockOrder(req.user, req.body) : await withTransaction(async (client) => {
       const created = await orderModel.createOrder(client, {
         order_type,
         source_location_id,
@@ -126,53 +161,34 @@ exports.createOrder = async (req, res, next) => {
         notes,
       });
 
-      // 2. Process each item
       const itemSkuRefs = [];
       for (const item of items) {
-        let batchId = null;
-
-        // Handle batch creation for IN orders if expiry tracking is on
-        if (order_type === 'IN' && item.batch_no && item.expiry_date) {
-          const batch = await orderModel.createBatch(client, {
-            product_id: item.product_id,
-            location_id: destination_location_id,
-            batch_no: item.batch_no,
-            expiry_date: item.expiry_date,
-          });
-          batchId = batch.id;
-        }
-
-        // Create order item
         await orderModel.createOrderItem(client, {
           order_id: created.id,
           product_id: item.product_id,
-          batch_id: batchId,
+          batch_id: null,
           quantity: item.quantity,
           unit_price: item.unit_price,
         });
 
-        // Update stock levels (what each order type does to stock: stockModel.MOVEMENTS)
-        const stock = await stockModel.applyMovement(client, order_type, {
+        const stock = await stockModel.applyMovement(client, 'TRANSFER', {
           productId: item.product_id,
           from: source_location_id,
           to: destination_location_id,
           qty: item.quantity,
-          batch: { id: batchId },
         });
         itemSkuRefs.push(stock.location_sku);
 
-        if (order_type === 'TRANSFER') {
-          // Record in location_transfer_logs for centralized transfer history
-          await transferModel.insertTransferLog(client, {
-            from_location_id: source_location_id,
-            to_location_id: destination_location_id,
-            product_id: item.product_id,
-            batch_id: batchId,
-            quantity: item.quantity,
-            transferred_by: req.user.id,
-            notes: `Order ${created.reference_no || created.id} transfer`,
-          });
-        }
+        // Record in location_transfer_logs for centralized transfer history
+        await transferModel.insertTransferLog(client, {
+          from_location_id: source_location_id,
+          to_location_id: destination_location_id,
+          product_id: item.product_id,
+          batch_id: null,
+          quantity: item.quantity,
+          transferred_by: req.user.id,
+          notes: `Order ${created.reference_no || created.id} transfer`,
+        });
       }
 
       if (!created.reference_no) {

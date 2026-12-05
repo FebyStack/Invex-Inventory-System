@@ -2,7 +2,7 @@ const transferModel = require('../models/transferModel');
 const activityLogModel = require('../models/activityLogModel');
 const stockModel = require('../src/models/stockModel');
 const { logActivity } = require('../src/utils/logger');
-const { withTransaction, HttpError } = require('../src/utils/transaction');
+const { callProcedure } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
 
@@ -113,60 +113,34 @@ exports.createTransfer = async (req, res, next) => {
       }
     }
 
-    const transfer = await withTransaction(async (client) => {
-      const sourceLocationSku = await stockModel.ensureLocationSku(product_id, from_location_id, client);
-      const destinationLocationSku = await stockModel.ensureLocationSku(product_id, to_location_id, client);
-
-      const sourceStock = await transferModel.lockSourceStock(client, product_id, from_location_id);
-      if (!sourceStock || sourceStock.quantity < transferQuantity) {
-        throw new HttpError(400, 'Insufficient stock at source location');
+    // sp_transfer_stock checks the source (and the chosen batch), moves the stock and its batches, and writes the
+    // transfer log. The location SKUs are made first and the activity row after, all in one transaction.
+    let sourceLocationSku;
+    let destinationLocationSku;
+    const transfer = await callProcedure(
+      'sp_transfer_stock',
+      [product_id, from_location_id, to_location_id, transferQuantity, batch_id || null, req.user.id, notes || null, null],
+      {
+        before: async (client) => {
+          sourceLocationSku = await stockModel.ensureLocationSku(product_id, from_location_id, client);
+          destinationLocationSku = await stockModel.ensureLocationSku(product_id, to_location_id, client);
+        },
+        after: async (client, { p_transfer_id }) => {
+          const created = await transferModel.getTransferLog(client, p_transfer_id);
+          created.source_location_sku = sourceLocationSku;
+          created.destination_location_sku = destinationLocationSku;
+          await activityLogModel.insertLog(client, {
+            user_id: req.user.id,
+            action: 'TRANSFER',
+            entity_type: 'location_transfer_logs',
+            entity_id: created.id,
+            location_id: from_location_id,
+            details: `Transferred ${created.quantity} units of product ${created.product_id} from location ${created.from_location_id} to location ${created.to_location_id}.`,
+          });
+          return created;
+        },
       }
-
-      if (batch_id) {
-        const sourceBatch = await transferModel.lockSourceBatch(client, batch_id, product_id, from_location_id);
-        if (!sourceBatch) {
-          throw new HttpError(404, 'Batch not found.');
-        }
-
-        if (sourceBatch.quantity < transferQuantity) {
-          throw new HttpError(400, 'Insufficient stock at source location');
-        }
-      }
-
-      // Moves the stock and, for a tracked product, the batches (the chosen batch first).
-      await stockModel.applyMovement(client, 'TRANSFER', {
-        productId: product_id,
-        from: from_location_id,
-        to: to_location_id,
-        qty: transferQuantity,
-        batch: { id: batch_id },
-      });
-
-      const created = await transferModel.insertTransferLog(client, {
-        from_location_id,
-        to_location_id,
-        product_id,
-        batch_id,
-        quantity: transferQuantity,
-        transferred_by: req.user.id,
-        notes,
-      });
-
-      created.source_location_sku = sourceLocationSku;
-      created.destination_location_sku = destinationLocationSku;
-      const activityDetails = `Transferred ${created.quantity} units of product ${created.product_id} from location ${created.from_location_id} to location ${created.to_location_id}.`;
-
-      await activityLogModel.insertLog(client, {
-        user_id: req.user.id,
-        action: 'TRANSFER',
-        entity_type: 'location_transfer_logs',
-        entity_id: created.id,
-        location_id: from_location_id,
-        details: activityDetails,
-      });
-
-      return created;
-    });
+    );
 
     // Trigger notification scan
     notificationService.requestScan();

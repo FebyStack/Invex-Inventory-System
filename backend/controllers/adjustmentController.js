@@ -5,6 +5,7 @@ const stockModel = require('../src/models/stockModel');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction } = require('../src/utils/transaction');
+const { callProcedure } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
 
 /**
@@ -123,35 +124,23 @@ exports.createAdjustment = async (req, res, next) => {
       });
     }
 
-    // --- Transaction ---
-    const { adjustment, productName } = await withTransaction(async (client) => {
-      // 1. Insert adjustment record
-      const created = await adjustmentModel.createAdjustment(client, {
-        product_id,
-        location_id,
-        to_location_id: adjustment_type === 'TRANSFER' ? to_location_id : null,
-        batch_id,
-        adjustment_type,
-        quantity_change: qty,
-        reason_code_id,
-        notes,
-        user_id: req.user.id,
-      });
-
-      // Get product name for logging
-      const name = (await productModel.getProductName(product_id, client)) || `Product #${product_id}`;
-
-      // 2. Update product_stock (what each adjustment type does to stock: stockModel.MOVEMENTS)
-      await stockModel.applyMovement(client, adjustment_type, {
-        productId: product_id,
-        from: location_id,
-        to: to_location_id,
-        qty,
-        batch: { id: batch_id },
-      });
-
-      return { adjustment: created, productName: name };
-    });
+    // sp_adjust_stock saves the adjustment, moves the stock and keeps the batches in step, in one transaction.
+    // The location SKUs are made first; the saved row and the product name (for the log) are read after.
+    const toLocation = adjustment_type === 'TRANSFER' ? to_location_id : null;
+    const { adjustment, productName } = await callProcedure(
+      'sp_adjust_stock',
+      [product_id, location_id, adjustment_type, qty, reason_code_id, req.user.id, notes || null, batch_id || null, toLocation, null],
+      {
+        before: async (client) => {
+          await stockModel.ensureLocationSku(product_id, location_id, client);
+          if (toLocation) await stockModel.ensureLocationSku(product_id, toLocation, client);
+        },
+        after: async (client, { p_adjustment_id }) => ({
+          adjustment: await adjustmentModel.getCreatedAdjustment(client, p_adjustment_id),
+          productName: (await productModel.getProductName(product_id, client)) || `Product #${product_id}`,
+        }),
+      }
+    );
 
     // Log activity
     void logActivity(req.user.id, `STOCK_${adjustment_type}`, 'stock_adjustments', adjustment.id, {

@@ -7,7 +7,7 @@ const stockModel = require('../src/models/stockModel');
 const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
 const { logActivity } = require('../src/utils/logger');
-const { withTransaction } = require('../src/utils/transaction');
+const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
 
@@ -217,7 +217,7 @@ const commitImportedProducts = async (req, res, next) => {
         } else {
           // NO MATCH: Create new product
           productSku = await productModel.getNextSkuForLocation(r.location_id, client);
-          if (!productSku) throw new Error(`Location ${r.location_id} not found.`);
+          if (!productSku) throw new HttpError(400, `Location ${r.location_id} not found.`);
 
           const inserted = await productModel.insertProductMinimal(client, {
             name: r.name,

@@ -210,20 +210,6 @@ const updateProduct = async (
 };
 
 /**
- * Soft-delete a product by setting is_deleted = TRUE.
- * The deleted_at timestamp is set automatically by the database trigger.
- */
-const softDeleteProduct = async (id) => {
-  const result = await query(
-    `UPDATE invex.products SET is_deleted = TRUE
-     WHERE id = $1 AND is_deleted = FALSE
-     RETURNING id`,
-    [id]
-  );
-  return result.rows[0] || null;
-};
-
-/**
  * Get just a product's name. Used in lightweight contexts (e.g. activity logs)
  * where loading the full row would be wasteful.
  */
@@ -419,7 +405,6 @@ module.exports = {
   getNextSkuForLocation,
   createProduct,
   updateProduct,
-  softDeleteProduct,
   getProductName,
   findActiveByName,
   applyImportUpdate,

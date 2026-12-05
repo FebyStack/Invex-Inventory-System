@@ -222,6 +222,23 @@ REVOKE EXECUTE ON FUNCTION
     invex.fn_validate_stock_out(INTEGER, INTEGER, INTEGER)
 FROM PUBLIC;
 
+-- Supabase's API roles too, by name (as 010 does), in case default privileges on invex ever grant them.
+DO $$
+DECLARE
+  api_role text;
+BEGIN
+  FOR api_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')
+  LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION
+        invex.fn_batches_add(integer, integer, integer, text, boolean),
+        invex.fn_batches_take(integer, integer, integer, text, boolean, integer),
+        invex.fn_sync_batches(text, integer, integer, integer, integer),
+        invex.fn_move_batches(integer, integer, integer, integer, integer, boolean),
+        invex.fn_validate_stock_out(integer, integer, integer)
+      FROM %I', api_role);
+  END LOOP;
+END $$;
+
 -- ---------------------------------------------------------------- the five procedures
 -- None of them commits: the caller opens the transaction, so a RAISE undoes everything the procedure did.
 -- Each one records p_user_id as the author of its audit rows (app.user_id, read by fn_audit_row).

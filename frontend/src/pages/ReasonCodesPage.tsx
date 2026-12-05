@@ -3,6 +3,8 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { fmtDate } from '@/lib/format';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import Select from '@/components/Select';
+import { TableSkeletonRows } from '@/components/Skeleton';
 
 // Field names follow GET /api/reason-codes (same as frontend-legacy/js/reason-codes.js).
 // Super admins only: the route is wrapped in ProtectedRoute adminOnly, and the API allows create/delete to super_admin.
@@ -24,7 +26,7 @@ export default function ReasonCodesPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">11</span><span>Movement &middot; Codes</span></div>
+          <div className="header-eyebrow"><span>Movement &middot; Codes</span></div>
           <h1>Reason codes</h1>
           <p>Standard tags applied to manual stock changes</p>
         </div>
@@ -63,7 +65,8 @@ export default function ReasonCodesPage() {
           </tbody>
         </table>
         </div>
-        {!data && <div className="empty-state">{error || 'Loading reason codes…'}</div>}
+        {!data && !error && <div className="table-container"><table><thead><tr><th>Code</th><th>Description</th><th>Allows</th><th>Created</th><th style={{ textAlign: 'right' }}>Action</th></tr></thead><tbody><TableSkeletonRows rows={5} cols={[{w:90},{w:'70%'},{w:84,pill:84},{w:'55%'},{w:40,right:true}]} /></tbody></table></div>}
+        {!data && error && <div className="empty-state">{error}</div>}
         {data?.length === 0 && <div className="empty-state">No reason codes yet.</div>}
       </section>
 
@@ -106,7 +109,7 @@ function CodeDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         <div className="form-group">
           <label htmlFor="code">Code</label>
           <input type="text" id="code" className="form-control" required placeholder="DAMAGED" autoFocus
-            style={{ textTransform: 'uppercase', fontFamily: "'DM Mono', monospace" }} value={code} onChange={(e) => setCode(e.target.value)} />
+            style={{ textTransform: 'uppercase', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }} value={code} onChange={(e) => setCode(e.target.value)} />
         </div>
         <div className="form-group">
           <label htmlFor="description">Description</label>
@@ -114,11 +117,12 @@ function CodeDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         </div>
         <div className="form-group">
           <label htmlFor="adjustment_type">Allowed adjustment type</label>
-          <select id="adjustment_type" className="form-control" required value={allows} onChange={(e) => setAllows(e.target.value as Allows)}>
-            <option value="BOTH">Both (+/−)</option>
-            <option value="INCREASE">Increase only (+)</option>
-            <option value="DECREASE">Decrease only (−)</option>
-          </select>
+          <Select id="adjustment_type" required value={allows} onChange={(v) => setAllows(v as Allows)}
+            options={[
+              { value: 'BOTH', label: 'Both (+/−)' },
+              { value: 'INCREASE', label: 'Increase only (+)' },
+              { value: 'DECREASE', label: 'Decrease only (−)' },
+            ]} />
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>

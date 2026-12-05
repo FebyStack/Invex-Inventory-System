@@ -4,6 +4,8 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import Select from '@/components/Select';
+import { Skeleton, SkeletonCards, TableSkeletonRows } from '@/components/Skeleton';
 
 // Shapes of GET /api/locations/summary and /api/locations/inventory-matrix. In the summary, `city` holds the
 // address line and `region` the province (backend locationModel.getLocationSummary).
@@ -17,14 +19,14 @@ type MatrixRow = {
 type Product = { id: number; name: string; sku: string };
 type Status = { type: string; label: string; tone: string };
 
-const SWATCHES = ['#7C7CFF', '#5EEAD4', '#FBBF24', '#F472B6', '#A78BFA', '#F87171', '#4ADE80', '#60A5FA'];
-const FALLBACK_DOTS = ['#7C7CFF', '#F472B6', '#FBBF24', '#A78BFA', '#F87171', '#5EEAD4', '#4ADE80', '#60A5FA'];
+const SWATCHES = ['#7C7CFF', '#5EEAD4', '#D4D4D8', '#F472B6', '#A78BFA', '#F87171', '#4ADE80', '#60A5FA'];
+const FALLBACK_DOTS = ['#7C7CFF', '#F472B6', '#D4D4D8', '#A78BFA', '#F87171', '#5EEAD4', '#4ADE80', '#60A5FA'];
 const isHex = (c: unknown): c is string => typeof c === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
 const dotFor = (loc: { color: string | null }, idx: number) => (isHex(loc.color) ? loc.color : FALLBACK_DOTS[idx % FALLBACK_DOTS.length]);
 const fmt = (n: unknown) => Number(n).toLocaleString();
 const fmtMoney = (n: unknown) => '₱' + fmt(Math.round(Number(n) || 0));
 
-/** Suggested code from the name ("Main Warehouse" → "MW-01"), numbered after existing codes with the same base. */
+/** Suggested code from the name ("Main Warehouse"  "MW-01"), numbered after existing codes with the same base. */
 function locationCode(name: string, codes: string[]) {
   const words = name.trim().toUpperCase().match(/[A-Z0-9]+/g) || [];
   const base = (words.length > 1 ? words.map((w) => w[0]).join('') : words[0] || '').slice(0, 6);
@@ -86,11 +88,9 @@ export default function LocationsPage() {
         style={{ maxWidth: 360, height: 34, fontSize: 12 }} value={search} onChange={(e) => setSearch(e.target.value)} />
     </div>
   );
-  const noResults = <div className="search-no-results empty-state" style={{ padding: '32px 0' }}>No products matching "{search.trim()}"</div>;
   const goToProduct = (id: number) => nav(`/products?focus=${id}`);
 
   function allView(s: Summary, matrix: MatrixRow[]) {
-    const totalUnits = Number(s.global.units) || 1;
     const rows = matrix
       .map((p) => {
         const total = Number(p.total || 0);
@@ -104,57 +104,73 @@ export default function LocationsPage() {
         <div className="loc-section-head">
           <div><div className="loc-section-title">Stock by location</div><div className="loc-section-sub">Click any location to view its detail</div></div>
         </div>
-        <div className="loc-table">
-          <div className="loc-table-head">
-            <div>Location</div><div>Code</div><div style={{ textAlign: 'right' }}>Units</div>
-            <div className="col-low" style={{ textAlign: 'right' }}>Low</div><div className="col-out" style={{ textAlign: 'right' }}>Out</div>
-            <div style={{ textAlign: 'right' }}>Value</div><div className="col-arrow" />
-          </div>
-          {s.locations.map((l, i) => {
-            const d = dotFor(l, i + 1);
-            return (
-              <div key={l.id} className="loc-table-row" onClick={() => select(l.id)}>
-                <div className="name"><span className="dot" style={{ background: d }} /><div>{l.name}<div className="name-sub">{l.city || '—'}</div></div></div>
-                <div className="loc-mono code-col">{l.code}</div>
-                <div>
-                  <div className="units-col">{fmt(l.units)}</div>
-                  <div className="units-bar"><span style={{ width: `${(Number(l.units) / totalUnits) * 100}%`, background: d }} /></div>
-                </div>
-                <div className={`num-col ${Number(l.low) > 0 ? 'warn' : ''}`}>{fmt(l.low)}</div>
-                <div className={`num-col ${Number(l.out) > 0 ? 'danger' : ''}`}>{fmt(l.out)}</div>
-                <div className="value-col">{fmtMoney(l.value)}</div>
-                <div className="arrow"><ArrowIcon size={13} /></div>
-              </div>
-            );
-          })}
-          {s.locations.length === 0 && <div className="empty-state">No locations yet.{superAdmin && ' Use “New location” above to add one.'}</div>}
+        <div className="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Location</th><th>Code</th><th style={{ textAlign: 'right' }}>Units</th>
+                <th style={{ textAlign: 'right' }}>Low</th><th style={{ textAlign: 'right' }}>Out</th>
+                <th style={{ textAlign: 'right' }}>Value</th><th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {s.locations.map((l, i) => {
+                const d = dotFor(l, i + 1);
+                return (
+                  <tr key={l.id} onClick={() => select(l.id)} style={{ cursor: 'pointer' }}>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span style={{ width: 8, height: 8, borderRadius: 2, background: d, display: 'inline-block', flex: '0 0 auto' }} />
+                        <div>
+                          <div style={{ color: 'var(--fg-1)', fontWeight: 500 }}>{l.name}</div>
+                          <div style={{ color: 'var(--fg-4)', fontSize: 11, marginTop: 2 }}>{l.city || '—'}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)', fontSize: 12 }}>{l.code}</td>
+                    <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{fmt(l.units)}</td>
+                    <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: Number(l.low) > 0 ? 'var(--warning)' : 'var(--fg-3)' }}>{fmt(l.low)}</td>
+                    <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: Number(l.out) > 0 ? 'var(--danger)' : 'var(--fg-3)' }}>{fmt(l.out)}</td>
+                    <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{fmtMoney(l.value)}</td>
+                    <td style={{ textAlign: 'right', color: 'var(--fg-4)' }}><ArrowIcon size={13} /></td>
+                  </tr>
+                );
+              })}
+              {s.locations.length === 0 && <tr><td colSpan={7} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No locations yet.{superAdmin && ' Use “New location” above to add one.'}</td></tr>}
+            </tbody>
+          </table>
         </div>
         <div className="loc-section-head">
           <div><div className="loc-section-title">Inventory · global</div><div className="loc-section-sub">Stock summed across all locations</div></div>
         </div>
         {searchBar}
-        <div className="inv-table matrix" style={{ '--locs': s.locations.length } as CSSProperties}>
-          <div className="inv-table-head">
-            <div>Product</div><div>SKU</div><div>Category</div>
-            {s.locations.map((l, i) => (
-              <div key={l.id} className="inv-loc-head"><span className="dot" style={{ background: dotFor(l, i + 1) }} />{(l.code || '').split('-')[0]}</div>
-            ))}
-            <div style={{ textAlign: 'right' }}>Total</div><div>Status</div>
-          </div>
-          {rows.map(({ p, total, reorder, status, sku, cat }) => (
-            <div key={p.id} className="inv-table-row" onClick={() => goToProduct(p.id)}>
-              <div className="inv-prod">{p.name}</div>
-              <div className="inv-sku">{sku}</div>
-              <div className="inv-cat">{cat}</div>
-              {s.locations.map((l) => {
-                const n = Number(p.by_location[l.id] || 0);
-                return <div key={l.id} className={`inv-num inv-loc-cell ${n === 0 ? 'muted' : n <= reorder / 2 ? 'warn' : 'regular'}`}>{n}</div>;
-              })}
-              <div className="inv-total">{fmt(total)}</div>
-              <div><span className={`status-badge status-${status[0]}`}>{status[1]}</span></div>
-            </div>
-          ))}
-          {matrix.length === 0 ? <div className="empty-state">No products to show.</div> : rows.length === 0 && noResults}
+        <div className="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Product</th><th>SKU</th><th>Category</th>
+                {s.locations.map((l) => <th key={l.id} style={{ textAlign: 'right' }}>{(l.code || '').split('-')[0]}</th>)}
+                <th style={{ textAlign: 'right' }}>Total</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ p, total, reorder, status, sku, cat }) => (
+                <tr key={p.id} onClick={() => goToProduct(p.id)} style={{ cursor: 'pointer' }}>
+                  <td style={{ color: 'var(--fg-1)', fontWeight: 500 }}>{p.name}</td>
+                  <td style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)', fontSize: 12 }}>{sku}</td>
+                  <td style={{ color: 'var(--fg-3)' }}>{cat}</td>
+                  {s.locations.map((l) => {
+                    const n = Number(p.by_location[l.id] || 0);
+                    return <td key={l.id} style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: n === 0 ? 'var(--fg-4)' : n <= reorder / 2 ? 'var(--warning)' : 'var(--fg-2)' }}>{n}</td>;
+                  })}
+                  <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-1)' }}>{fmt(total)}</td>
+                  <td><span className={`status-badge status-${status[0]}`}>{status[1]}</span></td>
+                </tr>
+              ))}
+              {matrix.length === 0 ? <tr><td colSpan={5 + s.locations.length} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No products to show.</td></tr>
+                : rows.length === 0 && <tr><td colSpan={5 + s.locations.length} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No products matching "{search.trim()}"</td></tr>}
+            </tbody>
+          </table>
         </div>
       </>
     );
@@ -184,24 +200,31 @@ export default function LocationsPage() {
           </span>
         </div>
         {searchBar}
-        <div className="inv-table single">
-          <div className="inv-table-head">
-            <div>Product</div><div>SKU</div><div>Category</div><div style={{ textAlign: 'right' }}>Qty</div><div style={{ textAlign: 'right' }}>Min</div>
-            <div style={{ textAlign: 'right' }}>Price</div><div style={{ textAlign: 'right' }}>Total</div><div>Status</div>
-          </div>
-          {rows.map(({ p, qty, status, sku, cat }) => (
-            <div key={p.id} className="inv-table-row" onClick={() => goToProduct(p.id)}>
-              <div className="inv-prod">{p.name}</div>
-              <div className="inv-sku">{sku}</div>
-              <div className="inv-cat">{cat}</div>
-              <div className={`inv-num ${status.tone}`} style={{ fontWeight: 500, color: qtyColor(status.tone) }}>{fmt(qty)}</div>
-              <div className="inv-num muted">{fmt(p.reorder_level || 0)}</div>
-              <div className="inv-num regular">₱{Number(p.unit_price).toFixed(2)}</div>
-              <div className="inv-total">{fmt(qty)}</div>
-              <div><span className={`status-badge status-${status.type}`}>{status.label}</span></div>
-            </div>
-          ))}
-          {items.length === 0 ? <div className="empty-state">No inventory at this location yet.</div> : rows.length === 0 && noResults}
+        <div className="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Product</th><th>SKU</th><th>Category</th><th style={{ textAlign: 'right' }}>Qty</th><th style={{ textAlign: 'right' }}>Min</th>
+                <th style={{ textAlign: 'right' }}>Price</th><th style={{ textAlign: 'right' }}>Total</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ p, qty, status, sku, cat }) => (
+                <tr key={p.id} onClick={() => goToProduct(p.id)} style={{ cursor: 'pointer' }}>
+                  <td style={{ color: 'var(--fg-1)', fontWeight: 500 }}>{p.name}</td>
+                  <td style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)', fontSize: 12 }}>{sku}</td>
+                  <td style={{ color: 'var(--fg-3)' }}>{cat}</td>
+                  <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontWeight: 500, color: qtyColor(status.tone) }}>{fmt(qty)}</td>
+                  <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-4)' }}>{fmt(p.reorder_level || 0)}</td>
+                  <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>₱{Number(p.unit_price).toFixed(2)}</td>
+                  <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{fmt(qty)}</td>
+                  <td><span className={`status-badge status-${status.type}`}>{status.label}</span></td>
+                </tr>
+              ))}
+              {items.length === 0 ? <tr><td colSpan={8} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No inventory at this location yet.</td></tr>
+                : rows.length === 0 && <tr><td colSpan={8} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No products matching "{search.trim()}"</td></tr>}
+            </tbody>
+          </table>
         </div>
       </>
     );
@@ -219,7 +242,7 @@ export default function LocationsPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">05</span><span>Sites &middot; Bins</span></div>
+          <div className="header-eyebrow"><span>Sites &middot; Bins</span></div>
           <h1>Locations</h1>
           <p>{!loc ? 'Warehouses, stores, and stocking points' : isAll ? 'At a glance — your inventory across every location' : `Stock physically held at ${loc.name}`}</p>
         </div>
@@ -241,9 +264,8 @@ export default function LocationsPage() {
         <ErrorText message={notice || (summary ? error : '')} />
         <div className="loc-selector">
           {!summary ? (
-            <div className="empty-state" style={{ padding: '16px 0' }} role={error ? 'alert' : undefined}>
-              {error ? `Failed to load locations. ${error}` : 'Loading locations…'}
-            </div>
+            error ? <div className="empty-state" style={{ padding: '16px 0' }} role="alert">{`Failed to load locations. ${error}`}</div>
+            : <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>{Array.from({length:4}).map((_,i)=><Skeleton key={i} width={120} height={36} radius={7} />)}</div>
           ) : (
             <>
               {chip(summary.global, 0, isAll, () => select('all'))}
@@ -253,7 +275,22 @@ export default function LocationsPage() {
           )}
         </div>
 
-        {data && summary && loc && (
+        {!summary && !error ? (
+          <>
+            <div className="loc-headline">
+              <div>
+                <Skeleton width={180} height={10} style={{ marginBottom: 12 }} />
+                <Skeleton width={260} height={34} style={{ marginBottom: 10 }} />
+                <Skeleton width={180} height={12} />
+              </div>
+            </div>
+            <div className="loc-stats"><SkeletonCards count={5} minHeight={110} /></div>
+            <div className="loc-section-head"><div><div className="loc-section-title">Stock by location</div><div className="loc-section-sub">Click any location to view its detail</div></div></div>
+            <div className="table-container"><table><thead><tr><th>Location</th><th>Code</th><th style={{ textAlign: 'right' }}>Units</th><th style={{ textAlign: 'right' }}>Low</th><th style={{ textAlign: 'right' }}>Out</th><th style={{ textAlign: 'right' }}>Value</th><th></th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'60%',lines:2},{w:70},{w:50,right:true},{w:40,right:true},{w:40,right:true},{w:80,right:true},{w:20,right:true}]} /></tbody></table></div>
+            <div className="loc-section-head"><div><div className="loc-section-title">Inventory · global</div><div className="loc-section-sub">Stock summed across all locations</div></div></div>
+            <div className="table-container"><table><thead><tr><th>Product</th><th>SKU</th><th>Category</th><th style={{ textAlign: 'right' }}>Total</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'65%'},{w:90},{w:'50%'},{w:50,right:true},{w:72,pill:72}]} /></tbody></table></div>
+          </>
+        ) : data && summary && loc && (
           <>
             <div className="loc-headline">
               <div>
@@ -276,7 +313,7 @@ export default function LocationsPage() {
                 ['Out of stock', fmt(loc.out), Number(loc.out) > 0 ? 'danger' : ''],
                 ['Stock value', fmtMoney(loc.value), ''],
               ].map(([label, value, tone]) => (
-                <div key={label} className="loc-stat"><div className="loc-stat-label">{label}</div><div className={`loc-stat-value ${tone}`}>{value}</div></div>
+                <div key={label} className={`loc-stat ${tone}`.trim()}><div className="loc-stat-label">{label}</div><div className="loc-stat-value">{value}</div></div>
               ))}
             </div>
             <div>{isAll ? allView(summary, data.matrix) : singleView(summary.locations[idx], data.matrix)}</div>
@@ -343,9 +380,8 @@ function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClo
             <div className="form-group"><label htmlFor="al-code">Code</label>
               <input type="text" id="al-code" className="form-control" placeholder="MW-01" readOnly value={code} /></div>
             <div className="form-group"><label htmlFor="al-type">Type</label>
-              <select id="al-type" className="form-control" value={f.type} onChange={set('type')}>
-                <option value="warehouse">Warehouse</option><option value="store">Retail store</option><option value="storeroom">Storeroom</option>
-              </select></div>
+              <Select id="al-type" value={f.type} onChange={(v) => setF((s) => ({ ...s, type: v as 'warehouse' | 'store' | 'storeroom' }))}
+                options={[{ value: 'warehouse', label: 'Warehouse' }, { value: 'store', label: 'Retail store' }, { value: 'storeroom', label: 'Storeroom' }]} /></div>
             <div className="form-group span-2"><label htmlFor="al-address">Address line</label>
               <input type="text" id="al-address" className="form-control" placeholder="123 Main Street" value={f.address_line} onChange={set('address_line')} /></div>
             <div className="form-group"><label htmlFor="al-barangay">Barangay</label>
@@ -420,9 +456,8 @@ function ImportStockDialog({ products, locations, active, onClose, onDone }: {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             <div className="form-group" style={{ margin: 0 }}>
               <label htmlFor="im-product">Product</label>
-              <select id="im-product" className="form-control" required value={productId} onChange={(e) => setProductId(Number(e.target.value))}>
-                {products.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.sku}</option>)}
-              </select>
+              <Select id="im-product" required value={String(productId)} onChange={(v) => setProductId(Number(v))}
+                options={products.map((p) => ({ value: String(p.id), label: `${p.name} · ${p.sku}` }))} />
             </div>
 
             <div>
@@ -438,9 +473,8 @@ function ImportStockDialog({ products, locations, active, onClose, onDone }: {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 16 }}>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label htmlFor="im-loc">Location</label>
-                  <select id="im-loc" className="form-control" value={locId} onChange={(e) => setLocId(e.target.value)}>
-                    {locations.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.code})</option>)}
-                  </select>
+                  <Select id="im-loc" value={locId} onChange={setLocId}
+                    options={locations.map((l) => ({ value: String(l.id), label: `${l.name} (${l.code})` }))} />
                 </div>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label htmlFor="im-qty">Quantity</label>

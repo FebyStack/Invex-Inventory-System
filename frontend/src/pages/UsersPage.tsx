@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { getUser } from '@/lib/session';
 import { Modal } from '@/components/Modal';
+import Select from '@/components/Select';
+import { TableSkeletonRows } from '@/components/Skeleton';
 
 type User = { id: number; username: string; full_name: string; email: string | null; role: string; location_id: number | null; location_name?: string | null };
 type Location = { id: number; name: string };
@@ -51,10 +53,11 @@ export default function UsersPage() {
             {waiting === 1 ? '1 person is' : `${waiting} people are`} waiting for a location.
           </div>
         )}
-        <div className="list-wrap">
-          {!users ? <div className="list-loading">Loading users…</div> : (
+        <div className="list-wrap table-container">
+          {!users && !error ? <table className="list-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Location</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'60%',lines:2},{w:'70%'},{w:'45%'},{w:'55%'},{w:90,right:true}]} /></tbody></table>
+          : !users ? <div className="list-loading">{error || 'Could not load users.'}</div> : (
             <table className="list-table">
-              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Location</th><th aria-label="Actions" /></tr></thead>
+              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Location</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
               <tbody>
                 {users.map((u) => (
                   <tr key={u.id}>
@@ -125,15 +128,11 @@ function UserDialog({ user, locations, onClose, onSaved }: { user: User | null; 
         </div>
         <div className="form-row">
           <div className="form-group"><label htmlFor="u-role">Role</label>
-            <select id="u-role" className="form-control" value={f.role} onChange={set('role')}>
-              {ROLES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-            </select>
+            <Select id="u-role" value={f.role} onChange={(v) => setF((s) => ({ ...s, role: v }))} options={ROLES.map(([v, label]) => ({ value: v, label }))} />
           </div>
           <div className="form-group"><label htmlFor="u-location">Location</label>
-            <select id="u-location" className="form-control" value={isSuper ? '' : f.location_id} onChange={set('location_id')} required={!isSuper} disabled={isSuper} autoFocus={assigning}>
-              <option value="">{isSuper ? 'All locations' : 'Choose a location'}</option>
-              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
+            <Select id="u-location" value={isSuper ? '' : f.location_id} onChange={(v) => setF((s) => ({ ...s, location_id: v }))} required={!isSuper} disabled={isSuper}
+              options={[{ value: '', label: isSuper ? 'All locations' : 'Choose a location' }, ...locations.map((l) => ({ value: String(l.id), label: l.name }))]} />
           </div>
         </div>
         <div className="modal-footer">

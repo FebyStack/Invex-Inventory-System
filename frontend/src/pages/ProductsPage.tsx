@@ -4,6 +4,8 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { getUser, isAdminTier, isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import Select from '@/components/Select';
+import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 
 // Field names follow GET /api/products, /api/products/:id and /api/products/:id/stock.
 type Product = {
@@ -103,7 +105,7 @@ export default function ProductsPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">01</span><span>Catalog &middot; SKU registry</span></div>
+          <div className="header-eyebrow"><span>Catalog &middot; SKU registry</span></div>
           <h1>Products</h1>
           <p>Every item on file &middot; SKU, stock posture, and movement</p>
         </div>
@@ -118,18 +120,22 @@ export default function ProductsPage() {
       </header>
 
       <section className="products-page" style={{ padding: '0 32px' }}>
-        <div className="search-bar">
-          <input type="text" className="form-control" style={{ maxWidth: 280 }} placeholder="Search by name or SKU…" aria-label="Search products"
-            value={search} onChange={(e) => setSearch(e.target.value)} />
-          <select className="form-control" style={{ maxWidth: 180 }} aria-label="Category" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-            <option value="">All categories</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-          <select className="form-control" style={{ maxWidth: 180 }} aria-label="Supplier" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-            <option value="">All suppliers</option>
-            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        </div>
+        {!products.data && !products.error ? (
+          <div className="search-bar" aria-hidden="true">
+            <Skeleton width={280} height={38} radius={6} />
+            <Skeleton width={180} height={38} radius={6} />
+            <Skeleton width={180} height={38} radius={6} />
+          </div>
+        ) : (
+          <div className="search-bar">
+            <input type="text" className="form-control" style={{ maxWidth: 280 }} placeholder="Search by name or SKU…" aria-label="Search products"
+              value={search} onChange={(e) => setSearch(e.target.value)} />
+            <Select style={{ maxWidth: 180 }} ariaLabel="Category" value={categoryId} onChange={setCategoryId}
+              options={[{ value: '', label: 'All categories' }, ...categories.map((c) => ({ value: String(c.id), label: c.name }))]} />
+            <Select style={{ maxWidth: 180 }} ariaLabel="Supplier" value={supplierId} onChange={setSupplierId}
+              options={[{ value: '', label: 'All suppliers' }, ...suppliers.map((s) => ({ value: String(s.id), label: s.name }))]} />
+          </div>
+        )}
         {error && <div style={{ marginTop: 12 }}><ErrorText message={error} /></div>}
 
         <div className="table-container">
@@ -138,6 +144,7 @@ export default function ProductsPage() {
             <tr><th>Product</th><th>Category</th><th style={{ textAlign: 'right' }}>Price</th><th>Stock</th><th>Expiry</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
           </thead>
           <tbody>
+            {!products.data && products.loading && <TableSkeletonRows rows={8} cols={[{w:'75%',h:12,lines:2,circle:30},{w:'60%'},{w:'50%',right:true},{w:72,pill:72},{w:'55%'},{w:84,right:true}]} />}
             {products.data?.map((p) => (
               <tr key={p.id} ref={p.id === focusId ? focusRow : undefined} style={p.id === focusId ? { background: 'var(--hover)' } : undefined}>
                 <td>
@@ -150,7 +157,7 @@ export default function ProductsPage() {
                   </div>
                 </td>
                 <td style={{ color: 'var(--fg-3)' }}>{p.category_name || '—'}</td>
-                <td style={{ textAlign: 'right', fontFamily: "'DM Mono', monospace", color: 'var(--fg-2)' }}>₱{Number.parseFloat(p.unit_price).toFixed(2)}</td>
+                <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-2)' }}>₱{Number.parseFloat(p.unit_price).toFixed(2)}</td>
                 <td>{stockBadge(p)}</td>
                 <td>{expiry(p.earliest_expiry)}</td>
                 <td style={{ textAlign: 'right' }}>
@@ -174,7 +181,6 @@ export default function ProductsPage() {
           </tbody>
         </table>
         </div>
-        {!products.data && products.loading && <div style={stateText}>Loading catalog…</div>}
         {products.data?.length === 0 && <div style={stateText}>No products found.</div>}
 
         {editing && <ProductDialog product={editing === 'new' ? null : editing} refs={refs.data ?? NO_REFS}
@@ -310,20 +316,16 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
           </div>
           <div className="form-group">
             <label htmlFor="category_id">Category</label>
-            <select id="category_id" className="form-control" required value={f.category_id} onChange={set('category_id')}>
-              <option value="">Select category</option>
-              {refs.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            <Select id="category_id" required value={f.category_id} onChange={(v) => setF((s) => ({ ...s, category_id: v }))}
+              options={[{ value: '', label: 'Select category' }, ...refs.categories.map((c) => ({ value: String(c.id), label: c.name }))]} />
           </div>
         </div>
 
         <div className="form-grid">
           <div className="form-group">
             <label htmlFor="supplier_id">Supplier <span style={hint}>(optional)</span></label>
-            <select id="supplier_id" className="form-control" value={f.supplier_id} onChange={set('supplier_id')}>
-              <option value="">None</option>
-              {refs.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
+            <Select id="supplier_id" value={f.supplier_id} onChange={(v) => setF((s) => ({ ...s, supplier_id: v }))}
+              options={[{ value: '', label: 'None' }, ...refs.suppliers.map((s) => ({ value: String(s.id), label: s.name }))]} />
           </div>
           <div className="form-group">
             <label htmlFor="unit_search">Unit <span style={hint}>(standardized)</span></label>
@@ -379,16 +381,12 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
           <div className="form-group">
             <label htmlFor="exp_month">Expiry date <span style={hint}>(optional)</span></label>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <select id="exp_month" className="form-control" style={{ flex: 2 }} value={f.exp_month} onChange={set('exp_month')}>
-                <option value="">Month</option>
-                {MONTHS.map((name, i) => <option key={name} value={i}>{name}</option>)}
-              </select>
+              <Select id="exp_month" style={{ flex: 2 }} value={f.exp_month} onChange={(v) => setF((s) => ({ ...s, exp_month: v }))}
+                options={[{ value: '', label: 'Month' }, ...MONTHS.map((name, i) => ({ value: String(i), label: name }))]} />
               <input type="number" className="form-control" placeholder="DD" min="1" max="31" style={{ flex: 1, textAlign: 'center' }} aria-label="Day"
                 value={f.exp_day} onChange={set('exp_day')} />
-              <select className="form-control" style={{ flex: 1.5 }} aria-label="Year" value={f.exp_year} onChange={set('exp_year')}>
-                <option value="">Year</option>
-                {Array.from({ length: 101 }, (_, i) => thisYear + i).map((yr) => <option key={yr} value={yr}>{yr}</option>)}
-              </select>
+              <Select style={{ flex: 1.5 }} ariaLabel="Year" value={f.exp_year} onChange={(v) => setF((s) => ({ ...s, exp_year: v }))}
+                options={[{ value: '', label: 'Year' }, ...Array.from({ length: 101 }, (_, i) => thisYear + i).map((yr) => ({ value: String(yr), label: String(yr) }))]} />
             </div>
             <div style={note}>Easily select the month and year of expiration.</div>
           </div>
@@ -473,7 +471,7 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
             <div>Location</div><div style={{ textAlign: 'right' }}>Current</div><div style={{ textAlign: 'right' }}>New total</div><div style={{ textAlign: 'right' }}>Δ</div>
           </div>
           <div>
-            {!stock.data && stock.loading && <div style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)', fontSize: 13 }}>Loading…</div>}
+            {!stock.data && stock.loading && <div style={{ padding: '8px 0' }} aria-hidden="true">{Array.from({length:4}).map((_,i)=><div key={i} style={{display:'grid',gridTemplateColumns:'1.2fr .5fr .8fr .5fr',gap:12,padding:'12px 4px',borderBottom:'1px solid var(--border)'}}><div><div className="skel" style={{height:12,width:'70%',marginBottom:8}} /><div className="skel" style={{height:10,width:'40%'}} /></div><div className="skel" style={{height:12,width:'60%',marginLeft:'auto'}} /><div className="skel" style={{height:34,width:'100%'}} /><div className="skel" style={{height:12,width:'50%',marginLeft:'auto'}} /></div>)}</div>}
             {rows.map((r) => {
               const t = Number(target(r));
               const delta = t - r.current;
@@ -507,10 +505,8 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 12, marginTop: 12, alignItems: 'end' }}>
             <div className="form-group" style={{ margin: 0 }}>
               <label htmlFor="stock-new-loc">Location</label>
-              <select id="stock-new-loc" className="form-control" value={newLoc} onChange={(e) => setNewLoc(e.target.value)}>
-                <option value="">Select location…</option>
-                {addable.map((l) => <option key={l.id} value={l.id}>{`${l.name} (${l.code})`}</option>)}
-              </select>
+              <Select id="stock-new-loc" value={newLoc} onChange={setNewLoc}
+                options={[{ value: '', label: 'Select location…' }, ...addable.map((l) => ({ value: String(l.id), label: `${l.name} (${l.code})` }))]} />
             </div>
             <div className="form-group" style={{ margin: 0 }}>
               <label htmlFor="stock-new-qty">Initial quantity</label>

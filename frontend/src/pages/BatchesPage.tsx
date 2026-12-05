@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
+import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 
 // Field names follow GET /api/batches.
 type Batch = {
@@ -37,54 +38,71 @@ export default function BatchesPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">06</span><span>Lots &middot; Expiry watch</span></div>
+          <div className="header-eyebrow"><span>Lots &middot; Expiry watch</span></div>
           <h1>Batches</h1>
           <p>Lot numbers, receipt dates, and shelf-life monitoring</p>
         </div>
       </header>
 
       <section className="page-shell">
-        <div className="tab-bar">
-          {FILTERS.map(([key, label]) => (
-            <button key={key} className={filter === key ? 'active' : ''} onClick={() => setFilter(key)}>
-              {label} <span className="count-pill">{batches.filter((b) => matches(key, b.status)).length}</span>
-            </button>
-          ))}
-          <div style={{ flex: 1 }} />
-          <div className="search">
-            <input type="text" placeholder="Search product or SKU…" aria-label="Search batches" value={search} onChange={(e) => setSearch(e.target.value)} />
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
-          </div>
-        </div>
-
-        <div className="list-wrap">
-          <table className="list-table">
-            <thead>
-              <tr><th>Batch #</th><th>Product</th><th>Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr>
-            </thead>
-            <tbody>
-              {!data && <tr><td colSpan={7} className="list-loading" role={error ? 'alert' : undefined}>{error || 'Loading batches…'}</td></tr>}
-              {data && data.length > 0 && shown.length === 0 && <tr><td colSpan={7} className="list-loading">No batches match the current filter.</td></tr>}
-              {shown.map((b) => (
-                <tr key={b.id}>
-                  <td className="mono" style={{ fontSize: 11, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
-                  <td><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></td>
-                  <td className="num">{b.quantity ?? 0}</td>
-                  <td className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
-                  <td className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
-                  <td className="mono" style={{ fontSize: 11, color: 'var(--fg-3)' }}>{b.location_name ? b.location_name.slice(0, 6).toUpperCase() : '—'}</td>
-                  <td><span className={`pill ${b.status === 'expired' ? 'danger' : b.status === 'expiring' ? 'warning' : 'success'}`}>{b.status.toUpperCase()}</span></td>
-                </tr>
+        {!data && !error ? (
+          <>
+            <div className="tab-bar" aria-hidden="true">
+              {FILTERS.map(([key, label]) => (
+                <button key={key} className={key==='all' ? 'active' : ''} type="button" tabIndex={-1}>
+                  {label} <span className="count-pill"><span className="skel" style={{display:'inline-block',width:10,height:10,borderRadius:3,verticalAlign:'middle'}} /></span>
+                </button>
               ))}
-            </tbody>
-          </table>
-          {data?.length === 0 && (
-            <div className="list-empty">
-              <div className="title">No batches yet</div>
-              <div>New batches appear here when you receive stock.</div>
+              <div style={{ flex: 1 }} />
+              <div className="search"><Skeleton width={280} height={36} radius={6} /></div>
             </div>
-          )}
-        </div>
+            <div className="list-wrap"><table className="list-table"><thead><tr><th>Batch #</th><th>Product</th><th>Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:'65%',lines:2},{w:'70%',lines:2},{w:36,right:true},{w:'60%'},{w:'60%'},{w:52},{w:72,pill:72}]} /></tbody></table></div>
+          </>
+        ) : (
+          <>
+            <div className="tab-bar">
+              {FILTERS.map(([key, label]) => (
+                <button key={key} className={filter === key ? 'active' : ''} onClick={() => setFilter(key)}>
+                  {label} <span className="count-pill">{batches.filter((b) => matches(key, b.status)).length}</span>
+                </button>
+              ))}
+              <div style={{ flex: 1 }} />
+              <div className="search">
+                <input type="text" placeholder="Search product or SKU…" aria-label="Search batches" value={search} onChange={(e) => setSearch(e.target.value)} />
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+              </div>
+            </div>
+
+            <div className="list-wrap">
+              <table className="list-table">
+                <thead>
+                  <tr><th>Batch #</th><th>Product</th><th>Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                  {!data && error && <tr><td colSpan={7} className="list-loading" role="alert">{error}</td></tr>}
+                  {data && data.length > 0 && shown.length === 0 && <tr><td colSpan={7} className="list-loading">No batches match the current filter.</td></tr>}
+                  {shown.map((b) => (
+                    <tr key={b.id}>
+                      <td className="mono" style={{ fontSize: 11, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
+                      <td><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></td>
+                      <td className="num">{b.quantity ?? 0}</td>
+                      <td className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
+                      <td className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
+                      <td className="mono" style={{ fontSize: 11, color: 'var(--fg-3)' }}>{b.location_name ? b.location_name.slice(0, 6).toUpperCase() : '—'}</td>
+                      <td><span className={`pill ${b.status === 'expired' ? 'danger' : b.status === 'expiring' ? 'warning' : 'success'}`}>{b.status.toUpperCase()}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {data?.length === 0 && (
+                <div className="list-empty">
+                  <div className="title">No batches yet</div>
+                  <div>New batches appear here when you receive stock.</div>
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </section>
     </>
   );

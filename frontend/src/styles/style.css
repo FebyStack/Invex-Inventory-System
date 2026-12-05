@@ -20,20 +20,20 @@
 
   /* Semantic — inventory state */
   --success: #5BB873;   /* In-stock green, slightly desaturated */
-  --warning: #E0A458;   /* Warehouse amber — also the brand accent */
+  --warning: #D6D6D2;   /* Neutral warning accent */
   --danger:  #D86A6A;   /* Out-of-stock terracotta */
 
-  /* Brand identity — amber warehouse tag */
-  --accent: #E0A458;
-  --accent-soft: rgba(224,164,88,0.14);
-  --accent-line: rgba(224,164,88,0.45);
+  /* Brand identity — neutral accent */
+  --accent: #F5F5F1;
+  --accent-soft: rgba(255,255,255,0.10);
+  --accent-line: rgba(255,255,255,0.35);
 
   /* Steel blue secondary — for transfers / informational */
   --accent-cool: #7892A3;
   --accent-cool-soft: rgba(120,146,163,0.14);
 
   /* Category tag palette — bin-label colors */
-  --tag-amber:   #E0A458;
+  --tag-amber:   #D8D8D4;
   --tag-steel:   #7892A3;
   --tag-sage:    #88A37C;
   --tag-rose:    #C97879;
@@ -60,7 +60,7 @@
   --shadow-sm: 0 1px 2px 0 rgba(0,0,0,0.3);
   --shadow-md: 0 12px 28px -10px rgba(0,0,0,0.45);
   --shadow-glow: 0 0 0 1px var(--border-strong);
-  --shadow-tinted: 0 18px 42px -22px rgba(224,164,88,0.18);
+  --shadow-tinted: 0 18px 42px -22px rgba(255,255,255,0.10);
 
   /* Layout */
   --sidebar-width: 240px;
@@ -68,8 +68,8 @@
   --header-height: 64px;
   --transition-speed: 200ms;
 
-  /* Sidebar ambient orb tints — amber + steel */
-  --orb-warm: rgba(224,164,88,0.10);
+  /* Sidebar ambient orb tints — neutral + steel */
+  --orb-warm: rgba(255,255,255,0.05);
   --orb-cool: rgba(120,146,163,0.07);
 }
 
@@ -87,17 +87,17 @@ body.light {
   --selected: rgba(20,16,8,0.04);
 
   --success: #2F8453;
-  --warning: #B8772D;
+  --warning: #6A6A6F;
   --danger:  #B14545;
 
-  --accent: #B8772D;        /* deeper amber for light mode */
-  --accent-soft: rgba(184,119,45,0.10);
-  --accent-line: rgba(184,119,45,0.40);
+  --accent: #1A1812;        /* neutral accent for light mode */
+  --accent-soft: rgba(20,16,8,0.08);
+  --accent-line: rgba(20,16,8,0.28);
 
   --accent-cool: #4F6878;
   --accent-cool-soft: rgba(79,104,120,0.10);
 
-  --tag-amber:   #B8772D;
+  --tag-amber:   #6A6A6F;
   --tag-steel:   #4F6878;
   --tag-sage:    #607C52;
   --tag-rose:    #A35353;
@@ -107,13 +107,13 @@ body.light {
   --ledger-line: rgba(20,16,8,0.035);
   --grain:       rgba(20,16,8,0.018);
 
-  --orb-warm: rgba(184,119,45,0.08);
+  --orb-warm: rgba(20,16,8,0.04);
   --orb-cool: rgba(79,104,120,0.06);
-  --shadow-tinted: 0 18px 42px -22px rgba(184,119,45,0.20);
+  --shadow-tinted: 0 18px 42px -22px rgba(20,16,8,0.12);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
-*, *::before, *::after { font-family: 'DM Sans', sans-serif; }
+*, *::before, *::after { font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
 
 html, body { height: 100%; }
 
@@ -215,7 +215,7 @@ button { cursor: pointer; }
 /* Tactile press — taste-skill rule */
 .btn:active { transform: translateY(1px); }
 
-/* Accent CTA — for actions where amber identity reads strongest */
+/* Accent CTA — for actions where neutral identity reads strongest */
 .btn-accent {
   background: var(--accent);
   color: #1A1812;
@@ -304,14 +304,15 @@ body.sidebar-expanded .main-content {
   min-height: var(--header-height);
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   width: 100%;
   max-width: calc(var(--content-max) + (var(--content-pad) * 2));
   margin-inline: auto;
-  padding: 0 var(--content-pad);
+  padding: 22px var(--content-pad) 20px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
   flex-shrink: 0;
+  gap: 16px;
 }
 
 .header-title h1 {
@@ -332,7 +333,7 @@ body.sidebar-expanded .main-content {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 9.5px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -340,12 +341,8 @@ body.sidebar-expanded .main-content {
   margin-bottom: 4px;
   flex-wrap: wrap;
 }
-.header-eyebrow .he-num {
-  color: var(--accent);
-  font-weight: 500;
-  border-right: 1px solid var(--border-strong);
-  padding-right: 8px;
-}
+.header-eyebrow .he-num { display: none !important; }
+.header-eyebrow span + span::before { content: none !important; }
 .header-eyebrow .he-pulse {
   width: 5px; height: 5px; border-radius: 50%;
   background: var(--success);
@@ -363,6 +360,7 @@ body.sidebar-expanded .main-content {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 32px;
 }
 
 /* Page body — for child sections */
@@ -414,7 +412,7 @@ body.sidebar-expanded .main-content {
 }
 /* Numeric inputs always use tabular figures — inventory feel */
 input[type="number"].form-control,
-input[inputmode="numeric"].form-control { font-family: 'DM Mono', monospace; letter-spacing: -0.01em; }
+input[inputmode="numeric"].form-control { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; letter-spacing: -0.01em; }
 
 /* Fix autofill background in dark mode */
 .form-control:-webkit-autofill,
@@ -505,15 +503,24 @@ body.light select.form-control option {
 }
 
 /* Tables — inventory ledger style */
+.table-container {
+  overflow-x: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  box-shadow: none;
+  background: var(--surface);
+}
 table {
   width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
+  background: var(--surface);
 }
 
 th, td {
-  padding: 14px 16px;
+  padding: 12px 16px;
   text-align: left;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
@@ -521,26 +528,27 @@ th, td {
 
 th {
   color: var(--fg-3);
-  font-weight: 500;
-  font-size: 10px;
+  font-weight: 600;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.10em;
   white-space: nowrap;
   padding: 12px 16px;
-  background: transparent;
-  border-bottom: 1px solid var(--border-strong);
+  background: #181A1F;
+  border-bottom: 1px solid var(--border);
   position: relative;
 }
-/* Subtle column index marker — hairline above caps that recalls a manifest */
-thead tr { border-top: 1px solid var(--border); }
+body.light th { background: #F0EFEB; color: var(--fg-3); }
+thead tr { border-top: none; }
 
-td { color: var(--fg-2); }
+td { color: var(--fg-2); background: transparent; font-size: 14px; line-height: 1.45; }
 tbody tr:hover { background: var(--hover); }
 tbody tr { transition: background 80ms ease; }
+tbody tr:last-child td { border-bottom: none; }
 /* Numeric cells default to tabular mono — tighten alignment in data tables */
 td.num, th.num,
 td[data-type="qty"], th[data-type="qty"] {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   text-align: right;
   letter-spacing: -0.01em;
 }
@@ -554,31 +562,23 @@ td[data-type="qty"], th[data-type="qty"] {
   gap: 8px;
   font-size: 10.5px;
   font-weight: 500;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   letter-spacing: 0.08em;
   color: var(--fg-2);
   padding: 3px 8px 3px 7px;
   background: transparent;
   border: 1px solid var(--border);
-  border-left: 2px solid var(--fg-3);
   border-radius: 2px 4px 4px 2px;
   text-transform: uppercase;
   line-height: 1.4;
 }
 
-/* Inventory state colors — applied via left bar + text */
-.status-in-stock, .stock-in, .type-in {
-  border-left-color: var(--success);
-  color: var(--success);
-}
-.status-low-stock, .stock-low, .type-transfer {
-  border-left-color: var(--warning);
-  color: var(--warning);
-}
-.status-out-of-stock, .stock-out, .type-out {
-  border-left-color: var(--danger);
-  color: var(--danger);
-}
+/* Inventory state colors */
+.status-in-stock, .stock-in, .type-in { color: var(--success); }
+.status-low-stock, .stock-low, .type-transfer { color: var(--warning); }
+.status-out-of-stock, .stock-out, .type-out { color: var(--danger); }
+
+body.modal-open { overflow: hidden; }
 
 /* Modals — minimal */
 .modal {
@@ -688,7 +688,7 @@ body.light .modal { background: rgba(0,0,0,0.25); }
 /* Trend indicators */
 .trend-up, .trend-down {
   font-size: 11px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -697,7 +697,7 @@ body.light .modal { background: rgba(0,0,0,0.25); }
 .trend-down { color: var(--danger); }
 
 /* Misc helpers */
-.text-mono { font-family: 'DM Mono', monospace; }
+.text-mono { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; }
 .text-muted { color: var(--fg-4); }
 .text-secondary { color: var(--fg-2); }
 
@@ -711,7 +711,7 @@ body.light .modal { background: rgba(0,0,0,0.25); }
 .sku-tag {
   display: inline-flex;
   align-items: center;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 11px;
   letter-spacing: 0.04em;
   color: var(--fg-3);
@@ -732,7 +732,7 @@ body.light .modal { background: rgba(0,0,0,0.25); }
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-1);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
@@ -797,7 +797,7 @@ body.light .modal { background: rgba(0,0,0,0.25); }
 }
 .kv-row .v {
   color: var(--fg-1);
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -808,7 +808,7 @@ body.light .modal { background: rgba(0,0,0,0.25); }
   align-items: center;
   gap: 8px;
   font-size: 10px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--fg-3);
@@ -847,7 +847,7 @@ body.light .modal { background: rgba(0,0,0,0.25); }
 
 /* Mono caption — uppercase metadata under a name */
 .cap {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 10.5px;
   letter-spacing: 0.06em;
   color: var(--fg-4);

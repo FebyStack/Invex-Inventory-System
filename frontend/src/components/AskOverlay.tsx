@@ -74,7 +74,7 @@ function Answer({ x, asking, go, rerun }: AnswerProps) {
             {result.truncated && <span>first 50 shown</span>}
             {source.private && <span>Wala ni gipadala sa AI.</span>}
             {source.link && (
-              <a className="ask-open" href={source.link} onClick={(e) => { e.preventDefault(); go(source.link!); }}>Open {source.label} →</a>
+              <a className="ask-open" href={source.link} onClick={(e) => { e.preventDefault(); go(source.link!); }}>Open {source.label} </a>
             )}
           </p>
         </div>

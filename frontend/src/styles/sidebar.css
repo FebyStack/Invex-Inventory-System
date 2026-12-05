@@ -126,27 +126,6 @@
   filter: drop-shadow(0 0 6px var(--accent-soft));
   position: relative;
 }
-/* Tiny live status dot beside the logo — system online indicator */
-.logo-container::after {
-  content: '';
-  position: absolute;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 0 2px var(--bg), 0 0 6px rgba(91,184,115,0.6);
-  left: 32px;
-  top: 4px;
-  opacity: 1;
-  animation: invex-pulse 2.4s ease-in-out infinite;
-}
-.sidebar:hover .logo-container::after {
-  opacity: 0;
-}
-@keyframes invex-pulse {
-  0%, 100% { box-shadow: 0 0 0 2px var(--bg), 0 0 4px rgba(91,184,115,0.5); }
-  50%      { box-shadow: 0 0 0 2px var(--bg), 0 0 9px rgba(91,184,115,0.85); }
-}
 
 .logo-icon {
   display: none;
@@ -194,7 +173,7 @@
   color: var(--accent);
   text-transform: uppercase;
   letter-spacing: 0.14em;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   margin-left: auto;
   padding: 2px 6px;
   border: 1px solid var(--accent-line);
@@ -313,7 +292,7 @@
   color: var(--warning);
   font-size: 10px;
   font-weight: 500;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   border-radius: 4px;
   margin-left: auto;
   opacity: 0;
@@ -362,7 +341,7 @@
   color: var(--fg-3);
   font-size: 9px;
   font-weight: 500;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   border-radius: 3px;
   margin-left: auto;
   opacity: 0;
@@ -600,7 +579,7 @@
   padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 9.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;

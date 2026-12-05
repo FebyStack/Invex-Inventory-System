@@ -2,6 +2,8 @@ import { useRef, useState, type CSSProperties, type FormEvent, type KeyboardEven
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
+import Select from '@/components/Select';
+import { Skeleton, SkeletonCards } from '@/components/Skeleton';
 
 // Field names follow GET /api/adjustments, /api/locations/inventory-matrix and /api/reason-codes
 // (same as frontend-legacy/js/adjustments.js).
@@ -87,7 +89,7 @@ export default function AdjustmentsPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">07</span><span>Movement &middot; Corrections</span></div>
+          <div className="header-eyebrow"><span>Movement &middot; Corrections</span></div>
           <h1>Adjustments</h1>
           <p>Manual count corrections, transfers, and write-offs</p>
         </div>
@@ -103,25 +105,29 @@ export default function AdjustmentsPage() {
         <div style={{ margin: '0 32px' }}><ErrorText message={(rows && list.error) || lookups.error} /></div>
 
         <div className="stats-strip cols-3" style={{ margin: '0 32px 32px' }}>
-          <div className="stat" data-tag="amber">
-            <div className="stat-label">Adjustments this month</div>
-            <div className="stat-value">{s ? s.month : '—'}</div>
-            <div className="stat-hint">{rows ? `${rows.length} all time` : 'all time'}</div>
-          </div>
-          <div className="stat" data-tag="steel">
-            <div className="stat-label">Net unit change</div>
-            <div className={`stat-value${s && s.net > 0 ? ' success' : s && s.net < 0 ? ' danger' : ''}`}>{s ? `${s.net > 0 ? '+' : ''}${s.net}` : '—'}</div>
-            <div className="stat-hint">{s ? `across ${s.skus} SKUs` : 'across SKUs'}</div>
-          </div>
-          <div className="stat" data-tag="rose">
-            <div className="stat-label">Largest adjustment</div>
-            <div className="stat-value">{largest ? `${largest.adjustment_type === 'DECREASE' ? '-' : '+'}${s?.size}` : '—'}</div>
-            <div className="stat-hint">
-              {!s ? 'single change' : largest
-                ? `${largest.product_name || ''} · ${(largest.reason_description || largest.reason_code || '').toLowerCase()}`.trim()
-                : 'no adjustments yet'}
-            </div>
-          </div>
+          {!rows && list.loading ? <SkeletonCards count={3} minHeight={118} /> : (
+            <>
+              <div className="stat" data-tag="amber">
+                <div className="stat-label">Adjustments this month</div>
+                <div className="stat-value">{s ? s.month : '—'}</div>
+                <div className="stat-hint">{rows ? `${rows.length} all time` : 'all time'}</div>
+              </div>
+              <div className="stat" data-tag="steel">
+                <div className="stat-label">Net unit change</div>
+                <div className={`stat-value${s && s.net > 0 ? ' success' : s && s.net < 0 ? ' danger' : ''}`}>{s ? `${s.net > 0 ? '+' : ''}${s.net}` : '—'}</div>
+                <div className="stat-hint">{s ? `across ${s.skus} SKUs` : 'across SKUs'}</div>
+              </div>
+              <div className="stat" data-tag="rose">
+                <div className="stat-label">Largest adjustment</div>
+                <div className="stat-value">{largest ? `${largest.adjustment_type === 'DECREASE' ? '-' : '+'}${s?.size}` : '—'}</div>
+                <div className="stat-hint">
+                  {!s ? 'single change' : largest
+                    ? `${largest.product_name || ''} · ${(largest.reason_description || largest.reason_code || '').toLowerCase()}`.trim()
+                    : 'no adjustments yet'}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="section-head">
@@ -132,7 +138,8 @@ export default function AdjustmentsPage() {
         </div>
 
         <div className="bordered-list" id="adjustments-list">
-          {!rows && <div className="list-loading">{list.error || 'Loading adjustments…'}</div>}
+          {!rows && list.loading && <div aria-hidden="true">{Array.from({length:5}).map((_,i)=><div key={i} className="row" style={{gridTemplateColumns:'60px 1fr 1fr 140px 120px'}}><Skeleton width={40} height={36} radius={8} /><div><Skeleton width="60%" height={12} style={{marginBottom:8}} /><Skeleton width="35%" height={10} /></div><Skeleton width="50%" height={12} /><Skeleton width="70%" height={12} /><Skeleton width="80%" height={12} /></div>)}</div>}
+          {!rows && !list.loading && list.error && <div className="list-loading">{list.error}</div>}
           {rows?.length === 0 && (
             <div className="list-empty">
               <div className="title">No adjustments yet</div>
@@ -140,7 +147,7 @@ export default function AdjustmentsPage() {
             </div>
           )}
           {rows?.map((a) => {
-            const sign = a.adjustment_type === 'DECREASE' ? '-' : a.adjustment_type === 'TRANSFER' ? '→' : '+';
+            const sign = a.adjustment_type === 'DECREASE' ? '-' : a.adjustment_type === 'TRANSFER' ? '' : '+';
             const color = a.adjustment_type === 'INCREASE' ? 'var(--success)' : a.adjustment_type === 'DECREASE' ? 'var(--danger)' : 'var(--warning)';
             return (
               <div key={a.id} className="row adj-row" style={{ gridTemplateColumns: '120px 1fr 80px 1fr 140px 60px' }}>
@@ -347,28 +354,21 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
           <div style={grid2}>
             <div className="form-group">
               <label htmlFor="location_id">{isTransfer ? 'Source location' : 'Location'}</label>
-              <select id="location_id" className="form-control" required value={location} onChange={(e) => changeLocation(e.target.value)}>
-                <option value="">Select a location…</option>
-                {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
+              <Select id="location_id" required value={location} onChange={(v) => changeLocation(v)}
+                options={[{ value: '', label: 'Select a location…' }, ...locations.map((l) => ({ value: String(l.id), label: l.name }))]} />
             </div>
             <div className="form-group">
               <label htmlFor="adjustment_type">Type</label>
-              <select id="adjustment_type" className="form-control" required value={type} onChange={(e) => changeType(e.target.value as AdjType)}>
-                <option value="INCREASE">Increase (+)</option>
-                <option value="DECREASE">Decrease (−)</option>
-                <option value="TRANSFER">Transfer (→)</option>
-              </select>
+              <Select id="adjustment_type" required value={type} onChange={(v) => changeType(v as AdjType)}
+                options={[{ value: 'INCREASE', label: 'Increase (+)' }, { value: 'DECREASE', label: 'Decrease (−)' }, { value: 'TRANSFER', label: 'Transfer (↔)' }]} />
             </div>
           </div>
 
           {isTransfer && (
             <div className="form-group" id="to-location-group">
               <label htmlFor="to_location_id">Destination location</label>
-              <select id="to_location_id" className="form-control" required value={toLocation} onChange={(e) => setToLocation(e.target.value)}>
-                <option value="">Select destination…</option>
-                {locations.filter((l) => String(l.id) !== location).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
+              <Select id="to_location_id" required value={toLocation} onChange={setToLocation}
+                options={[{ value: '', label: 'Select destination…' }, ...locations.filter((l) => String(l.id) !== location).map((l) => ({ value: String(l.id), label: l.name }))]} />
               {transferHint && <div id="transfer-sku-hint" className="combobox-hint" style={{ marginTop: 4, fontSize: 11, color: 'var(--fg-4)' }}>{transferHint}</div>}
             </div>
           )}
@@ -380,10 +380,8 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
             </div>
             <div className="form-group">
               <label htmlFor="reason_code_id">Reason</label>
-              <select id="reason_code_id" className="form-control" required value={reasonId} onChange={(e) => setReasonId(e.target.value)}>
-                <option value="">Select a reason…</option>
-                {(reasons.data || []).map((r) => <option key={r.id} value={r.id}>{`${r.code} — ${r.description}`}</option>)}
-              </select>
+              <Select id="reason_code_id" required value={reasonId} onChange={setReasonId}
+                options={[{ value: '', label: 'Select a reason…' }, ...(reasons.data || []).map((r) => ({ value: String(r.id), label: `${r.code} — ${r.description}` }))]} />
             </div>
           </div>
 

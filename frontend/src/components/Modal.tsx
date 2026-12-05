@@ -11,7 +11,11 @@ export function Modal({ title, onClose, children, width }: { title: string; onCl
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    document.body.classList.add('modal-open');
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.classList.remove('modal-open');
+    };
   }, [onClose]);
   return (
     <div className="modal" style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label={title}

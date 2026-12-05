@@ -3,6 +3,7 @@ import { apiJson } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { isSuperAdmin } from '@/lib/session';
 import { ErrorText } from '@/components/Modal';
+import Select from '@/components/Select';
 
 type Ref = { id: number; name: string };
 type Refs = { locations: Ref[]; categories: Ref[]; suppliers: Ref[] };
@@ -45,7 +46,7 @@ function downloadTemplate(e: MouseEvent) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Two-step product import (upload → review → commit; super admins only) and bulk exports. */
+/** Two-step product import (upload  review  commit; super admins only) and bulk exports. */
 export default function ImportExportPage() {
   const canImport = isSuperAdmin();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -104,7 +105,7 @@ export default function ImportExportPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">09</span><span>Data &middot; Bulk transfer</span></div>
+          <div className="header-eyebrow"><span>Data &middot; Bulk transfer</span></div>
           <h1>Import / Export</h1>
           <p>Move catalog, stock, and movement data in bulk</p>
         </div>
@@ -145,7 +146,7 @@ export default function ImportExportPage() {
                   <>
                     <div className="ie-file-preview">
                       <div className="file-name">{file.name}</div>
-                      <button className="btn btn-ghost btn-sm" onClick={clearFile} aria-label="Remove file">✕</button>
+                      <button className="btn btn-ghost btn-sm" onClick={clearFile} aria-label="Remove file">X</button>
                     </div>
                     <button className="btn btn-primary" style={{ width: '100%', marginTop: 12 }} disabled={parsing} onClick={upload}>
                       {parsing ? 'Parsing…' : 'Upload & import'}
@@ -155,7 +156,7 @@ export default function ImportExportPage() {
 
                 {result && (
                   <div style={{ marginTop: 16 }}>
-                    {result.ok ? <div className="import-success">✓ {result.message}</div> : (
+                    {result.ok ? <div className="import-success">{result.message}</div> : (
                       <div className="import-errors">
                         <h4>Import failed</h4>
                         <p style={{ color: 'var(--fg-2)', fontSize: 12, marginBottom: 8 }}>{result.message}</p>
@@ -252,7 +253,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
     }
   }
 
-  const options = (items: Ref[]) => [<option key="" value="">—</option>, ...items.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)];
+  const options = (items: Ref[]) => [{ value: '', label: '—' }, ...items.map((o) => ({ value: String(o.id), label: o.name }))];
   const input = (i: number, field: keyof Row, props: { type?: string; min?: string; step?: string } = {}) => (
     <input className="form-control" {...props} value={rows[i][field] ?? ''} onChange={(e) => edit(i, field, e.target.value)} aria-label={field} />
   );
@@ -272,11 +273,9 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
             <div className="bulk-title">Apply to all</div>
             <div className="bulk-controls">
               {PICKS.map(([field, placeholder, list]) => (
-                <select key={field} className="form-control" aria-label={placeholder} value={bulk[field]}
-                  onChange={(e) => setBulk((b) => ({ ...b, [field]: e.target.value }))}>
-                  <option value="">{placeholder}</option>
-                  {refs[list].map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                </select>
+                <Select key={field} ariaLabel={placeholder} value={bulk[field]}
+                  onChange={(v) => setBulk((b) => ({ ...b, [field]: v }))}
+                  options={[{ value: '', label: placeholder }, ...refs[list].map((o) => ({ value: String(o.id), label: o.name }))]} />
               ))}
               <button type="button" className="btn btn-secondary btn-sm" onClick={applyBulk}>Apply</button>
             </div>
@@ -304,9 +303,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
                     <td className="date-cell">{input(i, 'expiry_date', { type: 'date' })}</td>
                     {PICKS.map(([field, , list]) => (
                       <td key={field} className="pick-cell">
-                        <select className="form-control" aria-label={field} value={r[field]} onChange={(e) => edit(i, field, e.target.value)}>
-                          {options(refs[list])}
-                        </select>
+                        <Select ariaLabel={field} value={r[field]} onChange={(v) => edit(i, field, v)} options={options(refs[list])} />
                       </td>
                     ))}
                   </tr>

@@ -130,7 +130,7 @@ body.light .notif-panel { box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12); }
   overflow: hidden;
 }
 .notif-item .item-meta {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 10px;
   color: var(--fg-4);
   margin-top: 6px;
@@ -159,7 +159,7 @@ body.light .notif-panel { box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12); }
    where the old pages had it. The header is at most 1400px wide and centered in .main-content. */
 .main-content > .notif-dock {
   position: absolute;
-  top: calc((var(--header-height) - 32px) / 2);
+  top: 22px;
   right: calc(max(0px, (100% - 1400px) / 2) + var(--content-pad));
   z-index: 50;
   width: auto;
@@ -168,7 +168,7 @@ body.light .notif-panel { box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12); }
   padding: 0;
 }
 /* Keep page header buttons clear of the bell (32px + the 10px header gap). */
-.top-header .header-actions { margin-right: 42px; }
+.top-header .header-actions { margin-right: 42px; min-height: 32px; align-items: center; }
 @media (max-width: 768px) {
   /* Below the fixed mobile top bar; the header actions wrap to their own row there, so the title makes room instead. */
   .main-content > .notif-dock { top: calc(56px + 12px); }

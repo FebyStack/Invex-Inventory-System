@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
+import { Skeleton, SkeletonCards } from '@/components/Skeleton';
 
 // React port of frontend-legacy/public/dashboard.html + js/dashboard.js (same markup, classes and maths).
 // Data: GET /api/reports/dashboard?days= and GET /api/reports/low-stock.
@@ -99,7 +100,7 @@ function AreaChart({ series, days }: { series: Point[]; days: number }) {
 }
 
 // Inventory bin-tag palette from the old dashboard.
-const PALETTE = ['#E0A458', '#7892A3', '#88A37C', '#C97879', '#9088B0', '#B68563', '#5BB873', '#9AA8B8'];
+const PALETTE = ['#F5F5F1', '#B4B4B0', '#8E8E92', '#7892A3', '#9AA8B8', '#6F7E8A', '#C7C7C3', '#5F6368'];
 
 function CategoryDonut({ categories }: { categories: Category[] }) {
   const data = categories.map((c) => ({ name: c.category_name, value: Number(c.total_quantity || 0) })).filter((c) => c.value > 0);
@@ -132,8 +133,8 @@ function CategoryDonut({ categories }: { categories: Category[] }) {
           <div key={d.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
             <span style={{ width: 10, height: 10, borderRadius: 2, background: PALETTE[i % PALETTE.length], flexShrink: 0 }} />
             <span style={{ flex: 1, color: 'var(--fg-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
-            <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 12, color: 'var(--fg-3)' }}>{fmtNum(d.value)}</span>
-            <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 11, color: 'var(--fg-4)', minWidth: 42, textAlign: 'right' }}>{((d.value / total) * 100).toFixed(1)}%</span>
+            <span style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 12, color: 'var(--fg-3)' }}>{fmtNum(d.value)}</span>
+            <span style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 11, color: 'var(--fg-4)', minWidth: 42, textAlign: 'right' }}>{((d.value / total) * 100).toFixed(1)}%</span>
           </div>
         ))}
       </div>
@@ -187,7 +188,7 @@ export default function DashboardPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span className="he-num">00</span><span>Inventory &middot; Live</span><span className="he-pulse" /></div>
+          <div className="header-eyebrow"><span>Inventory &middot; Live</span></div>
           <h1>Operations overview</h1>
           <p id="header-sub">Real-time stock posture across every site</p>
         </div>
@@ -203,7 +204,7 @@ export default function DashboardPage() {
         {dash.error && <div style={{ marginBottom: 16 }}><ErrorText message={dash.error} /></div>}
 
         <div className="dash-stats">
-          {stats.map((st) => (
+          {!dash.data && dash.loading ? <SkeletonCards count={4} minHeight={132} /> : stats.map((st) => (
             <div className="stat" data-tag={st.tag} key={st.label}>
               <div className="stat-label">{st.label}</div>
               <div className="stat-value-row">
@@ -235,7 +236,7 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="chart-card"><AreaChart series={series} days={days} /></div>
+            <div className="chart-card">{!dash.data && dash.loading ? <div style={{padding:'8px 0'}}><Skeleton height={220} radius={8} /></div> : <AreaChart series={series} days={days} />}</div>
 
             <div style={{ marginTop: 40 }}>
               <div className="section-head">
@@ -249,8 +250,15 @@ export default function DashboardPage() {
                 </span>
               </div>
               <div className="needs-list" id="alerts-container">
-                {low.error ? note('Could not load alerts.')
-                  : !low.data ? note('Scanning for alerts…')
+                {low.loading && !low.data ? Array.from({length:4}).map((_,i)=>(
+                  <div className="needs-row" key={i} aria-hidden="true">
+                    <div><Skeleton width="55%" height={12} /></div>
+                    <div><Skeleton width={90} height={12} /></div>
+                    <div><Skeleton width={60} height={12} style={{ marginLeft: 'auto' }} /></div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}><Skeleton width={58} height={24} radius={999} /></div>
+                  </div>
+                )) : low.error ? note('Could not load alerts.')
+                  : !low.data ? note('Could not load alerts.')
                   : items.length === 0 ? note('All stock levels healthy', '32px')
                   : items.slice(0, 6).map((p) => {
                     const stock = Number(p.current_stock || 0);
@@ -272,13 +280,16 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div>
-            <div style={{ marginBottom: 18 }}>
-              <div className="section-title">Activity</div>
-              <div className="section-sub">Recent changes</div>
+          <div className="chart-card">
+            <div className="section-head" style={{ marginBottom: 14 }}>
+              <div>
+                <div className="section-title">Activity</div>
+                <div className="section-sub">Recent changes</div>
+              </div>
             </div>
             <div className="activity-list" id="movements-list">
-              {!dash.data ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>{dash.error ? 'Could not load activity.' : 'Loading…'}</div>
+              {!dash.data && dash.loading ? <div style={{ padding: '8px 0' }}>{Array.from({length:5}).map((_,i)=><div key={i} style={{padding:'14px 0', borderBottom:'1px solid var(--border)'}}><Skeleton width="40%" height={10} style={{marginBottom:10}} /><Skeleton width="75%" height={12} style={{marginBottom:8}} /><Skeleton width="30%" height={10} /></div>)}</div>
+                : !dash.data ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>{dash.error ? 'Could not load activity.' : 'No data'}</div>
                 : dash.data.recentActivity.length === 0 ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>No recent activity</div>
                 : dash.data.recentActivity.map((m, i) => {
                   const qty = Number(m.quantity_change || 0);

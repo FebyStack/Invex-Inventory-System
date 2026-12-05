@@ -42,7 +42,7 @@
 }
 .loc-chip .code {
   color: var(--fg-4);
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 10px;
 }
 .loc-chip.add { border: 1px dashed var(--border-strong); }
@@ -98,17 +98,15 @@
 .loc-stats {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: 0;
+  gap: 16px;
   margin-bottom: 40px;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
 }
 .loc-stat {
-  padding: 22px 24px;
-  border-right: 1px solid var(--border);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: linear-gradient(180deg, var(--surface) 0%, transparent 100%);
 }
-.loc-stat:first-child { padding-left: 0; }
-.loc-stat:last-child { border-right: none; }
 .loc-stat-label {
   font-size: 11px;
   font-weight: 500;
@@ -119,15 +117,15 @@
 }
 .loc-stat-value {
   font-size: 28px;
-  font-weight: 400;
+  font-weight: 500;
   color: var(--fg-1);
   letter-spacing: -0.03em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
 }
-.loc-stat-value.warn { color: var(--warning); }
-.loc-stat-value.danger { color: var(--danger); }
+.loc-stat.warn .loc-stat-value { color: var(--warning); }
+.loc-stat.danger .loc-stat-value { color: var(--danger); }
 
 /* Section heads */
 .loc-section-head {
@@ -137,10 +135,12 @@
   margin-bottom: 18px;
 }
 .loc-section-title {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--fg-1);
-  margin-bottom: 2px;
+  margin-bottom: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 .loc-section-sub {
   font-size: 11px;
@@ -207,14 +207,14 @@
   font-weight: 400;
   margin-top: 1px;
 }
-.loc-mono { font-family: 'DM Mono', monospace; }
+.loc-mono { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; }
 .loc-table-row .code-col {
   color: var(--fg-4);
   font-size: 11px;
 }
 .loc-table-row .units-col {
   text-align: right;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-1);
 }
 .loc-table-row .units-bar {
@@ -232,14 +232,14 @@
 }
 .loc-table-row .num-col {
   text-align: right;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-4);
 }
 .loc-table-row .num-col.warn { color: var(--warning); }
 .loc-table-row .num-col.danger { color: var(--danger); }
 .loc-table-row .value-col {
   text-align: right;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-2);
 }
 .loc-table-row .arrow {
@@ -294,7 +294,7 @@
   text-overflow: ellipsis;
 }
 .inv-sku {
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 11px;
   color: var(--fg-4);
 }
@@ -304,7 +304,7 @@
 }
 .inv-num {
   text-align: right;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 12px;
 }
 .inv-num.muted { color: var(--fg-4); }
@@ -313,7 +313,7 @@
 .inv-num.danger { color: var(--danger); }
 .inv-total {
   text-align: right;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-1);
   font-weight: 500;
 }
@@ -408,7 +408,7 @@
 }
 .multi-loc-row .name .code {
   font-size: 10px;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-4);
 }
 .multi-loc-row input[type="number"] {
@@ -420,7 +420,7 @@
   background: transparent;
   color: var(--fg-1);
   text-align: right;
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
 }
 .multi-loc-row input[disabled] { opacity: 0.4; }
 
@@ -443,7 +443,7 @@
   font-size: 18px;
   font-weight: 500;
   color: var(--fg-1);
-  font-family: 'DM Mono', monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
 }
 
 .modal-success {

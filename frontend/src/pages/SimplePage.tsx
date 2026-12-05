@@ -4,7 +4,7 @@ import { apiJson } from '@/lib/api';
 type Props = { title: string; endpoint: string };
 export default function SimplePage({ title, endpoint }: Props) {
   const [rows, setRows] = useState<any[] | null>(null);
-  const [raw, setRaw] = useState<any>(null);
+  const [, setRaw] = useState<any>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -30,7 +30,7 @@ export default function SimplePage({ title, endpoint }: Props) {
             <table className="list-table"><thead><tr>{cols.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>
               {rows.length ? rows.slice(0,50).map((r,i)=><tr key={i}>{cols.map(c=><td key={c}>{String(r?.[c] ?? '')}</td>)}</tr>) : <tr><td colSpan={cols.length||1}>No data.</td></tr>}
             </tbody></table>
-          ) : <pre style={{padding:16,overflow:'auto'}}>{raw ? JSON.stringify(raw,null,2) : 'Loading…'}</pre>}
+          ) : <div style={{padding:16}} aria-hidden="true"><div className="skel" style={{height:18,width:'40%',marginBottom:12}} /><div className="skel" style={{height:120}} /></div>}
         </div>
       </section>
     </>

@@ -10,7 +10,7 @@
 -- transaction, so every product_stock row a procedure touches already exists with its SKU.
 -- None of these functions sets search_path: the triggers they fire must run with the caller's. Every name is qualified.
 -- "Not found" refusals use SQLSTATE P0002, which callProcedure answers as 404; every other RAISE is a 400.
--- Idempotent. Tests: database/tests/procedures.test.js, batchSync.test.js, wiring.test.js (pnpm test).
+-- Idempotent.
 
 -- ---------------------------------------------------------------- batches follow stock
 

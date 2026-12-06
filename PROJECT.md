@@ -4,12 +4,28 @@ Web-based inventory system. Built May 2026 as a team project for Information Man
 being extended for the Advanced Database Systems final project (proposal due 2026-11-27, defense 2026-12-07 per the
 template's sample calendar, unconfirmed).
 
+## Handoff (2026-12-06)
+- DONE: PRs #18 (procedures wired, audit authors, database.sql, README), #21 (stock functions revoked from
+  `invex_ask_reader` and Supabase API roles), #22 (old frontend + duplicate Postman exports removed) merged; main 97bcb27.
+- DONE on Supabase `invex-sg`: migrations 012, 013, 015 applied and verified (2026-12-05).
+- Removed 2026-12-06 (branch `remove-local-tests`): `database/tests/` (`pnpm test`), `postman/`, root `.env.example`,
+  and the localhost scripts (smoke-test, run-postman, stock-behaviour-check, seed-demo-history, ask-eval-full). The repo has
+  no automated tests now; older notes below that mention them are history.
+- NEXT (Febriel): rotate the shared Supabase database password (old one is in the PUBLIC repo's git history) and
+  `JWT_SECRET`. Optional: `invex_ask_reader` password + `ASK_DB_USER`/`ASK_DB_PASSWORD` turns on custom Ask questions.
+- The 2026-12-04 Claude doc is out of date; the current documentation is in `docs/`.
+
 - Plan and task split: https://claude.ai/artifact/J7QWaBUSfGxz59D1NckEdb (team doc);
   archive copy `~/Obsidian/Astro/Claude Code/Invex Advanced Database Project Plan.md`.
 - Day-by-day steps per role (Nov 23 to Dec 7): second tab of the team doc;
   archive copy `~/Obsidian/Astro/Claude Code/Invex 2-Week Step-by-Step Plan.md`.
 - GitHub: `FebyStack/Invex-Inventory-System`, branch `main`.
-- System documentation (Claude doc, written 2026-12-04 from `origin/main` ad4238d):
+- **Defense documentation (current, 2026-12-05, main 97bcb27):** `docs/system-doc/Invex_System_Documentation.docx`
+  and `.pdf` (26 pages, proposal format), rebuilt by `python3 docs/system-doc/build_system_doc.py` (`docs/` is
+  gitignored: local only). Section 12 lists what differs from the proposal: migrations 006 (fn_get_available_stock,
+  fn_calculate_order_total, fn_get_low_stock, fn_get_expiring_batches) and 008 (updated_at, trg_validate_adjustment,
+  trg_low_stock_notify) were never built.
+- Older system documentation (Claude doc, 2026-12-04, ad4238d, now out of date):
   https://claude.ai/artifact/72csnaHWdmLS5XvEb7P6bB
 - Codebase map (Floorplan plugin, `floorplan/`, not in git): open locally with `node floorplan/serve.mjs`.
   Team copy: https://claude.ai/artifact/PiErMUuFGRgSzGkREoY871 (a snapshot; to refresh, update the floorplan,
@@ -22,25 +38,7 @@ pnpm install         # root + frontend/ (pnpm workspace); the project uses pnpm 
 pnpm --dir frontend build   # React app → frontend/dist, which server.js serves
 pnpm start           # node server.js, port 3000 (PORT in backend/.env)
 pnpm --dir frontend dev     # Vite on :5173, proxies /api and /ws to :3000
-INVEX_PASS=<admin password> ./scripts/smoke-test.sh   # needs curl + jq, server running
-pnpm test            # database tests (node:test); needs local Postgres + psql, no server
 ```
-
-`pnpm test` drops and rebuilds `invex_test` from `database/database.sql` + every migration on each run, seeds its
-own rows (`database/tests/setup.js`), and refuses any non-local host, so it never touches Supabase or `inventory_db`.
-Defaults are macOS (`/tmp` socket, user `postgres`); elsewhere set `TEST_DB_HOST=localhost TEST_DB_PASSWORD=...`.
-
-Safe test run without touching real data (verified 2026-11-25): copy the database
-(`createdb -U postgres invex_smoke && pg_dump -U postgres -d inventory_db --no-owner --no-privileges | psql -U postgres -d invex_smoke`),
-start a second server on it (`PORT=3100 DB_NAME=invex_smoke NOTIF_SCAN_INTERVAL_MS=0 node server.js`; env vars beat
-`backend/.env`), register a user, promote it to `super_admin` in SQL, then
-`INVEX_URL=http://localhost:3100 INVEX_USER=<user> INVEX_PASS=<pw> ./scripts/smoke-test.sh`. Drop `invex_smoke` after.
-Since 2026-11-27 `backend/.env` points at Supabase, so `DB_NAME` alone is NOT enough: start the test server with
-`PORT=3100 DB_HOST=/tmp DB_PORT=5432 DB_NAME=invex_smoke DB_USER=postgres DB_SSL=false DB_SSL_CA= SUPABASE_URL= SUPABASE_SECRET_KEY= NOTIF_SCAN_INTERVAL_MS=0 JWT_SECRET=<random 64 hex> node server.js`
-(`/tmp` is the local Postgres socket, no password needed; the empty `SUPABASE_*` keep the test scripts on JWT sign-in). Three checks to run on it: `scripts/smoke-test.sh` (39),
-`node scripts/run-postman.js` (96, `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
-`INVEX_STAFF_PASS`/`INVEX_STAFF_PASS_NEW`/`INVEX_USER_PASS`, any policy-valid throwaway values; see `.env.example`), and
-`node scripts/stock-behaviour-check.js` (64 steps; run before and after a change to stock code and diff the output).
 
 Database: PostgreSQL, schema `invex`. From 2026-11-27 the team uses one shared Supabase database (`invex-sg`, see State;
 setup in `docs/TEAM-SETUP.md`); Febriel's old local database is `inventory_db` (user `postgres`). Whole-system description: `context.md`. Config in `backend/.env` (gitignored): `PORT`, `NODE_ENV`,
@@ -53,7 +51,6 @@ pgAdmin script (schema + data, not committed). Building from `database/database.
 The Forecast page uses outbound order history to estimate daily usage, run-out dates, and reorder quantities by product and location. It requires migration `database/migrations/010_forecast.sql` and supports 7, 14, 30, 60, and 90 days. AI summaries are optional and use the server-side Groq key. CSV and Excel exports use the same location scope as the page. The demo history script accepts an explicit local database and leaves stock quantities unchanged. "Today" and order days are Asia/Manila dates
 in SQL and in the Groq prompt; `trend` is NULL until a product has 28 days of OUT history. The summary model is
 `GROQ_FORECAST_MODEL` (falls back to `GROQ_MODEL`, then `openai/gpt-oss-120b`; Groq retired `llama-3.3-70b-versatile`) through `backend/services/groqClient.js`.
-Demo history on a local copy only: `DB_HOST=/tmp DB_NAME=<copy> node scripts/seed-demo-history.js [--clear]`.
 010 is on Supabase `invex-sg` (seen 2026-12-04).
 
 ## Architecture (and why)

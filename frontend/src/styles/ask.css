@@ -34,7 +34,8 @@
 }
 @media (min-width: 769px) {
   /* Room for the trigger as well as the bell (notifications.css leaves 42px). */
-  .main-content > .ask-trigger ~ .top-header .header-actions { margin-right: 84px; }
+  .main-content > .ask-trigger ~ .top-header .header-actions,
+  .main-content > .ask-trigger ~ .top-header .forecast-actions { margin-right: 84px; }
 }
 @media (max-width: 768px) {
   .main-content > .ask-trigger { display: none; }

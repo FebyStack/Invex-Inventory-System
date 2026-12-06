@@ -9,6 +9,10 @@ template's sample calendar, unconfirmed).
 - Day-by-day steps per role (Nov 23 to Dec 7): second tab of the team doc;
   archive copy `~/Obsidian/Astro/Claude Code/Invex 2-Week Step-by-Step Plan.md`.
 - GitHub: `FebyStack/Invex-Inventory-System`, branch `main`.
+- Sidebar (2026-12-07, branch `sidebar-cleanup`): nav grouped Catalog / Operations / Insights / Data / Admin, one
+  outline icon set, theme + Profile + Log out in a menu on the user card. Activity Log + Audit Logs are one `/logs`
+  page with tabs (`?tab=audit`); `/activity-log` and `/audit-logs` redirect there. The Admin group shows for super_admin
+  only, matching the route guard. UI audit of the other pages: `~/Obsidian/Astro/Claude Code/Invex UI-UX Audit 2026-12-07.md`.
 - System documentation (Claude doc, written 2026-12-04 from `origin/main` ad4238d):
   https://claude.ai/artifact/72csnaHWdmLS5XvEb7P6bB
 - Codebase map (Floorplan plugin, `floorplan/`, not in git): open locally with `node floorplan/serve.mjs`.

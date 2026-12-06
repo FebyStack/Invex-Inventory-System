@@ -17,8 +17,7 @@ import SuppliersPage from '@/pages/SuppliersPage';
 import ReportsPage from '@/pages/ReportsPage';
 import ForecastPage from '@/pages/ForecastPage';
 import ImportExportPage from '@/pages/ImportExportPage';
-import ActivityLogPage from '@/pages/ActivityLogPage';
-import AuditLogsPage from '@/pages/AuditLogsPage';
+import LogsPage from '@/pages/LogsPage';
 import ProfilePage from '@/pages/ProfilePage';
 
 export default function App() {
@@ -44,8 +43,9 @@ export default function App() {
           <Route path="stock-history" element={<StockHistoryPage />} />
           <Route element={<ProtectedRoute adminOnly />}>
             <Route path="users" element={<UsersPage />} />
-            <Route path="activity-log" element={<ActivityLogPage />} />
-            <Route path="audit-logs" element={<AuditLogsPage />} />
+            <Route path="logs" element={<LogsPage />} />
+            <Route path="activity-log" element={<Navigate to="/logs" replace />} />
+            <Route path="audit-logs" element={<Navigate to="/logs?tab=audit" replace />} />
             <Route path="reason-codes" element={<ReasonCodesPage />} />
           </Route>
         </Route>

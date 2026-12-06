@@ -141,7 +141,7 @@
 
 | Test ID | Feature | Test Steps | Expected Result | Status |
 |---|---|---|---|---|
-| **TC-UI-01** | **Role Protection** | Log in as `staff`, navigate to `/audit-logs` | Redirected away by the React route guard (`ProtectedRoute adminOnly`); the API itself answers 403 (automated: `database/tests/auditLogs.test.js`). | Not run (manual check pending) |
+| **TC-UI-01** | **Role Protection** | Log in as `staff`, navigate to `/audit-logs` | Redirected away by the React route guard (`ProtectedRoute adminOnly`); the API itself answers 403. | Not run (manual check pending) |
 | **TC-UI-02** | **Filter by Table** | Select `products` in table dropdown; click Apply Filters | Only audit logs where `table_name = 'products'` are displayed. | PASS |
 | **TC-UI-03** | **Filter by Action** | Select `DELETE` in action dropdown; click Apply Filters | Only DELETE mutations shown with red badges. | PASS |
 | **TC-UI-04** | **JSON State Inspector** | Click "Inspect Diff" button on an UPDATE row | Modal opens displaying formatted `old_data` vs `new_data` without passwords. | PASS |

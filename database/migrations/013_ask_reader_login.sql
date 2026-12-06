@@ -1,7 +1,7 @@
 -- 013: Ask Invex layer 3 gets its own database login. AI-written SELECTs connect as invex_ask_reader
 -- (backend/services/askSql.js, ASK_DB_USER / ASK_DB_PASSWORD), never as the app's postgres login, so a query
 -- cannot SET ROLE back to postgres: the reader belongs to no other role. 012's grants (SELECT on the ask views
--- only) stay as they are. Idempotent. Tests: database/tests/askSql.test.js (pnpm test).
+-- only) stay as they are. Idempotent.
 --
 -- MANUAL STEP (the admin, once, never committed): give the login a password, then put it in the backend's env:
 --   ALTER ROLE invex_ask_reader PASSWORD '<choose a long random password>';

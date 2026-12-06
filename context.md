@@ -35,7 +35,6 @@ audit trail, new triggers and views, and API endpoints that call them.
 ```
 npm install
 npm start                                   # http://localhost:3000
-INVEX_PASS=<admin password> ./scripts/smoke-test.sh   # needs curl and jq, server running
 ```
 
 Configuration is `backend/.env` (gitignored). Keys: `PORT`, `NODE_ENV`, `DB_HOST`, `DB_PORT`, `DB_NAME`,
@@ -79,8 +78,6 @@ database/
   database.sql             base schema
   migrations/              001_notifications, 002_location_skus, 003_product_notes, 004_user_roles,
                            004b_transfer_adjustments
-postman/                   Invex_Collection.json, Invex_Environment.json
-scripts/smoke-test.sh      end-to-end check
 ```
 
 `backend/` and `backend/src/` both hold some helpers (`logger`, `csvHelper`, `excelHelper`,
@@ -239,8 +236,7 @@ Pages in `frontend/public`: `login`, `register`, `dashboard`, `products`, `produ
 - Location scope is missing inside the update and delete handlers; the routes are locked to super admin
   meanwhile (section 6). The pages still show edit and delete buttons to sub admins.
 - The live database has a leftover `public.categories` table that nothing uses.
-- No automated tests beyond the smoke script (`scripts/smoke-test.sh`, 39 checks; needs a `super_admin` login via
-  `INVEX_USER`/`INVEX_PASS`). No README.
+- No automated tests in the repo (the local test suite was removed on 2026-12-06).
 
 ## 12. What the Advanced Database project adds
 

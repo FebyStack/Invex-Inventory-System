@@ -1,5 +1,5 @@
 -- 011: Ask Invex. fn_top_movers answers "fast / slow movers"; ask_history remembers each user's past questions.
--- Idempotent. Tests: database/tests/ask.test.js (pnpm test).
+-- Idempotent.
 
 -- Units sent out (OUT orders, by source location) in the last p_days days, per product and location.
 -- Only stock rows with a location SKU count; sku is that row's own location SKU. p_location_id NULL = every location.

@@ -1,5 +1,5 @@
 -- 007: the five stock procedures. None of them commits: the caller (callProcedure.js) opens the transaction,
--- so a RAISE anywhere undoes everything the procedure did. Tests: database/tests/procedures.test.js (npm test).
+-- so a RAISE anywhere undoes everything the procedure did.
 
 CREATE OR REPLACE PROCEDURE invex.sp_transfer_stock(
     p_product_id        INTEGER,

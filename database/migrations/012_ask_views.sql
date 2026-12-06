@@ -2,7 +2,7 @@
 -- Each view keeps itself to the asker's location (ask.location_id, empty = every location) and hides soft-deleted rows.
 -- Money views also need ask.role = 'super_admin'. The app sets both with set_config(..., true) inside a READ ONLY
 -- transaction (backend/services/askSql.js). Also: Ask's "today" is the Asia/Manila date (fn_top_movers below).
--- Idempotent. Tests: database/tests/askSql.test.js (pnpm test).
+-- Idempotent.
 
 DO $$
 BEGIN

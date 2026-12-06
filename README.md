@@ -80,17 +80,6 @@ Every insert, update and delete on `products`, `product_stock`, `orders`, `stock
 to `audit_logs` with the old and new values and who did it. The author is the signed-in user: the backend sets
 `app.user_id` for each transaction (`backend/src/utils/transaction.js`, `backend/src/config/db.js`).
 
-## Tests
-
-```bash
-pnpm test
-```
-
-Needs a local PostgreSQL (`psql`, `createdb`, `dropdb` on the path). Every run rebuilds a throwaway database called
-`invex_test` from `database/database.sql` and the migrations. It never touches Supabase.
-
-Other checks, against a running server: `scripts/smoke-test.sh` and `node scripts/run-postman.js` (see `.env.example`).
-
 ## Layout
 
 ```
@@ -101,9 +90,9 @@ backend/controllers     one handler per request
 backend/models          SQL for each kind of record
 backend/services        alerts, Ask Invex, forecast, Groq, Supabase Auth
 backend/src             app setup, config, shared helpers (transactions, procedures, stock rules)
-database/               schema, migrations, tests
+database/               schema and migrations
 frontend/src            the React app
-scripts/                checks, evaluation runs and one-off setup scripts
+scripts/                Ask Invex evaluation runs and one-off Supabase setup scripts
 ```
 
 ## Roles

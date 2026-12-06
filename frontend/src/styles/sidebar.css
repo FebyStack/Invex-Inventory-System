@@ -16,6 +16,7 @@
   box-shadow: none;
   transition: width var(--transition-speed) cubic-bezier(0.4, 0, 0.2, 1);
   overflow: hidden;
+  overflow: clip; /* never scrollable: focus inside the footer used to scroll the logo out of view (the glow orbs overhang the bottom) */
   padding: 14px 8px;
   isolation: isolate;
 }
@@ -167,20 +168,6 @@
   -webkit-text-fill-color: var(--fg-1);
 }
 
-.logo-subtitle {
-  font-size: 9px;
-  color: var(--accent);
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  margin-left: auto;
-  padding: 2px 6px;
-  border: 1px solid var(--accent-line);
-  border-radius: 3px;
-  background: var(--accent-soft);
-  font-weight: 500;
-}
-
 /* ---- Nav menu ---- */
 .nav-menu {
   padding: 0;
@@ -188,6 +175,7 @@
   flex-direction: column;
   gap: 2px;
   flex: 1;
+  min-height: 0; /* let the list scroll instead of pushing the header/footer out of the 100vh sidebar */
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -200,7 +188,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: 7px;
   color: var(--fg-3);
   font-weight: 400;
@@ -215,51 +203,48 @@
 
 .nav-item:hover {
   background: var(--hover);
-  color: var(--fg-2);
+  color: var(--fg-1);
 }
 
+.nav-item:focus-visible,
+.user-profile-card:focus-visible,
+.user-menu-item:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+/* Active: tinted fill + accent bar inside the item (the menu's overflow clips anything outside it) */
 .nav-item.active {
-  background: var(--hover);
+  background: var(--accent-soft);
   color: var(--fg-1);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .nav-item.active::before {
   content: '';
   position: absolute;
-  left: -8px;
-  top: 10px;
-  bottom: 10px;
-  width: 2px;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
   background: var(--accent);
-  border-radius: 0;
-  box-shadow: 0 0 6px var(--accent-line);
+  border-radius: 0 2px 2px 0;
 }
 
-.sidebar:hover .nav-item.active::before {
-  left: -14px;
-}
-
-.nav-item svg {
-  width: 17px;
-  height: 17px;
-  min-width: 17px;
+.nav-item svg,
+.user-menu-item svg,
+.user-chevron {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.5;
+  stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-/* Older pages have filled SVGs — re-color via fill */
-.nav-item svg path,
-.nav-item svg circle,
-.nav-item svg rect,
-.nav-item svg line,
-.nav-item svg polyline,
-.nav-item svg polygon {
-  fill: currentColor;
-  stroke: none;
+.nav-item svg {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
 }
 
 .nav-item:hover svg {
@@ -304,111 +289,33 @@
   visibility: visible;
 }
 
-/* Dividers & Admin section */
-.nav-divider {
-  height: 1px;
-  background: var(--border);
-  margin: 14px 0;
-  width: 100%;
+/* Groups & section labels */
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-group + .nav-group {
+  margin-top: 12px;
 }
 
 .nav-section-label {
-  font-size: 10px;
-  color: var(--fg-4);
+  font-size: 11px;
+  color: var(--fg-3);
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  padding: 0 10px;
-  margin-bottom: 6px;
+  padding: 0 12px;
+  margin-bottom: 4px;
+  line-height: 16px;
+  white-space: nowrap;
   opacity: 0;
   visibility: hidden;
   transition: opacity var(--transition-speed) ease;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .sidebar:hover .nav-section-label {
-  opacity: 1;
-  visibility: visible;
-}
-
-.admin-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 14px;
-  padding: 0 5px;
-  background: transparent;
-  border: 1px solid var(--border-strong);
-  color: var(--fg-3);
-  font-size: 9px;
-  font-weight: 500;
-  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  border-radius: 3px;
-  margin-left: auto;
-  opacity: 0;
-  transition: opacity var(--transition-speed) ease;
-}
-
-.sidebar:hover .admin-pill {
-  opacity: 1;
-}
-
-/* ---- Theme toggle (injected at runtime by sidebar.js) ---- */
-.theme-toggle {
-  display: flex;
-  align-items: center;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 3px;
-  gap: 2px;
-  margin: 12px 0;
-  width: 100%;
-}
-
-.theme-toggle button {
-  flex: 1;
-  border: none;
-  background: transparent;
-  border-radius: 6px;
-  padding: 6px 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: var(--fg-3);
-  font-size: 11px;
-  font-weight: 500;
-  transition: all 150ms ease;
-  font-family: inherit;
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.theme-toggle button.active {
-  background: var(--surface-elev);
-  color: var(--fg-1);
-  border: 1px solid var(--border);
-}
-
-.theme-toggle button svg {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  flex-shrink: 0;
-}
-
-/* Hide labels when collapsed */
-.theme-toggle .toggle-label {
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity var(--transition-speed) ease;
-}
-
-.sidebar:hover .theme-toggle .toggle-label {
   opacity: 1;
   visibility: visible;
 }
@@ -424,6 +331,12 @@
 }
 
 .user-profile-card {
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  color: inherit;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -485,85 +398,81 @@
 }
 
 .user-role {
-  color: var(--fg-4);
+  color: var(--fg-3);
+  text-transform: capitalize;
   font-size: 10px;
   margin-top: 1px;
 }
 
 .user-chevron {
-  color: var(--fg-4);
   width: 14px;
   height: 14px;
   min-width: 14px;
+  color: var(--fg-3);
   opacity: 0;
-}
-
-.user-chevron path,
-.user-chevron polyline,
-.user-chevron line {
-  fill: currentColor;
-  stroke: none;
 }
 
 .sidebar:hover .user-chevron {
   opacity: 1;
 }
 
-/* ---- Logout button ---- */
-.logout-btn {
-  width: 100%;
-  margin: 4px 0 0 0;
+.user-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  padding: 4px;
+  background: var(--surface-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  z-index: 5;
+}
+
+.user-menu-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 6px;
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  color: var(--fg-3);
-  cursor: pointer;
-  transition: all 120ms ease;
-  font-size: 14px;
-  font-weight: 400;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  text-decoration: none;
   white-space: nowrap;
-  overflow: hidden;
-  font-family: inherit;
-  position: relative;
-  z-index: 1;
+  cursor: pointer;
 }
 
-.logout-btn svg {
-  width: 17px;
-  height: 17px;
-  min-width: 17px;
-  fill: currentColor;
-  stroke: none;
-  transition: none;
+.user-menu-item svg {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
 }
 
-.logout-btn:hover {
-  background: var(--hover) !important;
-  color: var(--danger) !important;
-  border-color: transparent !important;
-  padding-left: 12px;
+.user-menu-item:hover {
+  background: var(--hover);
+  color: var(--fg-1);
 }
 
-.logout-btn span {
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity var(--transition-speed) ease;
+.user-menu-item.danger:hover {
+  color: var(--danger);
 }
 
-.sidebar:hover .logout-btn span {
-  opacity: 1;
-  visibility: visible;
+.user-menu-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 2px;
 }
 
 /* When sidebar is collapsed, slightly nudge content to stay aligned */
 .sidebar:not(:hover) .nav-item,
-.sidebar:not(:hover) .user-profile-card,
-.sidebar:not(:hover) .logout-btn,
-.sidebar:not(:hover) .theme-toggle {
+.sidebar:not(:hover) .user-profile-card {
   justify-content: flex-start;
 }
 
@@ -636,13 +545,12 @@
   .sidebar .logo-text-wrapper,
   .sidebar .nav-label,
   .sidebar .user-info,
-  .sidebar .logout-btn span,
-  .sidebar .nav-section-label,
-  .sidebar .theme-toggle .toggle-label,
-  .sidebar .admin-pill {
+  .sidebar .user-chevron,
+  .sidebar .nav-section-label {
     opacity:1 !important; visibility:visible !important; width:auto !important;
   }
-  .sidebar .nav-item, .sidebar .logout-btn, .sidebar .user-profile-card { justify-content:flex-start; padding-left:14px; padding-right:14px; }
+  .sidebar .nav-item, .sidebar .user-profile-card { justify-content:flex-start; padding-left:14px; padding-right:14px; min-height:44px; }
+  .user-menu-item { min-height:44px; }
   .sidebar-header { flex-direction: column; align-items: flex-start; justify-content: center; height: auto; padding: 14px; gap: 12px; }
   .mobile-close-btn { display:inline-flex; align-self:flex-end; position:relative; z-index:160; }
   .sidebar .logo-container { width:100%; min-width:0; overflow:visible; padding-left: 0; position: relative; }
@@ -650,3 +558,13 @@
   .main-content { margin-left:0 !important; padding-top:56px; }
   body.sidebar-expanded .main-content { margin-left:0 !important; }
 }
+
+/* Light theme: --fg-3 is ~4.3:1 on --bg (under AA), so sidebar text uses --fg-2 */
+body.light .nav-item,
+body.light .nav-section-label,
+body.light .user-role,
+body.light .user-chevron { color: var(--fg-2); }
+body.light .nav-item.active { color: var(--fg-1); }
+
+/* Logs page tab strip sits above the page header */
+.logs-tabs { padding-bottom: 0; }

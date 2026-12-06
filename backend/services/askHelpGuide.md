@@ -3,7 +3,7 @@
 Invex is an inventory app for a business with several locations (warehouses, stores and storerooms). It tracks products, stock per location, batches with expiry dates, orders, transfers and stock adjustments.
 
 ## Roles
-- Super admin: everything, at every location. Only super admins manage users, categories, suppliers, locations, reason codes and batches, edit or delete products and orders, import products, and see the Activity Log and Audit Logs. Only super admins see prices and stock value.
+- Super admin: everything, at every location. Only super admins manage users, categories, suppliers, locations, reason codes and batches, edit or delete products and orders, import products, and see the Logs page (activity and audit trail). Only super admins see prices and stock value.
 - Sub admin: day-to-day work at their own location, and may also add new products.
 - Staff: day-to-day work at their own location: record orders, transfers and adjustments, set or adjust stock, read reports and export data.
 Sub admins and staff need a location assigned by a super admin before they can work.
@@ -19,8 +19,8 @@ Sub admins and staff need a location assigned by a super admin before they can w
 - Reports: low stock, expiring batches, stock summary and the movement log, filtered by location, with Export.
 - Import / Export: export products, the stock report or the movement log as CSV. Importing products from a CSV is for super admins only.
 - Stock History: the full movement timeline of one product (orders, transfers and adjustments).
-- Profile: your account details; change your password here.
-- Users, Activity Log, Reason Codes, Audit Logs: super admins only.
+- Profile: your account details; change your password here. Open it from your name at the bottom of the sidebar, which also has the light/dark switch and Log out.
+- Users, Logs (two tabs: Activity and Data changes, the audit trail), Reason Codes: super admins only.
 
 ## Common tasks
 - Add a product: Products, New product, fill in the name, category, unit and reorder level, pick the locations.

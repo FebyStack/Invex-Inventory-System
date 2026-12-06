@@ -23,13 +23,14 @@ const toRoute = (link: string) => link.replace(/\.html(?=$|[?#])/, '');
 /** Header bell with low-stock and expiring-batch alerts, updated live over the /ws socket. */
 export default function NotificationsBell() {
   const [items, setItems] = useState<Notification[] | null>(null);
+  const [failed, setFailed] = useState(false); // first load failed: say so instead of "Loading…" forever
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLSpanElement>(null);
   const navigate = useNavigate();
 
   // A failed fetch keeps the last good list.
   const refresh = useCallback(() => {
-    apiJson<any>('/notifications').then((r) => setItems(r.data ?? [])).catch(() => {});
+    apiJson<any>('/notifications').then((r) => { setItems(r.data ?? []); setFailed(false); }).catch(() => setFailed(true));
   }, []);
 
   useEffect(() => {
@@ -113,7 +114,8 @@ export default function NotificationsBell() {
             <button className="clear-btn" type="button" disabled={!unread} onClick={markAllRead}>Mark all read</button>
           </div>
           <div className="notif-list">
-            {!items ? <div className="notif-loading">Loading…</div>
+            {!items && failed ? <div className="notif-loading" role="alert">Couldn't load alerts. <button type="button" className="btn btn-ghost btn-sm" onClick={refresh}>Try again</button></div>
+              : !items ? <div className="notif-loading">Loading…</div>
               : items.length === 0 ? <div className="notif-empty">No alerts. Stock levels look healthy.</div>
               : items.map((n) => (
                 <div key={n.id} className={`notif-item severity-${n.severity || 'warning'}`} role="button" tabIndex={0}

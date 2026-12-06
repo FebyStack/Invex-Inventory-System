@@ -48,8 +48,8 @@ const CheckBlock = ({ title, sub }: { title: string; sub: string }) => (
     <div className="sub">{sub}</div>
   </div>
 );
-const subtitleStyle: CSSProperties = { fontSize: 11, color: 'var(--fg-4)', margin: '0 0 16px' };
-const labelStyle: CSSProperties = { display: 'block', marginBottom: 8, fontSize: 11, fontWeight: 500, color: 'var(--fg-3)', textTransform: 'uppercase', letterSpacing: '0.02em' };
+const subtitleStyle: CSSProperties = { fontSize: 12, color: 'var(--fg-4)', margin: '0 0 16px' };
+const labelStyle: CSSProperties = { display: 'block', marginBottom: 8, fontSize: 12, fontWeight: 500, color: 'var(--fg-3)', textTransform: 'uppercase', letterSpacing: '0.02em' };
 const rowStyle: CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center' };
 
 export default function LocationsPage() {
@@ -123,7 +123,7 @@ export default function LocationsPage() {
                         <span style={{ width: 8, height: 8, borderRadius: 2, background: d, display: 'inline-block', flex: '0 0 auto' }} />
                         <div>
                           <div style={{ color: 'var(--fg-1)', fontWeight: 500 }}>{l.name}</div>
-                          <div style={{ color: 'var(--fg-4)', fontSize: 11, marginTop: 2 }}>{l.city || '—'}</div>
+                          <div style={{ color: 'var(--fg-4)', fontSize: 12, marginTop: 2 }}>{l.city || '—'}</div>
                         </div>
                       </div>
                     </td>
@@ -264,7 +264,7 @@ export default function LocationsPage() {
         <ErrorText message={notice || (summary ? error : '')} />
         <div className="loc-selector">
           {!summary ? (
-            error ? <div className="empty-state" style={{ padding: '16px 0' }} role="alert">{`Failed to load locations. ${error}`}</div>
+            error ? <div style={{ padding: '16px 0' }}><ErrorText message={`Couldn't load locations. ${error}`} onRetry={reload} /></div>
             : <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>{Array.from({length:4}).map((_,i)=><Skeleton key={i} width={120} height={36} radius={7} />)}</div>
           ) : (
             <>

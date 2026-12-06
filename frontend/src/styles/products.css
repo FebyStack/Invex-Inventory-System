@@ -8,7 +8,7 @@
 .product-name { font-weight: 500; color: var(--fg-1); letter-spacing: -0.005em; }
 .product-sku {
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--fg-3);
   margin-top: 3px;
   letter-spacing: 0.04em;
@@ -52,7 +52,7 @@
 .sku-preview {
   margin-top: 6px;
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-4);
 }
 
@@ -122,7 +122,7 @@
 }
 .multi-select-option .loc-code {
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--fg-4);
 }
 
@@ -167,7 +167,7 @@
 }
 .products-page .combobox-option .opt-label { flex: 1; }
 .products-page .combobox-option .opt-category {
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--fg-4);
@@ -228,7 +228,7 @@
 .stock-history-page .timeline-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .stock-history-page .timeline-main { flex: 1; }
 .stock-history-page .timeline-type { font-size: 13px; font-weight: 500; color: var(--fg-1); }
-.stock-history-page .timeline-meta { font-size: 11px; color: var(--fg-4); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 12px; }
+.stock-history-page .timeline-meta { font-size: 12px; color: var(--fg-4); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 12px; }
 .stock-history-page .timeline-meta span { display: inline-flex; align-items: center; gap: 4px; }
 .stock-history-page .timeline-qty { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; font-size: 14px; font-weight: 500; white-space: nowrap; }
 .stock-history-page .timeline-qty.positive { color: var(--success); }

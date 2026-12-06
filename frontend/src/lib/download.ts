@@ -1,4 +1,4 @@
-import { apiFetch } from './api';
+import { apiFetch, friendlyError } from './api';
 
 /**
  * Downloads a file from the API with the signed-in token (a plain <a href> cannot send it).
@@ -10,7 +10,7 @@ export async function downloadFile(path: string, fallbackName = 'export') {
   const res = await apiFetch(path);
   if (!res.ok) {
     const data = await res.json().catch(() => null);
-    throw new Error(data?.message || `Download failed (${res.status})`);
+    throw new Error(data?.message || friendlyError(res.status));
   }
   const disposition = res.headers.get('Content-Disposition') || '';
   const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);

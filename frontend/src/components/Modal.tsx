@@ -33,9 +33,16 @@ export function Modal({ title, onClose, children, width }: { title: string; onCl
   );
 }
 
-/** Red error line used inside dialogs and pages. Renders nothing when `message` is empty. */
-export function ErrorText({ message }: { message?: string }) {
-  return message ? <div role="alert" style={{ margin: '0 0 12px', color: 'var(--danger)' }}>{message}</div> : null;
+/** Red error line used inside dialogs and pages. Renders nothing when `message` is empty.
+ *  With `onRetry` (a failed load), it offers "Try again" so the user has a way forward. */
+export function ErrorText({ message, onRetry }: { message?: string; onRetry?: () => void }) {
+  if (!message) return null;
+  return (
+    <div role="alert" style={{ margin: '0 0 12px', color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+      <span>{message}</span>
+      {onRetry && <button type="button" className="btn btn-ghost btn-sm" onClick={onRetry}>Try again</button>}
+    </div>
+  );
 }
 
 /**

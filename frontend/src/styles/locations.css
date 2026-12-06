@@ -43,7 +43,7 @@
 .loc-chip .code {
   color: var(--fg-4);
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 10px;
+  font-size: 12px;
 }
 .loc-chip.add { border: 1px dashed var(--border-strong); }
 .loc-chip.add:hover { color: var(--fg-1); }
@@ -149,7 +149,7 @@
   letter-spacing: 0.04em;
 }
 .loc-section-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-4);
 }
 .loc-link {
@@ -182,7 +182,7 @@
   padding: 12px 18px;
   background: var(--hover);
   border-bottom: 1px solid var(--border);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -208,7 +208,7 @@
   border-radius: 50%;
 }
 .loc-table-row .name-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-4);
   font-weight: 400;
   margin-top: 1px;
@@ -216,7 +216,7 @@
 .loc-mono { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; }
 .loc-table-row .code-col {
   color: var(--fg-4);
-  font-size: 11px;
+  font-size: 12px;
 }
 .loc-table-row .units-col {
   text-align: right;
@@ -279,7 +279,7 @@
   padding: 12px 18px;
   background: var(--hover);
   border-bottom: 1px solid var(--border);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -301,7 +301,7 @@
 }
 .inv-sku {
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-4);
 }
 .inv-cat {
@@ -413,7 +413,7 @@
   border-radius: 50%;
 }
 .multi-loc-row .name .code {
-  font-size: 10px;
+  font-size: 12px;
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-4);
 }
@@ -487,7 +487,7 @@
 
 .field-error {
   color: var(--danger);
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 4px;
 }
 

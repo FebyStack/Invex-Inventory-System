@@ -13,6 +13,17 @@ export class ApiError extends Error {
   }
 }
 
+/** Plain-language text for a failure the server didn't explain (status 0 = the request never got an answer). */
+export function friendlyError(status: number): string {
+  if (status === 0) return "Can't reach the server. Check your connection, then try again.";
+  if (status >= 502 && status <= 504) return "The server isn't responding right now. Try again in a moment.";
+  if (status === 404) return "We couldn't find that. It may have been removed.";
+  if (status === 413) return 'That file is too large.';
+  if (status === 429) return 'Too many requests. Wait a moment, then try again.';
+  if (status >= 500) return 'Something went wrong on the server. Try again.';
+  return `Something went wrong (error ${status}). Try again.`;
+}
+
 const apiUrl = (path: string) => (path.startsWith('http') ? path : `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`);
 
 function endSession(): never {
@@ -50,7 +61,7 @@ export async function apiFetch(path: string, init: RequestInit = {}, retried = f
   const headers = new Headers(init.headers || {});
   if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  const res = await fetch(apiUrl(path), { ...init, headers });
+  const res = await fetch(apiUrl(path), { ...init, headers }).catch(() => { throw new ApiError(friendlyError(0), 0); });
 
   // Only a request that carried a token can end the session (a failed sign-in must not look like an expiry).
   if (token && (res.status === 401 || res.status === 403)) {
@@ -69,6 +80,6 @@ export async function apiFetch(path: string, init: RequestInit = {}, retried = f
 export async function apiJson<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await apiFetch(path, init);
   const data = await res.json().catch(() => null);
-  if (!res.ok || data?.success === false) throw new ApiError(data?.message || `Request failed (${res.status})`, res.status, data?.code, data);
+  if (!res.ok || data?.success === false) throw new ApiError(data?.message || friendlyError(res.status), res.status, data?.code, data);
   return data as T;
 }

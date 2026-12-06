@@ -70,7 +70,7 @@ body.light .notif-panel { box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12); }
   letter-spacing: -0.01em;
 }
 .notif-header .clear-btn {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-3);
   background: transparent;
   border: none;
@@ -131,7 +131,7 @@ body.light .notif-panel { box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12); }
 }
 .notif-item .item-meta {
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--fg-4);
   margin-top: 6px;
   letter-spacing: 0.04em;

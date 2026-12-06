@@ -80,7 +80,7 @@ export default function SuppliersPage() {
             <tbody>
               {!suppliers && !error && <TableSkeletonRows rows={6} cols={[{w:'72%',lines:2,circle:30},{w:'65%',lines:2},{w:'55%'},{w:'45%'},{w:64,right:true}]} />}
               {!suppliers && error && (
-                <tr><td colSpan={5} className="list-loading" role="alert">{error}</td></tr>
+                <tr><td colSpan={5}><ErrorText message={error} onRetry={reload} /></td></tr>
               )}
               {suppliers && filtered.map((s) => (
                 <tr key={s.id}>
@@ -92,7 +92,7 @@ export default function SuppliersPage() {
                   </td>
                   <td>
                     <div style={{ color: 'var(--fg-1)', fontSize: 13 }}>{s.contact_person || '—'}</div>
-                    <div style={{ color: 'var(--fg-4)', fontSize: 11 }}>{s.email || ''}</div>
+                    <div style={{ color: 'var(--fg-4)', fontSize: 12 }}>{s.email || ''}</div>
                   </td>
                   <td className="muted">{[s.city, s.province].filter(Boolean).join(', ') || '—'}</td>
                   <td className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{s.phone || '—'}</td>

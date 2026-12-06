@@ -13,6 +13,11 @@ template's sample calendar, unconfirmed).
   outline icon set, theme + Profile + Log out in a menu on the user card. Activity Log + Audit Logs are one `/logs`
   page with tabs (`?tab=audit`); `/activity-log` and `/audit-logs` redirect there. The Admin group shows for super_admin
   only, matching the route guard. UI audit of the other pages: `~/Obsidian/Astro/Claude Code/Invex UI-UX Audit 2026-12-07.md`.
+- UI audit P1 fixes (2026-12-07, branch `ui-audit-fixes`, stacked on `sidebar-cleanup`): text tokens `--fg-3`/`--fg-4`
+  and `--warning` pass 4.5:1 in both themes; 12px text floor (11px allowed only for uppercase labels); expiry shows
+  "Expired / Nd left" beside the color; failed loads show `ErrorText` with Try again (`lib/api.ts friendlyError`);
+  empty chart/donut states; Orders and Reports movement log paginate 50/page via `components/Pager.tsx`; the Orders
+  explainer is a collapsed `<details>`. P2 items in the audit note are still open.
 - System documentation (Claude doc, written 2026-12-04 from `origin/main` ad4238d):
   https://claude.ai/artifact/72csnaHWdmLS5XvEb7P6bB
 - Codebase map (Floorplan plugin, `floorplan/`, not in git): open locally with `node floorplan/serve.mjs`.

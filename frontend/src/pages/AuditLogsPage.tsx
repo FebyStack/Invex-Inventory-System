@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
-import { Modal } from '@/components/Modal';
+import { ErrorText, Modal } from '@/components/Modal';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 
@@ -19,7 +19,7 @@ const ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
 const TONE = { INSERT: 'tone-positive', UPDATE: 'tone-warning', DELETE: 'tone-negative' };
 const muted = { color: 'var(--fg-4)' };
 const pre = {
-  margin: 0, padding: 12, maxHeight: '50vh', overflow: 'auto', fontSize: 11, lineHeight: 1.5,
+  margin: 0, padding: 12, maxHeight: '50vh', overflow: 'auto', fontSize: 12, lineHeight: 1.5,
   fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", background: 'var(--bg-2, rgba(127,127,127,.08))', borderRadius: 6,
   whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const,
 };
@@ -95,17 +95,17 @@ export default function AuditLogsPage() {
               </thead>
               <tbody>
                 {logs.loading ? <TableSkeletonRows rows={8} cols={[{w:'55%'},{w:70,pill:70},{w:40},{w:'45%'},{w:'75%'},{w:64,right:true}]} />
-                  : logs.error ? <tr><td colSpan={6} className="list-loading">{logs.error}</td></tr>
+                  : logs.error ? <tr><td colSpan={6}><ErrorText message={logs.error} onRetry={logs.reload} /></td></tr>
                   : rows.length === 0 ? <tr><td colSpan={6} className="list-loading">No audit records found matching criteria.</td></tr>
                   : rows.map((r) => (
                     <tr key={r.id}>
-                      <td className="mono" style={{ color: 'var(--fg-3)', fontSize: 11 }}>{r.changed_at ? when(r.changed_at) : '—'}</td>
+                      <td className="mono" style={{ color: 'var(--fg-3)', fontSize: 12 }}>{r.changed_at ? when(r.changed_at) : '—'}</td>
                       <td className="mono" style={{ fontSize: 12 }}>{r.table_name}</td>
                       <td style={{ color: 'var(--fg-1)' }}>{r.record_id ?? '—'}</td>
                       <td><span className={`status-badge ${TONE[r.action] ?? 'tone-neutral'}`}>{r.action}</span></td>
                       <td>
                         <div style={{ fontSize: 13, color: 'var(--fg-1)' }}>{r.changed_by_name || 'System / Batch'}</div>
-                        {r.changed_by && <div style={{ fontSize: 11, ...muted }}>User ID: {r.changed_by}</div>}
+                        {r.changed_by && <div style={{ fontSize: 12, ...muted }}>User ID: {r.changed_by}</div>}
                       </td>
                       <td style={{ textAlign: 'right' }}>
                         <button className="btn btn-ghost" onClick={() => setInspect(r)}>Inspect diff</button>

@@ -17,7 +17,9 @@ template's sample calendar, unconfirmed).
   and `--warning` pass 4.5:1 in both themes; 12px text floor (11px allowed only for uppercase labels); expiry shows
   "Expired / Nd left" beside the color; failed loads show `ErrorText` with Try again (`lib/api.ts friendlyError`);
   empty chart/donut states; Orders and Reports movement log paginate 50/page via `components/Pager.tsx`; the Orders
-  explainer is a collapsed `<details>`. P2 items in the audit note are still open.
+  explainer is a collapsed `<details>`. Dashboard has a ghost-reveal entrance (`dashboard.css`, off under reduced
+  motion). Forecast header controls reserve room for the Ask button (`ask.css`). PR #25. P2 items in the audit note
+  are still open.
 - System documentation (Claude doc, written 2026-12-04 from `origin/main` ad4238d):
   https://claude.ai/artifact/72csnaHWdmLS5XvEb7P6bB
 - Codebase map (Floorplan plugin, `floorplan/`, not in git): open locally with `node floorplan/serve.mjs`.

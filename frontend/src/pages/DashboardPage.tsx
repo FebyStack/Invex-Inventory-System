@@ -195,7 +195,7 @@ export default function DashboardPage() {
 
   return (
     <>
-      <header className="top-header">
+      <header className="top-header dash-reveal">
         <div className="header-title">
           <div className="header-eyebrow"><span>Inventory &middot; Live</span></div>
           <h1>Operations overview</h1>
@@ -209,7 +209,7 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <section>
+      <section className="dash-reveal">
         {dash.error && <div style={{ marginBottom: 16 }}><ErrorText message={dash.error} /></div>}
 
         <div className="dash-stats">

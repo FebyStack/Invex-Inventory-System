@@ -59,7 +59,7 @@ function Sparkline({ points, color }: { points: number[]; color: string }) {
 function AreaChart({ series, days }: { series: Point[]; days: number }) {
   const w = 800, h = 200, n = series.length;
   const label = `Units in and out per day, last ${days} days`;
-  if (n === 0) return <svg id="area-chart" width="100%" height="200" viewBox="0 0 800 200" preserveAspectRatio="none" role="img" aria-label={label} />;
+  if (n === 0) return <div className="empty-state" style={{ height: 200, display: 'grid', placeItems: 'center' }}>No stock movement in the last {days} days.</div>;
   const inData = series.map((p) => p.in), outData = series.map((p) => p.out);
   const max = Math.max(...inData, ...outData, 1);
   const pad = { t: 12, r: 8, b: 24, l: 32 };
@@ -85,12 +85,12 @@ function AreaChart({ series, days }: { series: Point[]; days: number }) {
         return (
           <g key={i}>
             <line x1={pad.l} y1={y} x2={w - pad.r} y2={y} stroke="var(--border)" strokeWidth="1" strokeDasharray={i === ticks.length - 1 ? undefined : '2,3'} />
-            <text x={pad.l - 8} y={y + 3} textAnchor="end" fontSize="9" fill="var(--fg-4)" fontFamily="DM Mono, monospace">{v}</text>
+            <text x={pad.l - 8} y={y + 3} textAnchor="end" fontSize="11" fill="var(--fg-4)" fontFamily="DM Mono, monospace">{v}</text>
           </g>
         );
       })}
       {dayIdx.map((idx, i) => (
-        <text key={i} x={xAt(idx)} y={h - 8} textAnchor="middle" fontSize="9" fill="var(--fg-4)" fontFamily="DM Mono, monospace">d{idx + 1}</text>
+        <text key={i} x={xAt(idx)} y={h - 8} textAnchor="middle" fontSize="11" fill="var(--fg-4)" fontFamily="DM Mono, monospace">d{idx + 1}</text>
       ))}
       <path d={area} fill="url(#inGrad)" />
       <path d={toPath(inPts)} fill="none" stroke="var(--accent)" strokeWidth="1.5" />
@@ -112,18 +112,14 @@ function CategoryDonut({ categories }: { categories: Category[] }) {
     return <svg id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }}><text x="140" y="140" textAnchor="middle" fill="var(--fg-4)" fontSize="12">No categories</text></svg>;
   }
   const total = data.reduce((s, d) => s + d.value, 0);
+  // Equal slices for all-zero data would suggest a split that doesn't exist.
+  if (total === 0) {
+    return <svg id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }}><circle cx="140" cy="140" r="82" fill="none" stroke="var(--border-strong)" strokeWidth="36" /><text x="140" y="144" textAnchor="middle" fill="var(--fg-3)" fontSize="12">No stock yet</text></svg>;
+  }
   const cx = 140, cy = 140, r = 100, ir = 64;
   // Each slice starts where the previous ones end, beginning at 12 o'clock.
   const starts = data.map((_, i) => -Math.PI / 2 + (data.slice(0, i).reduce((sum, d) => sum + d.value, 0) / (total || 1)) * Math.PI * 2);
   const slices = data.map((d, i) => {
-    if (total === 0) {
-      const slice = (Math.PI * 2) / data.length;
-      const a0 = -Math.PI / 2 + i * slice;
-      const a1 = a0 + slice - 0.0001;
-      const p = (rad: number, a: number) => `${cx + rad * Math.cos(a)},${cy + rad * Math.sin(a)}`;
-      const dPath = `M${p(r, a0)} A${r},${r} 0 ${slice > Math.PI ? 1 : 0} 1 ${p(r, a1)} L${p(ir, a1)} A${ir},${ir} 0 ${slice > Math.PI ? 1 : 0} 0 ${p(ir, a0)} Z`;
-      return <path key={d.name} d={dPath} fill={d.color} opacity="0.92"><title>{`${d.name}: ${fmtNum(d.value)}`}</title></path>;
-    }
     const slice = (d.value / total) * Math.PI * 2;
     if (slice <= 0) return null;
     const a0 = starts[i], a1 = a0 + slice;
@@ -147,7 +143,7 @@ function CategoryDonut({ categories }: { categories: Category[] }) {
             <span style={{ width: 10, height: 10, borderRadius: 2, background: d.color, flexShrink: 0 }} />
             <span style={{ flex: 1, color: 'var(--fg-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
             <span style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 12, color: 'var(--fg-3)' }}>{fmtNum(d.value)}</span>
-            <span style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 11, color: 'var(--fg-4)', minWidth: 42, textAlign: 'right' }}>{total > 0 ? ((d.value / total) * 100).toFixed(1) : '0.0'}%</span>
+            <span style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 12, color: 'var(--fg-4)', minWidth: 42, textAlign: 'right' }}>{total > 0 ? ((d.value / total) * 100).toFixed(1) : '0.0'}%</span>
           </div>
         ))}
       </div>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
+import { ErrorText } from '@/components/Modal';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 
 // Field names follow GET /api/batches.
@@ -27,7 +28,7 @@ const matches = (filter: string, status: Status) => filter === 'all' || (filter 
 export default function BatchesPage() {
   const [filter, setFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
-  const { data, error } = useLoad(() => apiJson<any>('/batches').then((r) => (r.data ?? []) as Batch[]), []);
+  const { data, error, reload } = useLoad(() => apiJson<any>('/batches').then((r) => (r.data ?? []) as Batch[]), []);
 
   const batches = (data ?? []).map((b) => ({ ...b, status: statusOf(b) }));
   const q = search.toLowerCase().trim();
@@ -79,16 +80,16 @@ export default function BatchesPage() {
                   <tr><th>Batch #</th><th>Product</th><th>Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr>
                 </thead>
                 <tbody>
-                  {!data && error && <tr><td colSpan={7} className="list-loading" role="alert">{error}</td></tr>}
+                  {!data && error && <tr><td colSpan={7}><ErrorText message={error} onRetry={reload} /></td></tr>}
                   {data && data.length > 0 && shown.length === 0 && <tr><td colSpan={7} className="list-loading">No batches match the current filter.</td></tr>}
                   {shown.map((b) => (
                     <tr key={b.id}>
-                      <td className="mono" style={{ fontSize: 11, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
+                      <td className="mono" style={{ fontSize: 12, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
                       <td><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></td>
                       <td className="num">{b.quantity ?? 0}</td>
                       <td className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
                       <td className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
-                      <td className="mono" style={{ fontSize: 11, color: 'var(--fg-3)' }}>{b.location_name ? b.location_name.slice(0, 6).toUpperCase() : '—'}</td>
+                      <td className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{b.location_name ? b.location_name.slice(0, 6).toUpperCase() : '—'}</td>
                       <td><span className={`pill ${b.status === 'expired' ? 'danger' : b.status === 'expiring' ? 'warning' : 'success'}`}>{b.status.toUpperCase()}</span></td>
                     </tr>
                   ))}

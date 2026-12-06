@@ -61,7 +61,9 @@ export default function CategoriesPage() {
           <span className="count"><strong>{filtered.length}</strong> categories</span>
         </div>
 
-        {!cats ? (
+        {!cats && error ? (
+          <ErrorText message={error} onRetry={reload} />
+        ) : !cats ? (
           <div className="table-container" aria-hidden="true"><table><thead><tr><th>Category</th><th>SKU</th><th>Description</th><th style={{textAlign:'right'}}>Items</th><th style={{textAlign:'right'}}>Value</th><th style={{textAlign:'right'}}>Actions</th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'60%'},{w:70},{w:'75%'},{w:30,right:true},{w:70,right:true},{w:64,right:true}]} /></tbody></table></div>
         ) : (
           <>

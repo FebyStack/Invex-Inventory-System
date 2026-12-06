@@ -139,7 +139,7 @@ export default function AdjustmentsPage() {
 
         <div className="bordered-list adjustments-list" id="adjustments-list">
           {!rows && list.loading && <div aria-hidden="true">{Array.from({length:5}).map((_,i)=><div key={i} className="row" style={{gridTemplateColumns:'60px 1fr 1fr 140px 120px'}}><Skeleton width={40} height={36} radius={8} /><div><Skeleton width="60%" height={12} style={{marginBottom:8}} /><Skeleton width="35%" height={10} /></div><Skeleton width="50%" height={12} /><Skeleton width="70%" height={12} /><Skeleton width="80%" height={12} /></div>)}</div>}
-          {!rows && !list.loading && list.error && <div className="list-loading">{list.error}</div>}
+          {!rows && !list.loading && list.error && <ErrorText message={list.error} onRetry={list.reload} />}
           {rows?.length === 0 && (
             <div className="list-empty">
               <div className="title">No adjustments yet</div>
@@ -151,7 +151,7 @@ export default function AdjustmentsPage() {
             const color = a.adjustment_type === 'INCREASE' ? 'var(--success)' : a.adjustment_type === 'DECREASE' ? 'var(--danger)' : 'var(--warning)';
             return (
               <div key={a.id} className="row adj-row" style={{ gridTemplateColumns: '120px 1fr 80px 1fr 140px 60px' }}>
-                <div className="mono" style={{ color: 'var(--fg-4)', fontSize: 11 }}>{fmtWhen(a.adjustment_date)}</div>
+                <div className="mono" style={{ color: 'var(--fg-4)', fontSize: 12 }}>{fmtWhen(a.adjustment_date)}</div>
                 <div>
                   <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--fg-1)' }}>{a.product_name || 'Unknown'}</div>
                   <div className="sub">{a.sku || ''}</div>
@@ -162,7 +162,7 @@ export default function AdjustmentsPage() {
                   <div className="avatar-circle sm">{initials(a.adjusted_by)}</div>
                   <span style={{ color: 'var(--fg-3)', fontSize: 12 }}>{a.adjusted_by || 'System'}</span>
                 </div>
-                <div className="mono" style={{ color: 'var(--fg-4)', fontSize: 10, textAlign: 'right' }}>{(a.location_name || '—').slice(0, 6).toUpperCase()}</div>
+                <div className="mono" style={{ color: 'var(--fg-4)', fontSize: 12, textAlign: 'right' }}>{(a.location_name || '—').slice(0, 6).toUpperCase()}</div>
               </div>
             );
           })}
@@ -369,7 +369,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
               <label htmlFor="to_location_id">Destination location</label>
               <Select id="to_location_id" required value={toLocation} onChange={setToLocation}
                 options={[{ value: '', label: 'Select destination…' }, ...locations.filter((l) => String(l.id) !== location).map((l) => ({ value: String(l.id), label: l.name }))]} />
-              {transferHint && <div id="transfer-sku-hint" className="combobox-hint" style={{ marginTop: 4, fontSize: 11, color: 'var(--fg-4)' }}>{transferHint}</div>}
+              {transferHint && <div id="transfer-sku-hint" className="combobox-hint" style={{ marginTop: 4, fontSize: 12, color: 'var(--fg-4)' }}>{transferHint}</div>}
             </div>
           )}
 

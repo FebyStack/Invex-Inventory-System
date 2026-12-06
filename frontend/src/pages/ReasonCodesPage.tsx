@@ -66,7 +66,7 @@ export default function ReasonCodesPage() {
         </table>
         </div>
         {!data && !error && <div className="table-container"><table><thead><tr><th>Code</th><th>Description</th><th>Allows</th><th>Created</th><th style={{ textAlign: 'right' }}>Action</th></tr></thead><tbody><TableSkeletonRows rows={5} cols={[{w:90},{w:'70%'},{w:84,pill:84},{w:'55%'},{w:40,right:true}]} /></tbody></table></div>}
-        {!data && error && <div className="empty-state">{error}</div>}
+        {!data && error && <ErrorText message={error} onRetry={reload} />}
         {data?.length === 0 && <div className="empty-state">No reason codes yet.</div>}
       </section>
 

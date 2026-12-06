@@ -4,6 +4,7 @@ import { apiJson } from '@/lib/api';
 import { Skeleton } from '@/components/Skeleton';
 import Select from '@/components/Select';
 import { useLoad } from '@/lib/useLoad';
+import { ErrorText } from '@/components/Modal';
 
 // Field names follow GET /api/products/:id/history (stock_movements view).
 type Movement = {
@@ -73,7 +74,7 @@ export default function StockHistoryPage() {
           />
         </div>
 
-        {history.loading && !history.data ? <div style={{padding:'16px 0'}} aria-hidden="true">{Array.from({length:5}).map((_,i)=><div key={i} style={{display:'grid',gridTemplateColumns:'60px 1fr',gap:16,padding:'16px 0',borderBottom:'1px solid var(--border)'}}><Skeleton width={44} height={44} radius={8} /><div><Skeleton width="45%" height={12} style={{marginBottom:10}} /><Skeleton width="70%" height={12} style={{marginBottom:8}} /><Skeleton width="30%" height={10} /></div></div>)}</div> : status ? <div className="empty-state" role={history.error ? 'alert' : undefined}>{status}</div> : (
+        {history.loading && !history.data ? <div style={{padding:'16px 0'}} aria-hidden="true">{Array.from({length:5}).map((_,i)=><div key={i} style={{display:'grid',gridTemplateColumns:'60px 1fr',gap:16,padding:'16px 0',borderBottom:'1px solid var(--border)'}}><Skeleton width={44} height={44} radius={8} /><div><Skeleton width="45%" height={12} style={{marginBottom:10}} /><Skeleton width="70%" height={12} style={{marginBottom:8}} /><Skeleton width="30%" height={10} /></div></div>)}</div> : history.error ? <ErrorText message={history.error} onRetry={history.reload} /> : status ? <div className="empty-state">{status}</div> : (
           <div className="timeline">
             {shown.map((m) => {
               const src = (m.source_type || '').toUpperCase();

@@ -5,7 +5,8 @@ import { getUser, isSuperAdmin } from '@/lib/session';
 import { fmtDate } from '@/lib/format';
 import { ErrorText, Modal } from '@/components/Modal';
 import Select from '@/components/Select';
-import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
+import { TableSkeletonRows } from '@/components/Skeleton';
+import Pager from '@/components/Pager';
 
 // Field names follow GET /api/orders and /api/products (same as frontend-legacy/js/orders.js).
 type OrderType = 'IN' | 'OUT' | 'TRANSFER';
@@ -22,7 +23,7 @@ const TABS = [['all', 'All orders'], ['IN', 'Stock in'], ['OUT', 'Sales orders']
 const PILL: Record<OrderType, [string, string]> = { IN: ['IN', 'success'], OUT: ['OUT', 'info'], TRANSFER: ['XFER', 'warning'] };
 const grid2: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
 const legendPill: CSSProperties = { marginRight: 8, width: 45, display: 'inline-block', textAlign: 'center' };
-const legendHeading: CSSProperties = { fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fg-4)', marginBottom: 8 };
+const legendHeading: CSSProperties = { fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fg-4)', marginBottom: 8 };
 
 const plus = (size: number) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
@@ -34,11 +35,13 @@ function route(o: Order) {
   return `${o.source_location_name || '—'}  ${o.destination_location_name || '—'}`;
 }
 
+const PAGE = 50;
 let itemKey = 0;
 const newItem = (): Item => ({ key: ++itemKey, product_id: '', quantity: '' });
 
 export default function OrdersPage() {
   const [tab, setTab] = useState<'all' | OrderType>('all');
+  const [page, setPage] = useState(0);
   const [creating, setCreating] = useState(false);
   const orders = useLoad(() => apiJson<{ data: Order[] }>('/orders').then((r) => r.data || []), []);
   const lookups = useLoad(() => Promise.all([
@@ -68,10 +71,6 @@ export default function OrdersPage() {
       <section className="page-shell orders-page" style={{ padding: '24px 32px 32px' }}>
         {!list && !orders.error ? (
           <>
-            <div className="order-legend" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, margin: '0 0 24px', padding: 16, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, width: '100%' }} aria-hidden="true">
-              <div><Skeleton width={180} height={10} style={{marginBottom:12}} /><Skeleton width="100%" height={12} style={{marginBottom:8}} /><Skeleton width="90%" height={12} style={{marginBottom:8}} /><Skeleton width="85%" height={12} /></div>
-              <div><Skeleton width={180} height={10} style={{marginBottom:12}} /><Skeleton width="100%" height={12} style={{marginBottom:8}} /><Skeleton width="95%" height={12} style={{marginBottom:8}} /><Skeleton width="70%" height={12} /></div>
-            </div>
             <div className="tab-bar" id="order-tabs" aria-hidden="true" style={{ paddingLeft: 0, paddingRight: 0 }}>
               {['All orders','Stock in','Sales orders','Transfers'].map((label)=>(
                 <button key={label} className={label==='All orders'?'active':''} type="button" tabIndex={-1}>{label} <span className="count-pill"><span className="skel" style={{display:'inline-block',width:10,height:10,borderRadius:3,verticalAlign:'middle'}} /></span></button>
@@ -81,7 +80,9 @@ export default function OrdersPage() {
           </>
         ) : (
           <>
-            <div className="order-legend" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, margin: '0 0 24px', padding: 16, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, width: '100%' }}>
+            <details className="order-legend" style={{ margin: '0 0 16px', padding: '10px 16px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--fg-2)', fontWeight: 500 }}>How order types and references work</summary>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, marginTop: 12 }}>
               <div>
                 <h3 style={legendHeading}>Understanding Order Types</h3>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg-2)' }}>
@@ -97,11 +98,12 @@ export default function OrdersPage() {
                   Note that <strong>SKUs are location-specific</strong>; the system automatically tracks the unique SKU assigned to a product at its source or destination to ensure physical accuracy.
                 </p>
               </div>
-            </div>
+              </div>
+            </details>
 
             <div className="tab-bar" id="order-tabs" style={{ paddingLeft: 0, paddingRight: 0 }}>
               {TABS.map(([value, label]) => (
-                <button key={value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
+                <button key={value} className={tab === value ? 'active' : ''} onClick={() => { setTab(value); setPage(0); }}>
                   {label} <span className="count-pill">{counts[value] ?? 0}</span>
                 </button>
               ))}
@@ -114,13 +116,13 @@ export default function OrdersPage() {
                   <tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th>Items</th><th>Date</th><th>Status</th></tr>
                 </thead>
                 <tbody>
-                  {!list && orders.error && <tr><td colSpan={7} className="list-loading">{orders.error}</td></tr>}
+                  {!list && orders.error && <tr><td colSpan={7}><ErrorText message={orders.error} onRetry={orders.reload} /></td></tr>}
                   {list && list.length > 0 && shown.length === 0 && <tr><td colSpan={7} className="list-loading">No orders match this tab.</td></tr>}
-                  {shown.map((o) => {
+                  {shown.slice(page * PAGE, (page + 1) * PAGE).map((o) => {
                     const [label, klass] = PILL[o.order_type] ?? PILL.TRANSFER;
                     return (
                       <tr key={o.id}>
-                        <td className="mono" style={{ fontSize: 11, color: 'var(--fg-1)', fontWeight: 500 }}>ORD-{String(o.id).padStart(5, '0')}</td>
+                        <td className="mono" style={{ fontSize: 12, color: 'var(--fg-1)', fontWeight: 500 }}>ORD-{String(o.id).padStart(5, '0')}</td>
                         <td><span className={`pill ${klass}`}>{label}</span></td>
                         <td className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{o.reference_no || '—'}</td>
                         <td style={{ color: 'var(--fg-1)' }}>{route(o)}</td>
@@ -139,6 +141,7 @@ export default function OrdersPage() {
                 </div>
               )}
             </div>
+            <Pager page={page} total={shown.length} size={PAGE} onPage={setPage} />
           </>
         )}
 

@@ -63,7 +63,7 @@
   top: 50%;
   transform: translateY(-50%);
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--fg-4);
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -105,7 +105,7 @@
   border-radius: 4px 4px 0 0;
 }
 .tab-bar button .count-pill {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--fg-4);
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   letter-spacing: 0.04em;
@@ -159,7 +159,7 @@ body.light .list-table th { background: #ECEEF2; }
 
 .list-table .name { color: var(--fg-1); font-weight: 500; }
 .list-table .sub  {
-  font-size: 10px;
+  font-size: 12px;
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-4);
   margin-top: 2px;
@@ -168,7 +168,7 @@ body.light .list-table th { background: #ECEEF2; }
 /* Bracketed SKU column variant — apply class to the cell holding the SKU */
 .list-table td.sku {
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-2);
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -189,13 +189,13 @@ body.light .list-table th { background: #ECEEF2; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   flex-shrink: 0;
   text-transform: uppercase;
 }
-.avatar-circle.sm { width: 20px; height: 20px; font-size: 9px; }
-.avatar-circle.md { width: 32px; height: 32px; font-size: 11px; color: var(--fg-1); }
+.avatar-circle.sm { width: 20px; height: 20px; font-size: 12px; }
+.avatar-circle.md { width: 32px; height: 32px; font-size: 12px; color: var(--fg-1); }
 
 .avatar-with-status { position: relative; flex-shrink: 0; }
 .avatar-with-status .status-dot {
@@ -259,7 +259,7 @@ body.light .list-table th { background: #ECEEF2; }
 .stats-strip .stat:last-child { border-right: 1px solid var(--border); }
 .stats-strip .stat::before { content: none !important; display: none !important; }
 .stats-strip .stat-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--fg-3);
   letter-spacing: 0.10em;
@@ -279,7 +279,7 @@ body.light .list-table th { background: #ECEEF2; }
 .stats-strip .stat-value.warning { color: var(--warning); }
 .stats-strip .stat-value.danger  { color: var(--danger); }
 .stats-strip .stat-hint {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--fg-4);
   margin-top: 8px;
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
@@ -296,7 +296,7 @@ body.light .list-table th { background: #ECEEF2; }
   margin-bottom: 14px;
 }
 .section-head .title { font-size: 13px; font-weight: 500; color: var(--fg-1); }
-.section-head .sub   { font-size: 11px; color: var(--fg-4); margin-top: 2px; }
+.section-head .sub   { font-size: 12px; color: var(--fg-4); margin-top: 2px; }
 
 /* ── Bordered list (used by adjustments, import/export activity) ──────────── */
 .bordered-list {
@@ -355,7 +355,7 @@ body.light .list-table th { background: #ECEEF2; }
   padding: 10px 14px;
   margin: 4px 0;
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.65;
   color: var(--fg-2);
   white-space: pre-wrap;
@@ -389,7 +389,7 @@ body.light .list-table th { background: #ECEEF2; }
   gap: 6px;
   padding: 4px 10px;
   border-radius: 5px;
-  font-size: 11px;
+  font-size: 12px;
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   color: var(--fg-3);
   background: var(--surface);
@@ -406,7 +406,7 @@ body.light .list-table th { background: #ECEEF2; }
   border-color: var(--border-strong);
 }
 .json-toggle-icon {
-  font-size: 8px;
+  font-size: 8px; /* arrow glyph, not text */
   color: var(--fg-4);
   transition: transform 150ms ease;
 }
@@ -419,7 +419,7 @@ body.light .list-table th { background: #ECEEF2; }
 }
 .json-count {
   color: var(--fg-4);
-  font-size: 10px;
+  font-size: 12px;
 
   padding-left: 6px;
 }

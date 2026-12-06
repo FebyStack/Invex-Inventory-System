@@ -21,7 +21,7 @@
 .forecast-page .forecast-summary h2 { font-size: 1rem; margin: 0 0 0.4rem; }
 .forecast-page .forecast-summary p { margin: 0; white-space: pre-wrap; }
 .forecast-page .forecast-summary > div { flex: 1 1 16rem; }
-.forecast-page .forecast-summary small { display: block; margin-top: 0.4rem; font-size: 0.85rem; opacity: 0.8; }
+.forecast-page .forecast-summary small { display: block; margin-top: 0.4rem; font-size: 0.85rem; color: var(--fg-3); }
 
 .forecast-page.page-shell { padding: 24px 32px 32px; }
 .forecast-page .list-wrap { overflow-x: auto; padding: 0; }
@@ -29,7 +29,7 @@
 .forecast-page .list-table td { white-space: nowrap; }
 .forecast-header { align-items: flex-start; }
 .forecast-header .forecast-actions { margin-left: auto; display: flex; align-items: flex-end; gap: 12px; flex-wrap: nowrap; margin-right: 42px; min-height: 32px; }
-.forecast-header .forecast-actions .forecast-control { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--fg-3); min-width: 170px; }
+.forecast-header .forecast-actions .forecast-control { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--fg-3); min-width: 170px; }
 .forecast-export-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .forecast-page .forecast-download { display: none; }
 @media (max-width: 1024px) {
@@ -49,7 +49,7 @@
   .forecast-page.page-shell { padding: 12px; }
   .forecast-page .forecast-actions label { flex: 1 1 100%; }
 }
-.forecast-page .list-table small { display: block; opacity: 0.8; }
+.forecast-page .list-table small { display: block; font-size: 12px; color: var(--fg-3); }
 .forecast-page .forecast-footer { margin-top: 1rem; }
 .forecast-page .forecast-footer p { margin: 0; }
 .forecast-page .forecast-download { color: inherit; text-decoration: underline; cursor: pointer; background: none; border: 0; }

@@ -7,12 +7,13 @@ import { downloadFile } from '@/lib/download';
 import { fmtDate } from '@/lib/format';
 import { ErrorText } from '@/components/Modal';
 import { TableSkeletonRows } from '@/components/Skeleton';
+import Pager from '@/components/Pager';
 
 type LowStock = { product_id: number; sku: string; product_name: string; location_name: string | null; current_stock: number; reorder_level: number };
 type Expiring = { batch_no: string | null; sku: string; product_name: string; location_name: string; quantity: number; expiry_date: string; days_until_expiry: number };
 type Summary = { location_id: number; location_name: string; total_unique_products: string; total_items: string; total_value: string };
 type Movement = { movement_id: number; movement_date: string; sku: string; product_name: string; quantity_change: number; location_name: string; performed_by: string | null; source_type: string | null; notes: string | null };
-type Query = { data: unknown[] | null; error: string; loading: boolean };
+type Query = { data: unknown[] | null; error: string; loading: boolean; reload: () => void };
 
 const TABS = [['low-stock', 'Low Stock'], ['expiring', 'Expiring Soon'], ['stock-summary', 'Stock Summary'], ['movement-log', 'Movement Log']] as const;
 type Tab = (typeof TABS)[number][0];
@@ -20,7 +21,7 @@ const tabFromHash = (hash: string) => TABS.find(([id]) => `#${id}` === hash)?.[0
 
 const mono = "'DM Mono',monospace";
 const nameStyle: CSSProperties = { fontWeight: 500, color: 'var(--fg-1)' };
-const skuStyle: CSSProperties = { fontSize: 11, color: 'var(--fg-4)', fontFamily: mono };
+const skuStyle: CSSProperties = { fontSize: 12, color: 'var(--fg-4)', fontFamily: mono };
 const num: CSSProperties = { textAlign: 'right', fontFamily: mono };
 const right: CSSProperties = { textAlign: 'right' };
 const peso = (n: number) => `₱${n.toLocaleString('en', { minimumFractionDigits: 2 })}`;
@@ -34,7 +35,7 @@ function expiryBadge(daysLeft: number) {
 
 /** The loading / error / empty line under a report table. */
 function Status({ q, empty, cols = 6 }: { q: Query; empty: string; cols?: number }) {
-  if (q.error) return <div className="empty-state" role="alert">{`Failed to load. ${q.error}`}</div>;
+  if (q.error) return <div style={{ padding: '16px' }}><ErrorText message={q.error} onRetry={q.reload} /></div>;
   if (q.loading && !q.data) return <table aria-hidden="true" style={{ width: '100%' }}><tbody><TableSkeletonRows rows={5} cols={Array.from({length: cols}).map((_,i)=>({ w: i===0 ? '65%' : '55%' }))} /></tbody></table>;
   if (q.data?.length === 0) return <div className="empty-state">{empty}</div>;
   return null;
@@ -48,6 +49,7 @@ export default function ReportsPage() {
   const setTab = (id: Tab) => navigate({ hash: id }, { replace: true });
   const [locationId, setLocationId] = useState('');
   const [days, setDays] = useState('7');
+  const [movePage, setMovePage] = useState(0);
   const [exportError, setExportError] = useState('');
 
   const loc = locationId ? `location_id=${locationId}` : '';
@@ -87,7 +89,7 @@ export default function ReportsPage() {
             style={{ width: 200 }}
             ariaLabel="Location"
             value={locationId}
-            onChange={setLocationId}
+            onChange={(v) => { setLocationId(v); setMovePage(0); }}
             options={[{ value: '', label: 'All Locations' }, ...(locations.data?.map((l) => ({ value: String(l.id), label: l.name })) || [])]}
           />
           <button className="btn btn-primary" onClick={() => exportReport('stock-report', 'xlsx')}>
@@ -119,7 +121,7 @@ export default function ReportsPage() {
                     <td>
                       <div style={nameStyle}>{i.product_name}</div>
                       <div style={skuStyle}>{i.sku}</div>
-                      {i.location_name && <div style={{ fontSize: 10, color: 'var(--fg-3)', marginTop: 2 }}>{i.location_name}</div>}
+                      {i.location_name && <div style={{ fontSize: 12, color: 'var(--fg-3)', marginTop: 2 }}>{i.location_name}</div>}
                     </td>
                     <td style={{ ...num, color: out ? 'var(--danger)' : 'var(--warning)' }}>{Number(i.current_stock) || 0}</td>
                     <td style={{ ...num, color: 'var(--fg-3)' }}>{Number(i.reorder_level) || 0}</td>
@@ -187,7 +189,7 @@ export default function ReportsPage() {
                   <td style={num}>{(parseInt(l.total_items, 10) || 0).toLocaleString()}</td>
                   <td style={num}>{peso(parseFloat(l.total_value) || 0)}</td>
                   <td style={right}>
-                    <button className="export-btn" style={{ padding: '2px 8px', fontSize: 10 }} onClick={() => exportReport('stock-report', 'xlsx', String(l.location_id))}>⬇ XLSX</button>
+                    <button className="export-btn" style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => exportReport('stock-report', 'xlsx', String(l.location_id))}>⬇ XLSX</button>
                   </td>
                 </tr>
               ))}
@@ -205,7 +207,7 @@ export default function ReportsPage() {
           <table>
             <thead><tr><th>Date</th><th>Product</th><th>Location</th><th style={right}>Qty</th><th>Type</th><th>By</th><th>Notes</th></tr></thead>
             <tbody>
-              {!movements.error && movements.data?.map((m) => {
+              {!movements.error && movements.data?.slice(movePage * 50, (movePage + 1) * 50).map((m) => {
                 const date = new Date(m.movement_date);
                 const positive = m.quantity_change > 0;
                 return (
@@ -226,6 +228,7 @@ export default function ReportsPage() {
             </tbody>
           </table>
           </div>
+          {!movements.error && <Pager page={movePage} total={movements.data?.length ?? 0} size={50} onPage={setMovePage} />}
           {!movements.loading && <Status q={movements} empty="No movements yet." cols={7} />}
           {movements.loading && movements.error && <Status q={movements} empty="No movements yet." cols={7} />}
         </div>

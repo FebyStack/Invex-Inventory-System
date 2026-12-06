@@ -4,6 +4,7 @@ import { downloadFile } from '@/lib/download';
 import { getUser, isSuperAdmin } from '@/lib/session';
 import Select from '@/components/Select';
 import { Skeleton } from '@/components/Skeleton';
+import { ErrorText } from '@/components/Modal';
 import '@/styles/forecast.css';
 
 type ForecastRow = {
@@ -39,9 +40,11 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
   const [generating, setGenerating] = useState(false);
+  const [attempt, setAttempt] = useState(0); // bumped by "Try again"
 
   useEffect(() => {
     let current = true;
+    setLoadError('');
     Promise.all([
       apiJson<{ data: ForecastRow[]; ai_configured: boolean }>(`/forecast?${query}`),
       apiJson<{ data: Summary | null }>(`/forecast/summary?${query}`),
@@ -51,7 +54,7 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
       if (current) setLoadError(error.message);
     });
     return () => { current = false; };
-  }, [query]);
+  }, [query, attempt]);
 
   async function generate() {
     setGenerating(true);
@@ -82,7 +85,7 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
     }
   }
 
-  if (loadError) return <p role="alert">{loadError}</p>;
+  if (loadError) return <div style={{ padding: '24px 32px' }}><ErrorText message={`Couldn't load the forecast. ${loadError}`} onRetry={() => setAttempt((a) => a + 1)} /></div>;
 
   return (
     <>
@@ -110,7 +113,7 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
           )}
         </section>
       )}
-      {actionError && <p role="alert">{actionError}</p>}
+      <ErrorText message={actionError} />
       <div className="list-wrap" aria-busy={!data} style={{ padding: 0 }}>
         <table className="list-table">
           <thead><tr><th>Product</th><th>On hand</th><th>Used/day</th><th>Runs out</th><th>Reorder</th><th>Status</th></tr></thead>
@@ -203,7 +206,7 @@ export default function ForecastPage() {
         </div>
       </header>
       <section className="page-shell forecast-page">
-        {locationError && <p role="alert">{locationError}</p>}
+        <ErrorText message={locationError} />
         <ForecastResults key={query} query={query} horizon={horizon} showLocation={allLocations && !locationId} />
       </section>
     </>

@@ -274,7 +274,7 @@
   background: transparent;
   border: 1px solid var(--border-strong);
   color: var(--warning);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   border-radius: 4px;
@@ -362,7 +362,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   transition: none;
 }
@@ -400,7 +400,7 @@
 .user-role {
   color: var(--fg-3);
   text-transform: capitalize;
-  font-size: 10px;
+  font-size: 12px;
   margin-top: 1px;
 }
 
@@ -488,7 +488,7 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-  font-size: 9.5px;
+  font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--fg-4);
@@ -558,13 +558,6 @@
   .main-content { margin-left:0 !important; padding-top:56px; }
   body.sidebar-expanded .main-content { margin-left:0 !important; }
 }
-
-/* Light theme: --fg-3 is ~4.3:1 on --bg (under AA), so sidebar text uses --fg-2 */
-body.light .nav-item,
-body.light .nav-section-label,
-body.light .user-role,
-body.light .user-chevron { color: var(--fg-2); }
-body.light .nav-item.active { color: var(--fg-1); }
 
 /* Logs page tab strip sits above the page header */
 .logs-tabs { padding-bottom: 0; }

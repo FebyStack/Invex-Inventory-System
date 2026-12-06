@@ -47,14 +47,14 @@
 /* Auth theme tokens (kept as CSS variables; layout uses Tailwind classes) */
 .auth-page{
   --bg:#0B0C0F; --surface:#131418; --surface-elev:#181A1F; --border:rgba(255,255,255,0.055); --border-strong:rgba(255,255,255,0.10);
-  --fg-1:#F5F5F1; --fg-2:#B4B4B0; --fg-3:#87878A; --fg-4:#58585C; --hover:rgba(255,255,255,0.03);
+  --fg-1:#F5F5F1; --fg-2:#B4B4B0; --fg-3:#87878A; --fg-4:#838387; --hover:rgba(255,255,255,0.03);
   --danger:#D86A6A; --success:#5BB873; --accent:#F5F5F1;
   --grid-dot:rgba(255,255,255,1); --grid-opacity:0.04;
   --orb-warm:rgba(255,255,255,0.05); --orb-cool:rgba(120,146,163,0.07); --orb-soft:rgba(255,255,255,0.04);
 }
 body.light .auth-page{
   --bg:#F4F5F7; --surface:#FCFCFD; --surface-elev:#FFFFFF; --border:rgba(24,28,36,0.09); --border-strong:rgba(24,28,36,0.16);
-  --fg-1:#0A0A0B; --fg-2:#3A3A3F; --fg-3:#6A6A6F; --fg-4:#9A9A9F; --hover:rgba(0,0,0,0.025);
+  --fg-1:#0A0A0B; --fg-2:#3A3A3F; --fg-3:#5F656E; --fg-4:#686E77; --hover:rgba(0,0,0,0.025);
   --danger:#DC2626; --success:#059669;
   --grid-dot:rgba(0,0,0,1); --grid-opacity:0.04;
   --orb-warm:rgba(0,0,0,0.04); --orb-cool:rgba(79,104,120,0.08); --orb-soft:rgba(0,0,0,0.03);
@@ -102,7 +102,7 @@ body.light .auth-page{
 .auth-field.has-value .auth-field-label {
   top: 0;
   transform: translateY(-50%);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
   color: var(--fg-3);

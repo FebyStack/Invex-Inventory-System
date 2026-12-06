@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { getUser } from '@/lib/session';
-import { Modal } from '@/components/Modal';
+import { ErrorText, Modal } from '@/components/Modal';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 
@@ -47,7 +47,7 @@ export default function UsersPage() {
         </div>
       </header>
       <section className="page-shell" style={{ paddingTop: 24 }}>
-        {error && <div role="alert" style={{ margin: '0 0 16px', color: 'var(--danger)' }}>{error}</div>}
+        <ErrorText message={error} onRetry={reload} />
         {waiting > 0 && (
           <div role="status" style={{ margin: '0 0 16px', color: 'var(--warning)' }}>
             {waiting === 1 ? '1 person is' : `${waiting} people are`} waiting for a location.

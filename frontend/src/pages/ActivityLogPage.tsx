@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
+import { ErrorText } from '@/components/Modal';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 
@@ -83,14 +84,14 @@ function details(raw: unknown, action: string): ReactNode {
   if (action.startsWith('UPDATE')) return <>Updated details for {name ? <strong>{String(name)}</strong> : 'an entry'}.</>;
   if (action.startsWith('DELETE')) return 'Deleted entry from the system.';
   const json = JSON.stringify(parsed);
-  return <span style={{ color: 'var(--fg-4)', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 11 }}>{json.slice(0, 80)}{json.length > 80 ? '...' : ''}</span>;
+  return <span style={{ color: 'var(--fg-4)', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontSize: 12 }}>{json.slice(0, 80)}{json.length > 80 ? '...' : ''}</span>;
 }
 
 function entity(r: Log): ReactNode {
   if (!r.entity_id) return r.entity_type || '—';
   const p = parseDetails(r.details) as Record<string, any> | null;
   const name = p && typeof p === 'object' ? p.reference_no || p.full_name || p.name || p.username || p.code : null;
-  if (name) return <><strong>{String(name)}</strong> <span style={{ ...muted, fontSize: 10 }}>({r.entity_type})</span></>;
+  if (name) return <><strong>{String(name)}</strong> <span style={{ ...muted, fontSize: 12 }}>({r.entity_type})</span></>;
   return <>{r.entity_type || '—'} <span style={muted}>#{r.entity_id}</span></>;
 }
 
@@ -190,18 +191,18 @@ export default function ActivityLogPage() {
             </thead>
             <tbody>
               {logs.loading ? <TableSkeletonRows rows={8} cols={[{w:'70%'},{w:72,pill:72},{w:'55%'},{w:'80%'},{w:'55%'},{w:'50%'}]} />
-                : logs.error ? <tr><td colSpan={6} className="list-loading">{logs.error}</td></tr>
+                : logs.error ? <tr><td colSpan={6}><ErrorText message={logs.error} onRetry={logs.reload} /></td></tr>
                 : rows.map((r) => {
                   const userLabel = r.full_name || r.username || `User #${r.user_id}`;
                   return (
                     <tr key={r.id}>
-                      <td className="mono" style={{ color: 'var(--fg-3)', fontSize: 11 }}>{r.created_at ? when(r.created_at) : '—'}</td>
+                      <td className="mono" style={{ color: 'var(--fg-3)', fontSize: 12 }}>{r.created_at ? when(r.created_at) : '—'}</td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           <div className="avatar-circle sm">{initials(userLabel)}</div>
                           <div>
                             <div style={{ fontSize: 13, color: 'var(--fg-1)' }}>{userLabel}</div>
-                            <div style={{ fontSize: 11, color: 'var(--fg-4)' }}>{r.role || ''}</div>
+                            <div style={{ fontSize: 12, color: 'var(--fg-4)' }}>{r.role || ''}</div>
                           </div>
                         </div>
                       </td>
@@ -210,7 +211,7 @@ export default function ActivityLogPage() {
                       <td style={{ color: 'var(--fg-2)', fontSize: 12 }}>{details(r.details, r.action || '')}</td>
                       <td>
                         {r.location_name
-                          ? <><span className="mono" style={{ fontSize: 11, color: 'var(--fg-3)' }}>{r.location_code || '—'}</span> <span style={{ color: 'var(--fg-2)', fontSize: 12 }}>{r.location_name}</span></>
+                          ? <><span className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{r.location_code || '—'}</span> <span style={{ color: 'var(--fg-2)', fontSize: 12 }}>{r.location_name}</span></>
                           : <span style={muted}>—</span>}
                       </td>
                     </tr>

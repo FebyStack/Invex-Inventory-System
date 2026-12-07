@@ -53,6 +53,8 @@ const TABLE = [
   ['ablihi ang stock history', { tool: 'open_page', args: { page: 'stock-history' } }],
   ['open import export', { tool: 'open_page', args: { page: 'import-export' } }],
   ['Go to Dashboard', { tool: 'open_page', args: { page: 'dashboard' } }],
+  ['open forecast', { tool: 'open_page', args: { page: 'forecast' } }],
+  ['adto sa forecast page', { tool: 'open_page', args: { page: 'forecast' } }],
   // stock_of_product
   ['pila pay nabilin nga hotdog?', { tool: 'stock_of_product', args: { product: 'hotdog' } }],
   ['Naa pa bay Hotdog sa Laboratory 1?', { tool: 'stock_of_product', args: { product: 'Hotdog', location: 'Laboratory 1' } }],
@@ -86,6 +88,8 @@ test('admin pages open by rule only for a role that may open them', () => {
   assert.equal(rule('open users', 'sub_admin'), null);
   assert.deepEqual(rule('open users', 'super_admin'), { tool: 'open_page', args: { page: 'users' } });
   assert.deepEqual(rule('adto sa audit logs', 'super_admin'), { tool: 'open_page', args: { page: 'audit-logs' } });
+  assert.deepEqual(rule('open logs', 'super_admin'), { tool: 'open_page', args: { page: 'logs' } });
+  assert.equal(rule('open logs', 'staff'), null);
 });
 
 test('a location is matched by whole words only', () => {

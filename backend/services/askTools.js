@@ -17,9 +17,11 @@ const PAGES = [
   ['orders', 'Orders', '/orders'], ['adjustments', 'Adjustments', '/adjustments'],
   ['reports', 'Reports', '/reports'], ['import-export', 'Import / Export', '/import-export'],
   ['stock-history', 'Stock History', '/stock-history'], ['profile', 'Profile', '/profile'],
+  ['forecast', 'Forecast', '/forecast'],
 ].map(([key, label, route]) => ({ key, label, route, roles: ALL })).concat([
-  ['users', 'Users', '/users'], ['activity-log', 'Activity Log', '/activity-log'],
-  ['reason-codes', 'Reason Codes', '/reason-codes'], ['audit-logs', 'Audit Logs', '/audit-logs'],
+  // Activity and the audit trail are two tabs of one Logs page; the old keys stay so saved questions keep working.
+  ['users', 'Users', '/users'], ['logs', 'Logs', '/logs'], ['activity-log', 'Activity Log', '/logs'],
+  ['reason-codes', 'Reason Codes', '/reason-codes'], ['audit-logs', 'Audit Logs', '/logs?tab=audit'],
 ].map(([key, label, route]) => ({ key, label, route, roles: ['super_admin'] })));
 
 const stockColumns = [col('product_name', 'Product'), col('sku', 'SKU'), col('location_name', 'Location')];
@@ -38,7 +40,7 @@ const TOOLS = [
   }),
   tool({
     name: 'low_stock', label: 'Low stock',
-    description: 'Products at or below their reorder level. Bisaya: hapit na mahurot, kulang og stock, unsay kinahanglan i-order.',
+    description: 'Products at or below their reorder level now. Not for when stock will run out or how long it will last (general_help: the Forecast page answers that). Bisaya: hapit na mahurot, kulang og stock, unsay kinahanglan i-order.',
     parameters: { location },
     roles: ALL,
     columns: [...stockColumns, col('current_stock', 'On hand'), col('reorder_level', 'Reorder level')],
@@ -91,7 +93,7 @@ const TOOLS = [
     parameters: { action: str('Activity action, for example STOCK_IN.'), days: int('Look-back in days.', 1, 365, 7), limit: int('How many rows.', 1, 50, 20) },
     roles: ADMINS,
     columns: [col('created_at', 'Time'), col('username', 'User'), col('action', 'Action'), col('entity_type', 'Entity'), col('entity_id', 'Entity ID'), col('location_name', 'Location')],
-    link: () => '/activity-log',
+    link: () => '/logs',
     run: ({ args, locationId }) => askModel.recentActivity({ action: args.action, days: args.days, limit: args.limit, locationId }),
   }),
   tool({
@@ -100,7 +102,7 @@ const TOOLS = [
     parameters: { table: str('Table name.'), action: { type: 'string', enum: ['INSERT', 'UPDATE', 'DELETE'] }, days: int('Look-back in days.', 1, 365, 7), limit: int('How many rows.', 1, 50, 20) },
     roles: ['super_admin'], migration: '005_audit_logs.sql and 009_views.sql',
     columns: [col('changed_at', 'Time'), col('table_name', 'Table'), col('record_id', 'Record ID'), col('action', 'Action'), col('changed_by_name', 'Changed by')],
-    link: () => '/audit-logs',
+    link: () => '/logs?tab=audit',
     run: ({ args }) => askModel.auditChanges({ table: args.table, action: args.action, days: args.days, limit: args.limit }),
   }),
   tool({
@@ -117,7 +119,7 @@ const TOOLS = [
   }),
   tool({
     name: 'general_help', label: 'Help',
-    description: 'Questions that are not about the inventory data: how to use Invex, inventory advice, greetings. Bisaya: unsaon pag, giunsa, kumusta.',
+    description: 'Questions that are not about the inventory data: how to use Invex, inventory advice, greetings; also when stock will run out or how long it will last (the Forecast page). Bisaya: unsaon pag, giunsa, kumusta, kanus-a mahurot.',
     parameters: {}, roles: ALL, columns: [],
   }),
 ];

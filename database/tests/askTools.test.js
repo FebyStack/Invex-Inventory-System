@@ -1,7 +1,7 @@
 require('./env');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { TOOLS, toolsForRole, getTool, toGroqTools, validateArgs, pickColumns } = require('../../backend/services/askTools');
+const { TOOLS, PAGES, toolsForRole, getTool, toGroqTools, validateArgs, pickColumns } = require('../../backend/services/askTools');
 
 const NAMES = ['stock_of_product', 'low_stock', 'expiring_batches', 'product_movements', 'orders', 'top_movers', 'recent_activity', 'audit_changes', 'open_page', 'query_data', 'general_help'];
 
@@ -75,10 +75,21 @@ test('query_data is the last resort and stock_of_product lists stock phrasings i
 test('open_page offers staff no admin page', () => {
   const open = toGroqTools(toolsForRole('staff'), 'staff').find((t) => t.function.name === 'open_page');
   const pages = open.function.parameters.properties.page.enum;
-  for (const p of ['users', 'activity-log', 'reason-codes', 'audit-logs']) assert.ok(!pages.includes(p), p);
+  for (const p of ['users', 'logs', 'activity-log', 'reason-codes', 'audit-logs']) assert.ok(!pages.includes(p), p);
   assert.ok(pages.includes('import-export'));
+  assert.ok(pages.includes('forecast'));
   const admin = toGroqTools(toolsForRole('super_admin'), 'super_admin').find((t) => t.function.name === 'open_page');
   assert.ok(admin.function.parameters.properties.page.enum.includes('audit-logs'));
+});
+
+test('activity and the audit trail open the Logs page tabs, not the old routes', () => {
+  const route = (key) => PAGES.find((p) => p.key === key).route;
+  assert.equal(route('logs'), '/logs');
+  assert.equal(route('activity-log'), '/logs');
+  assert.equal(route('audit-logs'), '/logs?tab=audit');
+  assert.equal(route('forecast'), '/forecast');
+  assert.equal(getTool('recent_activity').link(), '/logs');
+  assert.equal(getTool('audit_changes').link(), '/logs?tab=audit');
 });
 
 test('validateArgs rejects a page the enum lacks', () => {

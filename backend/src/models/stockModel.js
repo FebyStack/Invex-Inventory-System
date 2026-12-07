@@ -9,7 +9,7 @@ const getStockByProduct = async (productId) => {
   const result = await query(
     `SELECT ps.location_id, l.name AS location_name, l.code AS location_code,
             ps.location_sku, COALESCE(ps.location_sku, p.sku) AS sku,
-            ps.quantity, ps.last_updated
+            invex.fn_get_available_stock(ps.product_id, ps.location_id) AS quantity, ps.last_updated
      FROM invex.product_stock ps
      JOIN invex.locations l ON ps.location_id = l.id
      JOIN invex.products p ON p.id = ps.product_id

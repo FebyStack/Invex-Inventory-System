@@ -104,22 +104,12 @@ const softDeleteBatch = async (id) => {
  */
 const getExpiringBatches = async (days) => {
   const result = await query(
-    `SELECT pb.id, pb.product_id, pb.location_id, pb.batch_no, pb.quantity, 
-            pb.expiry_date, pb.received_date, pb.created_at,
-            p.name AS product_name,
-            COALESCE(ps.location_sku, p.sku) AS sku,
-            l.name AS location_name
-     FROM invex.product_batches pb
-     JOIN invex.products p ON pb.product_id = p.id
-     JOIN invex.locations l ON pb.location_id = l.id
-     LEFT JOIN invex.product_stock ps
-       ON ps.product_id = pb.product_id
-      AND ps.location_id = pb.location_id
-     WHERE pb.is_deleted = FALSE 
-       AND p.is_deleted = FALSE
-       AND pb.quantity > 0
-       AND pb.expiry_date BETWEEN CURRENT_DATE AND CURRENT_DATE + $1::int
-     ORDER BY pb.expiry_date ASC`,
+    // The function also returns expired and empty batches; this page wants only those still to come, with stock.
+    `SELECT id, product_id, location_id, batch_no, quantity, expiry_date, received_date, created_at,
+            product_name, sku, location_name
+     FROM invex.fn_get_expiring_batches($1::int, NULL)
+     WHERE quantity > 0 AND expiry_date >= CURRENT_DATE
+     ORDER BY expiry_date ASC`,
     [days]
   );
   return result.rows;

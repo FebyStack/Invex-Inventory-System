@@ -11,7 +11,7 @@
 | Component Category | Target Objects / Endpoints | Success Cases | Failure Cases | Total Tests |
 |---|---|---|---|---|
 | **Stored Procedures** | `sp_transfer_stock`, `sp_process_stock_in`, `sp_process_stock_out`, `sp_adjust_stock`, `sp_soft_delete_product` | 5 | 5 | 10 |
-| **Functions (UDFs)** | `fn_get_available_stock`, `fn_validate_stock_out`, `fn_calculate_order_total`, `fn_get_low_stock`, `fn_get_expiring_batches` (none built yet, so none run) | — | — | — |
+| **Functions (UDFs)** | `fn_get_available_stock`, `fn_validate_stock_out`, `fn_calculate_order_total`, `fn_get_low_stock`, `fn_get_expiring_batches` (016 + 015; `database/tests/functions.test.js`, `procedures.test.js`) | 5 | 5 | 10 |
 | **Database Triggers** | `trg_audit_row`, `trg_products_soft_delete`, `trg_products_refs` (`trg_low_stock_notify` and `trg_validate_adjustment` not built) | — | — | — |
 | **Database Views** | `vw_audit_trail`, `vw_low_stock`, `vw_expiring_batches`, `stock_movements` | 4 | 4 | 8 |
 | **REST API Endpoints** | 11 Core Contract Endpoints | 11 | 11 | 22 |
@@ -91,16 +91,16 @@
 
 | Test ID | Function Name | Input | Expected Output | Actual Output | Status |
 |---|---|---|---|---|---|
-| **TC-FN-01A** | `fn_get_available_stock` | Existing product (ID: 1, Loc: 1) | Current integer quantity (e.g. 24) | Not run | Not built (006_functions pending) |
-| **TC-FN-01B** | `fn_get_available_stock` | Product with no stock rows | Returns `0` (via COALESCE) | Not run | Not built (006_functions pending) |
-| **TC-FN-02A** | `fn_validate_stock_out` | Product with 20 units, request 5 | `TRUE` | Not run | Not built (006_functions pending) |
-| **TC-FN-02B** | `fn_validate_stock_out` | Product with 20 units, request 50 | `FALSE` | Not run | Not built (006_functions pending) |
-| **TC-FN-03A** | `fn_calculate_order_total`| Order with 3 line items ($10, $20, $30) | `60.00` (NUMERIC) | Not run | Not built (006_functions pending) |
-| **TC-FN-03B** | `fn_calculate_order_total`| Order with 0 active items / deleted | `0.00` | Not run | Not built (006_functions pending) |
-| **TC-FN-04A** | `fn_get_low_stock` | `p_location_id: NULL` | Table of low stock items across all locations | Not run | Not built (006_functions pending) |
-| **TC-FN-04B** | `fn_get_low_stock` | Location with all products above threshold | Returns empty result set | Not run | Not built (006_functions pending) |
-| **TC-FN-05A** | `fn_get_expiring_batches`| `p_days: 30`, `p_location_id: 1` | Batches expiring within next 30 days for Loc 1 | Not run | Not built (006_functions pending) |
-| **TC-FN-05B** | `fn_get_expiring_batches`| Expired batches (`days_until_expiry < 0`)| Correctly displays negative days or filtered | Not run | Not built (006_functions pending) |
+| **TC-FN-01A** | `fn_get_available_stock` | Existing product (ID: 1, Loc: 1) | Current integer quantity (e.g. 24) | 10 (seed stock) | Pass |
+| **TC-FN-01B** | `fn_get_available_stock` | Product with no stock rows | Returns `0` (via COALESCE) | 0 | Pass |
+| **TC-FN-02A** | `fn_validate_stock_out` | Product with 20 units, request 5 | `TRUE` | Returns the on-hand count (015 changed the design); the procedure refuses when it is below the request | Pass (design changed) |
+| **TC-FN-02B** | `fn_validate_stock_out` | Product with 20 units, request 50 | `FALSE` | Returns 20; the procedure refuses the 50. A request of 0 raises "Quantity must be greater than 0." | Pass (design changed) |
+| **TC-FN-03A** | `fn_calculate_order_total`| Order with 3 line items ($10, $20, $30) | `60.00` (NUMERIC) | 46.00 for 3×12.50 + 2×4.25 | Pass |
+| **TC-FN-03B** | `fn_calculate_order_total`| Order with 0 active items / deleted | `0.00` | 0.00; a soft-deleted item drops out of the total | Pass |
+| **TC-FN-04A** | `fn_get_low_stock` | `p_location_id: NULL` | Table of low stock items across all locations | Only the product at or below its level, worst shortfall first | Pass |
+| **TC-FN-04B** | `fn_get_low_stock` | Location with all products above threshold | Returns empty result set | Empty set | Pass |
+| **TC-FN-05A** | `fn_get_expiring_batches`| `p_days: 30`, `p_location_id: 1` | Batches expiring within next 30 days for Loc 1 | Batches in the window for that location; later and deleted batches excluded | Pass |
+| **TC-FN-05B** | `fn_get_expiring_batches`| Expired batches (`days_until_expiry < 0`)| Correctly displays negative days or filtered | Included, with negative `days_until_expiry` (-3) | Pass |
 
 ---
 

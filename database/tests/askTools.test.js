@@ -3,16 +3,16 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { TOOLS, PAGES, toolsForRole, getTool, toGroqTools, validateArgs, pickColumns } = require('../../backend/services/askTools');
 
-const NAMES = ['stock_of_product', 'low_stock', 'expiring_batches', 'product_movements', 'orders', 'top_movers', 'recent_activity', 'audit_changes', 'open_page', 'query_data', 'general_help'];
+const NAMES = ['stock_of_product', 'low_stock', 'expiring_batches', 'product_movements', 'orders', 'top_movers', 'run_out', 'recent_activity', 'audit_changes', 'open_page', 'query_data', 'general_help'];
 
-test('there are eleven tools with unique names', () => {
+test('there are twelve tools with unique names', () => {
   assert.deepEqual(TOOLS.map((t) => t.name), NAMES);
 });
 
-test('staff get 9, sub_admin 10, super_admin 11', () => {
-  assert.equal(toolsForRole('staff').length, 9);
-  assert.equal(toolsForRole('sub_admin').length, 10);
-  assert.equal(toolsForRole('super_admin').length, 11);
+test('staff get 10, sub_admin 11, super_admin 12', () => {
+  assert.equal(toolsForRole('staff').length, 10);
+  assert.equal(toolsForRole('sub_admin').length, 11);
+  assert.equal(toolsForRole('super_admin').length, 12);
   assert.ok(toolsForRole('staff').every((t) => !t.private));
 });
 
@@ -147,4 +147,32 @@ test('links point at React routes', () => {
 test('recent_activity lists activity phrasings in three languages', () => {
   const d = getTool('recent_activity').description;
   for (const p of ['unsay gibuhat sa', 'ano ginawa ng', 'what did', 'kinsay nag-login', 'sino ang gumawa', 'activity sa']) assert.ok(d.includes(p), p);
+});
+
+test('run_out: every role, optional product and location, a horizon snapped to the Forecast page\'s', () => {
+  const t = getTool('run_out');
+  assert.deepEqual(t.roles, ['super_admin', 'sub_admin', 'staff']);
+  assert.equal(t.link(), '/forecast');
+  assert.equal(t.private, false);
+  assert.equal(t.needsProduct, false);
+  assert.deepEqual(t.columns.map((c) => c.key),
+    ['product_name', 'sku', 'location_name', 'on_hand', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder']);
+  assert.deepEqual(validateArgs(t, {}), { ok: true, args: { horizon: 30 } });
+  assert.deepEqual(validateArgs(t, { product: 'Hotdog', location: null, horizon: null }), { ok: true, args: { product: 'Hotdog', horizon: 30 } });
+  for (const [given, want] of [[7, 7], [10, 7], [11, 14], [20, 14], [45, 30], [75, 60], [500, 90], [-3, 7], ['60', 60]]) {
+    assert.equal(validateArgs(t, { horizon: given }).args.horizon, want, String(given));
+  }
+  const schema = toGroqTools([t], 'staff')[0].function.parameters;
+  assert.deepEqual(schema.required, []);
+  assert.deepEqual(schema.properties.horizon.enum, [7, 14, 30, 60, 90, null]);
+});
+
+test('run-out questions point at run_out, not at help or the Forecast page', () => {
+  for (const name of ['low_stock', 'stock_of_product', 'general_help']) {
+    assert.ok(getTool(name).description.includes('(run_out'), name);
+    assert.ok(!getTool(name).description.includes('Forecast page'), name);
+  }
+  assert.ok(!getTool('general_help').description.includes('kanus-a mahurot'));
+  const d = getTool('run_out').description;
+  for (const p of ['when will', 'how long will', 'what should I reorder', 'kailan mauubos', 'kanus-a mahurot']) assert.ok(d.includes(p), p);
 });

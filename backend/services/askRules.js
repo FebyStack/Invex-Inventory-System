@@ -71,6 +71,27 @@ const PREPS = new Set(['sa', 'at', 'in', 'for']);
 
 const has = (q, phrases) => phrases.some((p) => q.includes(` ${p} `));
 
+// Run-out questions (the Forecast page's numbers): "when will X run out", "kanus-a mahurot ang X", "what should I reorder".
+const RUN_OUT = ['run out', 'runs out', 'running out', 'mauubos', 'kailan maubos', 'kanus a mahurot', 'kanusa mahurot',
+  'mahurot kanus a', 'mahurot kanusa', 'should i reorder', 'should we reorder', 'what to reorder', 'how much to reorder',
+  'unsay i reorder', 'tatagal'];
+const HOW_LONG = /(?:^| )how long (?:will|does|do|would|can) (?:\S+ )*last(?: |$)/;
+const asksRunOut = (q) => has(q, RUN_OUT) || HOW_LONG.test(q);
+// Where the product sits in a run-out question: [words before it, words after it or null for "to the end"]. First match wins.
+const RUN_OUT_AT = [
+  ['run out of', null], ['running out of', null], ['runs out of', null],
+  ...['when will', 'when does', 'when do', 'when would'].map((w) => [w, 'run out']),
+  ...['when will', 'when does', 'when do', 'when would'].map((w) => [w, 'runs out']),
+  ...['how long will', 'how long does', 'how long do', 'how long would', 'how long can'].map((w) => [w, 'last']),
+  ...['kanus a mahurot', 'kanusa mahurot', 'mahurot kanus a', 'mahurot kanusa', 'kailan mauubos', 'kailan maubos'].map((w) => [w, null]),
+];
+// Words that name no product: "how long will our stock last" asks about everything.
+const NO_PRODUCT = new Set(['we', 'i', 'our', 'my', 'the', 'it', 'they', 'us', 'all', 'stock', 'stocks', 'inventory', 'supplies',
+  'products', 'items', 'everything', 'things', 'ang', 'mga', 'atong', 'among', 'ato', 'amo', 'natin', 'namin', 'ating', 'aming',
+  'yung', 'nato', 'ta']);
+const LEADING = new Set([...NO_PRODUCT, 'of', 'sa', 'ng', 'nga', 'mahurot', 'mauubos', 'maubos']);
+const STOCK_WORDS = new Set(['stock', 'stocks', 'inventory', 'supplies']);
+
 // Already expired (past tense), unless a negation sits right before it ("not expired", "wala pa na-expire").
 const EXPIRED = /(?<=^| )(?:expired|naexpire|na expire|nag expire|lapas na|past (?:the |its )?expiry)(?= |$)/g;
 const NEGATED = /(?:^| )(?:not|dili|wala|hindi|di|isn t|aren t)(?: pa| pay| yet)? $/;
@@ -154,12 +175,35 @@ const mentionedLocations = (question, locations) => {
   return [...names];
 };
 
+const SEP = '[^\\p{L}\\p{N}]+';
+const words = (phrase) => phrase.split(' ').join(SEP);
+
 // The product after a stock phrase, from the question as typed, without "?", time words or a trailing location.
 const productOf = (question, q, locations, phrases) => {
   const phrase = phrases.find((p) => q.includes(` ${p} `));
   if (!phrase) return null;
-  const pattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])${phrase.split(' ').join('[^\\p{L}\\p{N}]+')}[^\\p{L}\\p{N}]+(.+)$`, 'iu');
-  let text = question.match(pattern)?.[1] ?? '';
+  const pattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])${words(phrase)}${SEP}(.+)$`, 'iu');
+  return cleanProduct(question.match(pattern)?.[1] ?? '', locations);
+};
+
+/** The product a run-out question names, or null when it asks about all stock. */
+const runOutProduct = (question, locations) => {
+  for (const [before, after] of RUN_OUT_AT) {
+    const tail = after ? `${SEP}${words(after)}(?:[^\\p{L}\\p{N}]|$)` : '$';
+    const text = question.match(new RegExp(`(?:^|[^\\p{L}\\p{N}])${words(before)}${SEP}(.+?)${tail}`, 'iu'))?.[1];
+    if (!text) continue;
+    // Leading filler goes ("our stock of"), and stock words anywhere ("hotdog stock"); "sa Cafeteria" stays for cleanProduct.
+    const all = text.trim().split(/\s+/);
+    const start = all.findIndex((w) => !LEADING.has(normalizeQuestion(w)));
+    const kept = (start === -1 ? [] : all.slice(start)).filter((w) => !STOCK_WORDS.has(normalizeQuestion(w))).join(' ');
+    const product = cleanProduct(kept, locations);
+    if (product) return product;
+  }
+  return null;
+};
+
+function cleanProduct(raw, locations) {
+  let text = raw;
   for (let before = null; before !== text;) {
     before = text;
     text = text.replace(TRAILING, '').replace(CONNECTOR, '');
@@ -173,7 +217,7 @@ const productOf = (question, q, locations, phrases) => {
   const norm = normalizeQuestion(text);
   if (!norm || norm.split(' ').some((w) => GENERIC.has(w)) || locationsIn(norm, locations).length > 0) return null;
   return text.trim();
-};
+}
 
 function matchRule(question, { role, locations = [] }) {
   const q = ` ${normalizeQuestion(question)} `;
@@ -195,12 +239,16 @@ function matchRule(question, { role, locations = [] }) {
   // Movement and transfer phrases win over the generic "stock sa X" pattern.
   const moving = MOVEMENT.some((p) => q.includes(` ${p} `));
   const transferring = has(q, ORDER_TYPES.TRANSFER);
-  const product = productOf(question, q, locations, moving ? MOVEMENT : transferring ? PRODUCT.filter((p) => !p.startsWith('stock ')) : PRODUCT);
+  // A run-out question reads its own product ("kanus-a mahurot ang stock sa hotdog" is not a stock question).
+  const runOut = asksRunOut(q);
+  const product = runOut ? runOutProduct(question, locations)
+    : productOf(question, q, locations, moving ? MOVEMENT : transferring ? PRODUCT.filter((p) => !p.startsWith('stock ')) : PRODUCT);
   const tools = Object.keys(PHRASES).filter((t) => has(q, PHRASES[t]));
-  if (product) tools.push(moving ? 'product_movements' : 'stock_of_product');
+  if (runOut) tools.push('run_out');
+  else if (product) tools.push(moving ? 'product_movements' : 'stock_of_product');
   if (tools.length !== 1) return null;
   const [tool] = tools;
-  const hasProduct = tool === 'stock_of_product' || tool === 'product_movements';
+  const hasProduct = tool === 'stock_of_product' || tool === 'product_movements' || (tool === 'run_out' && product !== null);
 
   const args = {};
   if (tool === 'orders') {
@@ -221,6 +269,12 @@ function matchRule(question, { role, locations = [] }) {
   }
   if (hasProduct) args.product = product;
   if (tool === 'expiring_batches' && asksExpired(question)) args.status = 'expired';
+  if (tool === 'run_out') {
+    // "next 2 weeks" sets the horizon (askTools snaps it to 7/14/30/60/90); a named range like "this month" goes to the AI.
+    const t = readTime(question, { ahead: true });
+    if (t && !t.days) return null;
+    if (t) args.horizon = t.days;
+  }
 
   const { names, tail } = findLocations(q, locations);
   if (names.size > 1 || (tail === 'other' && !hasProduct)) return null;
@@ -228,4 +282,4 @@ function matchRule(question, { role, locations = [] }) {
   return { tool, args };
 }
 
-module.exports = { matchRule, namedPage, asksAuditHistory, mentionedLocations, auditWords, asksRevenue, asksExpired };
+module.exports = { matchRule, asksRunOut, namedPage, asksAuditHistory, mentionedLocations, auditWords, asksRevenue, asksExpired };

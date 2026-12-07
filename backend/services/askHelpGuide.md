@@ -42,9 +42,9 @@ Products, Orders and Batches show each row as a card with labelled fields; the s
 - Transfer: Orders, New order, type TRANSFER, pick source and destination.
 - Fix a count: Adjustments, New adjustment, with a reason code; or Products, Adjust stock.
 - See what is low or expiring: Reports, or ask Ask Invex "what is low on stock?".
-- See when stock will run out and how much to reorder: Forecast.
+- See when stock will run out and how much to reorder: Forecast, or ask Ask Invex "when will Hotdog run out?".
 - Export: Import / Export, or the CSV and Excel buttons on Reports and Forecast.
 - Add a user: super admin, Users, New user, with a role and a location.
 
 ## Ask Invex
-Ask Invex answers questions about the inventory data in Bisaya, Tagalog or English, for the locations you may see. It only reads data and never changes it. It reads stock, low stock, expiry, orders, stock movements, fast or slow sellers, other counts and lists, and, for admins, activity. It cannot read the forecast: for run-out dates and suggested reorders, open the Forecast page.
+Ask Invex answers questions about the inventory data in Bisaya, Tagalog or English, for the locations you may see. It only reads data and never changes it. It reads stock, low stock, expiry, orders, stock movements, fast or slow sellers, when stock runs out and how much to reorder (the same numbers as the Forecast page), other counts and lists, and, for admins, activity. Ask it "when will Hotdog run out?" or "what should I reorder?".

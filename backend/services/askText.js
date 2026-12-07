@@ -8,9 +8,9 @@ const detectLang = (question) => (words(question).some((w) => CEB_WORDS.has(w)) 
 
 // The refusal lists what Ask Invex can read, built from shared pieces so the role variants cannot drift.
 const CAN_READ = {
-  en: { head: "I can't answer that. I can only read", tail: '.', and: 'and', items: ['stock', 'low stock', 'expiry', 'orders', 'movers'],
+  en: { head: "I can't answer that. I can only read", tail: '.', and: 'and', items: ['stock', 'low stock', 'expiry', 'orders', 'movers', 'run-out dates'],
     cant_answer_sub: ['activity at your location'], cant_answer_admin: ['activity', 'audit'] },
-  ceb: { head: 'Dili nako na matubag.', tail: ' ra akong mabasa.', and: 'ug', items: ['Stock', 'low stock', 'expiry', 'orders', 'movers'],
+  ceb: { head: 'Dili nako na matubag.', tail: ' ra akong mabasa.', and: 'ug', items: ['Stock', 'low stock', 'expiry', 'orders', 'movers', 'kanus-a mahurot'],
     cant_answer_sub: ['activity sa imong location'], cant_answer_admin: ['activity', 'audit'] },
 };
 
@@ -79,6 +79,8 @@ const NO_ROWS = {
   orders: [({ args, w }, at) => `No ${args.type === 'TRANSFER' ? 'transfers' : 'orders'} ${w()}${at}.`,
     ({ args, w }, at) => `Walay ${args.type === 'TRANSFER' ? 'transfer' : 'order'} ${w()}${at}.`],
   top_movers: [({ w }, at) => `Nothing sold ${w()}${at}.`, ({ w }, at) => `Walay nahalin ${w()}${at}.`],
+  run_out: [({ args, product }, at) => (product ? `No run-out forecast for ${product.name}${at}.` : `Nothing runs out in the next ${args.horizon} days${at}.`),
+    ({ args, product }, at) => (product ? `Walay forecast para sa ${product.name}${at}.` : `Walay mahurot sulod sa ${args.horizon} ka adlaw${at}.`)],
   recent_activity: [({ w }, at) => `No activity ${w()}${at}.`, ({ w }, at) => `Walay activity ${w()}${at}.`],
   audit_changes: [({ w }) => `No changes ${w()}.`, ({ w }) => `Walay kausaban ${w()}.`],
 };
@@ -99,6 +101,8 @@ const CHOICES = {
   orders: (a) => ({ TRANSFER: ['Transfers', 'Mga transfer'], IN: ['Incoming orders', 'Order nga nisulod'],
     OUT: ['Outgoing orders', 'Order nga nigawas'] }[a.type] ?? ['Orders', 'Mga order']),
   top_movers: (a) => (a.direction === 'fast' ? ['Fastest sellers', 'Pinakakusog mahalin'] : ['Slowest sellers', 'Pinakahinay mahalin']),
+  run_out: (a) => (a.product ? [`When ${a.product} runs out`, `Kanus-a mahurot ang ${a.product}`]
+    : [`What runs out in the next ${a.horizon} days`, `Unsay mahurot sulod sa ${a.horizon} ka adlaw`]),
   recent_activity: () => ['Recent activity', 'Ulahing activity'],
   audit_changes: () => ['Audit changes', 'Audit sa kausaban'],
   open_page: (a, page) => [`Open ${page}`, `Ablihi ang ${page}`],

@@ -80,7 +80,8 @@ const getAllOrders = async ({ order_type, location_id, date_from, date_to }) => 
            sup.name AS supplier_name,
            u.full_name AS created_by,
            (SELECT COUNT(*) FROM invex.order_items oi WHERE oi.order_id = o.id AND oi.is_deleted = FALSE)::int AS item_count,
-           (SELECT SUM(quantity) FROM invex.order_items oi WHERE oi.order_id = o.id AND oi.is_deleted = FALSE)::int AS total_quantity
+           (SELECT SUM(quantity) FROM invex.order_items oi WHERE oi.order_id = o.id AND oi.is_deleted = FALSE)::int AS total_quantity,
+           invex.fn_calculate_order_total(o.id) AS total_amount
     FROM invex.orders o
     LEFT JOIN invex.locations sl ON o.source_location_id = sl.id
     LEFT JOIN invex.locations dl ON o.destination_location_id = dl.id
@@ -124,7 +125,8 @@ const getAllOrders = async ({ order_type, location_id, date_from, date_to }) => 
 const getOrderById = async (id) => {
   // Get order row
   const orderRes = await query(
-    `SELECT o.*, sl.name AS source_name, dl.name AS destination_name, sup.name AS supplier_name, u.full_name AS created_by
+    `SELECT o.*, sl.name AS source_name, dl.name AS destination_name, sup.name AS supplier_name, u.full_name AS created_by,
+            invex.fn_calculate_order_total(o.id) AS total_amount
      FROM invex.orders o
      LEFT JOIN invex.locations sl ON o.source_location_id = sl.id
      LEFT JOIN invex.locations dl ON o.destination_location_id = dl.id

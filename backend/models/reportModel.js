@@ -156,34 +156,7 @@ const getStockMovementSeries = async (days) => {
  * phantom auto-seeded stock rows (location_sku IS NULL).
  */
 const getLowStock = async ({ location_id } = {}) => {
-  const values = [];
-  let locationFilter = '';
-
-  if (location_id) {
-    locationFilter = 'AND ps.location_id = $1';
-    values.push(location_id);
-  }
-
-  const result = await query(`
-    SELECT
-      p.id   AS product_id,
-      COALESCE(ps.location_sku, p.sku) AS sku,
-      p.name AS product_name,
-      l.name AS location_name,
-      ps.quantity::int AS current_stock,
-      p.reorder_level
-    FROM invex.active_products p
-    JOIN invex.product_stock ps
-      ON p.id = ps.product_id
-     AND ps.location_sku IS NOT NULL
-     ${locationFilter}
-    JOIN invex.locations l
-      ON l.id = ps.location_id
-     AND l.is_deleted = FALSE
-    WHERE p.reorder_level > 0
-      AND ps.quantity <= p.reorder_level
-    ORDER BY (ps.quantity - p.reorder_level) ASC, p.name ASC
-  `, values);
+  const result = await query('SELECT * FROM invex.fn_get_low_stock($1)', [location_id || null]);
   return result.rows;
 };
 
@@ -191,36 +164,11 @@ const getLowStock = async ({ location_id } = {}) => {
  * Batches expiring within `days` days. Optionally scoped to a location.
  */
 const getExpiringBatches = async ({ days, location_id } = {}) => {
-  const conditions = ['pb.is_deleted = FALSE', 'p.is_deleted = FALSE'];
-  const values = [days];
-  let idx = 2;
-
-  if (location_id) {
-    conditions.push(`pb.location_id = $${idx++}`);
-    values.push(location_id);
-  }
-
-  conditions.push(`pb.expiry_date <= CURRENT_DATE + interval '1 day' * $1`);
-
-  const result = await query(`
-    SELECT
-      pb.batch_no,
-      COALESCE(ps.location_sku, p.sku) AS sku,
-      p.name as product_name,
-      l.name as location_name,
-      pb.quantity,
-      pb.expiry_date,
-      CURRENT_DATE as today,
-      (pb.expiry_date - CURRENT_DATE) as days_until_expiry
-    FROM invex.product_batches pb
-    JOIN invex.products p ON pb.product_id = p.id
-    JOIN invex.locations l ON pb.location_id = l.id
-    LEFT JOIN invex.product_stock ps
-      ON ps.product_id = pb.product_id
-     AND ps.location_id = pb.location_id
-    WHERE ${conditions.join(' AND ')}
-    ORDER BY pb.expiry_date ASC
-  `, values);
+  const result = await query(
+    `SELECT batch_no, sku, product_name, location_name, quantity, expiry_date, today, days_until_expiry
+     FROM invex.fn_get_expiring_batches($1, $2)`,
+    [days, location_id || null]
+  );
   return result.rows;
 };
 

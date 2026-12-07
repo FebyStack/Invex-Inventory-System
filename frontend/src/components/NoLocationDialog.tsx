@@ -30,7 +30,7 @@ export default function NoLocationDialog({ onSignOut }: { onSignOut: () => void 
     <div className="role-guard-overlay" role="alertdialog" aria-modal="true" aria-labelledby="no-location-title" aria-describedby="no-location-msg">
       <div className="role-guard-modal">
         <div className="role-guard-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" /></svg>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" /></svg>
         </div>
         <h2 id="no-location-title" className="role-guard-title">No access yet</h2>
         <p id="no-location-msg" className="role-guard-message">

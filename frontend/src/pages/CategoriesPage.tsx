@@ -3,6 +3,7 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import { colorName } from '@/lib/colorNames';
 import { TableSkeletonRows } from '@/components/Skeleton';
 
 // GET /api/categories returns each category with product_count and total_value.
@@ -25,7 +26,7 @@ function formatValue(v: unknown) {
   return n >= 1000 ? '₱' + Math.round(n).toLocaleString() : '₱' + n.toFixed(0);
 }
 const PlusIcon = ({ size }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
 );
 
 export default function CategoriesPage() {
@@ -47,14 +48,14 @@ export default function CategoriesPage() {
           <p>Group SKUs by family for quicker location and reporting</p>
         </div>
         <div className="header-actions">
-          {canEdit && <button className="btn btn-primary" onClick={() => setEditing('new')}><PlusIcon size={13} />New category</button>}
+          {canEdit && <button className="btn btn-accent" onClick={() => setEditing('new')}><PlusIcon size={13} />New category</button>}
         </div>
       </header>
 
       <section className="cat-shell categories-page">
         <div className="cat-toolbar">
           <div className="search">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
             <input type="text" placeholder="Search categories…" aria-label="Search categories" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           <div className="spacer" />
@@ -104,10 +105,10 @@ export default function CategoriesPage() {
                           {canEdit && (
                             <td style={{ textAlign: 'right' }}>
                               <button type="button" className="action-btn edit-btn" title="Edit category" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>
-                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                               </button>
-                              <button type="button" className="action-btn danger delete-btn" title="Delete category" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}>
-                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                              <button type="button" className="action-btn delete-btn" title="Delete category" aria-label={`Delete ${c.name}`} onClick={() => setDeleting(c)}>
+                                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
                               </button>
                             </td>
                           )}
@@ -168,11 +169,11 @@ function CategoryDialog({ cat, onClose, onSaved }: { cat: Category | null; onClo
             <textarea id="cat-description" className="form-control" rows={3} placeholder="Devices, peripherals, cables…" value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
           <div className="form-group">
-            <label>Color</label>
-            <div className="color-picker">
+            <label id="cat-color-label">Color</label>
+            <div className="color-picker" role="group" aria-labelledby="cat-color-label">
               {colors.map((c) => (
                 <button key={c} type="button" className={`swatch${c === color ? ' selected' : ''}`} style={{ background: c }}
-                  aria-label={`Color ${c}`} aria-pressed={c === color} onClick={() => setColor(c)} />
+                  aria-label={colorName(c)} aria-pressed={c === color} onClick={() => setColor(c)} />
               ))}
             </div>
           </div>

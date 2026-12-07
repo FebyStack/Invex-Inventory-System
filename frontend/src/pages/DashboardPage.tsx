@@ -4,6 +4,7 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import { Skeleton, SkeletonCards } from '@/components/Skeleton';
+import StatusBadge from '../components/StatusBadge';
 
 // React port of frontend-legacy/public/dashboard.html + js/dashboard.js (same markup, classes and maths).
 // Data: GET /api/reports/dashboard?days= and GET /api/reports/low-stock.
@@ -25,12 +26,13 @@ function timeAgo(date: string) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-/** Delta chip text and colour class; `invert` when going up is bad. */
-function delta(value: number | null, invert = false): { text: string; cls: string } {
-  if (value == null || Number.isNaN(value)) return { text: '—', cls: 'neutral' };
-  if (value === 0) return { text: '0', cls: 'neutral' };
+type Delta = { text: string; cls: string; title: string } | null;
+
+/** Delta chip: the change with what it is measured against ("+3 vs last wk"). Null hides the chip. */
+function delta(value: number | null, suffix: string, title: string, invert = false): Delta {
+  if (value == null || Number.isNaN(value)) return null;
   const good = invert ? value < 0 : value > 0;
-  return { text: `${value > 0 ? '+' : ''}${value}`, cls: good ? 'up' : 'down' };
+  return { text: `${value > 0 ? '+' : ''}${value} ${suffix}`, cls: value === 0 ? 'neutral' : good ? 'up' : 'down', title };
 }
 
 function activityTitle(m: Activity) {
@@ -72,8 +74,11 @@ function AreaChart({ series, days }: { series: Point[]; days: number }) {
   const ticks = [max, Math.round(max * 0.66), Math.round(max * 0.33), 0];
   const labelCount = Math.min(5, n);
   const dayIdx = Array.from({ length: labelCount }, (_, i) => Math.round((i / Math.max(labelCount - 1, 1)) * (n - 1)));
+  const day = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const step = n === 1 ? cw : cw / (n - 1);
   return (
-    <svg id="area-chart" width="100%" height="200" viewBox="0 0 800 200" preserveAspectRatio="none" role="img" aria-label={label}>
+    <>
+    <svg id="area-chart" width="100%" height="200" viewBox="0 0 800 200" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="inGrad" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.25" />
@@ -85,36 +90,48 @@ function AreaChart({ series, days }: { series: Point[]; days: number }) {
         return (
           <g key={i}>
             <line x1={pad.l} y1={y} x2={w - pad.r} y2={y} stroke="var(--border)" strokeWidth="1" strokeDasharray={i === ticks.length - 1 ? undefined : '2,3'} />
-            <text x={pad.l - 8} y={y + 3} textAnchor="end" fontSize="11" fill="var(--fg-4)" fontFamily="DM Mono, monospace">{v}</text>
+            <text x={pad.l - 8} y={y + 3} textAnchor="end" fontSize="11" fill="var(--fg-4)" fontFamily="IBM Plex Mono, ui-monospace, monospace">{v}</text>
           </g>
         );
       })}
       {dayIdx.map((idx, i) => (
-        <text key={i} x={xAt(idx)} y={h - 8} textAnchor="middle" fontSize="11" fill="var(--fg-4)" fontFamily="DM Mono, monospace">d{idx + 1}</text>
+        <text key={i} x={xAt(idx)} y={h - 8} textAnchor="middle" fontSize="11" fill="var(--fg-4)" fontFamily="IBM Plex Mono, ui-monospace, monospace">{day(series[idx].date)}</text>
       ))}
       <path d={area} fill="url(#inGrad)" />
       <path d={toPath(inPts)} fill="none" stroke="var(--accent)" strokeWidth="1.5" />
       <path d={toPath(outPts)} fill="none" stroke="var(--accent-cool)" strokeWidth="1.3" strokeDasharray="3,3" />
+      {/* One invisible column per day: hovering shows that day's numbers. */}
+      {series.map((p, i) => (
+        <rect key={p.date} className="chart-hit" x={xAt(i) - step / 2} y={pad.t} width={step} height={ch} fill="transparent">
+          <title>{`${day(p.date)}: ${fmtNum(p.in)} in, ${fmtNum(p.out)} out`}</title>
+        </rect>
+      ))}
     </svg>
+    <div className="sr-only"><table>
+      <caption>{label}</caption>
+      <thead><tr><th>Date</th><th>In</th><th>Out</th></tr></thead>
+      <tbody>{series.map((p) => <tr key={p.date}><td>{day(p.date)}</td><td>{p.in}</td><td>{p.out}</td></tr>)}</tbody>
+    </table></div>
+    </>
   );
 }
 
-// Fallback only when a category has no saved color.
-const PALETTE = ['#7892A3', '#88A37C', '#C97879', '#9088B0', '#B68563', '#6F7E8A', '#A7A7A2', '#5F6368'];
+// Slices are told apart by this palette, by size rank, not by the categories' saved colors: saved colors can repeat
+// near-identical shades, and red reads as an error. Distinguishable for common color-vision deficiencies, no red.
+const PALETTE = ['#56B4E9', '#E69F00', '#009E73', '#CC79A7', '#7C7CFF', '#0072B2', '#B8A24A', '#8A8F98'];
 
 function CategoryDonut({ categories }: { categories: Category[] }) {
-  const data = categories.map((c, i) => ({
-    name: c.category_name,
-    value: Number(c.total_quantity || 0),
-    color: c.category_color || PALETTE[i % PALETTE.length],
-  }));
+  const data = categories
+    .map((c) => ({ name: c.category_name, value: Number(c.total_quantity || 0) }))
+    .sort((a, b) => b.value - a.value)
+    .map((d, i) => ({ ...d, color: PALETTE[i % PALETTE.length] }));
   if (data.length === 0) {
-    return <svg id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }}><text x="140" y="140" textAnchor="middle" fill="var(--fg-4)" fontSize="12">No categories</text></svg>;
+    return <svg aria-hidden="true" id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }}><text x="140" y="140" textAnchor="middle" fill="var(--fg-4)" fontSize="12">No categories</text></svg>;
   }
   const total = data.reduce((s, d) => s + d.value, 0);
   // Equal slices for all-zero data would suggest a split that doesn't exist.
   if (total === 0) {
-    return <svg id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }}><circle cx="140" cy="140" r="82" fill="none" stroke="var(--border-strong)" strokeWidth="36" /><text x="140" y="144" textAnchor="middle" fill="var(--fg-3)" fontSize="12">No stock yet</text></svg>;
+    return <svg aria-hidden="true" id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }}><circle cx="140" cy="140" r="82" fill="none" stroke="var(--border-strong)" strokeWidth="36" /><text x="140" y="144" textAnchor="middle" fill="var(--fg-3)" fontSize="12">No stock yet</text></svg>;
   }
   const cx = 140, cy = 140, r = 100, ir = 64;
   // Each slice starts where the previous ones end, beginning at 12 o'clock.
@@ -135,7 +152,7 @@ function CategoryDonut({ categories }: { categories: Category[] }) {
       <svg id="pie-chart" width="280" height="280" viewBox="0 0 280 280" style={{ maxWidth: '100%' }} role="img" aria-label={`Stock by category, ${fmtNum(total)} units`}>
         {slices}
         <text x={cx} y={cy - 4} textAnchor="middle" fill="var(--fg-1)" fontSize="22" fontWeight="500" fontFamily="DM Sans, sans-serif">{fmtNum(total)}</text>
-        <text x={cx} y={cy + 16} textAnchor="middle" fill="var(--fg-4)" fontSize="11" fontFamily="DM Mono, monospace" letterSpacing="0.5">UNITS</text>
+        <text x={cx} y={cy + 16} textAnchor="middle" fill="var(--fg-4)" fontSize="11" fontFamily="IBM Plex Mono, ui-monospace, monospace" letterSpacing="0.5">UNITS</text>
       </svg>
       <div id="pie-legend" style={{ flex: 1, paddingLeft: 32, maxHeight: 280, overflowY: 'auto' }}>
         {data.map((d) => (
@@ -170,20 +187,21 @@ export default function DashboardPage() {
   const stats = [
     {
       tag: 'amber', label: 'SKU registry', value: s?.totalProducts, hint: 'items on file',
-      delta: delta(s && s.productsAdded7d > 0 ? s.productsAdded7d : null), spark: netSeries, color: 'var(--accent)',
+      delta: delta(s && s.productsAdded7d > 0 ? s.productsAdded7d : null, 'this wk', 'Products added in the last 7 days'), spark: netSeries, color: 'var(--accent)',
     },
     {
       tag: 'warn', label: 'Below reorder', value: s?.lowStock, hint: 'flagged for replenishment',
       // No historical baseline: the chip repeats the count, red while anything is low.
-      delta: s ? { text: String(s.lowStock || 0), cls: s.lowStock > 0 ? 'down' : 'neutral' } : delta(null), spark: outSeries, color: 'var(--warning)',
+      // No history to compare with: the chip says how many of these are already at zero.
+      delta: s ? { text: `${s.outOfStock || 0} out`, cls: s.outOfStock > 0 ? 'down' : 'neutral', title: s.outOfStock === 1 ? '1 of these is out of stock' : `${s.outOfStock || 0} of these are out of stock` } : null, spark: outSeries, color: 'var(--warning)',
     },
     {
-      tag: 'steel', label: 'Orders · 7d', value: s?.ordersThisWeek, hint: 'throughput · last week',
-      delta: delta(s && (s.ordersLastWeek > 0 || s.ordersThisWeek > 0) ? s.ordersThisWeek - s.ordersLastWeek : null), spark: inSeries, color: 'var(--accent)',
+      tag: 'steel', label: 'Orders · 7d', value: s?.ordersThisWeek, hint: 'orders in the last 7 days',
+      delta: delta(s && (s.ordersLastWeek > 0 || s.ordersThisWeek > 0) ? s.ordersThisWeek - s.ordersLastWeek : null, 'vs last wk', `Last week: ${s?.ordersLastWeek ?? 0} orders`), spark: inSeries, color: 'var(--accent)',
     },
     {
       tag: 'sage', label: 'Active sites', value: s?.activeLocations, hint: s?.activeLocations === 1 ? 'tracked location' : 'tracked locations',
-      delta: delta(null), spark: s ? Array(8).fill(s.activeLocations || 0) : [], color: 'var(--fg-4)',
+      delta: null as Delta, spark: s ? Array(8).fill(s.activeLocations || 0) : [], color: 'var(--fg-4)',
     },
   ];
 
@@ -203,7 +221,7 @@ export default function DashboardPage() {
         </div>
         <div className="header-actions">
           <button className="btn btn-accent" onClick={() => nav('/orders')}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
             New order
           </button>
         </div>
@@ -218,7 +236,7 @@ export default function DashboardPage() {
               <div className="stat-label">{st.label}</div>
               <div className="stat-value-row">
                 <div className="stat-value">{st.value == null ? '—' : fmtNum(st.value)}</div>
-                <div className={`stat-delta ${st.delta.cls}`}>{st.delta.text}</div>
+                {st.delta && <div className={`stat-delta ${st.delta.cls}`} title={st.delta.title}>{st.delta.text}<span className="sr-only">. {st.delta.title}</span></div>}
               </div>
               <div className="stat-hint">{st.hint}</div>
               <Sparkline points={st.spark} color={st.color} />
@@ -255,7 +273,7 @@ export default function DashboardPage() {
                 </div>
                 <span className="view-all" role="link" tabIndex={0} onClick={() => nav('/products')} onKeyDown={(e) => { if (e.key === 'Enter') nav('/products'); }}>
                   View all
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
+                  <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
                 </span>
               </div>
               <div className="needs-list" id="alerts-container">
@@ -273,7 +291,7 @@ export default function DashboardPage() {
                           {stock}<span className="max">{p.reorder_level}</span>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                          <span className={`status-badge ${isOut ? 'status-out-of-stock' : 'status-low-stock'}`}>{isOut ? 'OUT' : 'LOW'}</span>
+                          <StatusBadge tone={isOut ? 'danger' : 'warn'}>{isOut ? 'Out' : 'Low'}</StatusBadge>
                         </div>
                       </div>
                     );

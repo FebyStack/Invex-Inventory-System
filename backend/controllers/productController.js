@@ -6,6 +6,7 @@ const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { callProcedure, call } = require('../src/utils/callProcedure');
+const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 
 // Reason code recorded when stock is edited from the Products page. Created on first use so a
 // fresh install doesn't fail.
@@ -116,6 +117,7 @@ exports.createProduct = async (req, res, next) => {
         message: 'name, location_id, category_id, and unit_price are required.',
       });
     }
+    if (!isValidUnit(unit_of_measure)) return res.status(400).json({ success: false, message: UNIT_MESSAGE });
 
     // Non-super-admins can only create products at their own location.
     const scope = scopeLocation(req, res, locationId);
@@ -226,6 +228,7 @@ exports.updateProduct = async (req, res, next) => {
       const trimmed = String(notes).trim();
       notesNormalized = trimmed === '' ? null : trimmed;
     }
+    if (!isValidUnit(unit_of_measure)) return res.status(400).json({ success: false, message: UNIT_MESSAGE });
 
     const updated = await productModel.updateProduct(req.params.id, {
       name,

@@ -2,7 +2,7 @@ import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { isSuperAdmin } from '@/lib/session';
-import { ErrorText } from '@/components/Modal';
+import { ErrorText, DiscardBar } from '@/components/Modal';
 import Select from '@/components/Select';
 
 type Ref = { id: number; name: string };
@@ -32,7 +32,7 @@ const float = (v: number | string) => (v === '' ? 0 : parseFloat(String(v)));
 const id = (v: string) => (v === '' ? null : parseInt(v, 10));
 
 const DownloadIcon = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
+  <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
 );
 
 function downloadTemplate(e: MouseEvent) {
@@ -126,7 +126,7 @@ export default function ImportExportPage() {
                   onDragEnter={(e) => onDrag(e, true)} onDragOver={(e) => onDrag(e, true)} onDragLeave={() => setDragOver(false)}
                   onDrop={(e) => { onDrag(e, false); if (e.dataTransfer.files.length) selectFile(e.dataTransfer.files[0]); }}>
                   <div className="ie-drop-icon">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
                   </div>
                   <div className="ie-drop-title">Drop CSV file here</div>
                   <div className="ie-drop-sub">or click to browse · max 5MB</div>
@@ -211,6 +211,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
   const [bulk, setBulk] = useState({ location_id: '', category_id: '', supplier_id: '' });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [asking, setAsking] = useState(false); // "Discard your changes?" after Cancel on edited rows
 
   function edit(i: number, field: keyof Row, value: string) {
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
@@ -268,6 +269,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
             Pick a location, category, and (optionally) supplier for each row. SKUs are auto-generated on save.
           </p>
         </div>
+        {asking && <DiscardBar onKeep={() => setAsking(false)} onDiscard={onClose} />}
         <div className="modal-body" style={{ padding: 0 }}>
           <div className="bulk-apply">
             <div className="bulk-title">Apply to all</div>
@@ -313,7 +315,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
           </div>
         </div>
         <div className="modal-footer">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-ghost" onClick={() => (rows !== initial ? setAsking(true) : onClose())}>Cancel</button>
           <button type="button" className="btn btn-primary" onClick={confirm} disabled={saving}>{saving ? 'Importing…' : 'Import'}</button>
         </div>
       </div>

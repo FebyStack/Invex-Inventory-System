@@ -4,6 +4,7 @@ import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
+import { fmtDateTime } from '@/lib/format';
 
 type Log = {
   id: number; user_id: number | null; username: string | null; full_name: string | null; role: string | null;
@@ -78,6 +79,12 @@ function details(raw: unknown, action: string): ReactNode {
     case 'IMPORT_STOCK':
       return <>Bulk imported <strong>{String(p.total_units || p.count || 0)}</strong> unit(s) across <strong>{String(p.location_count || 1)}</strong> location(s).</>;
     case 'EXPORT_PRODUCTS': return 'Generated product export file.';
+    case 'ASK': {
+      // Ask Invex logs the question and how it went: show those, not the raw JSON.
+      const outcome = p.outcome === 'answered' ? `answered${p.rows ? ` with ${p.rows} row${p.rows === 1 ? '' : 's'}` : ''}`
+        : String(p.outcome || 'no answer').replace(/_/g, ' ');
+      return <>Asked Invex <strong>“{v('question')}”</strong> · {outcome}.</>;
+    }
   }
   const name = p.name || p.full_name || p.username || p.reference_no || p.code;
   if (action.startsWith('CREATE')) return <>Created new entry{name ? <>: <strong>{String(name)}</strong></> : null}.</>;
@@ -96,8 +103,7 @@ function entity(r: Log): ReactNode {
 }
 
 function when(d: string) {
-  const dt = new Date(d);
-  return `${dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })} · ${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  return fmtDateTime(d);
 }
 
 const initials = (s: string) => s.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -105,9 +111,9 @@ const initials = (s: string) => s.trim().split(/\s+/).map((w) => w[0]).slice(0, 
 // Chip color by kind of action.
 function actionTone(action: string) {
   if (!action) return 'tone-neutral';
-  if (action.startsWith('LOGIN') || action.startsWith('CREATE') || action.startsWith('REGISTER')) return 'tone-positive';
-  if (action.startsWith('DELETE') || action.startsWith('LOGOUT')) return 'tone-negative';
-  if (action.startsWith('UPDATE') || action.includes('STOCK') || action.includes('CHANGE')) return 'tone-warning';
+  if (action.startsWith('LOGIN') || action.startsWith('CREATE') || action.startsWith('REGISTER')) return 'tone-ok';
+  if (action.startsWith('DELETE') || action.startsWith('LOGOUT')) return 'tone-danger';
+  if (action.startsWith('UPDATE') || action.includes('STOCK') || action.includes('CHANGE')) return 'tone-warn';
   return 'tone-neutral';
 }
 
@@ -156,7 +162,7 @@ export default function ActivityLogPage() {
         </div>
         <div className="header-actions">
           <button className="btn btn-ghost" onClick={logs.reload}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
             Refresh
           </button>
         </div>

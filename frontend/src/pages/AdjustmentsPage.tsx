@@ -4,6 +4,7 @@ import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
 import Select from '@/components/Select';
 import { Skeleton, SkeletonCards } from '@/components/Skeleton';
+import { fmtDateTime } from '@/lib/format';
 
 // Field names follow GET /api/adjustments, /api/locations/inventory-matrix and /api/reason-codes
 // (same as frontend-legacy/js/adjustments.js).
@@ -26,8 +27,7 @@ const grid2: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', 
 const initials = (name: string | null) => String(name || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 function fmtWhen(d: string | null) {
   if (!d) return '—';
-  const dt = new Date(d);
-  return `${dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })} · ${dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  return fmtDateTime(d);
 }
 
 const skuAt = (p: CatalogItem, loc: string) => (loc && p.by_location_sku[loc]) || p.sku;
@@ -95,7 +95,7 @@ export default function AdjustmentsPage() {
         </div>
         <div className="header-actions">
           <button className="btn btn-accent" onClick={() => setCreating(true)}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
             New adjustment
           </button>
         </div>

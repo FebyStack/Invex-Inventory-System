@@ -95,13 +95,12 @@ export default function LoginPage() {
                 type="button"
                 className="auth-eye-btn"
                 data-show={showPw}
-                tabIndex={-1}
                 onClick={() => setShowPw((v) => !v)}
                 aria-label={showPw ? "Hide password" : "Show password"}
                 aria-pressed={showPw}
               >
                 <span className="auth-eye-icon" aria-hidden="true">
-                  <svg
+                  <svg aria-hidden="true"
                     className="eye-open"
                     width="16"
                     height="16"
@@ -115,7 +114,7 @@ export default function LoginPage() {
                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
                     <circle cx="12" cy="12" r="3" />
                   </svg>
-                  <svg
+                  <svg aria-hidden="true"
                     className="eye-off"
                     width="16"
                     height="16"

@@ -123,7 +123,8 @@
   background: currentColor;
 }
 .legend-dot.in::before  { background: var(--accent); }
-.legend-dot.out::before { background: var(--accent-cool); }
+/* Out is dashed on the chart, so its key is dashed too. */
+.legend-dot.out::before { width: 12px; height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--accent-cool); }
 
 /* Range toggle — segmented mono control */
 .range-toggle {
@@ -271,7 +272,9 @@
   .dash-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .dash-stats { grid-template-columns: 1fr; gap: 12px; }
+  /* 2 x 2, so the four cards don't fill the whole first screen. */
+  .dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 28px; }
+  .dash-stats .stat-value-row { flex-wrap: wrap; row-gap: 6px; }
   .dash-stats .stat { padding: 16px 14px; }
   .dash-stats .stat::before { left: 10px; top: 16px; bottom: 16px; }
   .needs-row { grid-template-columns: 4px 1fr 70px; }
@@ -326,3 +329,7 @@
   .dash-reveal .stat,
   .dash-reveal .dash-grid > * { animation: none; }
 }
+
+/* Day columns on the stock movement chart: a faint band shows which day the tooltip belongs to. */
+#area-chart .chart-hit:hover { fill: var(--fg-1); fill-opacity: 0.05; }
+.stat-delta { white-space: nowrap; }

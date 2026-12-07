@@ -6,6 +6,8 @@ import { getUser, isAdminTier, isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import Select from '@/components/Select';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
+import StatusBadge, { stockTone } from '../components/StatusBadge';
+import { fmtDate } from '@/lib/format';
 
 // Field names follow GET /api/products, /api/products/:id and /api/products/:id/stock.
 type Product = {
@@ -42,7 +44,7 @@ const UNITS = [
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const NO_REFS: Refs = { categories: [], suppliers: [], locations: [] };
 
-const ic = { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+const ic = { 'aria-hidden': true, width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
 const BOX = 'M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z';
 const hint = { color: 'var(--fg-4)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 } as const;
 const note = { marginTop: 4, fontSize: 12, color: 'var(--fg-4)' } as const;
@@ -59,7 +61,7 @@ function expiry(date?: string | null) {
   const label = days < 0 ? 'Expired' : days === 0 ? 'Expires today' : days < 30 ? `${days}d left` : '';
   return (
     <span className="mono" style={{ fontSize: 12, color }}>
-      {d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })}
+      {fmtDate(d)}
       {label && <span style={{ display: 'block', fontWeight: 600 }}>{label}</span>}
     </span>
   );
@@ -68,8 +70,7 @@ function expiry(date?: string | null) {
 function stockBadge(p: Product) {
   // The list already carries the total: every location for super admins, their own location for everyone else.
   const total = Number(p.total_stock ?? p.location_stock ?? 0);
-  const cls = total === 0 ? 'stock-out' : total <= p.reorder_level ? 'stock-low' : 'stock-in';
-  return <span className={`stock-badge ${cls}`}>{total} in stock</span>;
+  return <StatusBadge tone={stockTone(total, p.reorder_level)}>{total} in stock</StatusBadge>;
 }
 
 export default function ProductsPage() {
@@ -119,7 +120,7 @@ export default function ProductsPage() {
         <div className="header-actions">
           {isAdminTier(user) && (
             <button className="btn btn-accent" onClick={() => setEditing('new')}>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+              <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
               New product
             </button>
           )}
@@ -146,7 +147,7 @@ export default function ProductsPage() {
         {error && <div style={{ marginTop: 12 }}><ErrorText message={error} /></div>}
 
         <div className="table-container">
-        <table>
+        <table className="stack-table">
           <thead>
             <tr><th>Product</th><th>Category</th><th style={{ textAlign: 'right' }}>Price</th><th>Stock</th><th>Expiry</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
           </thead>
@@ -154,7 +155,7 @@ export default function ProductsPage() {
             {!products.data && products.loading && <TableSkeletonRows rows={8} cols={[{w:'75%',h:12,lines:2,circle:30},{w:'60%'},{w:'50%',right:true},{w:72,pill:72},{w:'55%'},{w:84,right:true}]} />}
             {products.data?.map((p) => (
               <tr key={p.id} ref={p.id === focusId ? focusRow : undefined} style={p.id === focusId ? { background: 'var(--hover)' } : undefined}>
-                <td>
+                <td data-label="Product">
                   <div style={{ display: 'flex', alignItems: 'center' }}>
                     <span className="product-thumb"><svg {...ic}><path d={BOX} /><path d="M3.27 6.96L12 12.01l8.73-5.05" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg></span>
                     <div className="product-info">
@@ -163,22 +164,22 @@ export default function ProductsPage() {
                     </div>
                   </div>
                 </td>
-                <td style={{ color: 'var(--fg-3)' }}>{p.category_name || '—'}</td>
-                <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-2)' }}>₱{Number.parseFloat(p.unit_price).toFixed(2)}</td>
-                <td>{stockBadge(p)}</td>
-                <td>{expiry(p.earliest_expiry)}</td>
-                <td style={{ textAlign: 'right' }}>
-                  <button className="action-btn" title="View History" onClick={() => navigate(`/stock-history?product_id=${p.id}`)}>
+                <td data-label="Category" style={{ color: 'var(--fg-3)' }}>{p.category_name || '—'}</td>
+                <td data-label="Price" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-2)' }}>₱{Number.parseFloat(p.unit_price).toFixed(2)}</td>
+                <td data-label="Stock">{stockBadge(p)}</td>
+                <td data-label="Expiry">{expiry(p.earliest_expiry)}</td>
+                <td data-label="Actions" style={{ textAlign: 'right' }}>
+                  <button className="action-btn" title="View History" aria-label={`Stock history for ${p.name}`} onClick={() => navigate(`/stock-history?product_id=${p.id}`)}>
                     <svg {...ic}><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
                   </button>
-                  <button className="action-btn adjust-btn" title="Adjust stock" onClick={() => setAdjusting(p)}>
+                  <button className="action-btn adjust-btn" title="Adjust stock" aria-label={`Adjust stock for ${p.name}`} onClick={() => setAdjusting(p)}>
                     <svg {...ic}><path d={BOX} /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
                   </button>
                   {superAdmin && <>
-                    <button className="action-btn edit-btn" title="Edit" onClick={() => openEdit(p.id)}>
+                    <button className="action-btn edit-btn" title="Edit" aria-label={`Edit ${p.name}`} onClick={() => openEdit(p.id)}>
                       <svg {...ic}><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                     </button>
-                    <button className="action-btn delete-btn" title="Delete" onClick={() => setDeleting(p)}>
+                    <button className="action-btn delete-btn" title="Delete" aria-label={`Delete ${p.name}`} onClick={() => setDeleting(p)}>
                       <svg {...ic}><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
                     </button>
                   </>}
@@ -299,11 +300,11 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
 
         <div className="form-grid">
           <div className="form-group">
-            <label>Locations</label>
+            <label id="prod-locations-label">Locations</label>
             <div className="multi-select-wrap" ref={pickerRef}>
-              <button type="button" className="form-control multi-select-btn" onClick={() => setPickerOpen((o) => !o)} disabled={!!product}>
-                <span>{pickerLabel}</span>
-                <svg width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 1l4 4 4-4" /></svg>
+              <button type="button" className="form-control multi-select-btn" aria-labelledby="prod-locations-label" aria-describedby="prod-locations-value" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)} disabled={!!product}>
+                <span id="prod-locations-value">{pickerLabel}</span>
+                <svg aria-hidden="true" width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 1l4 4 4-4" /></svg>
               </button>
               {pickerOpen && (
                 <div className="multi-select-dropdown"><div>

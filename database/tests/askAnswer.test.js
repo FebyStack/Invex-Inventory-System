@@ -247,3 +247,72 @@ test('expired: several batches lead with the most recent expiry', () => {
     '2 ka batch (usa ka produkto) ang na-expire na ug naa pay stock. Pinakabag-o ang Milk, batch M-1, na-expire 5 ka adlaw ang nilabay, 4 pa ang nabilin.',
     '2 batches (1 product) have expired and still hold stock. Most recent: Milk, batch M-1, expired 5 days ago, 4 left.');
 });
+
+// ---- run_out ----
+
+const fc = (product_name, location_name, on_hand, avg_daily_usage, days_left, runs_out_on, suggested_reorder) => (
+  { product_name, sku: 'S-1', location_name, on_hand, avg_daily_usage, days_left, runs_out_on, suggested_reorder });
+
+test('run out: one product at one location, with the reorder for the horizon', () => {
+  both({ tool: 'run_out', args: { product: 'hotdog', horizon: 30 }, rows: [fc('Hotdog', 'Cafeteria', 40, 5, 8, '2026-12-15', 110)] },
+    'Mahurot ang Hotdog sa Cafeteria sulod sa 8 ka adlaw (Dec 15): 40 pa ang nabilin, mga 5 ang magamit kada adlaw. Order og 110 para sa 30 ka adlaw.',
+    'Hotdog at Cafeteria runs out in 8 days (Dec 15): 40 on hand, about 5 used a day. Reorder 110 to cover 30 days.');
+  both({ tool: 'run_out', args: { product: 'hotdog', horizon: 7 }, rows: [fc('Hotdog', 'Cafeteria', 40, 2.25, 20, '2026-12-27', 0)] },
+    'Mahurot ang Hotdog sa Cafeteria sulod sa 20 ka adlaw (Dec 27): 40 pa ang nabilin, mga 2.3 ang magamit kada adlaw. Igo pa para sa 7 ka adlaw.',
+    'Hotdog at Cafeteria runs out in 20 days (Dec 27): 40 on hand, about 2.3 used a day. Enough for the next 7 days.');
+  both({ tool: 'run_out', args: { product: 'hotdog', horizon: 30 }, rows: [fc('Hotdog', 'Cafeteria', 0, 5, 0, '2026-12-07', 150)] },
+    'Mahurot ang Hotdog sa Cafeteria karon: 0 pa ang nabilin, mga 5 ang magamit kada adlaw. Order og 150 para sa 30 ka adlaw.',
+    'Hotdog at Cafeteria runs out today: 0 on hand, about 5 used a day. Reorder 150 to cover 30 days.');
+});
+
+test('run out: one product at several locations leads with the soonest and sums the reorder', () => both(
+  { tool: 'run_out', args: { product: 'hotdog', horizon: 30 }, rows: [
+    fc('Hotdog', 'Cafeteria', 40, 5, 8, '2026-12-15', 110), fc('Hotdog', 'Store A', 9, null, null, null, null),
+    fc('Hotdog', 'Laboratory 1', 6, 2, 3, '2026-12-10', 54)] },
+  'Pinakauna mahurot ang Hotdog sa Laboratory 1, sulod sa 3 ka adlaw (Dec 10). Order og 164 sa 2 ka location para sa 30 ka adlaw.',
+  'Hotdog runs out first at Laboratory 1, in 3 days (Dec 10). Reorder 164 across 2 locations to cover 30 days.'));
+
+test('run out: only the locations that need a reorder are counted', () => {
+  const rows = [fc('Hotdog', 'Cafeteria', 24, null, null, null, null), fc('Hotdog', 'Laboratory 1', 1, 3.18, 0, '2026-12-07', 95)];
+  both({ tool: 'run_out', args: { product: 'hotdog', horizon: 30 }, rows },
+    'Pinakauna mahurot ang Hotdog sa Laboratory 1, karon. Order og 95 didto para sa 30 ka adlaw.',
+    'Hotdog runs out first at Laboratory 1, today. Reorder 95 there to cover 30 days.');
+  both({ tool: 'run_out', args: { product: 'hotdog', horizon: 7 }, rows: [fc('Hotdog', 'A', 50, 1, 50, '2027-01-26', 0), fc('Hotdog', 'B', 90, 1, 90, '2027-03-07', 0)] },
+    'Pinakauna mahurot ang Hotdog sa A, sulod sa 50 ka adlaw (Jan 26). Igo pa sa tanang location para sa 7 ka adlaw.',
+    'Hotdog runs out first at A, in 50 days (Jan 26). Enough at every location for the next 7 days.');
+});
+
+test('run out: a product with no recent use has no run-out date', () => {
+  both({ tool: 'run_out', args: { product: 'hotdog', horizon: 30 }, rows: [fc('Hotdog', 'Cafeteria', 40, null, null, null, null)] },
+    'Wala pay igong paggamit sa Hotdog sa Cafeteria para masabot kanus-a mahurot.',
+    'Hotdog has no recent use to forecast from at Cafeteria, so there is no run-out date.');
+  both({ tool: 'run_out', args: { product: 'hotdog', horizon: 30 }, rows: [fc('Hotdog', 'Cafeteria', 4, 0, null, null, 0), fc('Hotdog', 'Store A', 9, null, null, null, null)] },
+    'Wala pay igong paggamit sa Hotdog para masabot kanus-a mahurot.',
+    'Hotdog has no recent use to forecast from, so there is no run-out date.');
+});
+
+test('run out: every product, soonest first, naming its location unless one was asked about', () => {
+  const rows = [fc('Bun', 'Store A', 30, 2, 15, '2026-12-22', 30), fc('Hotdog', 'Cafeteria', 10, 5, 2, '2026-12-09', 140)];
+  both({ tool: 'run_out', args: { horizon: 30 }, rows },
+    '2 ka produkto ang mahurot sulod sa 30 ka adlaw sa 2 ka location. Pinakauna ang Hotdog sa Cafeteria, sulod sa 2 ka adlaw (Dec 9). Order og 140 ka Hotdog para sa 30 ka adlaw.',
+    '2 products run out within 30 days across 2 locations. First: Hotdog at Cafeteria, in 2 days (Dec 9). Reorder 140 Hotdog to cover 30 days.');
+  both({ tool: 'run_out', args: { horizon: 14 }, rows: [rows[1]], locationName: 'Cafeteria' },
+    'Usa ka produkto ang mahurot sulod sa 14 ka adlaw sa Cafeteria. Pinakauna ang Hotdog, sulod sa 2 ka adlaw (Dec 9). Order og 140 ka Hotdog para sa 14 ka adlaw.',
+    '1 product runs out within 14 days at Cafeteria. First: Hotdog, in 2 days (Dec 9). Reorder 140 Hotdog to cover 14 days.');
+  both({ tool: 'run_out', args: { horizon: 30 }, rows: [rows[1]] },
+    'Usa ka produkto ang mahurot sulod sa 30 ka adlaw. Pinakauna ang Hotdog sa Cafeteria, sulod sa 2 ka adlaw (Dec 9). Order og 140 ka Hotdog para sa 30 ka adlaw.',
+    '1 product runs out within 30 days. First: Hotdog at Cafeteria, in 2 days (Dec 9). Reorder 140 Hotdog to cover 30 days.');
+});
+
+test('run out: a run-out date is read as a calendar date in any server time zone', () => {
+  const saved = process.env.TZ;
+  try {
+    for (const tz of ['America/Los_Angeles', 'Asia/Manila', 'UTC']) {
+      process.env.TZ = tz;
+      const s = compose({ tool: 'run_out', args: { product: 'x', horizon: 30 }, rows: [fc('Hotdog', 'A', 5, 1, 5, '2026-12-01', 25)], lang: 'en', locationName: null });
+      assert.ok(s.includes('(Dec 1)'), `${tz}: ${s}`);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.TZ; else process.env.TZ = saved;
+  }
+});

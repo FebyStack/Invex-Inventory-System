@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { useNavigate } from 'react-router-dom';
 import { NO_LOCATION_EVENT } from '@/lib/api';
 import { askStore, choose, getAskInfo, send, startThread, type Exchange } from '@/lib/ask';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 
 const FOCUSABLE = 'input:not([disabled]), button:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])';
 const platform = (navigator as Navigator & { userAgentData?: { platform: string } }).userAgentData?.platform ?? navigator.platform;
@@ -27,6 +28,15 @@ const humanise = (label: string) => {
 };
 const NUMERIC = /^[-+]?(\d[\d,]*)?\.?\d+%?$/;
 const cell = (v: unknown) => String(v ?? '');
+// Dates read as they do on every page ("Dec 7, 2026", "Dec 7, 2026 · 3:04 PM"). A bare date is a calendar day, not UTC
+// midnight. Copy keeps the raw ISO values, which spreadsheets read.
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
+const shown = (v: unknown) => {
+  const s = cell(v);
+  if (DATE_ONLY.test(s)) { const [y, m, d] = s.split('-').map(Number); return fmtDate(new Date(y, m - 1, d)); }
+  return DATE_TIME.test(s) && !Number.isNaN(Date.parse(s)) ? fmtDateTime(s) : s;
+};
 
 type AnswerProps = { x: Exchange; asking: boolean; go: (to: string) => void; rerun: (x: Exchange, i?: number) => void };
 
@@ -85,7 +95,7 @@ function Answer({ x, asking, go, rerun }: AnswerProps) {
                 <tbody>
                   {rows.map((row, i) => (
                     <tr key={i}>
-                      {columns.map((c) => <td key={c.key} className={NUMERIC.test(cell(row[c.key])) ? 'is-num' : undefined}>{cell(row[c.key])}</td>)}
+                      {columns.map((c) => <td key={c.key} className={NUMERIC.test(cell(row[c.key])) ? 'is-num' : undefined}>{shown(row[c.key])}</td>)}
                     </tr>
                   ))}
                 </tbody>

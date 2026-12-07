@@ -66,6 +66,8 @@ in SQL and in the Groq prompt; `trend` is NULL until a product has 28 days of OU
 `GROQ_FORECAST_MODEL` (falls back to `GROQ_MODEL`, then `openai/gpt-oss-120b`; Groq retired `llama-3.3-70b-versatile`) through `backend/services/groqClient.js`.
 Demo history on a local copy only: `DB_HOST=/tmp DB_NAME=<copy> node scripts/seed-demo-history.js [--clear]`.
 010 is on Supabase `invex-sg` (seen 2026-12-04).
+Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `ask-run-out`): "when will Hotdog run out?",
+"kanus-a mahurot ang hotdog?", "what should I reorder?" (only rows with a suggested reorder when no product is named).
 
 ## Architecture (and why)
 

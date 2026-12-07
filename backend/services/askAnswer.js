@@ -5,6 +5,9 @@ const { span } = require('./askText');
 const int = (v) => Math.round(Number(v));
 const byText = (a, b) => String(a ?? '').localeCompare(String(b ?? ''));
 const date = (v) => new Date(v).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+// A calendar date (YYYY-MM-DD) read as itself, whatever the server's time zone.
+const day = (v) => new Date(`${String(v).slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const rate = (v) => Math.round(Number(v) * 10) / 10;
 
 const SENTENCES = {
   stock_of_product: ({ rows, ceb, m }) => {
@@ -120,6 +123,52 @@ const SENTENCES = {
       return `Pinakahinay mahalin ang ${one.product_name}${at(one)}: ${u1 === 0 ? 'wala gyud nahalin' : `${u1} ra ka nahalin`} ${w()}.${note}`;
     }
     return `Slowest seller: ${one.product_name}${at(one)}, ${u1 === 0 ? 'none' : u1} sold ${w()}.${note}`;
+  },
+
+  run_out: ({ args, rows, ceb, lead, m }) => {
+    const h = args.horizon;
+    // Soonest first; no run-out date (no recent use) last.
+    const sorted = [...rows].sort((a, b) => (a.days_left ?? Infinity) - (b.days_left ?? Infinity)
+      || byText(a.product_name, b.product_name) || byText(a.location_name, b.location_name));
+    const [first] = sorted;
+    const p = first.product_name;
+    const own = (r) => (r.location_name ? (ceb ? ` sa ${r.location_name}` : ` at ${r.location_name}`) : '');
+    const when = (r) => {
+      const d = int(r.days_left);
+      if (d === 0) return ceb ? 'karon' : 'today';
+      return ceb ? `sulod sa ${d} ka adlaw (${day(r.runs_out_on)})` : `in ${d} days (${day(r.runs_out_on)})`;
+    };
+    const reorder = (n, what = '') => (ceb ? `Order og ${n}${what && ` ka ${what}`} para sa ${h} ka adlaw.` : `Reorder ${n}${what && ` ${what}`} to cover ${h} days.`);
+    if (!args.product) {
+      const n = sorted.length;
+      const where = m > 1 ? (ceb ? ` sa ${m} ka location` : ` across ${m} locations`) : lead;
+      const sr = int(first.suggested_reorder);
+      return ceb ? `${n === 1 ? 'Usa' : n} ka produkto ang mahurot sulod sa ${h} ka adlaw${where}. Pinakauna ang ${p}${lead ? '' : own(first)}, ${when(first)}. ${reorder(sr, p)}`
+        : `${n === 1 ? '1 product runs' : `${n} products run`} out within ${h} days${where}. First: ${p}${lead ? '' : own(first)}, ${when(first)}. ${reorder(sr, p)}`;
+    }
+    if (first.days_left == null) {
+      const where = sorted.length === 1 ? own(first) : lead;
+      return ceb ? `Wala pay igong paggamit sa ${p}${where} para masabot kanus-a mahurot.`
+        : `${p} has no recent use to forecast from${where}, so there is no run-out date.`;
+    }
+    if (sorted.length === 1) {
+      const q = int(first.on_hand);
+      const u = rate(first.avg_daily_usage);
+      const sr = int(first.suggested_reorder);
+      const rest = sr > 0 ? reorder(sr) : (ceb ? `Igo pa para sa ${h} ka adlaw.` : `Enough for the next ${h} days.`);
+      return ceb ? `Mahurot ang ${p}${own(first)} ${when(first)}: ${q} pa ang nabilin, mga ${u} ang magamit kada adlaw. ${rest}`
+        : `${p}${own(first)} runs out ${when(first)}: ${q} on hand, about ${u} used a day. ${rest}`;
+    }
+    // Only locations that need a reorder are counted; the soonest always needs one when any does.
+    const short = sorted.filter((r) => int(r.suggested_reorder ?? 0) > 0);
+    const total = short.reduce((sum, r) => sum + int(r.suggested_reorder), 0);
+    const n = short.length;
+    if (ceb) {
+      const order = n === 1 ? `Order og ${total} didto para sa ${h} ka adlaw.` : `Order og ${total} sa ${n} ka location para sa ${h} ka adlaw.`;
+      return `Pinakauna mahurot ang ${p}${own(first)}, ${when(first)}. ${n > 0 ? order : `Igo pa sa tanang location para sa ${h} ka adlaw.`}`;
+    }
+    const order = n === 1 ? `Reorder ${total} there to cover ${h} days.` : `Reorder ${total} across ${n} locations to cover ${h} days.`;
+    return `${p} runs out first${own(first)}, ${when(first)}. ${n > 0 ? order : `Enough at every location for the next ${h} days.`}`;
   },
 };
 

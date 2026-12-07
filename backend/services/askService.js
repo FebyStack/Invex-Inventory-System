@@ -373,9 +373,9 @@ async function ask({ user, question, history, choice, retry, rejected }) {
     ({ locationId } = asked);
   }
 
-  // Step 6: exactly one product inside that scope.
+  // Step 6: exactly one product inside that scope, when the tool needs one or the question names one (run_out).
   let product = null;
-  if (tool.needsProduct) {
+  if (tool.needsProduct || args.product) {
     let matches = await askModel.findProducts(args.product, locationId);
     if (matches.length === 0) return reply('product_not_found', line('product_not_found', lang, { text: args.product }));
     // Typing a product's exact name or SKU picks it even when longer names contain it ("Hotdog" and "Hotdog Jumbo").

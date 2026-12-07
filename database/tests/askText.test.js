@@ -29,12 +29,12 @@ test('lines fill placeholders and leave none', () => {
 });
 
 const REFUSALS = {
-  en: { cant_answer: "I can't answer that. I can only read stock, low stock, expiry, orders and movers.",
-    cant_answer_sub: "I can't answer that. I can only read stock, low stock, expiry, orders, movers and activity at your location.",
-    cant_answer_admin: "I can't answer that. I can only read stock, low stock, expiry, orders, movers, activity and audit." },
-  ceb: { cant_answer: 'Dili nako na matubag. Stock, low stock, expiry, orders ug movers ra akong mabasa.',
-    cant_answer_sub: 'Dili nako na matubag. Stock, low stock, expiry, orders, movers ug activity sa imong location ra akong mabasa.',
-    cant_answer_admin: 'Dili nako na matubag. Stock, low stock, expiry, orders, movers, activity ug audit ra akong mabasa.' },
+  en: { cant_answer: "I can't answer that. I can only read stock, low stock, expiry, orders, movers and run-out dates.",
+    cant_answer_sub: "I can't answer that. I can only read stock, low stock, expiry, orders, movers, run-out dates and activity at your location.",
+    cant_answer_admin: "I can't answer that. I can only read stock, low stock, expiry, orders, movers, run-out dates, activity and audit." },
+  ceb: { cant_answer: 'Dili nako na matubag. Stock, low stock, expiry, orders, movers ug kanus-a mahurot ra akong mabasa.',
+    cant_answer_sub: 'Dili nako na matubag. Stock, low stock, expiry, orders, movers, kanus-a mahurot ug activity sa imong location ra akong mabasa.',
+    cant_answer_admin: 'Dili nako na matubag. Stock, low stock, expiry, orders, movers, kanus-a mahurot, activity ug audit ra akong mabasa.' },
 };
 
 for (const lang of ['en', 'ceb']) for (const [key, text] of Object.entries(REFUSALS[lang])) {
@@ -168,4 +168,13 @@ test('no_revenue says Invex records no sales or revenue, in both languages', () 
   assert.equal(line('no_revenue', 'en'), "Invex doesn't record sales or revenue, only stock and order quantities and stock value.");
   assert.equal(line('no_revenue', 'ceb'), 'Wala gi-record sa Invex ang benta o kita, stock ug order ra ug ang value sa stock.');
   assert.equal(detectLang('magkano kinita'), 'ceb');
+});
+
+test('run_out: nothing-found lines and clarify labels', () => {
+  const { noRowsLine: nr, choiceLabel: label } = require('../../backend/services/askText');
+  assert.equal(nr('en', { tool: 'run_out', args: { horizon: 30 }, loc: 'Laboratory 1' }), 'Nothing runs out in the next 30 days at Laboratory 1.');
+  assert.equal(nr('ceb', { tool: 'run_out', args: { horizon: 7 }, loc: null }), 'Walay mahurot sulod sa 7 ka adlaw.');
+  assert.equal(nr('en', { tool: 'run_out', args: { horizon: 30, product: 'hot' }, product: { name: 'Hotdog' }, loc: null }), 'No run-out forecast for Hotdog.');
+  assert.equal(label('en', 'run_out', { product: 'Hotdog', horizon: 30 }), 'When Hotdog runs out');
+  assert.equal(label('ceb', 'run_out', { horizon: 14, location: 'Cafeteria' }), 'Unsay mahurot sulod sa 14 ka adlaw sa Cafeteria');
 });

@@ -106,7 +106,7 @@ test('answers a question with a table and a server-written sentence', async () =
 });
 
 test('call 1 gets only the tools for the role', async () => {
-  for (const [user, count] of [[staff(), 9], [sub(), 10], [boss(), 11]]) {
+  for (const [user, count] of [[staff(), 10], [sub(), 11], [boss(), 12]]) {
     bodies = [];
     groq(text('no'));
     await run(user, 'hello there');
@@ -1215,4 +1215,95 @@ test('staff and sub admins are refused audit history before any AI path', async 
   assert.equal((await run(sub(), 'what changed in the database last week')).source.tool, 'recent_activity');
   groq(...agreed('audit_changes', {}));
   assert.equal((await run(boss(), 'show audit changes this week')).source.tool, 'audit_changes');
+});
+
+// ---- run_out: the Forecast page's numbers (invex.vw_stock_forecast) ----
+// askFixture: WIDGET sold 28 at Store A and 14 at Store B over 14 days (2 and 1 a day); Store A holds 10, Store B 100.
+// EMPTY's first sale is 3 days old and GADGET has none, so neither has a usage rate.
+
+const RUN_OUT_DATE = /\((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d+\)/;
+const runOutAnswer = (r, pattern) => assert.match(r.answer.replace(RUN_OUT_DATE, '(DATE)'), pattern);
+
+test('run_out: "when will WIDGET run out?" answers from the forecast by rule, inside the staff scope', async () => {
+  await setStock(ids.widget, ids.storeA, 10);
+  const r = await run(staff(), 'when will WIDGET run out?');
+  assert.equal(bodies.length, 0);
+  assert.equal(r.outcome, 'answered');
+  assert.equal(r.via, 'rule');
+  assert.equal(r.source.tool, 'run_out');
+  assert.equal(r.source.link, '/forecast');
+  assert.deepEqual(r.source.params, { product: 'WIDGET', horizon: 30 });
+  assert.equal(r.locationId, ids.storeA);
+  assert.deepEqual(r.columns.map((c) => c.key),
+    ['product_name', 'sku', 'location_name', 'on_hand', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder']);
+  assert.equal(r.rows.length, 1);
+  assert.deepEqual({ ...r.rows[0], runs_out_on: undefined }, {
+    product_name: 'WIDGET', sku: 'W-A', location_name: 'Store A', on_hand: 10, avg_daily_usage: 2, days_left: 5,
+    runs_out_on: undefined, suggested_reorder: 50,
+  });
+  runOutAnswer(r, /^WIDGET at Store A runs out in 5 days \(DATE\): 10 on hand, about 2 used a day\. Reorder 50 to cover 30 days\.$/);
+  assert.equal(await historyCount(), 1);
+});
+
+test('run_out: a super admin sees every location; the same product leads with the soonest', async () => {
+  await setStock(ids.widget, ids.storeA, 10);
+  const r = await run(boss(), 'how long will WIDGET last?');
+  assert.equal(r.locationId, null);
+  assert.deepEqual(r.rows.map((row) => [row.location_name, row.days_left, row.suggested_reorder]), [['Store A', 5, 50], ['Store B', 100, 0]]);
+  runOutAnswer(r, /^WIDGET runs out first at Store A, in 5 days \(DATE\)\. Reorder 50 there to cover 30 days\.$/);
+});
+
+test('run_out: "what should I reorder?" lists only what runs out within the horizon', async () => {
+  await setStock(ids.widget, ids.storeA, 10);
+  const r = await run(boss(), 'what should I reorder?');
+  assert.equal(bodies.length, 0);
+  assert.deepEqual(r.rows.map((row) => [row.product_name, row.location_name]), [['WIDGET', 'Store A']]);
+  runOutAnswer(r, /^1 product runs out within 30 days\. First: WIDGET at Store A, in 5 days \(DATE\)\. Reorder 50 WIDGET to cover 30 days\.$/);
+
+  const s = await run(staff(), 'how long will our stock last?');
+  assert.deepEqual(s.source.params, { horizon: 30 });
+  runOutAnswer(s, /^1 product runs out within 30 days at Store A\. First: WIDGET, in 5 days \(DATE\)\. Reorder 50 WIDGET to cover 30 days\.$/);
+
+  const w = await run(staff(), 'what should we reorder in the next 7 days');
+  assert.equal(w.source.params.horizon, 7);
+  assert.equal(w.rows[0].suggested_reorder, 4);
+});
+
+test('run_out: Bisaya questions get the Bisaya sentence', async () => {
+  await setStock(ids.widget, ids.storeA, 10);
+  const r = await run(staff(), 'kanus-a mahurot ang widget?');
+  assert.equal(r.lang, 'ceb');
+  assert.equal(r.source.tool, 'run_out');
+  runOutAnswer(r, /^Mahurot ang WIDGET sa Store A sulod sa 5 ka adlaw \(DATE\): 10 pa ang nabilin, mga 2 ang magamit kada adlaw\. Order og 50 para sa 30 ka adlaw\.$/);
+});
+
+test('run_out: no usage, nothing running out, and another location', async () => {
+  const g = await run(staff(), 'when will GADGET run out?');
+  assert.equal(g.outcome, 'answered');
+  assert.equal(g.answer, 'GADGET has no recent use to forecast from at Store A, so there is no run-out date.');
+
+  await setStock(ids.widget, ids.storeA, 1000);
+  try {
+    const n = await run(staff(), 'what should I reorder?');
+    assert.equal(n.outcome, 'no_rows');
+    assert.equal(n.answer, 'Nothing runs out in the next 30 days at Store A.');
+  } finally {
+    await setStock(ids.widget, ids.storeA, 10);
+  }
+
+  refused(await run(staff(), 'when will WIDGET run out at Store B?'), 'forbidden_location');
+  refused(await run(staff(), 'when will NOSUCHTHING run out?'), 'product_not_found');
+});
+
+test('run_out from the AI: role-checked, horizon snapped, product and location resolved by askService', async () => {
+  await setStock(ids.widget, ids.storeA, 10);
+  groq(...agreed('run_out', { product: 'WIDGET', horizon: 20, location: '' }));
+  const r = await run(staff(), 'forecast for WIDGET please');
+  assert.equal(r.via, 'checked');
+  assert.deepEqual(r.source.params, { product: 'WIDGET', horizon: 14 });
+  assert.equal(r.rows[0].suggested_reorder, 18);
+  assert.ok(!sent().includes('Store B'));
+
+  groq(...agreed('run_out', { location: 'Store B' }));
+  refused(await run(staff(), 'forecast for the other store'), 'forbidden_location');
 });

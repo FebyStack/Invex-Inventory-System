@@ -5,6 +5,7 @@ import { Skeleton } from '@/components/Skeleton';
 import Select from '@/components/Select';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
+import { fmtDateTime } from '@/lib/format';
 
 // Field names follow GET /api/products/:id/history (stock_movements view).
 type Movement = {
@@ -43,6 +44,7 @@ export default function StockHistoryPage() {
     <>
       <header className="top-header">
         <div className="header-title">
+          <div className="header-eyebrow"><span>Movement &middot; Ledger</span></div>
           <h1>Stock History</h1>
           <p>Full movement timeline for a product</p>
         </div>
@@ -51,7 +53,7 @@ export default function StockHistoryPage() {
       <section className="stock-history-page" style={{ padding: '0 32px' }}>
         <div className="history-header">
           <button className="back-btn" onClick={() => navigate(-1)} title="Go back" aria-label="Go back">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
           </button>
           <div className="product-info">
             <h2>{product.data?.name ?? (productId && product.loading ? <span className="skel" style={{display:'inline-block',width:220,height:22,borderRadius:6,verticalAlign:'middle'}} /> : '—')}</h2>
@@ -88,7 +90,7 @@ export default function StockHistoryPage() {
                     <div className="timeline-main">
                       <div className="timeline-type">{LABELS[src] || src}</div>
                       <div className="timeline-meta">
-                        <span>{date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} at {date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        <span>{fmtDateTime(date)}</span>
                         <span>{m.location_name || '-'}</span>
                         {m.performed_by && <span>by {m.performed_by}</span>}
                       </div>

@@ -163,7 +163,6 @@
   color: var(--fg-1);
   border-color: var(--border-strong);
 }
-.cat-actions .action-btn.danger:hover { color: var(--danger); }
 
 /* "+ New category" dashed placeholder card */
 .cat-card.add {

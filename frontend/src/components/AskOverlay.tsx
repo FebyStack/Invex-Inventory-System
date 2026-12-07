@@ -302,7 +302,7 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
             <p className="ask-panel-sub">{aiOff ? 'AI is not configured right now.' : 'Ask about stock, orders, batches, and more.'}</p>
           </div>
           <button type="button" className="ask-close" aria-label="Close" onClick={onClose}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
           </button>
         </div>
 
@@ -310,7 +310,7 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
           {exchanges.length === 0 && !aiOff && (
             <div className="ask-empty">
               <div className="ask-empty-icon" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>
+                <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>
               </div>
               <p className="ask-empty-title">What do you want to know?</p>
               <p className="ask-empty-sub">Try a suggestion below or type your own question.</p>
@@ -343,7 +343,7 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
                 onChange={(e) => { setDraft(e.target.value); setActive(-1); }} onKeyDown={onInputKey} />
             </div>
             <button type="submit" className="ask-send" disabled={aiOff || asking || !draft.trim()} aria-label="Send question">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22 11 13 2 9z"/></svg>
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22 11 13 2 9z"/></svg>
             </button>
           </form>
           <div className="ask-composer-meta">

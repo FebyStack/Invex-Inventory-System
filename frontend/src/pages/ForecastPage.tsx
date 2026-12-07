@@ -5,7 +5,11 @@ import { getUser, isSuperAdmin } from '@/lib/session';
 import Select from '@/components/Select';
 import { Skeleton } from '@/components/Skeleton';
 import { ErrorText } from '@/components/Modal';
+import StatusBadge, { type Tone } from '@/components/StatusBadge';
 import '@/styles/forecast.css';
+import ExportButton from '@/components/ExportButton';
+
+const FORECAST_TONE: Record<string, Tone> = { ok: 'ok', soon: 'warn', urgent: 'danger', neutral: 'neutral' };
 
 type ForecastRow = {
   product_id: number;
@@ -85,7 +89,7 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
     }
   }
 
-  if (loadError) return <div style={{ padding: '24px 32px' }}><ErrorText message={`Couldn't load the forecast. ${loadError}`} onRetry={() => setAttempt((a) => a + 1)} /></div>;
+  if (loadError) return <div className="page-pad"><ErrorText message={`Couldn't load the forecast. ${loadError}`} onRetry={() => setAttempt((a) => a + 1)} /></div>;
 
   return (
     <>
@@ -116,7 +120,7 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
       <ErrorText message={actionError} />
       <div className="list-wrap" aria-busy={!data} style={{ padding: 0 }}>
         <table className="list-table">
-          <thead><tr><th>Product</th><th>On hand</th><th>Used/day</th><th>Runs out</th><th>Reorder</th><th>Status</th></tr></thead>
+          <thead><tr><th>Product</th><th className="num">On hand</th><th className="num">Used/day</th><th>Runs out</th><th className="num">Reorder</th><th>Status</th></tr></thead>
           <tbody>
             {!data && Array.from({length:6}).map((_,row) => (
               <tr key={row} aria-hidden="true" className="skel-row">
@@ -134,11 +138,11 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
               return (
                 <tr key={`${row.product_id}-${row.location_id}`}>
                   <td><strong>{row.product_name}</strong><small>{showLocation ? `${row.sku} · ${row.location_name}` : row.sku}</small></td>
-                  <td>{row.on_hand} {row.unit_of_measure}</td>
-                  <td>{row.avg_daily_usage ?? '—'}</td>
+                  <td className="num">{row.on_hand} {row.unit_of_measure}</td>
+                  <td className="num">{row.avg_daily_usage ?? '—'}</td>
                   <td>{row.runs_out_on && row.days_left !== null ? <>{row.days_left === 0 ? 'Today' : `In ${row.days_left} days`}<small>{dateFormat.format(new Date(row.runs_out_on))}</small></> : '—'}</td>
-                  <td>{row.suggested_reorder ?? '—'}</td>
-                  <td><span className="forecast-status" data-tone={tone}>{label}</span></td>
+                  <td className="num">{row.suggested_reorder ?? '—'}</td>
+                  <td><StatusBadge tone={FORECAST_TONE[tone]}>{label}</StatusBadge></td>
                 </tr>
               );
             })}
@@ -149,8 +153,8 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
         <div className="forecast-footer">
           <p>Suggested reorder quantities cover the next {horizon} days based on outbound order history.</p>
           <div className="forecast-actions forecast-export-actions">
-            <button type="button" className="btn btn-ghost" onClick={() => void exportForecast('csv')}>Download CSV</button>
-            <button type="button" className="btn" onClick={() => void exportForecast('xlsx')}>Export Excel</button>
+            <ExportButton format="csv" onClick={() => void exportForecast('csv')} />
+            <ExportButton format="xlsx" onClick={() => void exportForecast('xlsx')} />
           </div>
         </div>
       )}

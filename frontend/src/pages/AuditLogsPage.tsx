@@ -16,7 +16,7 @@ const PAGE_SIZE = 25;
 const noFilters: Filters = { table_name: '', action: '', start_date: '', end_date: '' };
 const TABLES = ['products', 'product_stock', 'orders', 'stock_adjustments', 'users'];
 const ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
-const TONE = { INSERT: 'tone-positive', UPDATE: 'tone-warning', DELETE: 'tone-negative' };
+const TONE = { INSERT: 'tone-ok', UPDATE: 'tone-warn', DELETE: 'tone-danger' };
 const muted = { color: 'var(--fg-4)' };
 const pre = {
   margin: 0, padding: 12, maxHeight: '50vh', overflow: 'auto', fontSize: 12, lineHeight: 1.5,

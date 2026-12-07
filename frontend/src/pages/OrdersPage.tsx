@@ -7,6 +7,7 @@ import { ErrorText, Modal } from '@/components/Modal';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 import Pager from '@/components/Pager';
+import StatusBadge from '../components/StatusBadge';
 
 // Field names follow GET /api/orders and /api/products (same as frontend-legacy/js/orders.js).
 type OrderType = 'IN' | 'OUT' | 'TRANSFER';
@@ -26,7 +27,7 @@ const legendPill: CSSProperties = { marginRight: 8, width: 45, display: 'inline-
 const legendHeading: CSSProperties = { fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fg-4)', marginBottom: 8 };
 
 const plus = (size: number) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
 );
 
 function route(o: Order) {
@@ -68,7 +69,7 @@ export default function OrdersPage() {
         </div>
       </header>
 
-      <section className="page-shell orders-page" style={{ padding: '24px 32px 32px' }}>
+      <section className="page-shell orders-page">
         {!list && !orders.error ? (
           <>
             <div className="tab-bar" id="order-tabs" aria-hidden="true" style={{ paddingLeft: 0, paddingRight: 0 }}>
@@ -76,7 +77,7 @@ export default function OrdersPage() {
                 <button key={label} className={label==='All orders'?'active':''} type="button" tabIndex={-1}>{label} <span className="count-pill"><span className="skel" style={{display:'inline-block',width:10,height:10,borderRadius:3,verticalAlign:'middle'}} /></span></button>
               ))}
             </div>
-            <div className="list-wrap" style={{ padding: 0 }}><table className="list-table"><thead><tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th>Items</th><th>Date</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:90},{w:56,pill:56},{w:'70%'},{w:'75%'},{w:36,right:true},{w:'60%'},{w:86,pill:86}]} /></tbody></table></div>
+            <div className="list-wrap" style={{ padding: 0 }}><table className="list-table"><thead><tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th className="num">Items</th><th>Date</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:90},{w:56,pill:56},{w:'70%'},{w:'75%'},{w:36,right:true},{w:'60%'},{w:86,pill:86}]} /></tbody></table></div>
           </>
         ) : (
           <>
@@ -111,9 +112,9 @@ export default function OrdersPage() {
 
             <div className="list-wrap" style={{ padding: 0 }}>
               <ErrorText message={(list && orders.error) || lookups.error} />
-              <table className="list-table">
+              <table className="list-table stack-table">
                 <thead>
-                  <tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th>Items</th><th>Date</th><th>Status</th></tr>
+                  <tr><th>Order</th><th>Type</th><th>Reference</th><th>Source / Destination</th><th className="num">Items</th><th>Date</th><th>Status</th></tr>
                 </thead>
                 <tbody>
                   {!list && orders.error && <tr><td colSpan={7}><ErrorText message={orders.error} onRetry={orders.reload} /></td></tr>}
@@ -122,13 +123,13 @@ export default function OrdersPage() {
                     const [label, klass] = PILL[o.order_type] ?? PILL.TRANSFER;
                     return (
                       <tr key={o.id}>
-                        <td className="mono" style={{ fontSize: 12, color: 'var(--fg-1)', fontWeight: 500 }}>ORD-{String(o.id).padStart(5, '0')}</td>
-                        <td><span className={`pill ${klass}`}>{label}</span></td>
-                        <td className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{o.reference_no || '—'}</td>
-                        <td style={{ color: 'var(--fg-1)' }}>{route(o)}</td>
-                        <td className="num" style={{ fontWeight: 500, color: 'var(--fg-1)' }}>{o.total_quantity ?? o.item_count ?? 0}</td>
-                        <td className="muted">{fmtDate(o.order_date || o.created_at)}</td>
-                        <td><span className="pill success">COMPLETED</span></td>
+                        <td data-label="Order" className="mono" style={{ fontSize: 12, color: 'var(--fg-1)', fontWeight: 500 }}>ORD-{String(o.id).padStart(5, '0')}</td>
+                        <td data-label="Type"><span className={`pill ${klass}`}>{label}</span></td>
+                        <td data-label="Reference" className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{o.reference_no || '—'}</td>
+                        <td data-label="Route" style={{ color: 'var(--fg-1)' }}>{route(o)}</td>
+                        <td data-label="Items" className="num" style={{ fontWeight: 500, color: 'var(--fg-1)' }}>{o.total_quantity ?? o.item_count ?? 0}</td>
+                        <td data-label="Date" className="muted">{fmtDate(o.order_date || o.created_at)}</td>
+                        <td data-label="Status"><StatusBadge tone="ok">Completed</StatusBadge></td>
                       </tr>
                     );
                   })}
@@ -278,7 +279,7 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
                     <input id={`item-qty-${it.key}`} type="number" className="form-control qty-input" required min={1} value={it.quantity} onChange={(e) => setItem(it.key, { quantity: e.target.value })} />
                   </div>
                   <div className="form-group">
-                    <label>&nbsp;</label>
+                    <span className="form-label-spacer" aria-hidden="true">&nbsp;</span>
                     <button type="button" className="btn btn-ghost btn-sm remove-btn" aria-label="Remove item" onClick={() => setItems((list) => list.filter((x) => x.key !== it.key))}>X</button>
                   </div>
                 </div>

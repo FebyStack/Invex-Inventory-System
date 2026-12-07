@@ -10,6 +10,7 @@ const { logActivity } = require('../src/utils/logger');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
+const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 
 // ── Import-template fields ─────────────────────────────────────────────
 // SKU, category_id, supplier_id are *intentionally* not in the template.
@@ -61,6 +62,7 @@ function normalizeRow(raw) {
 function validateRow(row) {
   const errors = [];
   if (!row.name) errors.push('name is required');
+  if (!isValidUnit(row.unit_of_measure)) errors.push(UNIT_MESSAGE);
   if (Number.isNaN(row.unit_price) || row.unit_price < 0) {
     errors.push('unit_price must be a non-negative number');
   }

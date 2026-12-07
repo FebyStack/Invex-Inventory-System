@@ -3,6 +3,8 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
+import StatusBadge from '../components/StatusBadge';
+import { fmtDate } from '@/lib/format';
 
 // Field names follow GET /api/batches.
 type Batch = {
@@ -12,7 +14,6 @@ type Batch = {
 type Status = 'active' | 'expiring' | 'expired';
 const FILTERS = [['all', 'All'], ['active', 'Active'], ['expiring', 'Expiring'], ['expired', 'Expired']] as const;
 
-const fmtDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }) : '—');
 
 function statusOf(b: Batch): Status {
   if (!b.expiry_date) return 'active';
@@ -57,7 +58,7 @@ export default function BatchesPage() {
               <div style={{ flex: 1 }} />
               <div className="search"><Skeleton width={280} height={36} radius={6} /></div>
             </div>
-            <div className="list-wrap"><table className="list-table"><thead><tr><th>Batch #</th><th>Product</th><th>Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:'65%',lines:2},{w:'70%',lines:2},{w:36,right:true},{w:'60%'},{w:'60%'},{w:52},{w:72,pill:72}]} /></tbody></table></div>
+            <div className="list-wrap"><table className="list-table"><thead><tr><th>Batch #</th><th>Product</th><th className="num">Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:'65%',lines:2},{w:'70%',lines:2},{w:36,right:true},{w:'60%'},{w:'60%'},{w:52},{w:72,pill:72}]} /></tbody></table></div>
           </>
         ) : (
           <>
@@ -70,27 +71,27 @@ export default function BatchesPage() {
               <div style={{ flex: 1 }} />
               <div className="search">
                 <input type="text" placeholder="Search product or SKU…" aria-label="Search batches" value={search} onChange={(e) => setSearch(e.target.value)} />
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
               </div>
             </div>
 
             <div className="list-wrap">
-              <table className="list-table">
+              <table className="list-table stack-table">
                 <thead>
-                  <tr><th>Batch #</th><th>Product</th><th>Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr>
+                  <tr><th>Batch #</th><th>Product</th><th className="num">Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr>
                 </thead>
                 <tbody>
                   {!data && error && <tr><td colSpan={7}><ErrorText message={error} onRetry={reload} /></td></tr>}
                   {data && data.length > 0 && shown.length === 0 && <tr><td colSpan={7} className="list-loading">No batches match the current filter.</td></tr>}
                   {shown.map((b) => (
                     <tr key={b.id}>
-                      <td className="mono" style={{ fontSize: 12, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
-                      <td><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></td>
-                      <td className="num">{b.quantity ?? 0}</td>
-                      <td className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
-                      <td className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
-                      <td className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{b.location_name ? b.location_name.slice(0, 6).toUpperCase() : '—'}</td>
-                      <td><span className={`pill ${b.status === 'expired' ? 'danger' : b.status === 'expiring' ? 'warning' : 'success'}`}>{b.status.toUpperCase()}</span></td>
+                      <td data-label="Batch" className="mono" style={{ fontSize: 12, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
+                      <td data-label="Product"><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></td>
+                      <td data-label="Qty" className="num">{b.quantity ?? 0}</td>
+                      <td data-label="Made" className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
+                      <td data-label="Expires" className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
+                      <td data-label="Location" className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{b.location_name ? b.location_name.slice(0, 6).toUpperCase() : '—'}</td>
+                      <td data-label="Status"><StatusBadge tone={b.status === 'expired' ? 'danger' : b.status === 'expiring' ? 'warn' : 'ok'}>{b.status}</StatusBadge></td>
                     </tr>
                   ))}
                 </tbody>

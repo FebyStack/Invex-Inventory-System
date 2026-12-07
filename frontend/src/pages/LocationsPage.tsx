@@ -5,7 +5,18 @@ import { useLoad } from '@/lib/useLoad';
 import { isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import Select from '@/components/Select';
+
+/** A table row that acts like a button: click, Enter or Space runs `fn`; Tab reaches it. */
+const rowAction = (fn: () => void, label: string) => ({
+  onClick: fn,
+  onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } },
+  tabIndex: 0,
+  'aria-label': label,
+  className: 'row-action',
+});
+import { colorName } from '@/lib/colorNames';
 import { Skeleton, SkeletonCards, TableSkeletonRows } from '@/components/Skeleton';
+import StatusBadge, { stockTone } from '../components/StatusBadge';
 
 // Shapes of GET /api/locations/summary and /api/locations/inventory-matrix. In the summary, `city` holds the
 // address line and `region` the province (backend locationModel.getLocationSummary).
@@ -36,14 +47,14 @@ function locationCode(name: string, codes: string[]) {
 }
 
 const PlusIcon = ({ size = 13 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
 );
 const ArrowIcon = ({ size }: { size: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
+  <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
 );
 const CheckBlock = ({ title, sub }: { title: string; sub: string }) => (
   <div className="modal-success">
-    <div className="check"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg></div>
+    <div className="check"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg></div>
     <div className="title">{title}</div>
     <div className="sub">{sub}</div>
   </div>
@@ -83,7 +94,7 @@ export default function LocationsPage() {
   const matches = (...texts: string[]) => !q || texts.some((t) => t.toLowerCase().includes(q));
   const searchBar = (
     <div className="loc-search-bar">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
       <input type="text" className="form-control" placeholder="Search products by name, SKU, or category…" aria-label="Search products"
         style={{ maxWidth: 360, height: 34, fontSize: 12 }} value={search} onChange={(e) => setSearch(e.target.value)} />
     </div>
@@ -117,7 +128,7 @@ export default function LocationsPage() {
               {s.locations.map((l, i) => {
                 const d = dotFor(l, i + 1);
                 return (
-                  <tr key={l.id} onClick={() => select(l.id)} style={{ cursor: 'pointer' }}>
+                  <tr key={l.id} {...rowAction(() => select(l.id), `Show ${l.name}`)}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <span style={{ width: 8, height: 8, borderRadius: 2, background: d, display: 'inline-block', flex: '0 0 auto' }} />
@@ -155,7 +166,7 @@ export default function LocationsPage() {
             </thead>
             <tbody>
               {rows.map(({ p, total, reorder, status, sku, cat }) => (
-                <tr key={p.id} onClick={() => goToProduct(p.id)} style={{ cursor: 'pointer' }}>
+                <tr key={p.id} {...rowAction(() => goToProduct(p.id), `Open ${p.name}`)}>
                   <td style={{ color: 'var(--fg-1)', fontWeight: 500 }}>{p.name}</td>
                   <td style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)', fontSize: 12 }}>{sku}</td>
                   <td style={{ color: 'var(--fg-3)' }}>{cat}</td>
@@ -164,7 +175,7 @@ export default function LocationsPage() {
                     return <td key={l.id} style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: n === 0 ? 'var(--fg-4)' : n <= reorder / 2 ? 'var(--warning)' : 'var(--fg-2)' }}>{n}</td>;
                   })}
                   <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-1)' }}>{fmt(total)}</td>
-                  <td><span className={`status-badge status-${status[0]}`}>{status[1]}</span></td>
+                  <td><StatusBadge tone={stockTone(total, reorder)}>{status[1]}</StatusBadge></td>
                 </tr>
               ))}
               {matrix.length === 0 ? <tr><td colSpan={5 + s.locations.length} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No products to show.</td></tr>
@@ -195,7 +206,7 @@ export default function LocationsPage() {
       <>
         <div className="loc-section-head">
           <div><div className="loc-section-title">Inventory · {l.name}</div><div className="loc-section-sub">Stock physically held at this location</div></div>
-          <span className="loc-link" role="button" tabIndex={0} onClick={() => select('all')} onKeyDown={(e) => { if (e.key === 'Enter') select('all'); }}>
+          <span className="loc-link" role="button" tabIndex={0} onClick={() => select('all')} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select('all'); } }}>
             See all locations <ArrowIcon size={12} />
           </span>
         </div>
@@ -210,15 +221,15 @@ export default function LocationsPage() {
             </thead>
             <tbody>
               {rows.map(({ p, qty, status, sku, cat }) => (
-                <tr key={p.id} onClick={() => goToProduct(p.id)} style={{ cursor: 'pointer' }}>
+                <tr key={p.id} {...rowAction(() => goToProduct(p.id), `Open ${p.name}`)}>
                   <td style={{ color: 'var(--fg-1)', fontWeight: 500 }}>{p.name}</td>
                   <td style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)', fontSize: 12 }}>{sku}</td>
                   <td style={{ color: 'var(--fg-3)' }}>{cat}</td>
                   <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontWeight: 500, color: qtyColor(status.tone) }}>{fmt(qty)}</td>
                   <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-4)' }}>{fmt(p.reorder_level || 0)}</td>
                   <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>₱{Number(p.unit_price).toFixed(2)}</td>
-                  <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{fmt(qty)}</td>
-                  <td><span className={`status-badge status-${status.type}`}>{status.label}</span></td>
+                  <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{fmtMoney(qty * Number(p.unit_price || 0))}</td>
+                  <td><StatusBadge tone={stockTone(qty, p.reorder_level || 0)}>{status.label}</StatusBadge></td>
                 </tr>
               ))}
               {items.length === 0 ? <tr><td colSpan={8} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No inventory at this location yet.</td></tr>
@@ -248,7 +259,7 @@ export default function LocationsPage() {
         </div>
         <div className="header-actions">
           <button className="btn" title="Export inventory" onClick={() => nav('/import-export')}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
             Export
           </button>
           {superAdmin && (
@@ -300,7 +311,7 @@ export default function LocationsPage() {
               </div>
               {!isAll && superAdmin && (
                 <button type="button" className="btn btn-sm" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => setDeleting(summary.locations[idx])}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></svg>
+                  <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></svg>
                   Delete location
                 </button>
               )}
@@ -392,11 +403,11 @@ function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClo
               <input type="text" id="al-province" className="form-control" placeholder="Zamboanga del Sur" value={f.province} onChange={set('province')} /></div>
             <div className="form-group"><label htmlFor="al-postal">Postal code</label>
               <input type="text" id="al-postal" className="form-control" placeholder="7000" maxLength={10} value={f.postal_code} onChange={set('postal_code')} /></div>
-            <div className="form-group span-2"><label>Color</label>
-              <div className="color-picker">
+            <div className="form-group span-2"><label id="al-color-label">Color</label>
+              <div className="color-picker" role="group" aria-labelledby="al-color-label">
                 {SWATCHES.map((c) => (
                   <button key={c} type="button" className={`swatch${c === color ? ' selected' : ''}`} style={{ background: c }}
-                    aria-label={`Color ${c}`} aria-pressed={c === color} onClick={() => setColor(c)} />
+                    aria-label={colorName(c)} aria-pressed={c === color} onClick={() => setColor(c)} />
                 ))}
               </div></div>
           </div>

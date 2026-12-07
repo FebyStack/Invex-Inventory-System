@@ -4,10 +4,12 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { downloadFile } from '@/lib/download';
-import { fmtDate } from '@/lib/format';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 import { ErrorText } from '@/components/Modal';
 import { TableSkeletonRows } from '@/components/Skeleton';
 import Pager from '@/components/Pager';
+import StatusBadge from '../components/StatusBadge';
+import ExportButton from '@/components/ExportButton';
 
 type LowStock = { product_id: number; sku: string; product_name: string; location_name: string | null; current_stock: number; reorder_level: number };
 type Expiring = { batch_no: string | null; sku: string; product_name: string; location_name: string; quantity: number; expiry_date: string; days_until_expiry: number };
@@ -19,7 +21,7 @@ const TABS = [['low-stock', 'Low Stock'], ['expiring', 'Expiring Soon'], ['stock
 type Tab = (typeof TABS)[number][0];
 const tabFromHash = (hash: string) => TABS.find(([id]) => `#${id}` === hash)?.[0];
 
-const mono = "'DM Mono',monospace";
+const mono = "'IBM Plex Mono', ui-monospace, monospace";
 const nameStyle: CSSProperties = { fontWeight: 500, color: 'var(--fg-1)' };
 const skuStyle: CSSProperties = { fontSize: 12, color: 'var(--fg-4)', fontFamily: mono };
 const num: CSSProperties = { textAlign: 'right', fontFamily: mono };
@@ -27,10 +29,10 @@ const right: CSSProperties = { textAlign: 'right' };
 const peso = (n: number) => `₱${n.toLocaleString('en', { minimumFractionDigits: 2 })}`;
 
 function expiryBadge(daysLeft: number) {
-  if (daysLeft < 0) return <span className="badge-expired">EXPIRED</span>;
-  if (daysLeft <= 7) return <span className="badge-expired">CRITICAL</span>;
-  if (daysLeft <= 30) return <span className="badge-soon">EXPIRING SOON</span>;
-  return <span className="badge-ok">OK</span>;
+  if (daysLeft < 0) return <StatusBadge tone="danger">Expired</StatusBadge>;
+  if (daysLeft <= 7) return <StatusBadge tone="danger">Critical</StatusBadge>;
+  if (daysLeft <= 30) return <StatusBadge tone="warn">Expiring soon</StatusBadge>;
+  return <StatusBadge tone="ok">OK</StatusBadge>;
 }
 
 /** The loading / error / empty line under a report table. */
@@ -67,8 +69,8 @@ export default function ReportsPage() {
 
   const exportButtons = (type: string) => (
     <div className="report-actions">
-      <button className="export-btn" onClick={() => exportReport(type, 'csv')}>⬇ CSV</button>
-      <button className="export-btn" onClick={() => exportReport(type, 'xlsx')}>⬇ Excel</button>
+      <ExportButton format="csv" onClick={() => exportReport(type, 'csv')} />
+      <ExportButton format="xlsx" onClick={() => exportReport(type, 'xlsx')} />
     </div>
   );
   const panel = (id: Tab) => `tab-panel ${tab === id ? 'active' : ''}`;
@@ -93,7 +95,7 @@ export default function ReportsPage() {
             options={[{ value: '', label: 'All Locations' }, ...(locations.data?.map((l) => ({ value: String(l.id), label: l.name })) || [])]}
           />
           <button className="btn btn-primary" onClick={() => exportReport('stock-report', 'xlsx')}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
             </svg>
             Export
@@ -125,11 +127,11 @@ export default function ReportsPage() {
                     </td>
                     <td style={{ ...num, color: out ? 'var(--danger)' : 'var(--warning)' }}>{Number(i.current_stock) || 0}</td>
                     <td style={{ ...num, color: 'var(--fg-3)' }}>{Number(i.reorder_level) || 0}</td>
-                    <td>{out ? <span className="badge-out">OUT OF STOCK</span> : <span className="badge-low">LOW STOCK</span>}</td>
+                    <td><StatusBadge tone={out ? 'danger' : 'warn'}>{out ? 'Out' : 'Low'}</StatusBadge></td>
                   </tr>
                 );
               })}
-              {lowStock.loading && !lowStock.data && <TableSkeletonRows rows={6} cols={[{w:'65%',lines:2},{w:'50%'},{w:50,right:true},{w:50,right:true},{w:80,right:true},{w:90,pill:90}]} />}
+              {lowStock.loading && !lowStock.data && <TableSkeletonRows rows={6} cols={[{w:'65%',lines:2},{w:50,right:true},{w:50,right:true},{w:90,pill:90}]} />}
             </tbody>
           </table>
           </div>
@@ -189,11 +191,11 @@ export default function ReportsPage() {
                   <td style={num}>{(parseInt(l.total_items, 10) || 0).toLocaleString()}</td>
                   <td style={num}>{peso(parseFloat(l.total_value) || 0)}</td>
                   <td style={right}>
-                    <button className="export-btn" style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => exportReport('stock-report', 'xlsx', String(l.location_id))}>⬇ XLSX</button>
+                    <ExportButton format="xlsx" label={`Export ${l.location_name} as Excel`} onClick={() => exportReport('stock-report', 'xlsx', String(l.location_id))} />
                   </td>
                 </tr>
               ))}
-              {summary.loading && !summary.data && <TableSkeletonRows rows={5} cols={[{w:'55%'},{w:40,right:true},{w:50,right:true},{w:90,right:true}]} />}
+              {summary.loading && !summary.data && <TableSkeletonRows rows={5} cols={[{w:'55%'},{w:40,right:true},{w:50,right:true},{w:90,right:true},{w:60,right:true}]} />}
             </tbody>
           </table>
           </div>
@@ -213,12 +215,12 @@ export default function ReportsPage() {
                 return (
                   <tr key={m.movement_id}>
                     <td style={{ color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
-                      {date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} {date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {fmtDateTime(date)}
                     </td>
                     <td><div style={nameStyle}>{m.product_name}</div><div style={skuStyle}>{m.sku}</div></td>
                     <td style={{ color: 'var(--fg-2)' }}>{m.location_name}</td>
                     <td style={{ ...num, color: positive ? 'var(--success)' : 'var(--danger)' }}>{positive ? '+' : ''}{Number(m.quantity_change) || 0}</td>
-                    <td><span className={`status-badge ${positive ? 'status-in-stock' : 'status-out-of-stock'}`}>{m.source_type || '-'}</span></td>
+                    <td><StatusBadge tone={positive ? 'ok' : 'danger'}>{m.source_type || '-'}</StatusBadge></td>
                     <td style={{ color: 'var(--fg-3)' }}>{m.performed_by || '-'}</td>
                     <td style={{ color: 'var(--fg-4)', fontSize: 12, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.notes || '-'}</td>
                   </tr>

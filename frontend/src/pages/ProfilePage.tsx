@@ -2,6 +2,7 @@ import { useState, type CSSProperties, type FormEvent, type ReactNode } from 're
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
+import { fmtDate } from '@/lib/format';
 
 type Me = { username: string; full_name: string | null; email: string | null; role: string | null; created_at: string | null };
 
@@ -16,7 +17,7 @@ const avatar: CSSProperties = {
   alignItems: 'center', justifyContent: 'center', fontWeight: 600, color: 'var(--fg-1)', fontSize: 22, marginBottom: 16,
 };
 const roleBadge: CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 500, fontFamily: "'DM Mono',monospace",
+  display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 500, fontFamily: "'IBM Plex Mono', ui-monospace, monospace",
   textTransform: 'uppercase', padding: '3px 8px', borderRadius: 4,
 };
 const msgBox: CSSProperties = { marginTop: 12, padding: '10px 14px', borderRadius: 6, fontSize: 13, fontWeight: 500 };
@@ -26,7 +27,7 @@ const msgTone = {
 };
 
 const EyeIcon = ({ off }: { off: boolean }) => (
-  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+  <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     {off
       ? <><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" /><line x1="1" y1="1" x2="23" y2="23" /></>
       : <><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></>}
@@ -43,7 +44,7 @@ function PasswordField({ id, label, value, onChange, autoComplete }: {
       <div className="password-wrapper">
         <input id={id} type={show ? 'text' : 'password'} className="form-control" required placeholder=""
           autoComplete={autoComplete} value={value} onChange={(e) => onChange(e.target.value)} />
-        <button type="button" className="password-toggle" tabIndex={-1} aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow((s) => !s)}>
+        <button type="button" className="password-toggle" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow((s) => !s)}>
           <EyeIcon off={show} />
         </button>
       </div>
@@ -89,13 +90,14 @@ export default function ProfilePage() {
         {String(me.role || '').replace(/_/g, ' ')}
       </span>
     ) : '-'],
-    ['Member Since', me?.created_at ? new Date(me.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '-'],
+    ['Member Since', fmtDate(me?.created_at)],
   ];
 
   return (
     <>
       <header className="top-header">
         <div className="header-title">
+          <div className="header-eyebrow"><span>Account &middot; Settings</span></div>
           <h1>Profile</h1>
           <p>Your account details</p>
         </div>

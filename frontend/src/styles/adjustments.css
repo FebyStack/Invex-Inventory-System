@@ -131,8 +131,15 @@ body.light .adjustments-page .combobox-option.recommended {
   .adjustments-pad { padding: 0 16px; }
   .adjustments-stats { margin: 0 16px 20px !important; }
   .adjustments-section-head { padding: 16px 16px 12px; }
-  .adjustments-list { margin: 0 16px; overflow-x: auto; }
-  .adjustments-list .row.adj-row { min-width: 760px; }
+  .adjustments-list { margin: 0 16px; }
+  /* Phones: each adjustment wraps onto three lines instead of scrolling sideways out of view. */
+  .adjustments-list .row.adj-row { grid-template-columns: 1fr auto !important; row-gap: 4px; }
+  .adjustments-list .adj-row > :nth-child(2) { grid-area: 1 / 1; }
+  .adjustments-list .adj-row > :nth-child(3) { grid-area: 1 / 2; text-align: right; }
+  .adjustments-list .adj-row > :nth-child(4) { grid-area: 2 / 1; }
+  .adjustments-list .adj-row > :nth-child(6) { grid-area: 2 / 2; }
+  .adjustments-list .adj-row > :nth-child(1) { grid-area: 3 / 1; }
+  .adjustments-list .adj-row > :nth-child(5) { grid-area: 3 / 2; justify-self: end; }
 }
 @media (max-width: 480px) {
   .adjustments-pad { padding: 0 12px; }

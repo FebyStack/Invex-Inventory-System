@@ -116,6 +116,7 @@ export default function Select({ id, name, value, onChange, options, placeholder
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listId}
+        aria-activedescendant={open && active >= 0 ? `${uid}-opt-${active}` : undefined}
         aria-label={ariaLabel}
         disabled={disabled}
         onClick={() => !disabled && setOpen((o) => !o)}
@@ -133,7 +134,9 @@ export default function Select({ id, name, value, onChange, options, placeholder
             return (
               <div
                 key={`${opt.value}-${i}`}
+                id={`${uid}-opt-${i}`}
                 role="option"
+                aria-disabled={opt.disabled || undefined}
                 aria-selected={isSel}
                 className={`invex-select-option ${isSel ? 'selected' : ''} ${i === active ? 'active' : ''} ${opt.disabled ? 'disabled' : ''}`}
                 onMouseEnter={() => !opt.disabled && setActive(i)}

@@ -53,8 +53,4 @@
 .forecast-page .forecast-footer { margin-top: 1rem; }
 .forecast-page .forecast-footer p { margin: 0; }
 .forecast-page .forecast-download { color: inherit; text-decoration: underline; cursor: pointer; background: none; border: 0; }
-.forecast-page .forecast-status { display: inline-block; border-radius: 1rem; padding: 0.2rem 0.6rem; background: #80808033; }
-.forecast-page .forecast-status[data-tone="ok"] { background: #d1fae5; color: #065f46; }
-.forecast-page .forecast-status[data-tone="soon"] { background: #fef3c7; color: #78350f; }
-.forecast-page .forecast-status[data-tone="urgent"] { background: #fee2e2; color: #991b1b; }
 .forecast-page .forecast-skeleton { display: block; width: 4rem; height: 0.75rem; border-radius: 0.25rem; background: #80808040; }

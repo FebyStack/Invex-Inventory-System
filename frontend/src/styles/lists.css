@@ -151,6 +151,7 @@ body.light .list-table th { background: #ECEEF2; }
 
 .list-table td.mono,
 .list-table td .mono { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; }
+.list-table th.num { text-align: right; }
 .list-table td.num { text-align: right; font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace; color: var(--fg-1); }
 .list-table td.muted { color: var(--fg-3); font-size: 12px; }
 .list-table td.dim { color: var(--fg-4); font-size: 12px; }
@@ -440,3 +441,6 @@ body.light .list-table th { background: #ECEEF2; }
   .list-table { min-width: 640px; }
   .list-wrap { overflow-x: auto; }
 }
+
+.orders-page.page-shell, .page-pad { padding: 24px 32px 32px; }
+@media (max-width: 768px) { .orders-page.page-shell, .page-pad { padding: 16px; } }

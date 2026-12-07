@@ -39,6 +39,7 @@ export default function UsersPage() {
     <>
       <header className="top-header">
         <div className="header-title">
+          <div className="header-eyebrow"><span>Team &middot; Access</span></div>
           <h1>Users</h1>
           <p>Create accounts and assign each person a location. People without one can sign in but can't use the inventory.</p>
         </div>
@@ -66,12 +67,14 @@ export default function UsersPage() {
                     <td className="muted">{u.email || '—'}</td>
                     <td>{roleLabel(u.role)}</td>
                     <td>{u.role === 'super_admin' ? <span className="muted">All locations</span>
-                      : needsLocation(u) ? <span className="status-badge warning">No location</span>
+                      : needsLocation(u) ? <span className="status-badge tone-warn">No location</span>
                       : u.location_name}</td>
                     <td className="right">
                       <span className="row-actions">
-                        <button className="btn btn-sm btn-ghost" onClick={() => setEditing(u)}>{needsLocation(u) ? 'Assign' : 'Edit'}</button>
-                        {u.id !== me?.id && <button className="btn btn-sm btn-ghost" onClick={() => setDeleting(u)}>Delete</button>}
+                        {needsLocation(u)
+                          ? <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditing(u)}>Assign</button>
+                          : <button type="button" className="action-btn edit-btn" title="Edit user" aria-label={`Edit ${u.full_name || u.username}`} onClick={() => setEditing(u)}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg></button>}
+                        {u.id !== me?.id && <button type="button" className="action-btn delete-btn" title="Delete user" aria-label={`Delete ${u.full_name || u.username}`} onClick={() => setDeleting(u)}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg></button>}
                       </span>
                     </td>
                   </tr>

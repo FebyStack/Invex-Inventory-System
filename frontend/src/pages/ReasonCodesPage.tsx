@@ -12,9 +12,9 @@ type Allows = 'INCREASE' | 'DECREASE' | 'BOTH';
 type ReasonCode = { id: number; code: string; description: string; adjustment_type: Allows; created_at: string | null };
 
 const ALLOWS: Record<Allows, [string, string]> = {
-  INCREASE: ['Increase', 'status-in-stock'],
-  DECREASE: ['Decrease', 'status-out-of-stock'],
-  BOTH: ['Both', 'status-low-stock'],
+  INCREASE: ['Increase', 'tone-ok'],
+  DECREASE: ['Decrease', 'tone-danger'],
+  BOTH: ['Both', 'tone-warn'],
 };
 
 export default function ReasonCodesPage() {
@@ -32,7 +32,7 @@ export default function ReasonCodesPage() {
         </div>
         <div className="header-actions">
           <button className="btn btn-accent" onClick={() => setCreating(true)}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
             New reason
           </button>
         </div>
@@ -56,7 +56,7 @@ export default function ReasonCodesPage() {
                   <td style={{ color: 'var(--fg-3)' }}>{fmtDate(item.created_at)}</td>
                   <td style={{ textAlign: 'right' }}>
                     <button className="action-btn delete-btn" title="Delete" aria-label={`Delete ${item.code}`} onClick={() => setDeleting(item)}>
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
+                      <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
                     </button>
                   </td>
                 </tr>

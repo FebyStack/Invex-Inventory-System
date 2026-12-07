@@ -108,7 +108,7 @@ export default function AppLayout() {
     <div className="min-h-screen flex" inert={noLocation}>
       <div className="mobile-topbar">
         <button className="mobile-menu-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>
         <div className="mobile-brand"><img draggable={false} src="/assets/logo.png" alt="Invex" /><span>Invex</span></div>
         {!noLocation && <AskTrigger onClick={() => setAskOpen(true)} />}
@@ -116,7 +116,7 @@ export default function AppLayout() {
       <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
       <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`} onMouseEnter={() => setExpanded(true)} onMouseLeave={() => { setExpanded(false); setMenuOpen(false); }}>
         <div className="sidebar-header">
-          <button className="mobile-close-btn" onClick={()=>setMobileOpen(false)} aria-label="Close menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          <button className="mobile-close-btn" onClick={()=>setMobileOpen(false)} aria-label="Close menu"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
           <div className="logo-container"><img draggable={false} src="/assets/logo.png" alt="Invex Logo" className="logo-image" /><div className="logo-text-wrapper"><span className="logo-text">Invex</span></div></div>
         </div>
         <nav className="nav-menu" aria-label="Main">

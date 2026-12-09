@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmDialog } from '@/components/Modal';
 import NoLocationDialog from '@/components/NoLocationDialog';
 import NotificationsBell from '@/components/NotificationsBell';
-import { Toaster } from '@/components/Toast';
 import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
 
 /** One outline icon family (Lucide paths, 24px grid, stroke drawn by sidebar.css). */
@@ -165,7 +164,6 @@ export default function AppLayout() {
       />
     )}
     {noLocation && <NoLocationDialog onSignOut={logout} />}
-    <Toaster />
     </>
   );
 }

@@ -109,7 +109,7 @@ export default function Select({ id, name, value, onChange, options, placeholder
 
   return (
     <div ref={rootRef} className={`invex-select ${open ? 'open' : ''} ${disabled ? 'disabled' : ''} ${className}`.trim()} style={style}>
-      {name && <input tabIndex={-1} autoComplete="off" style={{ position: 'absolute', opacity: 0, width: 0, height: 0, pointerEvents: 'none' }} name={name} value={value} required={required} onChange={() => {}} />}
+      {(name || required) && <input tabIndex={-1} autoComplete="off" style={{ position: 'absolute', opacity: 0, width: 0, height: 0, pointerEvents: 'none' }} name={name} value={value} required={required} onChange={() => {}} />}
       <button
         ref={triggerRef}
         id={id}

@@ -3,6 +3,8 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import { fmtDate } from '@/lib/format';
+import { fieldError } from '@/lib/formErrors';
+import { toast } from '@/components/Toast';
 
 type Me = { username: string; full_name: string | null; email: string | null; role: string | null; created_at: string | null };
 
@@ -62,10 +64,10 @@ export default function ProfilePage() {
   async function changePassword(e: FormEvent) {
     e.preventDefault();
     setMsg(null);
-    if (pw.next !== pw.confirm) return setMsg({ tone: 'error', text: 'New passwords do not match.' });
     if (pw.next.length < 12 || !/[a-z]/.test(pw.next) || !/[A-Z]/.test(pw.next) || !/[0-9]/.test(pw.next)) {
-      return setMsg({ tone: 'error', text: 'Password must be at least 12 characters and include uppercase, lowercase, and a number.' });
+      return fieldError('new_password', 'Use 12+ characters with an uppercase letter, a lowercase letter and a number.');
     }
+    if (pw.next !== pw.confirm) return fieldError('confirm_password', 'Doesn’t match the new password.');
     setSaving(true);
     try {
       await apiJson('/auth/change-password', { method: 'PUT', body: JSON.stringify({ current_password: pw.current, new_password: pw.next }) });
@@ -73,6 +75,7 @@ export default function ProfilePage() {
       setPw({ current: '', next: '', confirm: '' });
     } catch (err: any) {
       setMsg({ tone: 'error', text: err.message || 'Failed to change password.' });
+      toast(err.message || 'Failed to change password.', 'error');
     } finally {
       setSaving(false);
     }

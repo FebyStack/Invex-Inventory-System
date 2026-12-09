@@ -9,6 +9,7 @@ import Select from '@/components/Select';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 import StatusBadge, { stockTone } from '../components/StatusBadge';
 import { fmtDate } from '@/lib/format';
+import { fieldError } from '@/lib/formErrors';
 
 // Field names follow GET /api/products, /api/products/:id and /api/products/:id/stock.
 type Product = {
@@ -268,17 +269,19 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError('');
-    if (!product && selected.length === 0) return setError('Please select at least one location.');
-    if (!unit) { document.getElementById('unit_search')?.focus(); return setError('Please select a valid unit from the list.'); }
+    if (!product && selected.length === 0) return fieldError('prod-locations', 'Choose at least one location.');
+    if (!unit) return fieldError('unit_search', 'Pick a unit from the list.');
     const body: Record<string, unknown> = {
       name: f.name, category_id: parseInt(f.category_id, 10), supplier_id: f.supplier_id ? parseInt(f.supplier_id, 10) : null,
       unit_price: parseFloat(f.unit_price), reorder_level: f.reorder_level === '' ? 10 : parseInt(f.reorder_level, 10),
       unit_of_measure: unit, track_expiry: f.track_expiry, notes: f.notes.trim() || null,
     };
-    if (f.track_expiry && f.exp_month !== '' && f.exp_day !== '' && f.exp_year !== '') {
+    const expParts = [f.exp_month, f.exp_day, f.exp_year].filter((v) => v !== '').length;
+    if (f.track_expiry && expParts > 0 && expParts < 3) return fieldError('exp_month', 'Enter month, day and year, or leave all three empty.');
+    if (f.track_expiry && expParts === 3) {
       const date = `${f.exp_year}-${String(Number(f.exp_month) + 1).padStart(2, '0')}-${String(parseInt(f.exp_day, 10)).padStart(2, '0')}`;
-      if (Number(f.exp_year) < 2000 || Number(f.exp_year) > 9999) return setError('Please enter a valid expiry year (4 digits).');
-      if (date < new Date().toISOString().split('T')[0]) return setError('Expiry date cannot be in the past.');
+      if (Number(f.exp_year) < 2000 || Number(f.exp_year) > 9999) return fieldError('exp_month', 'Enter a 4-digit year.');
+      if (date < new Date().toISOString().split('T')[0]) return fieldError('exp_month', 'Expiry date can’t be in the past.');
       body.expiry_date = date;
     }
     if (!product) Object.assign(body, { location_id: first, initial_quantity: parseInt(f.initial_quantity, 10) || 0 });
@@ -287,7 +290,7 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
       await apiJson(product ? `/products/${product.id}` : '/products', { method: product ? 'PUT' : 'POST', body: JSON.stringify(body) });
       toast(`Product “${f.name}” ${product ? 'updated' : 'added'}`);
       onSaved();
-    } catch (err: any) { setError(err.message || 'Could not save.'); setSaving(false); }
+    } catch (err: any) { setError(err.message || 'Could not save the product.'); setSaving(false); }
   }
 
   return (
@@ -306,7 +309,8 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
             <label id="prod-locations-label">Locations</label>
             <div className="multi-select-wrap" ref={pickerRef}
               onKeyDown={(e) => { if (e.key === 'Escape' && pickerOpen) { e.stopPropagation(); setPickerOpen(false); pickerRef.current?.querySelector('button')?.focus(); } }}>
-              <button type="button" className="form-control multi-select-btn" aria-labelledby="prod-locations-label" aria-describedby="prod-locations-value" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)} disabled={!!product}>
+              {!product && <input tabIndex={-1} aria-hidden="true" required value={selected.length ? 'ok' : ''} onChange={() => {}} style={{ position: 'absolute', opacity: 0, width: 0, height: 0, pointerEvents: 'none' }} />}
+              <button type="button" id="prod-locations" className="form-control multi-select-btn" aria-labelledby="prod-locations-label" aria-describedby="prod-locations-value" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)} disabled={!!product}>
                 <span id="prod-locations-value">{pickerLabel}</span>
                 <svg aria-hidden="true" width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 1l4 4 4-4" /></svg>
               </button>
@@ -446,8 +450,8 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
     setError('');
     const qty = parseInt(newQty, 10);
     const loc = locations.find((l) => String(l.id) === newLoc);
-    if (!loc) return setError('Pick a location to add this product to.');
-    if (!Number.isInteger(qty) || qty <= 0) return setError('Initial quantity must be a positive whole number.');
+    if (!loc) return fieldError('stock-new-loc', 'Choose a location.');
+    if (!Number.isInteger(qty) || qty <= 0) return fieldError('stock-new-qty', 'Enter a whole number of 1 or more.');
     setAdded((a) => [...a, { locationId: loc.id, name: loc.name, code: loc.code, current: 0 }]);
     setTargets((t) => ({ ...t, [loc.id]: String(qty) }));
     setNewLoc(''); setNewQty('');
@@ -497,7 +501,7 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
                   </div>
                   <div className="mono" style={{ textAlign: 'right', color: 'var(--fg-2)' }}>{r.current}</div>
                   <div>
-                    <input type="number" min="0" className="form-control" style={{ textAlign: 'right' }} aria-label={`New total at ${r.name}`}
+                    <input type="number" min="0" required className="form-control" style={{ textAlign: 'right' }} aria-label={`New total at ${r.name}`}
                       value={target(r)} disabled={!editable(r.locationId)}
                       onChange={(e) => { const v = e.target.value; setTargets((s) => ({ ...s, [r.locationId]: v })); }} />
                   </div>

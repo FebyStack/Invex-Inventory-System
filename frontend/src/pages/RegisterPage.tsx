@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { apiJson } from "@/lib/api";
 import PasswordField from "@/components/PasswordField";
 import ParticleWave from "@/components/ParticleWave";
+import { toast } from "@/components/Toast";
 
 export default function RegisterPage() {
   const [f, setF] = useState({
@@ -46,6 +47,7 @@ export default function RegisterPage() {
       }
     } catch (err: any) {
       setError(err.message || "Registration failed.");
+      toast(err.message || "Registration failed.", "error");
     } finally {
       setLoading(false);
     }

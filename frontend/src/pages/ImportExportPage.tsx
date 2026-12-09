@@ -4,6 +4,7 @@ import { downloadFile } from '@/lib/download';
 import { isSuperAdmin } from '@/lib/session';
 import { ErrorText, DiscardBar } from '@/components/Modal';
 import Select from '@/components/Select';
+import { toast } from '@/components/Toast';
 
 type Ref = { id: number; name: string };
 type Refs = { locations: Ref[]; categories: Ref[]; suppliers: Ref[] };
@@ -91,6 +92,7 @@ export default function ImportExportPage() {
       setReview({ rows, refs: { locations: l.data ?? [], categories: c.data ?? [], suppliers: s.data ?? [] } });
     } catch (e: any) {
       setResult({ ok: false, message: e.message || 'Network error — could not connect.', errors: e.data?.errors });
+      toast(e.message || 'Could not read the file.', 'error');
     } finally {
       setParsing(false);
     }

@@ -417,6 +417,11 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   Same day: all diagrams except the Gantt redrawn to the as-built system (17 tables / 31 FKs read from Supabase,
   React, Supabase Auth, Forecast, Ask Invex, unbuilt triggers removed). New PNGs + patched scripts in
   `~/Desktop/Invex/diagrams (Dec 9)/` (`src/`); `docs/diagrams/` untouched. Postman shots are still the Nov 27 ones.
+  Later same day: all figures redrawn again with the diagram-design skill into `~/Desktop/Invex/diagrams-clean/`
+  (11 figures: architecture, IPO tree of 5 modules, context DFD, level-1 DFD parts A/B, ERD parts A/B/C, use case
+  roles + stock move, Gantt merged to 12 rows). Build with `src/run.sh <fig>:<slug>` (self_check + verify_geometry,
+  all 0 findings). The docx now uses these, plus Word Tables 4.1 (requirements) and 4.2 (IPO per module);
+  `build_proposal_revised.py` points `DIAGRAMS` at `diagrams-clean`.
 
 - 2026-12-09 (branch `dropdown-ui-fixes`, off origin/main 43df58a, not committed): dropdown + toast pass, tested in the
   built-in browser on local copy `invex_ask` (launch.json `invex-dropdown-api` :3150 + `invex-dropdown-dev` :5175;
@@ -433,5 +438,15 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   hex; both endpoints accept `#RRGGBB`). Users row icons were swapped (+ for edit, magnifier for delete): now
   pencil/trash. On phones `.list-table` columns marked `col-wide` hide and `.only-narrow` lines show in the first cell
   (Users: Name | Actions).
+  Form feedback (`lib/formErrors.ts`, installed in `main.tsx`): the browser's `invalid` events become a message under
+  each field + red outline + focus on the first + one error toast; `fieldError(id, msg)` for custom checks. Use native
+  `required`/`min`/`type` on fields first; required `Select`s render a hidden input so they're checked too. `ErrorText`
+  also toasts, so failed saves raise an error toast. `<Toaster />` now lives in `App.tsx` (login/register included).
+
+- 2026-12-09: full backend security review (read-only, nothing changed). Verdict: request changes, 3 high (cross-location
+  stock moves via IN/OUT orders, transfer pulls from any location with no role check on POST /api/transfers, Ask views
+  lack security_barrier so an error oracle leaks other locations), 10 medium. Full list with file:line and fixes:
+  Obsidian `Claude Code/Invex Backend Security Review 2026-12-09`. Highs fixed on branch
+  `security-fixes` (see that branch's PROJECT.md); 017 applied to Supabase `invex-sg` 2026-12-09.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

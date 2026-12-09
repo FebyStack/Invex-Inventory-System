@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { toast } from '@/components/Toast';
 
 /**
  * Centered dialog using the app's `.modal` styles. Escape and a click on the backdrop close it, after asking
@@ -68,6 +69,7 @@ export function DiscardBar({ onKeep, onDiscard }: { onKeep: () => void; onDiscar
 /** Red error line used inside dialogs and pages. Renders nothing when `message` is empty.
  *  With `onRetry` (a failed load), it offers "Try again" so the user has a way forward. */
 export function ErrorText({ message, onRetry }: { message?: string; onRetry?: () => void }) {
+  useEffect(() => { if (message) toast(message, 'error'); }, [message]);
   if (!message) return null;
   return (
     <div role="alert" style={{ margin: '0 0 12px', color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>

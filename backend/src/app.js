@@ -3,6 +3,8 @@ const cors = require('cors');
 const path = require('path');
 const config = require('./config/env');
 const { query, hasDbConfig } = require('./config/db');
+const swaggerUi = require('swagger-ui-express');
+const openApi = require('./openapi');
 
 // Import route modules
 const authRoutes = require('../routes/authRoute');
@@ -39,6 +41,16 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+app.get('/api-docs/openapi.json', (req, res) => res.json(openApi));
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(null, {
+  customSiteTitle: 'Invex API',
+  swaggerOptions: {
+    url: './openapi.json',
+    validatorUrl: null,
+    docExpansion: 'none',
+  },
+}));
 
 // ---------------------
 // Static Files

@@ -30,6 +30,7 @@
     "nodemailer": "^6.9.16",
     "papaparse": "^5.5.3",
     "pg": "^8.20.0",
+    "swagger-ui-express": "^5.0.1",
     "ws": "^8.20.1"
   },
   "devDependencies": {

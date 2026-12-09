@@ -4,7 +4,7 @@ import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
-import { fmtDateTime } from '@/lib/format';
+import { fmtDateTime, humanize } from '@/lib/format';
 
 type Log = {
   id: number; user_id: number | null; username: string | null; full_name: string | null; role: string | null;
@@ -173,11 +173,11 @@ export default function ActivityLogPage() {
           <input type="text" className="form-control" placeholder="Search action, user, details…" aria-label="Search"
             value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
           <Select ariaLabel="User" value={filters.user_id} onChange={(v) => { setPage(0); setFilters((f) => ({ ...f, user_id: v })); }}
-            options={[{ value: '', label: 'All users' }, ...(facets.data?.users.map((u) => ({ value: String(u.id), label: `${u.full_name || u.username} (@${u.username})` })) || [])]} />
+            options={[{ value: '', label: 'All users' }, ...(facets.data?.users.map((u) => ({ value: String(u.id), label: `${u.full_name?.replace(/\s+/g, ' ').trim() || u.username} (@${u.username})` })) || [])]} />
           <Select ariaLabel="Action" value={filters.action} onChange={(v) => { setPage(0); setFilters((f) => ({ ...f, action: v })); }}
-            options={[{ value: '', label: 'All actions' }, ...(facets.data?.actions.map((a) => ({ value: a, label: a })) || [])]} />
+            options={[{ value: '', label: 'All actions' }, ...(facets.data?.actions.map((a) => ({ value: a, label: humanize(a) })) || [])]} />
           <Select ariaLabel="Entity" value={filters.entity_type} onChange={(v) => { setPage(0); setFilters((f) => ({ ...f, entity_type: v })); }}
-            options={[{ value: '', label: 'All entities' }, ...(facets.data?.entities.map((e) => ({ value: e, label: e })) || [])]} />
+            options={[{ value: '', label: 'All entities' }, ...(facets.data?.entities.map((e) => ({ value: e, label: humanize(e) })) || [])]} />
           <input type="date" className="form-control" title="Start date" aria-label="Start date" value={filters.start_date} onChange={setFilter('start_date')} />
           <input type="date" className="form-control" title="End date" aria-label="End date" value={filters.end_date} onChange={setFilter('end_date')} />
         </div>

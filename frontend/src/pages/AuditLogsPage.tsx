@@ -4,6 +4,7 @@ import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
+import { humanize } from '@/lib/format';
 
 type Audit = {
   id: number; table_name: string; record_id: number | string | null; action: 'INSERT' | 'UPDATE' | 'DELETE';
@@ -69,9 +70,9 @@ export default function AuditLogsPage() {
       <section className="page-shell" style={{ paddingTop: 32 }}>
         <div className="list-toolbar audit-filters" style={{ padding: 0, marginBottom: 16, display: 'grid', gridTemplateColumns: 'minmax(180px, 220px) minmax(180px, 220px) minmax(160px, 200px) minmax(160px, 200px) auto', gap: 12, alignItems: 'end', justifyContent: 'start' }}>
           <Select ariaLabel="Table" value={draft.table_name} onChange={(v) => setDraft((f) => ({ ...f, table_name: v }))}
-            options={[{ value: '', label: 'All tables' }, ...TABLES.map((t) => ({ value: t, label: t }))]} />
+            options={[{ value: '', label: 'All tables' }, ...TABLES.map((t) => ({ value: t, label: humanize(t) }))]} />
           <Select ariaLabel="Action" value={draft.action} onChange={(v) => setDraft((f) => ({ ...f, action: v }))}
-            options={[{ value: '', label: 'All actions' }, ...ACTIONS.map((a) => ({ value: a, label: a }))]} />
+            options={[{ value: '', label: 'All actions' }, ...ACTIONS.map((a) => ({ value: a, label: humanize(a) }))]} />
           <input type="date" className="form-control" title="Start date" aria-label="Start date" value={draft.start_date} onChange={set('start_date')} />
           <input type="date" className="form-control" title="End date" aria-label="End date" value={draft.end_date} onChange={set('end_date')} />
           <div style={{ display: 'flex', gap: 8, justifySelf: 'start' }}>

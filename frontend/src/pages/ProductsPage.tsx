@@ -4,6 +4,7 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { getUser, isAdminTier, isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 import StatusBadge, { stockTone } from '../components/StatusBadge';
@@ -196,7 +197,7 @@ export default function ProductsPage() {
         {adjusting && <StockDialog product={adjusting} locations={refs.data?.locations ?? []}
           onClose={() => setAdjusting(null)} onSaved={() => { setAdjusting(null); products.reload(); }} />}
         {deleting && <ConfirmDialog title="Delete product" text={`Are you sure you want to delete ${deleting.name}?`} confirmLabel="Delete" danger
-          onConfirm={() => apiJson(`/products/${deleting.id}`, { method: 'DELETE' }).then(products.reload)} onClose={() => setDeleting(null)} />}
+          onConfirm={() => apiJson(`/products/${deleting.id}`, { method: 'DELETE' }).then(() => { toast(`Product “${deleting.name}” deleted`); products.reload(); })} onClose={() => setDeleting(null)} />}
       </section>
     </>
   );
@@ -257,6 +258,7 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
   function pickUnit(u: (typeof UNITS)[number]) { setUnit(u.v); setUnitText(u.l); setUnitOpen(false); }
   function openUnits() { setUnitOpen(true); setUnitActive(0); }
   function unitKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && unitOpen) { e.stopPropagation(); setUnitOpen(false); return; } // close the list, not the dialog
     if (!unitOpen || unitMatches.length === 0) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); setUnitActive((i) => (i + 1) % unitMatches.length); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setUnitActive((i) => (i - 1 + unitMatches.length) % unitMatches.length); }
@@ -283,12 +285,13 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
     setSaving(true);
     try {
       await apiJson(product ? `/products/${product.id}` : '/products', { method: product ? 'PUT' : 'POST', body: JSON.stringify(body) });
+      toast(`Product “${f.name}” ${product ? 'updated' : 'added'}`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save.'); setSaving(false); }
   }
 
   return (
-    <Modal title={product ? 'Edit product' : 'New product'} onClose={onClose}>
+    <Modal scope="products-page" title={product ? 'Edit product' : 'New product'} onClose={onClose}>
       <form onSubmit={submit}>
         <ErrorText message={error} />
         <div className="form-grid" style={{ gridTemplateColumns: '1fr' }}>
@@ -301,7 +304,8 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
         <div className="form-grid">
           <div className="form-group">
             <label id="prod-locations-label">Locations</label>
-            <div className="multi-select-wrap" ref={pickerRef}>
+            <div className="multi-select-wrap" ref={pickerRef}
+              onKeyDown={(e) => { if (e.key === 'Escape' && pickerOpen) { e.stopPropagation(); setPickerOpen(false); pickerRef.current?.querySelector('button')?.focus(); } }}>
               <button type="button" className="form-control multi-select-btn" aria-labelledby="prod-locations-label" aria-describedby="prod-locations-value" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)} disabled={!!product}>
                 <span id="prod-locations-value">{pickerLabel}</span>
                 <svg aria-hidden="true" width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 1l4 4 4-4" /></svg>
@@ -462,12 +466,13 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
     setSaving(true);
     try {
       await apiJson(`/products/${product.id}/adjust-stock`, { method: 'POST', body: JSON.stringify({ changes }) });
+      toast(`Stock updated for “${product.name}”`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save changes.'); setSaving(false); }
   }
 
   return (
-    <Modal title="Adjust stock" onClose={onClose} width={680}>
+    <Modal scope="products-page" title="Adjust stock" onClose={onClose} width={680}>
       <form onSubmit={submit}>
         <div style={{ padding: '0 0 12px', color: 'var(--fg-3)', fontSize: 12 }}>
           <div style={{ color: 'var(--fg-1)', fontSize: 14, fontWeight: 500 }}>{product.name}</div>

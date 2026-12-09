@@ -186,7 +186,8 @@ body.light .invex-select-menu { background: #FFFFFF; box-shadow: 0 16px 36px -16
 .invex-select-option:hover, .invex-select-option.active { background: var(--hover); color: var(--fg-1); }
 .invex-select-option.selected { color: var(--fg-1); }
 .invex-select-option.disabled { opacity: 0.45; cursor: not-allowed; }
-.invex-select-option-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Wrap long labels ("OTHER — Other reason — see notes field") instead of cutting them off. */
+.invex-select-option-label { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
 .invex-select-empty { padding: 10px; font-size: 12px; color: var(--fg-4); }
 
 
@@ -218,3 +219,34 @@ body.light .skel::after {
 }
 .skel-row td { height: 53px; padding: 12px 16px; vertical-align: middle; }
 .page-loading-skel { width: 100%; }
+
+/* ---- Toasts (components/Toast.tsx) ---- */
+.toast-region {
+  position: fixed; right: 20px; bottom: 20px; z-index: 1200;
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-end;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: 10px;
+  max-width: min(360px, calc(100vw - 40px));
+  padding: 10px 8px 10px 14px;
+  border: 1px solid var(--border-strong); border-radius: 8px;
+  background: #131418; color: var(--fg-1);
+  box-shadow: 0 16px 36px -16px rgba(0,0,0,0.65);
+  font-size: 13px; line-height: 1.35;
+  animation: toast-in 180ms ease-out;
+}
+body.light .toast { background: #FFFFFF; box-shadow: 0 16px 36px -16px rgba(0,0,0,0.2); }
+.toast svg { flex: 0 0 auto; }
+.toast-success svg { color: var(--success); }
+.toast-error svg { color: var(--danger); }
+.toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-close {
+  flex: 0 0 auto; width: 24px; height: 24px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--fg-3); font-size: 16px; line-height: 1; cursor: pointer;
+}
+.toast-close:hover, .toast-close:focus-visible { background: var(--hover); color: var(--fg-1); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+@media (max-width: 640px) { .toast-region { left: 12px; right: 12px; bottom: 12px; align-items: stretch; } .toast { max-width: none; } }

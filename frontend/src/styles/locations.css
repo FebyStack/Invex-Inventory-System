@@ -344,23 +344,6 @@
 }
 .locations-page .form-grid .span-2 { grid-column: 1 / -1; }
 
-.locations-page .color-picker {
-  display: flex;
-  gap: 8px;
-}
-.locations-page .color-picker .swatch {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  cursor: pointer;
-  border: 2px solid transparent;
-  outline: none;
-  box-shadow: none;
-}
-.locations-page .color-picker .swatch.selected {
-  border-color: var(--fg-1);
-  outline: 1px solid var(--border);
-}
 
 .toggle-bar {
   display: inline-flex;

@@ -63,7 +63,8 @@ function AreaChart({ series, days }: { series: Point[]; days: number }) {
   const label = `Units in and out per day, last ${days} days`;
   if (n === 0) return <div className="empty-state" style={{ height: 200, display: 'grid', placeItems: 'center' }}>No stock movement in the last {days} days.</div>;
   const inData = series.map((p) => p.in), outData = series.map((p) => p.out);
-  const max = Math.max(...inData, ...outData, 1);
+  // Round the top up to a multiple of 3 so the four gridline labels are whole, distinct numbers (was "1, 1, 0, 0").
+  const max = Math.ceil(Math.max(...inData, ...outData, 1) / 3) * 3;
   const pad = { t: 12, r: 8, b: 24, l: 32 };
   const cw = w - pad.l - pad.r, ch = h - pad.t - pad.b;
   const xAt = (i: number) => pad.l + (n === 1 ? cw / 2 : (i / (n - 1)) * cw);
@@ -71,7 +72,7 @@ function AreaChart({ series, days }: { series: Point[]; days: number }) {
   const toPath = (pts: number[][]) => pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(' ');
   const inPts = xy(inData), outPts = xy(outData);
   const area = `${toPath(inPts)} L${inPts[n - 1][0]},${pad.t + ch} L${inPts[0][0]},${pad.t + ch} Z`;
-  const ticks = [max, Math.round(max * 0.66), Math.round(max * 0.33), 0];
+  const ticks = [max, (max / 3) * 2, max / 3, 0];
   const labelCount = Math.min(5, n);
   const dayIdx = Array.from({ length: labelCount }, (_, i) => Math.round((i / Math.max(labelCount - 1, 1)) * (n - 1)));
   const day = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });

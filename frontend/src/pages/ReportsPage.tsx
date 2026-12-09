@@ -209,11 +209,11 @@ export default function ReportsPage() {
           <table>
             <thead><tr><th>Date</th><th>Product</th><th>Location</th><th style={right}>Qty</th><th>Type</th><th>By</th><th>Notes</th></tr></thead>
             <tbody>
-              {!movements.error && movements.data?.slice(movePage * 50, (movePage + 1) * 50).map((m) => {
+              {!movements.error && movements.data?.slice(movePage * 50, (movePage + 1) * 50).map((m, idx) => {
                 const date = new Date(m.movement_date);
                 const positive = m.quantity_change > 0;
                 return (
-                  <tr key={m.movement_id}>
+                  <tr key={`${m.source_type}-${m.movement_id}-${idx}`}>{/* ids repeat across orders, adjustments and transfers */}
                     <td style={{ color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
                       {fmtDateTime(date)}
                     </td>

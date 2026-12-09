@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { getUser } from '@/lib/session';
 import { ErrorText, Modal } from '@/components/Modal';
+import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 
@@ -15,6 +16,10 @@ const needsLocation = (u: User) => u.role !== 'super_admin' && u.location_id == 
 const emptyForm: Form = { username: '', full_name: '', email: '', password: '', role: 'staff', location_id: '' };
 
 /** Super admins create every account here, and assign each staff member or sub-admin a location. */
+const locationCell = (u: User) => u.role === 'super_admin' ? <span className="muted">All locations</span>
+  : needsLocation(u) ? <span className="status-badge tone-warn">No location</span>
+  : u.location_name;
+
 export default function UsersPage() {
   const me = getUser();
   const [users, setUsers] = useState<User[] | null>(null);
@@ -44,7 +49,7 @@ export default function UsersPage() {
           <p>Create accounts and assign each person a location. People without one can sign in but can't use the inventory.</p>
         </div>
         <div className="header-actions">
-          <button className="btn btn-accent" onClick={() => setEditing('new')}>New user</button>
+          <button className="btn btn-accent" onClick={() => setEditing('new')}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>New user</button>
         </div>
       </header>
       <section className="page-shell" style={{ paddingTop: 24 }}>
@@ -59,22 +64,20 @@ export default function UsersPage() {
           {!users && !error ? <table className="list-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Location</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'60%',lines:2},{w:'70%'},{w:'45%'},{w:'55%'},{w:90,right:true}]} /></tbody></table>
           : !users ? <div className="list-loading">{error || 'Could not load users.'}</div> : (
             <table className="list-table">
-              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Location</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+              <thead><tr><th>Name</th><th className="col-wide">Email</th><th className="col-wide">Role</th><th className="col-wide">Location</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
               <tbody>
                 {users.map((u) => (
                   <tr key={u.id}>
-                    <td><div className="name">{u.full_name}</div><div className="sub">{u.username}</div></td>
-                    <td className="muted">{u.email || '—'}</td>
-                    <td>{roleLabel(u.role)}</td>
-                    <td>{u.role === 'super_admin' ? <span className="muted">All locations</span>
-                      : needsLocation(u) ? <span className="status-badge tone-warn">No location</span>
-                      : u.location_name}</td>
+                    <td><div className="name">{u.full_name}</div><div className="sub">{u.username}</div><div className="sub only-narrow">{roleLabel(u.role)}</div><div className="only-narrow" style={{ margin: '4px 0' }}>{locationCell(u)}</div>{u.email && <div className="sub only-narrow" title={u.email}>{u.email}</div>}</td>
+                    <td className="muted col-wide">{u.email || '—'}</td>
+                    <td className="col-wide">{roleLabel(u.role)}</td>
+                    <td className="col-wide">{locationCell(u)}</td>
                     <td className="right">
                       <span className="row-actions">
                         {needsLocation(u)
                           ? <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditing(u)}>Assign</button>
-                          : <button type="button" className="action-btn edit-btn" title="Edit user" aria-label={`Edit ${u.full_name || u.username}`} onClick={() => setEditing(u)}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg></button>}
-                        {u.id !== me?.id && <button type="button" className="action-btn delete-btn" title="Delete user" aria-label={`Delete ${u.full_name || u.username}`} onClick={() => setDeleting(u)}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg></button>}
+                          : <button type="button" className="action-btn edit-btn" title="Edit user" aria-label={`Edit ${u.full_name || u.username}`} onClick={() => setEditing(u)}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg></button>}
+                        {u.id !== me?.id && <button type="button" className="action-btn delete-btn" title="Delete user" aria-label={`Delete ${u.full_name || u.username}`} onClick={() => setDeleting(u)}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg></button>}
                       </span>
                     </td>
                   </tr>
@@ -111,6 +114,7 @@ function UserDialog({ user, locations, onClose, onSaved }: { user: User | null; 
     if (f.password) body.password = f.password; // blank on edit keeps the current password
     try {
       await apiJson(user ? `/users/${user.id}` : '/users', { method: user ? 'PUT' : 'POST', body: JSON.stringify(body) });
+      toast(`User @${body.username} ${user ? 'updated' : 'added'}`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save.'); }
     finally { setSaving(false); }
@@ -154,7 +158,7 @@ function DeleteDialog({ user, onClose, onDeleted }: { user: User; onClose: () =>
   const [busy, setBusy] = useState(false);
   async function remove() {
     setBusy(true); setError('');
-    try { await apiJson(`/users/${user.id}`, { method: 'DELETE' }); onDeleted(); }
+    try { await apiJson(`/users/${user.id}`, { method: 'DELETE' }); toast(`User @${user.username} deleted`); onDeleted(); }
     catch (err: any) { setError(err.message || 'Could not delete.'); setBusy(false); }
   }
   return (

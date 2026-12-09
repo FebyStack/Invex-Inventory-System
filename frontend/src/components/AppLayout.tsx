@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmDialog } from '@/components/Modal';
 import NoLocationDialog from '@/components/NoLocationDialog';
 import NotificationsBell from '@/components/NotificationsBell';
+import { Toaster } from '@/components/Toast';
 import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
 
 /** One outline icon family (Lucide paths, 24px grid, stroke drawn by sidebar.css). */
@@ -114,7 +115,7 @@ export default function AppLayout() {
         {!noLocation && <AskTrigger onClick={() => setAskOpen(true)} />}
       </div>
       <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
-      <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`} onMouseEnter={() => setExpanded(true)} onMouseLeave={() => { setExpanded(false); setMenuOpen(false); }}>
+      <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''} ${menuOpen ? 'menu-open' : ''}`} onMouseEnter={() => setExpanded(true)} onMouseLeave={() => { setExpanded(false); setMenuOpen(false); }}>
         <div className="sidebar-header">
           <button className="mobile-close-btn" onClick={()=>setMobileOpen(false)} aria-label="Close menu"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
           <div className="logo-container"><img draggable={false} src="/assets/logo.png" alt="Invex Logo" className="logo-image" /><div className="logo-text-wrapper"><span className="logo-text">Invex</span></div></div>
@@ -164,6 +165,7 @@ export default function AppLayout() {
       />
     )}
     {noLocation && <NoLocationDialog onSignOut={logout} />}
+    <Toaster />
     </>
   );
 }

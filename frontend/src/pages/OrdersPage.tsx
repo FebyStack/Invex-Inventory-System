@@ -4,6 +4,7 @@ import { useLoad } from '@/lib/useLoad';
 import { getUser, isSuperAdmin } from '@/lib/session';
 import { fmtDate } from '@/lib/format';
 import { ErrorText, Modal } from '@/components/Modal';
+import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 import Pager from '@/components/Pager';
@@ -216,12 +217,13 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
           })),
         }),
       });
+      toast('Order created');
       onSaved();
     } catch (err: any) { setError(err.message || 'Failed to create order.'); setSaving(false); }
   }
 
   return (
-    <Modal title="New order" onClose={onClose}>
+    <Modal scope="orders-page" title="New order" onClose={onClose}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error || scoped.error} />

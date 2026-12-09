@@ -4,6 +4,7 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 
 /** A table row that acts like a button: click, Enter or Space runs `fn`; Tab reaches it. */
@@ -14,7 +15,7 @@ const rowAction = (fn: () => void, label: string) => ({
   'aria-label': label,
   className: 'row-action',
 });
-import { colorName } from '@/lib/colorNames';
+import ColorPicker from '@/components/ColorPicker';
 import { Skeleton, SkeletonCards, TableSkeletonRows } from '@/components/Skeleton';
 import StatusBadge, { stockTone } from '../components/StatusBadge';
 
@@ -341,7 +342,7 @@ export default function LocationsPage() {
         {deleting && (
           <ConfirmDialog title="Delete location?" danger confirmLabel="Delete"
             text={<>Are you sure you want to delete <strong>"{deleting.name}"</strong>?</>}
-            onConfirm={async () => { await apiJson(`/locations/${deleting.id}`, { method: 'DELETE' }); select('all'); reload(); }}
+            onConfirm={async () => { await apiJson(`/locations/${deleting.id}`, { method: 'DELETE' }); toast(`Location “${deleting.name}” deleted`); select('all'); reload(); }}
             onClose={() => setDeleting(null)} />
         )}
       </section>
@@ -375,12 +376,13 @@ function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClo
         }),
       });
       setCreated(`${r.data.name} · ${r.data.code}`);
+      toast(`Location “${r.data.name}” added`);
       setTimeout(onSaved, 700);
     } catch (err: any) { setError(err.message || 'Failed to create location.'); setSaving(false); }
   }
 
   return (
-    <Modal title="New location" onClose={onClose} width={480}>
+    <Modal scope="locations-page" title="New location" onClose={onClose} width={480}>
       {created ? <CheckBlock title="Location created" sub={created} /> : (
         <form onSubmit={submit}>
           <p style={subtitleStyle}>Add a warehouse, store, or storeroom</p>
@@ -403,13 +405,7 @@ function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClo
               <input type="text" id="al-province" className="form-control" placeholder="Zamboanga del Sur" value={f.province} onChange={set('province')} /></div>
             <div className="form-group"><label htmlFor="al-postal">Postal code</label>
               <input type="text" id="al-postal" className="form-control" placeholder="7000" maxLength={10} value={f.postal_code} onChange={set('postal_code')} /></div>
-            <div className="form-group span-2"><label id="al-color-label">Color</label>
-              <div className="color-picker" role="group" aria-labelledby="al-color-label">
-                {SWATCHES.map((c) => (
-                  <button key={c} type="button" className={`swatch${c === color ? ' selected' : ''}`} style={{ background: c }}
-                    aria-label={colorName(c)} aria-pressed={c === color} onClick={() => setColor(c)} />
-                ))}
-              </div></div>
+            <div className="form-group span-2"><ColorPicker id="al-color" label="Color" colors={SWATCHES} value={color} onChange={setColor} /></div>
           </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
@@ -454,12 +450,13 @@ function ImportStockDialog({ products, locations, active, onClose, onDone }: {
         title: `Imported ${fmt(r.data.total_units)} units`,
         sub: `${product ? product.name : ''} · ${allocations.length} location${allocations.length === 1 ? '' : 's'}`,
       });
+      toast(`Imported ${fmt(r.data.total_units)} units${product ? ` of “${product.name}”` : ''}`);
       setTimeout(onDone, 800);
     } catch (err: any) { setError(err.message || 'Failed to import stock.'); setSaving(false); }
   }
 
   return (
-    <Modal title={active === 'all' ? 'Import stock' : 'Receive stock'} onClose={onClose} width={560}>
+    <Modal scope="locations-page" title={active === 'all' ? 'Import stock' : 'Receive stock'} onClose={onClose} width={560}>
       {done ? <CheckBlock title={done.title} sub={done.sub} /> : (
         <form onSubmit={submit}>
           <p style={subtitleStyle}>Receive units into one or many locations</p>

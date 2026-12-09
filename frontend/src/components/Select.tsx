@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 export type SelectOption = { value: string; label: string; disabled?: boolean };
 
@@ -49,7 +50,7 @@ export default function Select({ id, name, value, onChange, options, placeholder
         width: r.width,
         maxHeight: maxH,
         ...(openUp ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }),
-        zIndex: 1000,
+        zIndex: 1100, // above .modal (1000)
       });
     };
     place();
@@ -91,7 +92,8 @@ export default function Select({ id, name, value, onChange, options, placeholder
       if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); setOpen(true); }
       return;
     }
-    if (e.key === 'Escape') { e.preventDefault(); setOpen(false); triggerRef.current?.focus(); }
+    // Escape closes only this menu, not a surrounding Modal (which listens on document).
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOpen(false); triggerRef.current?.focus(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
     else if (e.key === 'Home') { e.preventDefault(); setActive(options.findIndex((o) => !o.disabled)); }
@@ -127,7 +129,8 @@ export default function Select({ id, name, value, onChange, options, placeholder
           <polyline points="6 9 12 15 18 9" />
         </svg>
       </button>
-      {open && (
+      {/* Portal to <body>: a transformed or scrolling ancestor (.modal-content) would offset and clip a fixed menu. */}
+      {open && createPortal(
         <div ref={listRef} id={listId} className="invex-select-menu" role="listbox" aria-label={ariaLabel} tabIndex={-1} style={menuStyle}>
           {options.map((opt, i) => {
             const isSel = opt.value === value;
@@ -143,12 +146,13 @@ export default function Select({ id, name, value, onChange, options, placeholder
                 onMouseDown={(e) => { e.preventDefault(); if (!opt.disabled) choose(opt.value); }}
               >
                 <span className="invex-select-option-label">{opt.label}</span>
-                {isSel && <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>}
+                {isSel && <svg style={{ flex: '0 0 auto' }} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>}
               </div>
             );
           })}
           {options.length === 0 && <div className="invex-select-empty">No options</div>}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

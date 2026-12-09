@@ -9,6 +9,7 @@ import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 import Pager from '@/components/Pager';
 import StatusBadge from '../components/StatusBadge';
+import { fieldError } from '@/lib/formErrors';
 
 // Field names follow GET /api/orders and /api/products (same as frontend-legacy/js/orders.js).
 type OrderType = 'IN' | 'OUT' | 'TRANSFER';
@@ -199,6 +200,8 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (!items.length) return fieldError('items-list', 'Add at least one item.');
+    if (showSource && showDest && source === dest) return fieldError('destination_location_id', 'Pick a different location than the source.');
     setSaving(true); setError('');
     try {
       await apiJson('/orders', {
@@ -243,14 +246,14 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
             {showSource && (
               <div className="form-group">
                 <label htmlFor="source_location_id">Source</label>
-                <Select id="source_location_id" value={source} onChange={setSource}
+                <Select id="source_location_id" required value={source} onChange={setSource}
                   options={[{ value: '', label: 'Select source…' }, ...locations.map((l) => ({ value: String(l.id), label: l.name }))]} />
               </div>
             )}
             {showDest && (
               <div className="form-group">
                 <label htmlFor="destination_location_id">Destination</label>
-                <Select id="destination_location_id" value={dest} onChange={setDest}
+                <Select id="destination_location_id" required value={dest} onChange={setDest}
                   options={[{ value: '', label: 'Select destination…' }, ...locations.map((l) => ({ value: String(l.id), label: l.name }))]} />
               </div>
             )}

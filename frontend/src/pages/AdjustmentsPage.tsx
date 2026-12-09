@@ -6,6 +6,7 @@ import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import { Skeleton, SkeletonCards } from '@/components/Skeleton';
 import { fmtDateTime } from '@/lib/format';
+import { fieldError } from '@/lib/formErrors';
 
 // Field names follow GET /api/adjustments, /api/locations/inventory-matrix and /api/reason-codes
 // (same as frontend-legacy/js/adjustments.js).
@@ -287,11 +288,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!productId) {
-      setError('Please pick a product from the search list.');
-      searchRef.current?.focus();
-      return;
-    }
+    if (!productId) return fieldError('product_search', 'Pick a product from the search list.');
     setSaving(true); setError('');
     try {
       await apiJson('/adjustments', {
@@ -320,7 +317,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
             <label htmlFor="product_search">Product</label>
             <div className="combobox" id="product-combobox">
               <input
-                ref={searchRef} type="text" id="product_search" className="form-control"
+                ref={searchRef} type="text" id="product_search" className="form-control" required
                 placeholder="Search product by name or SKU…" autoComplete="off" spellCheck={false}
                 role="combobox" aria-expanded={open} aria-controls="product-suggestions" aria-autocomplete="list"
                 value={query}

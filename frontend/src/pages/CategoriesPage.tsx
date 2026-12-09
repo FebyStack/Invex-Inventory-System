@@ -6,6 +6,7 @@ import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
 import ColorPicker from '@/components/ColorPicker';
 import { TableSkeletonRows } from '@/components/Skeleton';
+import { fieldError } from '@/lib/formErrors';
 
 // GET /api/categories returns each category with product_count and total_value.
 type Category = { id: number; name: string; description: string | null; color: string | null; product_count: number | string | null; total_value: number | string | null };
@@ -146,7 +147,7 @@ function CategoryDialog({ cat, onClose, onSaved }: { cat: Category | null; onClo
   async function submit(e: FormEvent) {
     e.preventDefault();
     const payload = { name: name.trim(), description: description.trim() || null, color };
-    if (!payload.name) return;
+    if (!payload.name) return fieldError('cat-name', 'Enter a category name.');
     setSaving(true); setError('');
     try {
       await apiJson(cat ? `/categories/${cat.id}` : '/categories', { method: cat ? 'PUT' : 'POST', body: JSON.stringify(payload) });

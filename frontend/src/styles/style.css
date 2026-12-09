@@ -1011,3 +1011,18 @@ img, svg, video, canvas { max-width: 100%; height: auto; }
   .stack-table td:first-child { justify-content: flex-start; text-align: left !important; }
   .stack-table td:first-child::before { content: none; }
 }
+
+/* ── Field errors (lib/formErrors.ts) ── */
+.form-control[aria-invalid="true"],
+.form-control[aria-invalid="true"]:hover,
+.auth-field-input[aria-invalid="true"] { border-color: var(--danger) !important; }
+.auth-field:has([aria-invalid="true"]) .auth-field-label { color: var(--danger); }
+.form-control[aria-invalid="true"]:focus { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 22%, transparent); }
+.field-error {
+  margin: 6px 0 0; color: var(--danger); font-size: 12.5px; line-height: 1.4;
+  display: flex; gap: 6px; align-items: flex-start;
+}
+.field-error::before {
+  content: ''; flex: 0 0 auto; width: 13px; height: 13px; margin-top: 2px; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7.5v5.5M12 16.5h.01'/%3E%3C/svg%3E") center / contain no-repeat;
+}

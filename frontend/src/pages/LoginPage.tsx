@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { apiJson } from "@/lib/api";
 import { clearSession, setSession } from "@/lib/session";
 import ParticleWave from "@/components/ParticleWave";
+import { toast } from "@/components/Toast";
 
 export default function LoginPage() {
   const [identifier, setIdentifier] = useState("");
@@ -34,6 +35,7 @@ export default function LoginPage() {
       navigate("/dashboard", { replace: true });
     } catch (err: any) {
       setError(err.message || "Sign-in failed. Please try again.");
+      toast(err.message || "Sign-in failed. Please try again.", "error");
     } finally {
       setLoading(false);
     }

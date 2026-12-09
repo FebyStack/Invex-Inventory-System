@@ -197,7 +197,7 @@ async function ask({ user, question, history, choice, retry, rejected }) {
     const source = { tool: tool.name, label: tool.label, private: false, params: {}, link: null };
     if (tool.name === 'general_help') {
       via = 'help';
-      const answer = await answerHelp({ question, lang, role: user.role });
+      const answer = await answerHelp({ question, role: user.role });
       return answer ? reply('answered', answer, { source, aiWritten: true }) : cantAnswer();
     }
     via = 'sql';
@@ -230,7 +230,7 @@ async function ask({ user, question, history, choice, retry, rejected }) {
     };
     const answer = rows.length === 0
       ? line('sql_no_rows', lang)
-      : (await askSql.answerRows({ question, lang, rows, columns: result.columns }))
+      : (await askSql.answerRows({ question, rows, columns: result.columns }))
         ?? line('found', lang, { n: rows.length, label: 'Invex data' });
     await save(tool.name, {}, answer);
     return reply(rows.length === 0 ? 'no_rows' : 'answered', answer, ran);

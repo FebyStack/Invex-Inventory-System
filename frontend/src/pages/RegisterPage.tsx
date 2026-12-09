@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { apiJson } from "@/lib/api";
 import PasswordField from "@/components/PasswordField";
+import ParticleWave from "@/components/ParticleWave";
 
 export default function RegisterPage() {
   const [f, setF] = useState({
@@ -52,6 +53,7 @@ export default function RegisterPage() {
 
   return (
     <div className="auth-page min-h-screen w-full flex items-center justify-center px-4 py-8 relative overflow-hidden bg-[var(--bg)] text-[var(--fg-1)] font-sans">
+      <ParticleWave />
 <div className="relative z-[1] w-full max-w-[400px]">
         <div className="flex items-center gap-2.5 mb-2">
           <img

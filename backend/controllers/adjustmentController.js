@@ -80,17 +80,14 @@ exports.createAdjustment = async (req, res, next) => {
       });
     }
 
-    // Lock non-super-admins to their assigned location. For a TRANSFER it's
-    // enough that one side is theirs.
+    // Lock non-super-admins to their assigned location. A TRANSFER moves stock out of location_id, so that side must
+    // be theirs; the destination may be any location.
     if (req.user.role !== 'super_admin') {
       const ownLoc = req.user.location_id;
       if (ownLoc == null) {
         return res.status(403).json({ success: false, code: 'NO_LOCATION_ASSIGNMENT', message: 'Your account has no location assigned yet.' });
       }
-      const fromInt = parseInt(location_id, 10);
-      const toInt = adjustment_type === 'TRANSFER' ? parseInt(to_location_id, 10) : null;
-      const touchesOwn = fromInt === ownLoc || toInt === ownLoc;
-      if (!touchesOwn) {
+      if (parseInt(location_id, 10) !== ownLoc) {
         return res.status(403).json({
           success: false,
           code: 'LOCATION_FORBIDDEN',

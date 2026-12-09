@@ -95,20 +95,18 @@ exports.createTransfer = async (req, res, next) => {
       });
     }
 
-    // Sub-admins can only initiate a transfer that involves their location
-    // on one of the two sides.
+    // Non-super-admins can only send stock out of their own location (to any location). Pulling from another
+    // location takes someone there, or a super admin.
     if (req.user.role !== 'super_admin') {
       const ownLoc = req.user.location_id;
       if (ownLoc == null) {
         return res.status(403).json({ success: false, code: 'NO_LOCATION_ASSIGNMENT', message: 'Your account has no location assigned yet.' });
       }
-      const fromInt = parseInt(from_location_id, 10);
-      const toInt = parseInt(to_location_id, 10);
-      if (fromInt !== ownLoc && toInt !== ownLoc) {
+      if (parseInt(from_location_id, 10) !== ownLoc) {
         return res.status(403).json({
           success: false,
           code: 'LOCATION_FORBIDDEN',
-          message: 'You can only create transfers that involve your assigned location.',
+          message: 'You can only send stock out of your assigned location.',
         });
       }
     }

@@ -164,6 +164,24 @@ test('staff see only their location, even when they ask for another', async () =
   assert.deepEqual(boss.rows.map((r) => r.location), ['Store A', 'Store B']);
 });
 
+test('a condition that fails on another location\'s rows cannot leak them through an error (017)', async () => {
+  // Without security_barrier Postgres ran the asker's WHERE before the view's location filter, so 1/0 on a Store B row
+  // turned "error" vs "answer" into a yes/no about Store B. Staff at Store A must get a plain answer either way.
+  const probes = [
+    "SELECT count(*) AS n FROM invex.ask_v_stock WHERE 1/(CASE WHEN sku = 'W-B' THEN 0 ELSE 1 END) = 1",
+    "SELECT count(*) AS n FROM invex.ask_v_stock WHERE 1/(CASE WHEN location = 'Store B' THEN 0 ELSE 1 END) = 1",
+    "SELECT count(*) AS n FROM invex.ask_v_batches WHERE 1/(CASE WHEN location = 'Store B' THEN 0 ELSE 1 END) = 1",
+  ];
+  for (const sql of probes) {
+    assert.equal(validateSql(sql, 'staff').ok, true, sql);
+    const { rows } = await runSql(sql, staffScope());
+    assert.ok(Number(rows[0].n) >= 0, sql);
+  }
+  const { rows } = await db.query(
+    "SELECT count(*)::int AS n FROM pg_class WHERE relname LIKE 'ask\\_v\\_%' AND 'security_barrier=true' = ANY(reloptions)");
+  assert.equal(rows[0].n, Object.keys(VIEWS).length);
+});
+
 test('money views are empty for staff and sub admins even when queried directly', async () => {
   for (const role of ['staff', 'sub_admin']) {
     for (const v of MONEY) {

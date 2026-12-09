@@ -1,6 +1,6 @@
 const { PAGES } = require('./askTools');
 
-const CEB_WORDS = new Set('unsa unsay pila asa kinsa kanus naa wala walay ug og ang nga mga ba kay karon gahapon ugma adto ablihi pakita tan hurot mahurot nabilin mahalin ilan ano saan sino kailan may meron natitira ng yung magkano'.split(' '));
+const CEB_WORDS = new Set('unsa unsay pila asa kinsa kanus naa wala walay ug og ang nga mga ba kay karon gahapon ugma adto ablihi pakita tan hurot mahurot nabilin mahalin ilan ano saan sino kailan meron natitira ng yung magkano unsaon unsang paano pano papaano sa ako ko nako akong imong nimo ka kami kita atong kini kana kadto dili hindi naay adunay mayroon palihug paki pwede puwede mahimo mag pag nag gikan tanan daghan gamay ipakita pakitang ilang lang po'.split(' '));
 
 const words = (text) => String(text || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
@@ -118,7 +118,7 @@ const choiceLabel = (lang, tool, args, window) => {
   return `${base}${at}${w ? ` ${span(lang, w, tool === 'expiring_batches' && args.status !== 'expired' ? 'ahead' : 'past')}` : ''}`;
 };
 
-const chooseSystem = ({ role, today, locationNames, lang, hint }) => [
+const chooseSystem = ({ role, today, locationNames, hint }) => [
   'You choose which one Invex inventory query answers the user\'s question.',
   'Call exactly one tool. If no tool fits, reply in one short sentence without calling a tool.',
   'Never answer from memory.',
@@ -134,7 +134,7 @@ const chooseSystem = ({ role, today, locationNames, lang, hint }) => [
   `The user's role is ${role}.`,
   `The locations the user may ask about: ${(locationNames || []).join(', ') || 'none'}.`,
   'For a tool with a location argument, when the question names no location send "location": "" (never null); that covers every location the user may see.',
-  lang === 'ceb' ? 'Reply language if you reply without a tool: Bisaya.' : '',
+  'If you reply without a tool, reply in the same language as the question: English, Bisaya (Cebuano) or Tagalog.',
   hint ?? '',
 ].filter(Boolean).join('\n');
 

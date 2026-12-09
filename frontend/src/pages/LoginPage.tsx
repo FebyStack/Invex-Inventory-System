@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { apiJson } from "@/lib/api";
 import { clearSession, setSession } from "@/lib/session";
+import ParticleWave from "@/components/ParticleWave";
 
 export default function LoginPage() {
   const [identifier, setIdentifier] = useState("");
@@ -40,6 +41,7 @@ export default function LoginPage() {
 
   return (
     <div className="auth-page min-h-screen w-full flex items-center justify-center px-4 py-6 relative overflow-hidden bg-[var(--bg)] text-[var(--fg-1)] font-sans">
+      <ParticleWave />
       <div className="relative z-[1] w-full max-w-[360px]">
         <div className="flex items-center gap-2.5 mb-2">
           <img

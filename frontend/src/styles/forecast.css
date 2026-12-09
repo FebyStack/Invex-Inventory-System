@@ -28,7 +28,7 @@
 .forecast-page .list-table th,
 .forecast-page .list-table td { white-space: nowrap; }
 .forecast-header { align-items: flex-start; }
-.forecast-header .forecast-actions { margin-left: auto; display: flex; align-items: flex-end; gap: 12px; flex-wrap: nowrap; margin-right: 42px; min-height: 32px; }
+.forecast-header .forecast-actions { margin-left: auto; display: flex; align-items: flex-end; gap: 12px; flex-wrap: nowrap; margin-right: 84px; min-height: 32px; }
 .forecast-header .forecast-actions .forecast-control { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--fg-3); min-width: 170px; }
 .forecast-export-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .forecast-page .forecast-download { display: none; }

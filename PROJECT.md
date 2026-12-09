@@ -422,6 +422,15 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   roles + stock move, Gantt merged to 12 rows). Build with `src/run.sh <fig>:<slug>` (self_check + verify_geometry,
   all 0 findings). The docx now uses these, plus Word Tables 4.1 (requirements) and 4.2 (IPO per module);
   `build_proposal_revised.py` points `DIAGRAMS` at `diagrams-clean`.
+  Evening: ERD redone as 4 parts A–D (`erdkit.py`): all 17 tables in full once, all 31 FKs as row-to-id lines
+  with N/1/0..1 chips, PK/FK/UQ badges; checked against live invex-sg. Docx output is now `Fantastic 4 .docx`
+  (user renamed it); Figures 6a–6d. User froze the DFD and use case figures: do not change them. Figure 4a + its paragraph restored to the user's 15:05
+  version (four roles incl. new hire); the code-accurate role-fix version is kept as `src/*rolefix*.bak`.
+  Later (2026-12-09): user wanted ONE ERD, not parts. `diagrams-clean/src/fig_erd.py` → `invex-erd.png` (3 columns,
+  hubs in the middle, layout searched for fewest crossings, cached in `erd_layout.json`; `ERD_SEARCH=1` re-searches).
+  Swapped into the user's current `~/Downloads/Fantastic 4.pdf` (36 pages) by PDF surgery (Swift + filtered page
+  variants, scratchpad); p10 D, 6.1, 6.2 Keys/Constraints, 6.3 updated. Pages 18 and 36 still say 15 tables / 28 FKs.
+  The docx (`Fantastic 4 .docx`) still has the 4-part ERD.
 
 - 2026-12-09 (branch `dropdown-ui-fixes`, off origin/main 43df58a, not committed): dropdown + toast pass, tested in the
   built-in browser on local copy `invex_ask` (launch.json `invex-dropdown-api` :3150 + `invex-dropdown-dev` :5175;

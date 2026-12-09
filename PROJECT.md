@@ -411,4 +411,27 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   (17 tables, 14 views, 21 triggers, 5 procedures, 10 functions). Whole-system write-up:
   `~/Desktop/Invex/Invex-Documentation.md`; Obsidian `Invex System Documentation`.
 
+- 2026-12-09: revised proposal `~/Desktop/Invex/Fantastic 4 (Updated).docx` (41 pages) brings the Nov 27 proposal in line
+  with the build and adds Section 13 (changes since Nov 27). Built from a patched copy of `build_proposal.py` saved as
+  `~/Desktop/Invex/build_proposal_revised.py` (screenshots 8-14 now the Dec 5 React shots from `defense-deck/shots/`).
+  Same day: all diagrams except the Gantt redrawn to the as-built system (17 tables / 31 FKs read from Supabase,
+  React, Supabase Auth, Forecast, Ask Invex, unbuilt triggers removed). New PNGs + patched scripts in
+  `~/Desktop/Invex/diagrams (Dec 9)/` (`src/`); `docs/diagrams/` untouched. Postman shots are still the Nov 27 ones.
+
+- 2026-12-09 (branch `dropdown-ui-fixes`, off origin/main 43df58a, not committed): dropdown + toast pass, tested in the
+  built-in browser on local copy `invex_ask` (launch.json `invex-dropdown-api` :3150 + `invex-dropdown-dev` :5175;
+  015/016 applied to `invex_ask`). `components/Select.tsx` portals its menu to `<body>` (inside `.modal-content`'s
+  transform it opened offset and clipped) and Escape closes only the menu; the Products Locations/Unit pickers and the
+  Adjustments product search do the same. Long option labels wrap. Collapsed sidebar expands while the account menu is
+  open (`.sidebar.menu-open`; keyboard/touch got a 47px clipped menu). Logs filters show readable labels
+  (`format.ts humanize`). New `components/Toast.tsx`: `toast('…')` after every add/edit/delete (Toaster in AppLayout).
+  Dashboard chart ticks are distinct integers; Reports movement rows have unique keys.
+  Same day, later: `Modal` takes `scope` (the page class) because dialogs are portaled to `<body>` and page-scoped
+  rules (`.categories-page .color-picker`, `.products-page .form-grid`, combobox lists, `.orders-page .modal-content`)
+  had stopped reaching them; category/location swatches rendered 4px wide. New `components/ColorPicker.tsx` (radio
+  group, check on the chosen swatch, color name in the label, color-wheel swatch = native `<input type=color>` for any
+  hex; both endpoints accept `#RRGGBB`). Users row icons were swapped (+ for edit, magnifier for delete): now
+  pencil/trash. On phones `.list-table` columns marked `col-wide` hide and `.only-narrow` lines show in the first cell
+  (Users: Name | Actions).
+
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

@@ -6,7 +6,9 @@ import { createPortal } from 'react-dom';
  * "Discard your changes?" once something inside was edited.
  * Put a `<form>` or `<div className="modal-body">` as children, then a `<div className="modal-footer">`.
  */
-export function Modal({ title, onClose, children, width }: { title: string; onClose: () => void; children: ReactNode; width?: number }) {
+/** `scope`: the page's CSS scope class (e.g. "categories-page"). The dialog is portaled out of the page, so rules like
+ * `.categories-page .color-picker` only reach it when the dialog carries that class too. */
+export function Modal({ title, onClose, children, width, scope }: { title: string; onClose: () => void; children: ReactNode; width?: number; scope?: string }) {
   // Close only when the press also started on the backdrop: selecting text in a field and releasing outside the
   // dialog must not throw away what was typed.
   const pressedBackdrop = useRef(false);
@@ -36,7 +38,7 @@ export function Modal({ title, onClose, children, width }: { title: string; onCl
   // Portal to <body>: `.main-content` is a stacking context (z-index 1), so a modal rendered inside it sits under the
   // fixed sidebar (z-index 100) no matter how high its own z-index is.
   return createPortal(
-    <div className="modal" style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label={title}
+    <div className={scope ? `modal ${scope}` : 'modal'} style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label={title}
       onMouseDown={(e) => { pressedBackdrop.current = e.target === e.currentTarget; }}
       onClick={(e) => { if (pressedBackdrop.current && e.target === e.currentTarget) requestClose(); }}>
       <div className="modal-content" style={width ? { maxWidth: width } : undefined}

@@ -2,6 +2,7 @@ import { useRef, useState, type CSSProperties, type FormEvent, type KeyboardEven
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
+import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import { Skeleton, SkeletonCards } from '@/components/Skeleton';
 import { fmtDateTime } from '@/lib/format';
@@ -269,6 +270,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); openList(); }
       return;
     }
+    if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); return; } // close the list, not the dialog
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const next = e.key === 'ArrowDown' ? Math.min(active + 1, shown.length - 1) : Math.max(active - 1, 0);
@@ -304,12 +306,13 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
           notes: needsNotes ? notes : null,
         }),
       });
+      toast('Adjustment recorded');
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save adjustment.'); setSaving(false); }
   }
 
   return (
-    <Modal title="New adjustment" onClose={onClose}>
+    <Modal scope="adjustments-page" title="New adjustment" onClose={onClose}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error || reasons.error} />

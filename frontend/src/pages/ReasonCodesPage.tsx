@@ -3,6 +3,7 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { fmtDate } from '@/lib/format';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 
@@ -75,7 +76,7 @@ export default function ReasonCodesPage() {
         <ConfirmDialog
           title="Delete reason code" danger confirmLabel="Delete"
           text={`Delete ${deleting.code}? This might fail if the code is in use.`}
-          onConfirm={async () => { await apiJson(`/reason-codes/${deleting.id}`, { method: 'DELETE' }); reload(); }}
+          onConfirm={async () => { await apiJson(`/reason-codes/${deleting.id}`, { method: 'DELETE' }); toast(`Reason code ${deleting.code} deleted`); reload(); }}
           onClose={() => setDeleting(null)}
         />
       )}
@@ -98,6 +99,7 @@ function CodeDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         method: 'POST',
         body: JSON.stringify({ code: code.toUpperCase(), description, adjustment_type: allows }),
       });
+      toast(`Reason code ${code.toUpperCase()} added`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not create the reason code.'); setSaving(false); }
   }

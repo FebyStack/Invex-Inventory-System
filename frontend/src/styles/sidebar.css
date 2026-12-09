@@ -21,7 +21,8 @@
   isolation: isolate;
 }
 
-.sidebar:hover {
+.sidebar:hover,
+.sidebar.menu-open {
   width: var(--sidebar-width);
   background: var(--bg);
   padding: 14px;
@@ -154,7 +155,8 @@
   white-space: nowrap;
 }
 
-.sidebar:hover .logo-text-wrapper {
+.sidebar:hover .logo-text-wrapper,
+.sidebar.menu-open .logo-text-wrapper {
   opacity: 1;
   visibility: visible;
 }
@@ -259,7 +261,8 @@
   transition: opacity var(--transition-speed) ease, visibility var(--transition-speed);
 }
 
-.sidebar:hover .nav-label {
+.sidebar:hover .nav-label,
+.sidebar.menu-open .nav-label {
   opacity: 1;
   visibility: visible;
 }
@@ -284,7 +287,8 @@
   transition: opacity var(--transition-speed) ease;
 }
 
-.sidebar:hover .nav-badge {
+.sidebar:hover .nav-badge,
+.sidebar.menu-open .nav-badge {
   opacity: 1;
   visibility: visible;
 }
@@ -315,7 +319,8 @@
   font-weight: 600;
 }
 
-.sidebar:hover .nav-section-label {
+.sidebar:hover .nav-section-label,
+.sidebar.menu-open .nav-section-label {
   opacity: 1;
   visibility: visible;
 }
@@ -367,7 +372,8 @@
   transition: none;
 }
 
-.sidebar:hover .user-avatar {
+.sidebar:hover .user-avatar,
+.sidebar.menu-open .user-avatar {
   margin-right: 0;
 }
 
@@ -382,7 +388,8 @@
   transition: opacity var(--transition-speed) ease, width var(--transition-speed);
 }
 
-.sidebar:hover .user-info {
+.sidebar:hover .user-info,
+.sidebar.menu-open .user-info {
   opacity: 1;
   visibility: visible;
   width: auto;
@@ -412,7 +419,8 @@
   opacity: 0;
 }
 
-.sidebar:hover .user-chevron {
+.sidebar:hover .user-chevron,
+.sidebar.menu-open .user-chevron {
   opacity: 1;
 }
 
@@ -507,7 +515,8 @@
 }
 .sys-strip .sys-label { color: var(--fg-3); }
 .sys-strip .sys-build { color: var(--accent); }
-.sidebar:hover .sys-strip {
+.sidebar:hover .sys-strip,
+.sidebar.menu-open .sys-strip {
   opacity: 1;
   visibility: visible;
 }
@@ -540,7 +549,7 @@
   }
   .mobile-close-btn { z-index: 151; }
   .sidebar.mobile-open { transform: translateX(0); }
-  .sidebar:hover { width: min(86vw, 300px) !important; }
+  .sidebar:hover, .sidebar.menu-open { width: min(86vw, 300px) !important; }
 
   .sidebar .logo-text-wrapper,
   .sidebar .nav-label,

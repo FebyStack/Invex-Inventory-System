@@ -3,7 +3,8 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
-import { colorName } from '@/lib/colorNames';
+import { toast } from '@/components/Toast';
+import ColorPicker from '@/components/ColorPicker';
 import { TableSkeletonRows } from '@/components/Skeleton';
 
 // GET /api/categories returns each category with product_count and total_value.
@@ -127,7 +128,7 @@ export default function CategoriesPage() {
         {deleting && (
           <ConfirmDialog title="Delete Category" danger confirmLabel="Delete"
             text="Are you sure you want to delete this category? This action cannot be undone."
-            onConfirm={async () => { await apiJson(`/categories/${deleting.id}`, { method: 'DELETE' }); reload(); }}
+            onConfirm={async () => { await apiJson(`/categories/${deleting.id}`, { method: 'DELETE' }); toast(`Category “${deleting.name}” deleted`); reload(); }}
             onClose={() => setDeleting(null)} />
         )}
       </section>
@@ -141,8 +142,6 @@ function CategoryDialog({ cat, onClose, onSaved }: { cat: Category | null; onClo
   const [color, setColor] = useState(() => (cat ? colorFor(cat) : PALETTE[Math.floor(Math.random() * PALETTE.length)]));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  // Keep a saved color outside the palette selectable.
-  const colors = cat && !PALETTE.includes(colorFor(cat)) ? [...PALETTE, colorFor(cat)] : PALETTE;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -151,12 +150,13 @@ function CategoryDialog({ cat, onClose, onSaved }: { cat: Category | null; onClo
     setSaving(true); setError('');
     try {
       await apiJson(cat ? `/categories/${cat.id}` : '/categories', { method: cat ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      toast(`Category “${payload.name}” ${cat ? 'updated' : 'added'}`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save category.'); setSaving(false); }
   }
 
   return (
-    <Modal title={cat ? 'Edit category' : 'New category'} onClose={onClose} width={460}>
+    <Modal scope="categories-page" title={cat ? 'Edit category' : 'New category'} onClose={onClose} width={460}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error} />
@@ -169,13 +169,7 @@ function CategoryDialog({ cat, onClose, onSaved }: { cat: Category | null; onClo
             <textarea id="cat-description" className="form-control" rows={3} placeholder="Devices, peripherals, cables…" value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
           <div className="form-group">
-            <label id="cat-color-label">Color</label>
-            <div className="color-picker" role="group" aria-labelledby="cat-color-label">
-              {colors.map((c) => (
-                <button key={c} type="button" className={`swatch${c === color ? ' selected' : ''}`} style={{ background: c }}
-                  aria-label={colorName(c)} aria-pressed={c === color} onClick={() => setColor(c)} />
-              ))}
-            </div>
+            <ColorPicker id="cat-color" label="Color" colors={PALETTE} value={color} onChange={setColor} />
           </div>
         </div>
         <div className="modal-footer">

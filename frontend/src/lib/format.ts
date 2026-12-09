@@ -7,3 +7,5 @@ export const timeAgo = (date?: string | number | Date | null) => {
   if (!date) return '—'; const s = Math.floor((Date.now() - new Date(date).getTime())/1000);
   if (s < 60) return 'just now'; if (s < 3600) return `${Math.floor(s/60)}m ago`; if (s < 86400) return `${Math.floor(s/3600)}h ago`; return `${Math.floor(s/86400)}d ago`;
 };
+/** "ADJUST_STOCK_BATCH" / "stock_adjustments" → "Adjust stock batch" / "Stock adjustments", for filter labels. */
+export const humanize = (code: string) => { const s = code.replace(/_/g, ' ').toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };

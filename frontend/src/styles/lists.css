@@ -444,3 +444,11 @@ body.light .list-table th { background: #ECEEF2; }
 
 .orders-page.page-shell, .page-pad { padding: 24px 32px 32px; }
 @media (max-width: 768px) { .orders-page.page-shell, .page-pad { padding: 16px; } }
+
+/* Phones: drop secondary table columns (repeated inside the first cell as .only-narrow) so actions stay on screen. */
+.only-narrow { display: none; }
+@media (max-width: 640px) {
+  .list-table:has(.col-wide) { min-width: 0; }
+  .list-table .col-wide { display: none; }
+  .list-table .only-narrow { display: block; max-width: 44vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

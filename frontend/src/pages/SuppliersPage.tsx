@@ -3,6 +3,7 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import { toast } from '@/components/Toast';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 
 // Row shape of GET /api/suppliers ({ success, count, suppliers }) and GET /api/suppliers/:id ({ success, supplier }).
@@ -125,7 +126,7 @@ export default function SuppliersPage() {
         {deleting && (
           <ConfirmDialog title="Delete supplier" danger confirmLabel="Delete"
             text="Delete this supplier? Existing products won't be affected."
-            onConfirm={async () => { await apiJson(`/suppliers/${deleting.id}`, { method: 'DELETE' }); reload(); }}
+            onConfirm={async () => { await apiJson(`/suppliers/${deleting.id}`, { method: 'DELETE' }); toast(`Supplier “${deleting.name}” deleted`); reload(); }}
             onClose={() => setDeleting(null)} />
         )}
       </section>
@@ -148,6 +149,7 @@ function SupplierDialog({ supplier, onClose, onSaved }: { supplier: Supplier | n
     setSaving(true); setError('');
     try {
       await apiJson(supplier ? `/suppliers/${supplier.id}` : '/suppliers', { method: supplier ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      toast(`Supplier “${payload.name}” ${supplier ? 'updated' : 'added'}`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save supplier.'); setSaving(false); }
   }

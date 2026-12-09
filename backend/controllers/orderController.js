@@ -127,23 +127,22 @@ exports.createOrder = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'source_location_id and destination_location_id are required for transfers.' });
     }
 
-    // Non-super-admins can only create orders touching their own location.
-    // For TRANSFER it's enough that one side is theirs (they're routing
-    // stock to/from their warehouse).
+    // Non-super-admins work on their own location only: stock in lands at the destination, stock out and transfers
+    // leave from the source (a transfer may go to any location). Only the side the stock moves at is checked: an OUT
+    // order naming the caller's location as destination would otherwise empty another location's source.
     if (req.user.role !== 'super_admin') {
       const ownLoc = req.user.location_id;
       if (ownLoc == null) {
         return res.status(403).json({ success: false, code: 'NO_LOCATION_ASSIGNMENT', message: 'Your account has no location assigned yet.' });
       }
-      const touches = [source_location_id, destination_location_id]
-        .filter((v) => v != null)
-        .map((v) => parseInt(v, 10));
-      const hasOwn = touches.includes(ownLoc);
-      if (!hasOwn) {
+      const stockLocation = parseInt(order_type === 'IN' ? destination_location_id : source_location_id, 10);
+      if (stockLocation !== ownLoc) {
         return res.status(403).json({
           success: false,
           code: 'LOCATION_FORBIDDEN',
-          message: 'You can only create orders that involve your assigned location.',
+          message: order_type === 'IN'
+            ? 'You can only receive stock into your assigned location.'
+            : 'You can only send stock out of your assigned location.',
         });
       }
     }

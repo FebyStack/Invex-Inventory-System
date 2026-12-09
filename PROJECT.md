@@ -434,4 +434,15 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   pencil/trash. On phones `.list-table` columns marked `col-wide` hide and `.only-narrow` lines show in the first cell
   (Users: Name | Actions).
 
+- 2026-12-09 (branch `security-fixes`, worktree `~/Developer/Invex-secfix`, off origin/main 8e54438, not committed): the
+  three high findings of the backend security review (Obsidian `Claude Code/Invex Backend Security Review 2026-12-09`).
+  Non-super-admins now move stock only at their own location: IN orders must land there, OUT/TRANSFER orders, transfers
+  and TRANSFER adjustments must leave from there (any destination); pulls from another location get 403
+  LOCATION_FORBIDDEN (the transfer form still lists every source, so staff see that message). Ask views are
+  `security_barrier` (012 edited + new `017_ask_views_barrier.sql`) so a 1/0 in the asker's WHERE cannot probe other
+  locations. Tests: `database/tests/locationScope.test.js` + one in `askSql.test.js` (fail on old code, pass now);
+  `pnpm test` 442/443, the one failure (askService "location shorthands", Bisaya vs English line) is already on main.
+  017 applied to Supabase `invex-sg` 2026-12-09 (Febriel said to; verified: 10 views security_barrier, reader still
+  reads all 10, anon/authenticated none, EXPLAIN puts the asker's WHERE above the location filter). The other 10 medium / 14 low findings are not fixed.
+
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

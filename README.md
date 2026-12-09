@@ -39,6 +39,20 @@ Or build it once (`cd frontend && pnpm build`) and the backend serves it on port
 
 Never commit a `.env` file. `backend/.env.example` explains every setting.
 
+## Test the API with Swagger
+
+With the backend running, open [Swagger UI](http://localhost:3000/api-docs/). Expand
+`GET /health` and select **Try it out** → **Execute** to check the connection.
+The OpenAPI server already includes the `/api` prefix.
+
+For protected endpoints, execute `POST /auth/login` with an Invex test account,
+copy the response's `token` into **Authorize**, and then execute the endpoint.
+Swagger uses the account's existing role and location permissions. Write requests
+affect the database connected to the backend, so use a test database for them.
+
+The [OpenAPI JSON](http://localhost:3000/api-docs/openapi.json) can also be imported
+into Postman.
+
 ## The database
 
 `database/database.sql` builds the schema on an empty database. The files in `database/migrations/` are applied

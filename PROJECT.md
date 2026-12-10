@@ -287,8 +287,8 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   A fresh build's schema and grants are identical to before except `idx_batches_expiry` (copy of
   `idx_invex_batches_expiry`), which 004b no longer creates and 018 drops. `pnpm test`: 442/443, the one failure
   (Ask location shorthands, Cebuano reply) also fails on main.
-- Live Supabase (checked 2026-12-10): 018 applied. **The five `sp_*` procedures are still the Nov 29 versions (old 007),
-  not 015's**: no `fn_validate_stock_out`, no batch sync. Apply 015's procedure section to fix (not yet done).
+- Live Supabase (2026-12-10): 018 and 015 applied. Until then the five `sp_*` procedures were the Nov 29 versions
+  (old 007: no `fn_validate_stock_out`, no batch sync); they now match 015. Migration history: 017, 018, 015.
   `vw_batch_drift` shows Keyboard @ Laboratory 1 (stock 28, no batches): tracked, no expiry anywhere, so by design.
 - UI transfers go through `POST /api/adjustments` (type TRANSFER); no page calls `/api/transfers`.
 - Removed 2026-11-27 (nothing required them): the five empty files in `backend/models/utils/`, the unused duplicate

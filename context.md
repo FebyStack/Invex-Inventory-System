@@ -77,7 +77,7 @@ frontend/
   components/              sidebar.html, header.html, modal.html
 database/
   database.sql             base schema
-  migrations/              001_notifications, 002_location_skus, 003_product_notes, 004_user_roles,
+  migrations/              001_notifications, 003_product_notes, 004_user_roles,
                            004b_transfer_adjustments
 postman/                   Invex_Collection.json, Invex_Environment.json
 scripts/smoke-test.sh      end-to-end check

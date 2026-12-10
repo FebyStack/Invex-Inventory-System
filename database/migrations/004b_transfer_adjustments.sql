@@ -1,5 +1,5 @@
 -- 004b: brings a database built from database.sql + 001-004 in line with the working database.
--- Adds transfer adjustments (to_location_id, TRANSFER in two CHECKs), four missing indexes and three reason codes.
+-- Adds transfer adjustments (to_location_id, TRANSFER in two CHECKs), three missing indexes and three reason codes.
 -- Safe to run twice.
 
 ALTER TABLE invex.stock_adjustments
@@ -17,8 +17,6 @@ ALTER TABLE invex.reason_codes
     ADD CONSTRAINT reason_codes_adjustment_type_check
     CHECK (adjustment_type IN ('INCREASE', 'DECREASE', 'BOTH', 'TRANSFER'));
 
-CREATE INDEX IF NOT EXISTS idx_batches_expiry
-    ON invex.product_batches (expiry_date) WHERE is_deleted = FALSE;
 CREATE INDEX IF NOT EXISTS idx_invex_batches_location
     ON invex.product_batches (location_id) WHERE is_deleted = FALSE;
 CREATE INDEX IF NOT EXISTS idx_invex_product_stock_location

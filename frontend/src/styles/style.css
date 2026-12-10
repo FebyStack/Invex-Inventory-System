@@ -64,7 +64,6 @@
 
   /* Layout */
   --sidebar-width: 240px;
-  --sidebar-collapsed: 64px;
   --header-height: 64px;
   --transition-speed: 200ms;
 
@@ -290,20 +289,14 @@ button { cursor: pointer; }
   --content-max: 1400px;
   --content-pad: 32px;
   flex: 1;
-  margin-left: var(--sidebar-collapsed);
+  margin-left: var(--sidebar-width);
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 0;
-  transition: margin-left var(--transition-speed) cubic-bezier(0.4, 0, 0.2, 1);
   min-width: 0;
-  width: calc(100% - var(--sidebar-collapsed));
+  width: calc(100% - var(--sidebar-width));
   background: var(--bg);
-}
-
-/* Push main content when sidebar is expanded */
-body.sidebar-expanded .main-content {
-  margin-left: var(--sidebar-width);
 }
 
 /* Top header */

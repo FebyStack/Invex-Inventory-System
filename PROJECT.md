@@ -281,6 +281,15 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
 - `database/database.sql` builds an empty database with no errors since 2026-12-05 (branch `finish-gaps`: 9 column adds
   made `IF NOT EXISTS`, 13 repeated triggers removed; the built schema is byte-identical to before). Built from the files, the database lacks `stock_adjustments.to_location_id`, `TRANSFER` in two CHECKs and
   four indexes that the live database has; `004b_transfer_adjustments.sql` adds them.
+- SQL scripts de-duplicated 2026-12-10 (branch `db-dedupe`): `database.sql` lost its folded-in soft-delete upgrade
+  (second copies of 5 functions, 9 indexes, 5 views), two old `stock_movements` copies and repeated ALTERs; 002 and 007
+  deleted (database.sql / 015 hold their only copies); `fn_top_movers` lives in 011 only (012's Manila-date body).
+  A fresh build's schema and grants are identical to before except `idx_batches_expiry` (copy of
+  `idx_invex_batches_expiry`), which 004b no longer creates and 018 drops. `pnpm test`: 442/443, the one failure
+  (Ask location shorthands, Cebuano reply) also fails on main.
+- Live Supabase (checked 2026-12-10): 018 applied. **The five `sp_*` procedures are still the Nov 29 versions (old 007),
+  not 015's**: no `fn_validate_stock_out`, no batch sync. Apply 015's procedure section to fix (not yet done).
+  `vw_batch_drift` shows Keyboard @ Laboratory 1 (stock 28, no batches): tracked, no expiry anywhere, so by design.
 - UI transfers go through `POST /api/adjustments` (type TRANSFER); no page calls `/api/transfers`.
 - Removed 2026-11-27 (nothing required them): the five empty files in `backend/models/utils/`, the unused duplicate
   `backend/middleware/uploadMiddleware.js` (routes use `backend/src/middleware/`), `frontend/js/api.js`, `utils.js`,

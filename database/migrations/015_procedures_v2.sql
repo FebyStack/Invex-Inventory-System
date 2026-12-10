@@ -4,8 +4,9 @@
 --   1. moves the batch rules from backend/src/models/stockModel.js into the database (fn_sync_batches, fn_move_batches),
 --      so the procedures and the app's remaining JS paths (order / adjustment reversal, import, TRANSFER orders) share
 --      one definition;
---   2. adds fn_validate_stock_out, the check 007 left as a TODO;
---   3. replaces the five procedures (same names and parameters as 007).
+--   2. adds fn_validate_stock_out, the check the first version left as a TODO;
+--   3. defines the five procedures. The first version (007_procedures.sql, Nov 29) was removed: this file
+--      replaced every procedure in it, with the same names and parameters.
 -- Location SKUs stay in the app: callProcedure's `before` step runs stockModel.ensureLocationSku first, in the same
 -- transaction, so every product_stock row a procedure touches already exists with its SKU.
 -- None of these functions sets search_path: the triggers they fire must run with the caller's. Every name is qualified.

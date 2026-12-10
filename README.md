@@ -60,14 +60,16 @@ after it, in name order.
 
 | Migration | Adds |
 |---|---|
-| 001 – 004b | Notifications, location SKUs, product notes, user roles, transfer adjustments |
+| 001 – 004b | Notifications, product notes, user roles, transfer adjustments |
 | 005 | `audit_logs` and the audit triggers on five tables |
-| 007 | The five stock procedures |
 | 009 | Reporting views: audit trail, low stock, expiring batches |
 | 010 | Forecast: `fn_avg_daily_usage`, `vw_stock_forecast` |
 | 011 – 013 | Ask Invex: `fn_top_movers`, question memory, the `ask_v_*` views, the read-only `invex_ask_reader` login |
 | 014 | Batch quantities catch up with stock; `vw_batch_drift` |
-| 015 | The procedures rewritten to match the app, batch rules as database functions, `fn_validate_stock_out` |
+| 015 | The five stock procedures, batch rules as database functions, `fn_validate_stock_out` |
+| 016 | The four report and lookup functions: `fn_get_available_stock`, `fn_calculate_order_total`, `fn_get_low_stock`, `fn_get_expiring_batches` |
+| 017 | The `ask_v_*` views become security barriers |
+| 018 | Drops `idx_batches_expiry`, a copy of `idx_invex_batches_expiry` |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.

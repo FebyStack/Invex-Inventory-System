@@ -2,6 +2,7 @@
 -- Idempotent. Tests: database/tests/ask.test.js (pnpm test).
 
 -- Units sent out (OUT orders, by source location) in the last p_days days, per product and location.
+-- "Today" is the Asia/Manila date (the database runs on UTC on Supabase).
 -- Only stock rows with a location SKU count; sku is that row's own location SKU. p_location_id NULL = every location.
 CREATE OR REPLACE FUNCTION invex.fn_top_movers(
     p_location_id INTEGER,
@@ -30,7 +31,7 @@ LANGUAGE sql STABLE SET search_path = '' AS $$
                   AND o.is_deleted = FALSE
                   AND o.order_type = 'OUT'
                   AND o.source_location_id = l.id
-                  AND o.order_date::date > CURRENT_DATE - p_days
+                  AND o.order_date::date > (now() AT TIME ZONE 'Asia/Manila')::date - p_days
            ), 0)::BIGINT AS units_out,
            ps.quantity AS on_hand
       FROM invex.active_products p

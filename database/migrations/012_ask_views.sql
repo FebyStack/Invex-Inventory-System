@@ -2,7 +2,7 @@
 -- Each view keeps itself to the asker's location (ask.location_id, empty = every location) and hides soft-deleted rows.
 -- security_barrier keeps the location filter ahead of the asker's own WHERE (017 says why).
 -- Money views also need ask.role = 'super_admin'. The app sets both with set_config(..., true) inside a READ ONLY
--- transaction (backend/services/askSql.js). Also: Ask's "today" is the Asia/Manila date (fn_top_movers below).
+-- transaction (backend/services/askSql.js).
 -- Idempotent. Tests: database/tests/askSql.test.js (pnpm test).
 
 DO $$
@@ -145,42 +145,3 @@ BEGIN
     END LOOP;
 END $$;
 
--- 011's fn_top_movers with "today" as the Asia/Manila date (the database runs on UTC on Supabase).
-CREATE OR REPLACE FUNCTION invex.fn_top_movers(
-    p_location_id INTEGER,
-    p_days        INTEGER DEFAULT 30,
-    p_limit       INTEGER DEFAULT 10,
-    p_slowest     BOOLEAN DEFAULT FALSE
-)
-RETURNS TABLE (
-    product_id    INTEGER,
-    sku           VARCHAR,
-    product_name  VARCHAR,
-    location_id   INTEGER,
-    location_name VARCHAR,
-    units_out     BIGINT,
-    on_hand       INTEGER
-)
-LANGUAGE sql STABLE SET search_path = '' AS $$
-    SELECT m.* FROM (
-    SELECT p.id AS product_id, ps.location_sku AS sku, p.name AS product_name, l.id AS location_id, l.name AS location_name,
-           COALESCE((
-               SELECT SUM(oi.quantity)
-                 FROM invex.order_items oi
-                 JOIN invex.orders o ON o.id = oi.order_id
-                WHERE oi.product_id = p.id
-                  AND oi.is_deleted = FALSE
-                  AND o.is_deleted = FALSE
-                  AND o.order_type = 'OUT'
-                  AND o.source_location_id = l.id
-                  AND o.order_date::date > (now() AT TIME ZONE 'Asia/Manila')::date - p_days
-           ), 0)::BIGINT AS units_out,
-           ps.quantity AS on_hand
-      FROM invex.active_products p
-      JOIN invex.product_stock ps ON ps.product_id = p.id AND ps.location_sku IS NOT NULL
-      JOIN invex.locations l ON l.id = ps.location_id AND l.is_deleted = FALSE
-     WHERE p_location_id IS NULL OR ps.location_id = p_location_id
-    ) m
-     ORDER BY CASE WHEN p_slowest THEN m.units_out ELSE -m.units_out END, m.product_name, m.location_name
-     LIMIT p_limit;
-$$;

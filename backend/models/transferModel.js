@@ -68,28 +68,6 @@ const getTransferLog = async (client, id) => {
 };
 
 /**
- * Insert a location_transfer_logs row. Returns the inserted record.
- */
-const insertTransferLog = async (client, { from_location_id, to_location_id, product_id, batch_id, quantity, transferred_by, notes }) => {
-  const result = await client.query(
-    `INSERT INTO invex.location_transfer_logs
-       (from_location_id, to_location_id, product_id, batch_id, quantity, transferred_by, notes, transferred_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-     RETURNING id, from_location_id, to_location_id, product_id, batch_id, quantity, transferred_by, notes, transferred_at`,
-    [
-      from_location_id,
-      to_location_id,
-      product_id,
-      batch_id || null,
-      quantity,
-      transferred_by,
-      notes || null,
-    ]
-  );
-  return result.rows[0];
-};
-
-/**
  * Soft-delete a transfer log row.
  */
 const softDeleteTransfer = async (id) => {
@@ -107,6 +85,5 @@ module.exports = {
   listTransfers,
   getTransferById,
   getTransferLog,
-  insertTransferLog,
   softDeleteTransfer,
 };

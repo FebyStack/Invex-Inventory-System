@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Behaviour snapshot of every endpoint that changes stock inside a transaction (adjustments, orders, transfers,
+ * Behaviour snapshot of every endpoint that changes stock inside a transaction (adjustments, stock in and out, transfers,
  * set-stock / adjust-stock, import-stock, product create). For each call it records the HTTP status, message,
  * stock change at two sites, and how many connections were left inside an open transaction.
  *
@@ -11,6 +11,7 @@
  *   INVEX_PASS=<password of both> node scripts/stock-behaviour-check.js > before.json
  */
 const { execSync } = require('child_process');
+const { randomUUID } = require('crypto');
 const BASE = process.env.INVEX_URL || 'http://localhost:3100';
 const PW = process.env.INVEX_PASS;
 const DB = process.env.INVEX_DB;
@@ -96,21 +97,27 @@ async function login(username) {
   await step('adj delete TRANSFER', admin, 'DELETE', `/api/adjustments/${a3 && a3.id}`);
   await step('adj delete missing', admin, 'DELETE', '/api/adjustments/99999999');
 
-  // --- orders ---
-  const item = (q) => [{ product_id: P, quantity: q, unit_price: 1 }];
-  const o1 = await step('order IN 4', admin, 'POST', '/api/orders', { order_type: 'IN', destination_location_id: A, items: item(4) });
-  const o2 = await step('order OUT 2', admin, 'POST', '/api/orders', { order_type: 'OUT', source_location_id: A, items: item(2) });
-  const o3 = await step('order TRANSFER 1', admin, 'POST', '/api/orders', { order_type: 'TRANSFER', source_location_id: A, destination_location_id: B, items: item(1) });
-  await step('order OUT too much', admin, 'POST', '/api/orders', { order_type: 'OUT', source_location_id: A, items: item(99999999) });
-  await step('order bad type', admin, 'POST', '/api/orders', { order_type: 'FOO', source_location_id: A, destination_location_id: B, items: item(1) });
-  await step('order no items', admin, 'POST', '/api/orders', { order_type: 'IN', destination_location_id: A, items: [] });
-  await step('order IN no destination', admin, 'POST', '/api/orders', { order_type: 'IN', items: item(1) });
-  await step('order staff other location', staff, 'POST', '/api/orders', { order_type: 'IN', destination_location_id: B, items: item(1) });
-  await step('order staff own location', staff, 'POST', '/api/orders', { order_type: 'IN', destination_location_id: A, items: item(1) });
-  out.push({ name: 'order ref generated', ok: !!(o1 && /^IN-/.test(o1.reference_no)) && !!(o3 && /^TRF-/.test(o3.reference_no)) });
-  await step('order delete IN', admin, 'DELETE', `/api/orders/${o1 && o1.id}`);
-  await step('order delete OUT', admin, 'DELETE', `/api/orders/${o2 && o2.id}`);
-  await step('order delete TRANSFER', admin, 'DELETE', `/api/orders/${o3 && o3.id}`);
+  // --- stock in and stock out ---
+  const move = async (name, token, kind, location_id, data) => {
+    const before = stock();
+    const made_at = new Date().toISOString();
+    const r = await call(token, 'POST', '/api/sync', { device_time: made_at, records: [{ id: randomUUID(), kind, location_id, made_at, live: true, data }] });
+    const [result] = (r.json && r.json.results) || [];
+    const after = stock();
+    out.push({ name, status: r.status, result: result && result.status, code: result && result.code, dA: after[0] - before[0], dB: after[1] - before[1] });
+    return result && result.record && result.record.id;
+  };
+  const item = (quantity) => [{ product_id: P, quantity, expiry: '2099-01-31' }];
+  const o1 = await move('stock in 4', admin, 'stock_in', A, { items: item(4) });
+  const o2 = await move('stock out 2', admin, 'stock_out', A, { reason: 'used', items: item(2) });
+  await move('stock out too much', admin, 'stock_out', A, { reason: 'used', items: item(99999) });
+  await move('stock out no items', admin, 'stock_out', A, { reason: 'used', items: [] });
+  await move('unknown kind', admin, 'foo', A, { items: item(1) });
+  await move('stock in no site', admin, 'stock_in', undefined, { items: item(1) });
+  await move('stock in staff other location', staff, 'stock_in', B, { items: item(1) });
+  await move('stock in staff own location', staff, 'stock_in', A, { items: item(1) });
+  await step('order delete IN', admin, 'DELETE', `/api/orders/${o1}`);
+  await step('order delete OUT', admin, 'DELETE', `/api/orders/${o2}`);
   await step('order delete missing', admin, 'DELETE', '/api/orders/99999999');
 
   // --- transfers ---

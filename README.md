@@ -1,7 +1,7 @@
 # Invex
 
 Inventory for a business with several sites: products, stock per site, batches with expiry dates,
-stock-in / stock-out / transfer orders, stock corrections, alerts, reports, a stock forecast, and **Ask Invex**,
+stock in and stock out (also without a connection), transfers, stock corrections, alerts, reports, a stock forecast, and **Ask Invex**,
 a question box that answers from the data.
 
 Built for an Advanced Database course, so a lot of the work lives in PostgreSQL: stored procedures, triggers,
@@ -77,22 +77,23 @@ after it, in name order.
 |---|---|
 | 001 – 004b | Notifications, product notes, user roles, transfer adjustments |
 | 005 | `audit_logs` and the audit triggers on five tables |
-| 007 | The five stock procedures |
+| 007 | The stock procedures |
 | 009 | Reporting views: audit trail, low stock, expiring batches |
 | 010 | Forecast: `fn_avg_daily_usage`, `vw_stock_forecast` |
 | 011 – 013 | Ask Invex: `fn_top_movers`, question memory, the `ask_v_*` views, the read-only `invex_ask_reader` login |
 | 014 | Batch quantities catch up with stock; `vw_batch_drift` |
 | 015 | The procedures rewritten to match the app, batch rules as database functions, `fn_validate_stock_out` |
-| 016 | The four read functions behind stock, low stock, expiring batches and order totals |
+| 016 | The read functions behind stock, low stock and expiring batches |
 | 017 | The Ask Invex views become security barriers |
 | 018 | `submissions`: a form sent twice moves the stock once |
 | 019 | Roles `admin` and `staff`, `sessions`, `sign_in_tries`, disabled accounts, alerts per site, one code per product |
+| 020 | Records from devices: `submissions.result`, what a stock out was for, `stock_reviews` for what an admin has to look at. Drops the two order procedures and `fn_calculate_order_total` |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
 
-**019 goes live together with the code that uses it**: older code reads a column it removes. Codes that a product had
-only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
+**019 and 020 each go live together with the code that uses them**: older code reads a column 019 removes, and calls the
+procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
 
 ### Stored procedures
 
@@ -101,20 +102,33 @@ does, so a refusal undoes everything.
 
 | Procedure | Used by |
 |---|---|
-| `sp_process_stock_in` | `POST /api/orders` with `order_type: IN` |
-| `sp_process_stock_out` | `POST /api/orders` with `order_type: OUT` |
 | `sp_transfer_stock` | `POST /api/transfers` |
-| `sp_adjust_stock` | `POST /api/adjustments`, the quick stock edits on the Products page, stock import on the Sites page |
+| `sp_adjust_stock` | `POST /api/adjustments`, the quick stock edits on the Products page, stock import on the Sites page, an approved write-off |
 | `sp_soft_delete_product` | `DELETE /api/products/:id` |
 
-Undoing an order or an adjustment, a TRANSFER order and the CSV product import still move stock in JavaScript
-(`backend/src/models/stockModel.js`), using the same database functions for batches.
+Stock in and stock out are saved in JavaScript (`backend/services/records`), because each line names its lots. So are
+undoing an order or an adjustment and the CSV product import (`backend/src/models/stockModel.js`).
 
 ### Audit trail
 
-Every insert, update and delete on `products`, `product_stock`, `orders`, `stock_adjustments` and `users` writes a row
-to `audit_logs` with the old and new values and who did it. The author is the signed-in user: the backend sets
+Every insert, update and delete on `products`, `product_stock`, `orders`, `stock_adjustments`, `stock_reviews` and `users`
+writes a row to `audit_logs` with the old and new values and who did it. The author is the signed-in user: the backend sets
 `app.user_id` for each transaction (`backend/src/utils/transaction.js`, `backend/src/config/db.js`).
+
+## Records from devices
+
+Stock in and stock out are saved on the device first and sent with `POST /api/sync`, so they work without a connection.
+
+- **Once.** Every record has an id made by the device. The server keeps the first answer in `submissions` and gives it
+  again when the record comes back, so sending again is always safe.
+- **Never lost.** A record the person can still change (`live`) is refused with a reason. One made earlier is saved as far
+  as the stock goes, and an admin gets a review (`stock_reviews`) of what did not match. What cannot be saved at all is
+  held, whole, in a review too.
+- **The server decides** who made it and at which site, from the session, and corrects the time with the device's clock.
+- **Damaged and expired** pieces stay in stock until an admin approves the write-off.
+
+`GET /api/sync/snapshot` is all a device may keep: the products and lots of one site, no prices or suppliers. A new kind
+of record is a file in `backend/services/records` with `capability`, `validate` and `apply`, registered in its `index.js`.
 
 ## Tests
 

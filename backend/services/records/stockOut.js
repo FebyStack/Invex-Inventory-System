@@ -1,0 +1,135 @@
+const { HttpError } = require('../../src/utils/transaction');
+const { toId } = require('../../src/utils/ids');
+const { manilaToday } = require('../askTime');
+const { invalid, readText, readItems, openStock, pieces, lotsNamed, saveOrder, showDate, shown } = require('./stock');
+
+// Used and other leave the stock at once. Damaged and expired stay in it until an admin approves the write-off.
+const MOVES = ['used', 'other'];
+const REASONS = [...MOVES, 'damaged', 'expired'];
+
+function validate(data) {
+  if (!REASONS.includes(data?.reason)) throw invalid('Choose a reason.');
+  const note = readText(data.note, 500, 'The note');
+  if (data.reason === 'other' && !note) throw new HttpError(400, 'Say what it was for.', { code: 'NOTE_REQUIRED' });
+  const items = readItems(data, (raw, item) => {
+    const chosen = raw.batch_id !== undefined && raw.batch_id !== null;
+    const batch_id = chosen ? toId(raw.batch_id) : null;
+    if (chosen && !batch_id) throw invalid('Choose a lot from the list.', item);
+    return { batch_id };
+  });
+  return { reason: data.reason, note, items };
+}
+
+/** Takes up to `quantity` pieces from `lots`, in that order, never more than the site has. Returns them by lot. */
+function take(product, lots, quantity) {
+  const taken = [];
+  for (const lot of lots) {
+    const some = Math.min(lot.quantity, quantity - pieces(taken), product.on_hand - product.reported - product.taken);
+    if (some > 0) {
+      lot.quantity -= some;
+      product.taken += some;
+      taken.push({ ...lot, quantity: some });
+    }
+  }
+  return taken;
+}
+
+/** Pieces that already wait to be written off cannot be reported again. */
+async function leaveOutReported(client, locationId, stock) {
+  const { rows } = await client.query(
+    `SELECT product_id, batch_id, sum(quantity)::int AS quantity FROM invex.stock_reviews
+      WHERE kind = 'write_off' AND status = 'waiting' AND location_id = $1 AND product_id = ANY($2::int[]) GROUP BY 1, 2`,
+    [locationId, [...stock.keys()]]);
+  for (const { product_id, batch_id, quantity } of rows) {
+    const product = stock.get(product_id);
+    product.reported += quantity;
+    const lot = product.lots.find((l) => l.id === batch_id);
+    if (lot) lot.quantity = Math.max(0, lot.quantity - quantity);
+  }
+}
+
+/** Throws unless these lots can give the whole line: the person is still there to change it. */
+function mustFit(line, product, { reason, chosen, lots, expired }) {
+  const { item, product_id } = line;
+  const no = (code, message, extra) => new HttpError(409, message, { code, item, product_id, ...extra });
+  const named = line.batch_id || line.lot;
+  const lot = chosen?.lot ?? line.lot ?? undefined;
+  const { name } = product;
+  if (named && !chosen?.quantity) {
+    throw no('LOT_EMPTY', `${lot ? `Lot ${lot}` : 'This lot'} of ${name} is used up. Choose another lot.`, { lot });
+  }
+  if (named && MOVES.includes(reason) && product.track_expiry && expired(chosen)) {
+    throw no('EXPIRED_LOT', `Lot ${lot} of ${name} expired on ${showDate(chosen.expiry)}. Choose another lot.`, { lot, expiry: chosen.expiry });
+  }
+  if (named && reason === 'expired' && !expired(chosen)) {
+    throw no('NOT_EXPIRED', chosen.expiry ? `Lot ${lot} of ${name} is good until ${showDate(chosen.expiry)}.` : `This lot of ${name} has no expiry date.`,
+      { lot, expiry: chosen.expiry });
+  }
+  const left = Math.max(0, Math.min(pieces(lots), product.on_hand - product.reported - product.taken));
+  if (left >= line.quantity) return;
+  if (!named && !left && reason === 'expired') throw no('NOT_EXPIRED', `No expired lot of ${name} is left to report.`);
+  const old = MOVES.includes(reason) && product.lots.find((l) => l.quantity && expired(l));
+  if (!named && !left && old) {
+    throw no('EXPIRED_LOT', `Only expired stock of ${name} is left: lot ${old.lot} expired on ${showDate(old.expiry)}.`, { lot: old.lot, expiry: old.expiry });
+  }
+  throw no('NOT_ENOUGH', left ? `Only ${left} left of ${name}${lot ? ` in lot ${lot}` : ''}.` : `No ${name} left at this site.`, { left, lot });
+}
+
+async function apply(client, { user, record, mode, now, approver }) {
+  const { reason, items } = record.data;
+  const live = mode === 'live';
+  const moves = MOVES.includes(reason);
+  const today = manilaToday(live ? now : record.made_at);
+  const expired = (lot) => Boolean(lot.expiry) && lot.expiry < today;
+  const stock = await openStock(client, record.location_id, items);
+  if (!moves) await leaveOutReported(client, record.location_id, stock);
+
+  const reviews = [];
+  const pick = (line) => {
+    const product = stock.get(line.product_id);
+    const chosen = product.lots.find((l) => l.id && l.id === line.batch_id) || (line.lot && lotsNamed(product, line.lot)[0]);
+    // Expiry is only watched for a product that tracks it; for another one a lot past its date is just the last choice.
+    const past = product.lots.filter(expired);
+    const good = product.lots.filter((l) => !expired(l));
+    const first = { expired: past, damaged: product.lots }[reason] || (product.track_expiry ? good : [...good, ...past]);
+    const lots = line.batch_id || line.lot ? [chosen].filter(Boolean) : first;
+    if (live) mustFit(line, product, { reason, chosen, lots, expired });
+    line.taken = take(product, live ? lots : [...lots, ...first, ...product.lots], line.quantity);
+    line.short = line.quantity - pieces(line.taken);
+
+    const ask = (kind, some, more) => reviews.push({
+      kind, product_id: line.product_id, batch_id: some.length === 1 ? some[0].id : null, quantity: pieces(some), ...more });
+    const others = line.batch_id || line.lot ? line.taken.filter((l) => l.id !== chosen?.id) : [];
+    const asked = chosen?.lot ?? line.lot;
+    if (moves) {
+      if (others.length) ask('lot_changed', others, { details: { asked_lot: asked, lots: others.map(shown) } });
+      const old = product.track_expiry ? line.taken.filter(expired) : [];
+      if (old.length) ask('expired_lot', old, { details: { lots: old.map(shown) } });
+    } else {
+      line.taken.forEach((lot) => ask('write_off', [lot], { reason, details: others.includes(lot) ? { asked_lot: asked } : {} }));
+    }
+    if (line.short) ask('short', [], { quantity: line.short, details: { asked: line.quantity, had: line.quantity - line.short } });
+  };
+  // Lots the person chose go first, so a line without one does not empty them.
+  items.filter((line) => line.batch_id || line.lot).forEach(pick);
+  items.filter((line) => !line.batch_id && !line.lot).forEach(pick);
+
+  let order = null;
+  if (moves) {
+    // One line per lot. What was short is written on the last one.
+    const lines = items.flatMap(({ product_id, taken, short }) => (taken.length ? taken : [{ id: null, quantity: 0 }])
+      .map((lot, i, all) => ({ product_id, batch_id: lot.id, quantity: lot.quantity, short: i === all.length - 1 ? short : 0 })));
+    order = await saveOrder(client, 'OUT', { user, record, mode, stock, lines });
+  }
+  return {
+    order,
+    log: 'CREATE_OUT_ORDER',
+    reviews,
+    result: { id: order?.id ?? null, items: items.map(({ product_id, quantity, short, taken }) => {
+      const { name, on_hand, taken: gone } = stock.get(product_id);
+      return { product_id, name, quantity, short, lots: taken.map(shown), on_hand: moves || approver ? on_hand - gone : on_hand };
+    }) },
+  };
+}
+
+module.exports = { capability: 'stock.move', validate, apply };

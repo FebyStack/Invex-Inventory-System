@@ -41,11 +41,11 @@ const device = async (headers) => {
 };
 const refresh = ({ cookie } = {}) => t.call(null, 'POST', '/auth/refresh', undefined, cookie ? { Cookie: cookie } : {});
 const me = ({ token }) => t.call(token, 'GET', '/auth/me');
-const signedOut = async (d) => {
+const signedOut = async (d, code = 'SESSION_ENDED') => {
   const r = await me(d);
   assert.deepEqual([r.status, r.body.code], [401, 'AUTH_FAILED']);
   const again = await refresh(d);
-  assert.deepEqual([again.status, again.body.code], [401, 'NO_SESSION']);
+  assert.deepEqual([again.status, again.body.code], [401, code]);
 };
 const sessionRow = async ({ token }) => (await t.db.query('SELECT * FROM invex.sessions WHERE id = $1', [jwt.decode(token).sid])).rows[0];
 
@@ -69,9 +69,9 @@ test('the session cookie is out of reach of scripts and other sites, and Secure 
   const flags = (r) => r.headers.get('set-cookie').split('; ').filter((part) => !/^(invex_session|Expires)=/.test(part)).sort();
   const plain = await login();
   assert.match(plain.headers.get('set-cookie'), /^invex_session=[0-9a-f]{64};/);
-  assert.deepEqual(flags(plain), ['HttpOnly', 'Max-Age=2592000', 'Path=/api/auth', 'SameSite=Strict']);
+  assert.deepEqual(flags(plain), ['HttpOnly', 'Max-Age=2592000', 'Path=/api', 'SameSite=Strict']);
   assert.deepEqual(flags(await login({}, { 'X-Forwarded-Proto': 'https' })),
-    ['HttpOnly', 'Max-Age=2592000', 'Path=/api/auth', 'SameSite=Strict', 'Secure']);
+    ['HttpOnly', 'Max-Age=2592000', 'Path=/api', 'SameSite=Strict', 'Secure']);
 
   // The database never holds the token itself.
   const token = plain.headers.get('set-cookie').slice('invex_session='.length, 'invex_session='.length + 64);
@@ -97,7 +97,7 @@ test('after 15 minutes the access token stops and the cookie gets a new one', as
 test('no cookie, a made-up cookie or a 30-day-old session is not signed in, and the cookie is cleared', async () => {
   const d = await device();
   await t.db.query("UPDATE invex.sessions SET expires_at = now() - INTERVAL '1 second' WHERE id = $1", [jwt.decode(d.token).sid]);
-  await signedOut(d);
+  await signedOut(d, 'SESSION_EXPIRED');
   for (const cookie of [undefined, `invex_session=${'0'.repeat(64)}`, 'invex_session=x']) {
     const r = await refresh({ cookie });
     assert.deepEqual([r.status, r.body.code], [401, 'NO_SESSION']);
@@ -178,7 +178,7 @@ test('I see my own devices and can sign one out', async () => {
   const here = await device({ 'User-Agent': 'curl/8' });
   const { body } = await t.call(here.token, 'GET', '/auth/sessions');
   assert.deepEqual(body.data.map((s) => [s.device, s.current]), [['Unknown device', true], ['Safari on iPhone', false]]);
-  assert.deepEqual(Object.keys(body.data[0]).sort(), ['created_at', 'current', 'device', 'id', 'last_used_at']);
+  assert.deepEqual(Object.keys(body.data[0]).sort(), ['created_at', 'current', 'device', 'id', 'last_sync_at', 'last_used_at', 'waiting']);
 
   const socket = await t.openSocket(phone.token);
   const end = (id) => t.call(here.token, 'DELETE', `/auth/sessions/${id}`);

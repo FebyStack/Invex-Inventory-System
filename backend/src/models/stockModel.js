@@ -94,7 +94,6 @@ const MOVEMENTS = {
   DECREASE: [['remove', 'from']],
   TRANSFER: [['remove', 'from'], ['add', 'to']],
 };
-const ORDER_TYPES = ['IN', 'OUT', 'TRANSFER'];
 const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE', 'TRANSFER'];
 
 /**
@@ -145,7 +144,6 @@ const applyMovement = async (client, type, { productId, from, to, qty, batch }, 
 
 module.exports = {
   MOVEMENTS,
-  ORDER_TYPES,
   ADJUSTMENT_TYPES,
   applyMovement,
   syncBatches,

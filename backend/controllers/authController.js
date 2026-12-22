@@ -13,13 +13,15 @@ const { HttpError, withTransaction } = require('../src/utils/transaction');
 const { toId } = require('../src/utils/ids');
 
 // Signing in opens a session (invex.sessions). The browser keeps the session's token in a cookie no script can read,
-// sent only to /api/auth, and trades it for a 15-minute access token that every other call carries.
+// sent only to /api (signing in and out, and handing over what a signed-out device still holds), and trades it for a 15-minute access token that every other call carries.
 // With Supabase configured, Supabase checks the passwords; the session is Invex's own either way.
 
 const ACCESS_SECONDS = 15 * 60;
 const COOKIE = 'invex_session';
-const cookieOptions = (req) => ({ httpOnly: true, sameSite: 'strict', path: '/api/auth', secure: req.secure });
+const cookieOptions = (req) => ({ httpOnly: true, sameSite: 'strict', path: '/api', secure: req.secure });
 const cookieToken = (req) => /(?:^|;\s*)invex_session=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+
+const CLOSED = { SESSION_ENDED: 'You were signed out on this device.', SESSION_EXPIRED: 'Please sign in again.' };
 
 const signedIn = ({ id, user }) => ({
   success: true,
@@ -68,6 +70,9 @@ async function tryPassword(req, res, user, typed, password) {
   return matches;
 }
 
+exports.cookieToken = cookieToken;
+exports.clearSession = (req, res) => res.clearCookie(COOKIE, cookieOptions(req));
+
 exports.login = async (req, res) => {
   const { username, email, password } = req.body;
   const typed = [username, email].find((value) => typeof value === 'string' && value.trim())?.trim();
@@ -97,11 +102,11 @@ exports.login = async (req, res) => {
 exports.refresh = async (req, res) => {
   const token = cookieToken(req);
   const session = token && await sessionModel.use(token);
-  if (!session) {
-    res.clearCookie(COOKIE, cookieOptions(req));
-    return res.status(401).json({ success: false, code: 'NO_SESSION', message: 'Please sign in.' });
-  }
-  return res.json(signedIn(session));
+  if (session) return res.json(signedIn(session));
+  const { code } = await sessionModel.whyClosed(token);
+  // Someone else ended it: the device needs the cookie once more, to hand over what it still holds (syncController).
+  if (code !== 'SESSION_ENDED') res.clearCookie(COOKIE, cookieOptions(req));
+  return res.status(401).json({ success: false, code: code || 'NO_SESSION', message: CLOSED[code] || 'Please sign in.' });
 };
 
 /** POST /api/auth/logout: always 200, so signing out never leaves someone stuck on a signed-in screen. */

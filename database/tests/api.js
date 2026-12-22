@@ -16,7 +16,7 @@ if (pool.options.host !== DB.host || pool.options.database !== DB.database) {
   throw new Error(`Backend pool points at ${pool.options.host}/${pool.options.database}, not the test database.`);
 }
 
-/** Rebuilds and seeds the database and starts the app: { db, ids, call, openSocket, stop }. */
+/** Rebuilds and seeds the database and starts the app: { db, ids, call, raw, page, openSocket, stop }. */
 async function start() {
   rebuild();
   const db = await connect();
@@ -25,17 +25,21 @@ async function start() {
   realtime.init(server);
   const { port } = server.address();
 
+  /** A page or file of the app itself, by its whole path. */
+  const page = (path, options) => fetch(`http://127.0.0.1:${port}${path}`, options);
   /** One request. `url` is the part after /api. Returns { status, headers, body, text }. */
   const call = async (token, method, url, body, headers = {}) => {
-    const res = await fetch(`http://127.0.0.1:${port}/api${url}`, {
+    const res = await page(`/api${url}`, {
       method,
       headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }), ...headers },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body instanceof Buffer || body === undefined ? body : JSON.stringify(body),
     });
     const text = await res.text();
     const json = /json/.test(res.headers.get('content-type') || '') ? JSON.parse(text) : null;
     return { status: res.status, headers: res.headers, body: json, text };
   };
+  /** A POST whose body is sent exactly as written. */
+  const raw = (token, url, text) => call(token, 'POST', url, Buffer.from(text));
   const sockets = [];
   /** Opens /ws and resolves once it is connected. `closed` resolves to the close code, `messages` collects what arrives. */
   const openSocket = (token) => new Promise((resolve, reject) => {
@@ -55,7 +59,7 @@ async function start() {
     await db.end();
     await pool.end();
   };
-  return { db, ids, call, openSocket, stop };
+  return { db, ids, call, raw, page, openSocket, stop };
 }
 
 const mountOf = ({ regexp }) => (regexp.fast_slash ? '' : regexp.source.replace('\\/?(?=\\/|$)', '').slice(1).replaceAll('\\/', '/'));

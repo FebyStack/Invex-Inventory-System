@@ -3,6 +3,7 @@
 // Each refusal below carries a message or status only the procedure path gives, so a pass shows the CALL was made.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const { DB, rebuild, seed, connect, signIn } = require('./setup');
 
 Object.assign(process.env, {
@@ -93,53 +94,6 @@ test('POST /transfers answers 404 for a batch that is not at the source', async 
   assert.equal(r.body.message, 'Batch not found at source site.');
 });
 
-test('POST /orders IN runs sp_process_stock_in and generates the reference number', async () => {
-  const r = await api('POST', '/orders', {
-    order_type: 'IN', destination_location_id: ids.storeB, items: [{ product_id: ids.gadget, quantity: 4, unit_price: 5 }],
-  });
-
-  assert.equal(r.status, 201, JSON.stringify(r.body));
-  const order = r.body.data;
-  assert.equal(order.order_type, 'IN');
-  assert.equal(order.user_id, ids.admin);
-  assert.ok(order.order_date);
-  assert.match(order.reference_no, /^IN-GADGET-\d{5}$/);
-  assert.equal((await one('SELECT reference_no FROM invex.orders WHERE id = $1', [order.id])).reference_no, order.reference_no);
-  assert.equal(await stockAt(ids.gadget, ids.storeB), 4);
-});
-
-test('POST /orders IN answers 404 for a product that does not exist and saves no order', async () => {
-  const orders = await count('orders');
-  const r = await api('POST', '/orders', {
-    order_type: 'IN', destination_location_id: ids.storeB, items: [{ product_id: 999999, quantity: 1, unit_price: 1 }],
-  });
-
-  assert.equal(r.status, 404);
-  assert.equal(await count('orders'), orders);
-});
-
-test('POST /orders OUT runs sp_process_stock_out; a short line undoes the whole order', async () => {
-  const orders = await count('orders');
-  const short = await api('POST', '/orders', {
-    order_type: 'OUT', source_location_id: ids.storeA, items: [
-      { product_id: ids.widget, quantity: 1, unit_price: 10 },
-      { product_id: ids.gadget, quantity: 6, unit_price: 5 },
-    ],
-  });
-
-  assert.equal(short.status, 400);
-  assert.equal(short.body.message, `Insufficient stock for product ${ids.gadget}. Available: 5, requested: 6.`);
-  assert.equal(await count('orders'), orders);
-  assert.equal(await stockAt(ids.widget, ids.storeA), 8);
-
-  const done = await api('POST', '/orders', {
-    order_type: 'OUT', source_location_id: ids.storeA, reference_no: 'SO-77', items: [{ product_id: ids.gadget, quantity: 5, unit_price: 5 }],
-  });
-  assert.equal(done.status, 201, JSON.stringify(done.body));
-  assert.equal(done.body.data.reference_no, 'SO-77');
-  assert.equal(await stockAt(ids.gadget, ids.storeA), 0);
-});
-
 test('POST /adjustments runs sp_adjust_stock and answers with the saved adjustment', async () => {
   const body = { product_id: ids.widget, location_id: ids.storeA, reason_code_id: ids.recount };
   const short = await api('POST', '/adjustments', { ...body, adjustment_type: 'DECREASE', quantity_change: 999 });
@@ -160,10 +114,10 @@ test('DELETE /adjustments/:id answers 400, not 500, when the stock it added is a
     product_id: ids.empty, location_id: ids.storeA, reason_code_id: ids.recount, adjustment_type: 'INCREASE', quantity_change: 2,
   });
   assert.equal(added.status, 201, JSON.stringify(added.body));
-  const sold = await api('POST', '/orders', {
-    order_type: 'OUT', source_location_id: ids.storeA, items: [{ product_id: ids.empty, quantity: 2, unit_price: 1 }],
-  });
-  assert.equal(sold.status, 201, JSON.stringify(sold.body));
+  const { body: { results: [used] } } = await api('POST', '/sync', { device_time: new Date().toISOString(), records: [{
+    id: randomUUID(), kind: 'stock_out', location_id: ids.storeA, made_at: new Date().toISOString(), live: true,
+    data: { reason: 'used', items: [{ product_id: ids.empty, quantity: 2 }] } }] });
+  assert.equal(used.status, 'saved', JSON.stringify(used));
 
   const r = await api('DELETE', `/adjustments/${added.body.data.id}`);
 
@@ -196,7 +150,7 @@ test('DELETE /products/:id runs sp_soft_delete_product', async () => {
 });
 
 test('a single write outside a transaction is audited with its author too', async () => {
-  const order = await one("SELECT id FROM invex.orders WHERE reference_no = 'SO-77'");
+  const order = await one('SELECT max(id) AS id FROM invex.orders');
   const r = await api('PUT', `/orders/${order.id}`, { reference_no: 'SO-78', notes: 'renamed' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
 

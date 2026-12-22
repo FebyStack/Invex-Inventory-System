@@ -7,7 +7,7 @@
  * The last three are passwords for the throwaway accounts the collection creates; pick any that meet the policy.
  *
  * Optional: --json <file> writes the results (no credentials) for the test sheet or the proposal.
- * Supports the parts of Postman the collection uses: {{variables}}, bearer auth, raw JSON and file uploads,
+ * Supports the parts of Postman the collection uses: {{variables}} ($guid and $isoTimestamp too), bearer auth, raw JSON and file uploads,
  * and test scripts using pm.test, pm.expect(...).to.be.oneOf / .to.eql / .to.be.ok, pm.response and pm.environment.
  * Run it against a test copy of the database: the collection creates and then soft-deletes its own data,
  * and disables the two accounts it made.
@@ -35,7 +35,8 @@ if (missing.length) {
 }
 const jsonOut = process.argv.includes('--json') ? process.argv[process.argv.indexOf('--json') + 1] : null;
 
-const fill = (s) => String(s).replace(/\{\{(\w+)\}\}/g, (_, k) => (env[k] !== undefined ? env[k] : `{{${k}}}`));
+const DYNAMIC = { $guid: () => crypto.randomUUID(), $isoTimestamp: () => new Date().toISOString() };
+const fill = (s) => String(s).replace(/\{\{(\$?\w+)\}\}/g, (_, k) => DYNAMIC[k]?.() ?? (env[k] !== undefined ? env[k] : `{{${k}}}`));
 
 function expect(actual) {
   const fail = (msg) => { throw new Error(msg); };

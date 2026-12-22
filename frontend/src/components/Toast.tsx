@@ -18,7 +18,7 @@ export function Toaster() {
 
   useEffect(() => {
     push = (t) => {
-      setItems((l) => [...l.slice(-2), t]); // at most three on screen
+      setItems((l) => [...l.filter((x) => x.text !== t.text).slice(-2), t]); // at most three on screen, each once
       setTimeout(() => dismiss(t.id), 4000);
     };
     return () => { push = null; };

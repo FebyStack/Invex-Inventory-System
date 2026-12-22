@@ -5,7 +5,7 @@ import { Skeleton } from '@/components/Skeleton';
 import Select from '@/components/Select';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
-import { fmtDateTime } from '@/lib/format';
+import { fmtDateTime, fullName } from '@/lib/format';
 
 // Field names follow GET /api/products/:id/history (stock_movements view).
 type Movement = {
@@ -56,7 +56,7 @@ export default function StockHistoryPage() {
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
           </button>
           <div className="product-info">
-            <h2>{product.data?.name ?? (productId && product.loading ? <span className="skel" style={{display:'inline-block',width:220,height:22,borderRadius:6,verticalAlign:'middle'}} /> : '—')}</h2>
+            <h2>{product.data ? fullName(product.data) : (productId && product.loading ? <span className="skel" style={{display:'inline-block',width:220,height:22,borderRadius:6,verticalAlign:'middle'}} /> : '—')}</h2>
             <div className="sku">{product.data ? product.data.sku : ''}</div>
           </div>
         </div>

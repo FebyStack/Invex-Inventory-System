@@ -7,6 +7,7 @@ import {
   addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, readDevice, settle, takeBatch,
   type Entry, type Kept, type OfflineRecord, type Snapshot,
 } from './db';
+import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
 
 // Every daily action is a record: kept on the device first (db.ts), then sent from here, online or not. A record leaves
@@ -91,8 +92,11 @@ export type Saved = Result | { id: string; status: 'waiting' };
 /** Someone at the screen waiting for the answer to one record. `claim` is true once: whoever gets it says the outcome. */
 type Live = { seq: number; signal: AbortSignal; isOpen: () => boolean; claim: () => boolean; tell: (saved: Saved) => void };
 
-const post = (path: string, body: object, signal = AbortSignal.timeout(SEND_MS)) =>
-  apiJson<any>(path, { method: 'POST', body: JSON.stringify({ device_time: new Date().toISOString(), ...body }), signal });
+async function post(path: string, body: object, signal = AbortSignal.timeout(SEND_MS)): Promise<{ results: Result[] }> {
+  const data = await apiJson(path, { method: 'POST', body: JSON.stringify({ device_time: new Date().toISOString(), ...body }), signal });
+  if (!Array.isArray(data?.results)) throw new ApiError(friendlyError(502), 502); // half an answer: it may be saved
+  return data;
+}
 
 /** Gives records to an admin to look at. They leave the device once the server has them. */
 async function handOver(entries: Entry[], whose: { from_user_id: number } | { more: boolean }) {
@@ -219,7 +223,11 @@ async function run(live?: Live) {
     }
     if (trouble) throw trouble;
     await markSynced();
+    void fetchPhotos();
   } catch (e) {
+    // Moved to another site while this device was away: the new site comes with a new sign-in token (refreshSession
+    // starts the app again when the site changed).
+    if (e instanceof ApiError && /^(LOCATION_FORBIDDEN|NO_LOCATION_ASSIGNMENT)$/.test(e.code ?? '')) await refreshSession();
     set({ error: e instanceof ApiError ? (e.status ? e.message : '') : 'This device does not let Invex save on it. Free some space, or leave private browsing, then try again.' });
   } finally {
     set({ syncing: false });
@@ -275,6 +283,7 @@ export const chooseSite = (siteId: number) => inTurn(async () => {
   const fresh = await fetchStock(siteId, null);
   if (fresh) await keepStock(fresh);
   await markSynced();
+  void fetchPhotos();
 });
 
 // ---- Opening, session end and sign-out ----

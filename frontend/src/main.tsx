@@ -1,6 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import './index.css';
 import App from './App';
 import { installFormErrors } from '@/lib/formErrors';
@@ -24,10 +24,11 @@ document.addEventListener('dragstart', (event) => {
   if (event.target instanceof HTMLImageElement) event.preventDefault();
 });
 
+// This kind of router lets a form ask before it is left (useBlocker). The routes themselves are in App.
+const router = createBrowserRouter([{ path: '*', element: <App /> }]);
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <RouterProvider router={router} />
   </React.StrictMode>,
 );

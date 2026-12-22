@@ -505,5 +505,15 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   are read on the device (`frontend/src/lib/barcode.ts`, `zxing-wasm`, own wasm file). `components/scan/Camera.tsx` is
   the only camera code. Same name with another strength is another product. Small photos are kept offline and removed at
   sign-out. 021 is **not applied on Supabase**.
+- Clinic 5 of 11 (branch `clinic-5-plus-button`, migration `022_scan_undo_devices.sql`): the **+** button opens Stock out or
+  Stock in (`/scan/out`, `/scan/in`, `components/scan/`). A photo is matched by name and strength
+  (`backend/services/matchService.js`: certain, or it asks), else the barcode, else a search by name; the photo and what
+  was read are never kept. Barcodes are looked up on the device. Every record can be undone (`/api/records/:kind/:id/undo`:
+  staff their own within 5 minutes, admins any, super admin with a reason) and goes back into the lots it came from; the
+  Records page replaced Orders. Shared iPads (`invex.devices`): the browser itself is signed in and each record carries a
+  person and a 4-digit PIN, encrypted for the server (`backend/src/utils/pinBox.js`, `frontend/src/lib/pin.ts`; key from
+  `JWT_SECRET`), so a PIN cannot be checked on the device. What a shared device may call is a closed list
+  (`authMiddleware.js`). Set-stock, adjust-stock and import-stock are gone; corrections are for admins. 022 is **not
+  applied on Supabase**.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

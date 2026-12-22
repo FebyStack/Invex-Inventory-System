@@ -86,7 +86,7 @@ export default function UsersPage() {
                         <button type="button" className="btn btn-sm btn-ghost" aria-label={`Edit ${u.full_name}`} onClick={() => setEditing(u)}>{needsSite(u) ? 'Give a site' : 'Edit'}</button>
                         {u.id !== me?.id && <>
                           <button type="button" className="btn btn-sm btn-ghost" aria-label={`Devices of ${u.full_name}`} onClick={() => setDevicesOf(u)}>Devices</button>
-                          <button type="button" className="btn btn-sm btn-ghost" aria-label={`PIN of ${u.full_name}`} onClick={() => setPinOf(u)}>PIN</button>
+                          {u.role !== 'super_admin' && <button type="button" className="btn btn-sm btn-ghost" aria-label={`PIN of ${u.full_name}`} onClick={() => setPinOf(u)}>PIN</button>}
                           <button type="button" className="btn btn-sm btn-ghost" aria-label={`${u.disabled_at ? 'Enable' : 'Disable'} ${u.full_name}`} onClick={() => setToggling(u)}>{u.disabled_at ? 'Enable' : 'Disable'}</button>
                         </>}
                       </span>

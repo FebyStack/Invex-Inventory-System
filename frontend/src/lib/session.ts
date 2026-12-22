@@ -35,6 +35,8 @@ tabs.onmessage = () => {
 export const signOutAllTabs = () => { clearSession(); tabs.postMessage('signed-out'); };
 
 export const can = (capability: Capability) => !!user?.capabilities.includes(capability);
+/** Whether the signed-in user may work with stock at this site. */
+export const canAtSite = (siteId: number | null) => can('sites.all') || (siteId != null && siteId === user?.location_id);
 
 /** Someone who works at one site can use the inventory only once an admin gives them that site. */
 export const needsLocation = (u: InvexUser | null) => !!u && !u.capabilities.includes('sites.all') && u.location_id == null;

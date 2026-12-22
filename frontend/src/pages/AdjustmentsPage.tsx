@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } 
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { getSync } from '@/lib/offline/sync';
-import { can } from '@/lib/session';
+import { can, canAtSite } from '@/lib/session';
 import { ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
@@ -94,9 +94,9 @@ export default function AdjustmentsPage() {
           <p>Manual count corrections, transfers, and write-offs</p>
         </div>
         <div className="header-actions">
-          {can('stock.correct') && <button className="btn btn-accent" onClick={() => setCreating(true)} disabled={!lookups.data}>
+          {can('stock.move') && <button className="btn btn-accent" onClick={() => setCreating(true)} disabled={!lookups.data}>
             <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-            New adjustment
+            {can('stock.correct') ? 'New adjustment' : 'New transfer'}
           </button>}
         </div>
       </header>
@@ -188,9 +188,11 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const corrects = can('stock.correct'); // others only send stock from their own site to another one
+  const mySites = locations.filter((l) => canAtSite(l.id));
   // The only site, or the one this device works for.
-  const [location, setLocation] = useState(() => String((locations.length === 1 ? locations[0] : locations.find((l) => l.id === getSync().siteId))?.id ?? ''));
-  const [type, setType] = useState<AdjType>('INCREASE');
+  const [location, setLocation] = useState(() => String((mySites.length === 1 ? mySites[0] : mySites.find((l) => l.id === getSync().siteId))?.id ?? ''));
+  const [type, setType] = useState<AdjType>(corrects ? 'INCREASE' : 'TRANSFER');
   const [toLocation, setToLocation] = useState('');
   const [quantity, setQuantity] = useState('');
   const [reasonId, setReasonId] = useState('');
@@ -276,10 +278,12 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
     if (!productId) return fieldError('product_search', 'Pick a product from the search list.');
     setSaving(true); setError('');
     try {
-      await apiJson('/adjustments', {
+      await apiJson(corrects ? '/adjustments' : '/transfers', {
         method: 'POST',
         headers: { 'Idempotency-Key': submitKey },
-        body: JSON.stringify({
+        body: JSON.stringify(!corrects ? {
+          product_id: Number(productId), from_location_id: Number(location), to_location_id: Number(toLocation), quantity: Number(quantity),
+        } : {
           product_id: Number(productId),
           location_id: Number(location),
           to_location_id: isTransfer ? Number(toLocation) : null,
@@ -289,13 +293,13 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
           notes: needsNotes ? notes : null,
         }),
       });
-      toast('Adjustment recorded');
+      toast(corrects ? 'Adjustment recorded' : 'Transfer recorded. It is in Records.');
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save the adjustment. Try again.'); setSaving(false); }
   }
 
   return (
-    <Modal scope="adjustments-page" title="New adjustment" onClose={onClose}>
+    <Modal scope="adjustments-page" title={corrects ? 'New adjustment' : 'New transfer'} onClose={onClose}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error || reasons.error} />
@@ -341,13 +345,13 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
             <div className="form-group">
               <label htmlFor="location_id">{isTransfer ? 'From site' : 'Site'}</label>
               <Select id="location_id" required value={location} onChange={(v) => changeLocation(v)}
-                placeholder="Choose a site" options={locations.map((l) => ({ value: String(l.id), label: l.name }))} />
+                placeholder="Choose a site" options={mySites.map((l) => ({ value: String(l.id), label: l.name }))} />
             </div>
-            <div className="form-group">
+            {corrects && <div className="form-group">
               <label htmlFor="adjustment_type">Type</label>
               <Select id="adjustment_type" required value={type} onChange={(v) => changeType(v as AdjType)}
                 options={[{ value: 'INCREASE', label: 'Increase (+)' }, { value: 'DECREASE', label: 'Decrease (−)' }, { value: 'TRANSFER', label: 'Transfer (↔)' }]} />
-            </div>
+            </div>}
           </div>
 
           {isTransfer && (
@@ -363,11 +367,11 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
               <label htmlFor="quantity_change">Quantity</label>
               <input type="number" id="quantity_change" className="form-control" min={1} required placeholder="10" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
             </div>
-            <div className="form-group">
+            {corrects && <div className="form-group">
               <label htmlFor="reason_code_id">Reason</label>
               <Select id="reason_code_id" required value={reasonId} onChange={setReasonId}
                 options={[{ value: '', label: 'Select a reason…' }, ...(reasons.data || []).map((r) => ({ value: String(r.id), label: `${r.code} — ${r.description}` }))]} />
-            </div>
+            </div>}
           </div>
 
           {needsNotes && (
@@ -379,7 +383,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save adjustment'}</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : corrects ? 'Save adjustment' : 'Save transfer'}</button>
         </div>
       </form>
     </Modal>

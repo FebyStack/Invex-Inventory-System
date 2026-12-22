@@ -376,7 +376,7 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
           </label>
           <label className="switch-row">
             <span>Controlled: always scan the barcode
-              {form.controlled && !codes.length ? <span className="field-hint warn">Add a barcode, or nobody can take this product out once this rule starts.</span> : <span className="field-hint">This rule starts when Stock out gets its scanner, in the next update.</span>}
+              {form.controlled && !codes.length ? <span className="field-hint warn">Add a barcode, or nobody can take this product out.</span> : <span className="field-hint">A photo or the name alone is not enough.</span>}
             </span>
             <input type="checkbox" role="switch" checked={form.controlled} onChange={(e) => { const controlled = e.target.checked; setForm((f) => ({ ...f, controlled })); }} />
           </label>

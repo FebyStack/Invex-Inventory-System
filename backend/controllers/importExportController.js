@@ -7,7 +7,7 @@ const stockModel = require('../src/models/stockModel');
 const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
 const { logActivity } = require('../src/utils/logger');
-const { withTransaction } = require('../src/utils/transaction');
+const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
@@ -20,6 +20,7 @@ const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 // category and supplier are picked in the post-import review modal.
 const TEMPLATE_FIELDS = [
   'name',
+  'strength',
   'initial_quantity',
   'unit_of_measure',
   'reorder_level',
@@ -47,6 +48,7 @@ const toDecimalStrict = (v) => {
 function normalizeRow(raw) {
   const get = (k) => (raw[k] === undefined ? raw[k.toUpperCase()] : raw[k]);
   const name = get('name') ? String(get('name')).trim() : '';
+  const strength = String(get('strength') ?? '').trim() || null;
   const unit_of_measure = get('unit_of_measure')
     ? String(get('unit_of_measure')).trim()
     : 'pcs';
@@ -58,13 +60,14 @@ function normalizeRow(raw) {
   const unit_price = up === null ? NaN : up;
   const expRaw = get('expiry_date');
   const expiry_date = expRaw ? String(expRaw).trim() : null;
-  return { name, initial_quantity, unit_of_measure, reorder_level, unit_price, expiry_date };
+  return { name, strength, initial_quantity, unit_of_measure, reorder_level, unit_price, expiry_date };
 }
 
 function validateRow(row) {
   const errors = [];
   if (!row.name) errors.push('name is required');
   if (row.name.length > 100) errors.push('name can have at most 100 characters');
+  if (row.strength?.length > 60) errors.push('strength can have at most 60 characters');
   if (!isValidUnit(row.unit_of_measure)) errors.push(UNIT_MESSAGE);
   if (row.unit_price > MAX_PRICE) errors.push(`unit_price can be at most ${MAX_PRICE}`);
   if (row.reorder_level > MAX_INT || row.initial_quantity > MAX_INT) errors.push('a quantity is too large');
@@ -195,10 +198,14 @@ const commitImportedProducts = async (req, res, next) => {
 
   try {
     const created = await withTransaction(async (client) => {
+      await productModel.lockCatalog(client);
       const imported = [];
       for (const r of cleaned) {
-        // 1. Check for existing product by name (case-insensitive trim match)
-        const existing = await productModel.findActiveByName(r.name, client);
+        // 1. Check for an existing product with this name and strength
+        const [existing, another] = await productModel.findForImport(client, r);
+        if (another) {
+          throw new HttpError(409, `Nothing was imported: there is more than one ${[existing.name, existing.strength].filter(Boolean).join(' ')}. Take that row out and receive it as stock.`);
+        }
 
         let productId, productSku;
         const trackExpiry = !!r.expiry_date;
@@ -219,14 +226,15 @@ const commitImportedProducts = async (req, res, next) => {
           // NO MATCH: Create new product
           productSku = await productModel.getNextCode(client);
 
-          const inserted = await productModel.insertProductMinimal(client, {
+          // It has no photos yet; an admin adds them later.
+          const inserted = await productModel.createProduct(client, {
             name: r.name,
+            strength: r.strength,
             sku: productSku,
             category_id: r.category_id,
             supplier_id: r.supplier_id,
             unit_price: r.unit_price,
             reorder_level: r.reorder_level,
-            track_expiry: trackExpiry,
             unit_of_measure: r.unit_of_measure,
           });
           productId = inserted.id;

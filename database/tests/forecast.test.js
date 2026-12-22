@@ -13,7 +13,7 @@ Object.assign(process.env, {
 const app = require('../../backend/src/app');
 const config = require('../../backend/src/config/env');
 const { pool } = require('../../backend/src/config/db');
-const { GROQ_URL, TIMEOUT_MS } = require('../../backend/services/groqClient');
+const { TIMEOUT_MS } = require('../../backend/services/groqClient');
 const ai = require('../../backend/services/forecastAiService');
 const { assertLocal, seedDemo, clearDemo } = require('../../scripts/seed-demo-history');
 
@@ -135,7 +135,7 @@ test('AI summary is optional, validates responses, saves once and enforces coold
   let calls = 0;
   config.groq.apiKey = 'stub';
   global.fetch = (url, init) => {
-    if (url !== GROQ_URL) return original(url, init);
+    if (url !== config.groq.url) return original(url, init);
     calls++;
     const { messages } = JSON.parse(init.body);
     const { products } = JSON.parse(messages[1].content);

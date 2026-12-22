@@ -12,6 +12,7 @@
  */
 const { execSync } = require('child_process');
 const { randomUUID } = require('crypto');
+const { photos } = require('../database/tests/photos');
 const BASE = process.env.INVEX_URL || 'http://localhost:3100';
 const PW = process.env.INVEX_PASS;
 const DB = process.env.INVEX_DB;
@@ -153,11 +154,11 @@ async function login(username) {
 
   // --- products create ---
   const cat = Number(sql('select id from active_categories order by id limit 1'));
-  const np = await step('product create', admin, 'POST', '/api/products', { name: `FSM check ${Date.now()}`, location_id: A, category_id: cat, unit_price: 1, initial_quantity: 3 });
+  const np = await step('product create', admin, 'POST', '/api/products', { name: `FSM check ${Date.now()}`, location_id: A, category_id: cat, unit_price: 1, initial_quantity: 3, photos: photos() });
   out.push({ name: 'product create seeded stock', qty: np ? Number(sql(`select coalesce(sum(quantity),0) from product_stock where product_id=${np.id}`)) : null, hasSku: !!(np && np.sku) });
-  await step('product create bad location', admin, 'POST', '/api/products', { name: 'FSM bad loc', location_id: 99999999, category_id: cat, unit_price: 1 });
+  await step('product create bad location', admin, 'POST', '/api/products', { name: 'FSM bad loc', location_id: 99999999, category_id: cat, unit_price: 1, photos: photos() });
   await step('product create missing fields', admin, 'POST', '/api/products', { name: 'x' });
-  await step('product create bad category', admin, 'POST', '/api/products', { name: `FSM bad cat ${Date.now()}`, location_id: A, category_id: 99999999, unit_price: 1 });
+  await step('product create bad category', admin, 'POST', '/api/products', { name: `FSM bad cat ${Date.now()}`, location_id: A, category_id: 99999999, unit_price: 1, photos: photos() });
   await step('product create staff other location', staff, 'POST', '/api/products', { name: 'FSM sub', location_id: B, category_id: cat, unit_price: 1 });
   if (np) await step('product delete', admin, 'DELETE', `/api/products/${np.id}`);
 

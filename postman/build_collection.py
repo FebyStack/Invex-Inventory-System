@@ -43,6 +43,18 @@ RUN = '{{run}}'
 
 BOSS = 'superAdminToken'
 
+# A real picture, 16 x 16 pixels: products need a photo of the front and the back.
+JPEG = (
+    '/9j/4AAQSkZJRgABAQAASABIAAD/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgED'
+    'AwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW'
+    'V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo'
+    '6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdh'
+    'cRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaH'
+    'iImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwAbGxsbGxsvGxsv'
+    'Qi8vL0JZQkJCQllwWVlZWVlwiHBwcHBwcIiIiIiIiIiIo6Ojo6Ojvr6+vr7V1dXV1dXV1dXV/9sAQwEhIyM2MjZdMjJd35d8l9/f39/f39/f'
+    '39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f/90ABAAB/9oADAMBAAIRAxEAPwDTZiDQrEmhlJNCqQakZ//Z')
+PHOTO = {'image': JPEG, 'thumb': JPEG}
+
 # ── Auth ──
 req('Auth', 'Login (super admin)', 'POST', '/auth/login', 200,
     {'username': '{{superAdminUsername}}', 'password': '{{superAdminPassword}}'}, token=None,
@@ -120,18 +132,35 @@ req('Reason Codes', 'Get reason code by id', 'GET', '/reason-codes/{{reasonCodeI
 # ── Products ──
 req('Products', 'Next free code', 'GET', '/products/next-sku', 200)
 req('Products', 'Create product (gets the next code)', 'POST', '/products', 201,
-    {'name': f'Postman Product {RUN}', 'location_id': '{{locationId}}', 'category_id': '{{categoryId}}',
-     'supplier_id': '{{supplierId}}', 'unit_price': 25.5, 'reorder_level': 5, 'track_expiry': True,
-     'expiry_date': '2027-06-30', 'initial_quantity': 50},
-    save={'productId': f'{J}.data.id'})
+    {'name': f'Postman Product {RUN}', 'strength': '250 mg', 'form': 'capsule', 'maker': 'Postman Maker',
+     'location_id': '{{locationId}}', 'category_id': '{{categoryId}}', 'supplier_id': '{{supplierId}}',
+     'unit_price': 25.5, 'reorder_level': 5, 'track_expiry': True, 'expiry_date': '2027-06-30', 'initial_quantity': 50,
+     'barcodes': [{'code': f'PM-{RUN}'}], 'photos': {'front': PHOTO, 'back': PHOTO}},
+    save={'productId': f'{J}.data.id', 'barcodeId': f'{J}.data.barcodes[0].id'})
+req('Products', 'Create product – the same name and strength (409)', 'POST', '/products', 409,
+    {'name': f'POSTMAN PRODUCT {RUN}', 'strength': '250MG', 'form': 'Capsule', 'maker': 'Postman Maker',
+     'category_id': '{{categoryId}}', 'photos': {'front': PHOTO, 'back': PHOTO}},
+    script="pm.test('SAME_PRODUCT', () => pm.expect(pm.response.json().code).to.eql('SAME_PRODUCT'));")
 req('Products', 'Create product – super admin token (403)', 'POST', '/products', 403,
     {'name': 'Should not exist', 'category_id': '{{categoryId}}', 'unit_price': 1}, token=BOSS)
 req('Products', 'Create product – staff token (403)', 'POST', '/products', 403,
     {'name': 'Should not exist', 'location_id': '{{locationId}}', 'category_id': '{{categoryId}}', 'unit_price': 1},
     token='staffToken')
 req('Products', 'Create product – missing fields (400)', 'POST', '/products', 400, {'name': 'Missing fields'})
+req('Products', 'Create product – no photos (400)', 'POST', '/products', 400,
+    {'name': f'No photos {RUN}', 'category_id': '{{categoryId}}'},
+    script="pm.test('PHOTOS_REQUIRED', () => pm.expect(pm.response.json().code).to.eql('PHOTOS_REQUIRED'));")
+req('Products', 'Read photos of a box (503 without a Groq key)', 'POST', '/products/read-photos', [200, 503],
+    {'front': JPEG, 'back': JPEG})
 req('Products', 'Get all products', 'GET', '/products', 200)
 req('Products', 'Get product by id', 'GET', '/products/{{productId}}', 200)
+req('Products', 'Find a product by its barcode', 'GET', '/products', 200, query={'search': f'PM-{RUN}'})
+req('Products', 'Get the photo of the front', 'GET', '/products/{{productId}}/photos/front', 200)
+req('Products', 'Get the small photo of the back', 'GET', '/products/{{productId}}/photos/back', 200, query={'size': 'thumb'})
+req('Products', 'Say how many are in the pack – staff token', 'PUT', '/products/{{productId}}/barcodes/{{barcodeId}}/pack-size',
+    200, {'pack_size': 10}, token='staffToken')
+req('Products', 'Change it – staff token (409)', 'PUT', '/products/{{productId}}/barcodes/{{barcodeId}}/pack-size', 409,
+    {'pack_size': 12}, token='staffToken')
 req('Products', 'Get product stock', 'GET', '/products/{{productId}}/stock', 200)
 req('Products', 'Update product', 'PUT', '/products/{{productId}}', 200,
     {'name': f'Postman Product {RUN} (edited)', 'unit_price': 27.75, 'reorder_level': 100000})  # forces a low-stock alert

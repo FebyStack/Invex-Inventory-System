@@ -79,7 +79,7 @@ const getRecentActivity = async (locationId, limit) => {
   const result = await query(
     `SELECT
        sm.movement_date,
-       p.name AS product_name,
+       invex.fn_product_label(p.name, p.strength) AS product_name,
        p.sku,
        sm.quantity_change,
        sm.source_type,
@@ -220,7 +220,7 @@ const getMovementLog = async ({ limit = 100, offset = 0, location_id } = {}) => 
       sm.movement_id,
       sm.movement_date,
       p.sku,
-      p.name as product_name,
+      invex.fn_product_label(p.name, p.strength) as product_name,
       sm.quantity_change,
       l.name as location_name,
       u.username as performed_by,
@@ -253,7 +253,7 @@ const exportProducts = async ({ location_id } = {}) => {
 
   const result = await query(`
     SELECT
-      p.id, p.name, p.sku,
+      p.id, p.name, p.strength, p.form, p.maker, p.sku,
       c.name as category_name,
       s.name as supplier_name,
       p.unit_price, p.reorder_level,
@@ -284,7 +284,7 @@ const exportStockReport = async ({ location_id } = {}) => {
   const result = await query(`
     SELECT
       p.sku,
-      p.name as product_name,
+      invex.fn_product_label(p.name, p.strength) as product_name,
       l.name as location_name,
       ps.quantity as current_stock,
       p.reorder_level,
@@ -294,7 +294,7 @@ const exportStockReport = async ({ location_id } = {}) => {
     JOIN invex.active_products p ON ps.product_id = p.id
     JOIN invex.active_locations l ON ps.location_id = l.id
     ${scope}
-    ORDER BY l.name ASC, p.name ASC
+    ORDER BY l.name ASC, p.name ASC, p.strength ASC
   `, values);
   return result.rows;
 };
@@ -316,7 +316,7 @@ const exportMovementLog = async ({ location_id } = {}) => {
       sm.movement_id,
       sm.movement_date,
       p.sku,
-      p.name as product_name,
+      invex.fn_product_label(p.name, p.strength) as product_name,
       sm.quantity_change,
       l.name as location_name,
       u.username as performed_by,

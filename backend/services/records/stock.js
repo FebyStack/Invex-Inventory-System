@@ -42,7 +42,7 @@ function readItems(data, more) {
 async function openStock(client, locationId, items) {
   const ids = [...new Set(items.map((line) => line.product_id))];
   const { rows: products } = await client.query(
-    'SELECT id, name, sku, track_expiry FROM invex.active_products WHERE id = ANY($1::int[])', [ids]);
+    'SELECT id, invex.fn_product_label(name, strength) AS name, sku, track_expiry FROM invex.active_products WHERE id = ANY($1::int[])', [ids]);
   const stock = new Map(products.map((p) => [p.id, { ...p, on_hand: 0, taken: 0, reported: 0, lots: [] }]));
   const gone = items.find((line) => !stock.has(line.product_id));
   if (gone) {

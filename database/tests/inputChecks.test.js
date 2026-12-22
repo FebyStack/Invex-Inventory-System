@@ -5,6 +5,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { signIn, addUser, setStock } = require('./setup');
 const { start } = require('./api');
+const { photos } = require('./photos');
 const bcrypt = require('bcrypt');
 
 const PASSWORD = 'Correct-Horse-1';
@@ -55,7 +56,7 @@ const bodies = () => {
     '/transfers': { product_id, from_location_id: a, to_location_id: b, quantity: 1 },
     '/locations/import-stock': { product_id, allocations: [{ location_id: a, quantity: 1 }] },
     '/batches': { product_id, location_id: a, batch_no: 'N1', quantity: 1, expiry_date: '2027-01-31' },
-    '/products': { name: 'Gauze', category_id, unit_price: 1 },
+    '/products': { name: 'Gauze', category_id, unit_price: 1, photos: photos() },
   };
 };
 const BAD_IDS = ['1.9', 1.9, [1, 2], 'abc', -1, 1e12];
@@ -102,7 +103,7 @@ test('bad ids and quantities are refused on every write, and nothing is saved', 
 test('over-long text and negative numbers are a 400 with a plain message', async () => {
   const long = 'x'.repeat(300);
   const start = await count();
-  const product = { name: 'Gauze', category_id, unit_price: 1 };
+  const product = bodies()['/products'];
   for (const change of [{ name: long }, { unit_price: -1 }, { unit_price: 1e12 }, { reorder_level: -1 }, { name: ['a'] }]) {
     await refused(admin, 'POST', '/products', { ...product, ...change });
     await refused(admin, 'PUT', `/products/${t.ids.widget}`, change);
@@ -172,12 +173,13 @@ test('made at the same moment, names and codes still cannot differ in capitals o
   const both = async (make) => (await Promise.all(['Dana', 'dana'].map(make))).map((r) => r.status).sort();
   assert.deepEqual(await both((name) => t.call(boss, 'POST', '/users',
     { username: name, full_name: 'Dana', email: `${name.charCodeAt(0)}@example.com`, password: PASSWORD, location_id: t.ids.storeA })), [201, 409]);
-  assert.deepEqual(await both((sku) => t.call(admin, 'POST', '/products', { name: 'Tape', category_id, unit_price: 1, sku })), [201, 409]);
+  assert.deepEqual(await both((sku) => t.call(admin, 'POST', '/products', { name: sku === 'dana' ? 'Tape' : 'Gauze', category_id, photos: photos(), sku })), [201, 409]);
 });
 
 test('product codes are one whatever the capitals', async () => {
   await t.db.query('DROP INDEX invex.idx_products_sku_lower'); // an older database that already has a pair
-  const create = (body) => t.call(admin, 'POST', '/products', { name: 'Tape', category_id, unit_price: 1, ...body });
+  let n = 0;
+  const create = (body) => t.call(admin, 'POST', '/products', { name: `Roll ${n += 1}`, category_id, photos: photos(), ...body });
   const first = (await create({ sku: 'p-00007' })).body.data;
   const again = await create({ sku: 'P-00007' });
   assert.deepEqual([again.status, again.body.code], [409, 'CODE_TAKEN'], again.text);

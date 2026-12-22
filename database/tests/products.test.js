@@ -1,0 +1,349 @@
+// A product with its two photos, barcodes, strength and controlled switch. Run: pnpm test
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { addUser, signIn, setStock } = require('./setup');
+const { start } = require('./api');
+const { jpeg, side, photos } = require('./photos');
+
+const EAN = '4800000000019'; // Dermavex 250 mg
+const GTIN = `0${EAN}`;
+const OTHER = '4800000000026';
+let t;
+let tokens;
+let category_id;
+let n = 0;
+
+before(async () => {
+  t = await start();
+  tokens = {
+    admin: await signIn(t.db, t.ids.admin), super_admin: await signIn(t.db, t.ids.user),
+    staff: await signIn(t.db, await addUser(t.db, 'staff-a', 'staff', t.ids.storeA)),
+  };
+  category_id = (await t.db.query('SELECT id FROM invex.categories LIMIT 1')).rows[0].id;
+});
+after(() => t.stop());
+beforeEach(async () => { await t.db.query("UPDATE invex.products SET is_deleted = TRUE WHERE NOT is_deleted AND name NOT IN ('WIDGET', 'GADGET', 'EMPTY')"); });
+
+const post = (body, headers, token = tokens.admin) => t.call(token, 'POST', '/products', { name: `Dermavex ${n += 1}`, category_id, photos: photos(), ...body }, headers);
+const put = (id, body, token = tokens.admin) => t.call(token, 'PUT', `/products/${id}`, body);
+const get = async (id) => (await t.call(tokens.admin, 'GET', `/products/${id}`)).body.data;
+const made = async (body) => { const r = await post(body); assert.equal(r.status, 201, r.text); return r.body.data; };
+const photo = (id, name, token = tokens.admin, headers = {}) => t.page(`/api/products/${id}/photos/${name}`, { headers: { Authorization: `Bearer ${token}`, ...headers } });
+const bytes = async (res) => Buffer.from(await res.arrayBuffer());
+const count = async (table) => (await t.db.query(`SELECT count(*)::int AS n FROM invex.${table}`)).rows[0].n;
+const refused = (r, status, code, extra = {}) => {
+  assert.deepEqual([r.status, r.body.code, r.body.success], [status, code, false], r.text);
+  assert.ok(r.body.message);
+  for (const [key, value] of Object.entries(extra)) assert.deepEqual(r.body[key], value, key);
+};
+
+test('a new product keeps everything that was sent; what was left out gets safe values', async () => {
+  const full = {
+    name: ' Dermavex ', strength: ' 250 mg', form: 'capsule', maker: 'Harbor Pharma', unit_price: 12.5, reorder_level: 5, unit_of_measure: 'box',
+    track_expiry: false, is_controlled: true, notes: 'Keep cool', front_text: 'Dermavex 250 mg', back_text: 'Lot DV-22',
+    barcodes: [{ code: EAN, pack_size: 10 }, { code: 'SHELF 4' }],
+  };
+  const { id, ...data } = await made(full);
+  const { front_text, back_text, barcodes, ...kept } = full;
+  for (const [key, value] of Object.entries({ ...kept, name: 'Dermavex', strength: '250 mg', unit_price: '12.50', has_photos: true })) assert.deepEqual(data[key], value, key);
+  assert.deepEqual(data.barcodes.map(({ code, pack_size }) => ({ code, pack_size })), [{ code: GTIN, pack_size: 10 }, { code: 'SHELF 4', pack_size: null }]);
+  assert.match(data.photo_version, /^\d+$/);
+  assert.equal('front_text' in data, false);
+  assert.deepEqual((await t.db.query('SELECT front_text, back_text FROM invex.products WHERE id = $1', [id])).rows, [{ front_text, back_text }]);
+  assert.deepEqual(await get(id), { id, ...data });
+  const row = (await t.call(tokens.staff, 'GET', '/products')).body.data.find((p) => p.id === id);
+  assert.equal(row, undefined); // staff see what was ever at their site
+  const listed = (await t.call(tokens.admin, 'GET', '/products')).body.data.find((p) => p.id === id);
+  for (const key of ['strength', 'form', 'maker', 'is_controlled', 'track_expiry', 'has_photos', 'photo_version']) assert.deepEqual(listed[key], data[key], key);
+
+  const least = await made({ name: 'Gauze', strength: '  ' });
+  for (const [key, value] of Object.entries({ strength: null, form: null, maker: null, is_controlled: false, track_expiry: true, unit_price: '0.00', reorder_level: 0, barcodes: [] })) {
+    assert.deepEqual(least[key], value, key);
+  }
+});
+
+test('without both photos nothing is saved', async () => {
+  const before = [await count('products'), await count('product_photos')];
+  const { front, back } = photos();
+  for (const wrong of [undefined, null, {}, { front }, { back }, { front, back: null }, 'front', []]) refused(await post({ photos: wrong }), 400, 'PHOTOS_REQUIRED', { message: 'Add a photo of the front and the back.' });
+  for (const wrong of [{ image: back.image }, { thumb: back.thumb }, { image: back.image, thumb: jpeg({ width: 321 }).toString('base64') }, { image: 'aGVsbG8gd29ybGQ=', thumb: back.thumb }, 'x', 5]) {
+    refused(await post({ photos: { front, back: wrong } }), 400, 'INVALID_PHOTO', { side: 'back' });
+  }
+  assert.deepEqual([await count('products'), await count('product_photos')], before);
+});
+
+test('fields that are not right are a 400 with a message, for a new product and a change', async () => {
+  const { id } = await made();
+  const wrong = [
+    { name: 5 }, { strength: 'x'.repeat(61) }, { form: 'x'.repeat(61) }, { maker: 'x'.repeat(101) }, { notes: 'x'.repeat(2001) }, { front_text: 'x'.repeat(2001) },
+    { back_text: ['x'] }, { track_expiry: 'yes' }, { is_controlled: 1 }, { is_controlled: null }, { unit_price: 'free' }, { name: '  ' }, { name: null }, { category_id: null },
+  ];
+  for (const change of wrong) for (const r of [await post(change), await put(id, change)]) assert.equal(r.status, 400, `${JSON.stringify(change).slice(0, 60)} ${r.text}`);
+  const codes = [{ code: '' }, { code: 5 }, {}, null, { code: 'x'.repeat(101) }, { code: 'A', pack_size: 0 }, { code: 'A', pack_size: 1.5 }, { code: 'A', pack_size: '5' }, { code: 'A', pack_size: 100001 }];
+  for (const code of codes) for (const r of [await post({ barcodes: [{ code: 'OK' }, code] }), await put(id, { barcodes: [{ code: 'OK' }, code] })]) refused(r, 400, 'INVALID_BARCODE', { item: 1 });
+  for (const barcodes of ['A', { code: 'A' }, Array(21).fill({ code: 'A' }), [{ code: EAN, pack_size: 5 }, { code: GTIN, pack_size: 6 }]]) refused(await post({ barcodes }), 400, 'INVALID_BARCODE');
+  assert.equal(await count('product_barcodes'), 0);
+});
+
+test('the same product twice is refused, however it is spelled; another strength, form or maker is another product', async () => {
+  const same = { name: 'Co-Dermavex', strength: '250 mg', form: 'capsule', maker: 'Harbor Pharma, Inc.' };
+  const first = await made(same);
+  for (const other of [{}, { name: 'CO DERMAVEX', strength: '0.25 g', maker: 'harbor pharma inc' }, { strength: '250MG', form: 'Capsule ' }]) {
+    refused(await post({ ...same, ...other }), 409, 'SAME_PRODUCT', { product_id: first.id, name: 'Co-Dermavex', strength: '250 mg' });
+  }
+  for (const other of [{ strength: '500 mg' }, { strength: '250' }, { strength: '2.5 mg' }, { strength: null }, { form: 'tablet' }, { maker: null }]) await made({ ...same, ...other });
+  refused(await post({ ...same, strength: undefined }), 409, 'SAME_PRODUCT');
+
+  const second = await made({ ...same, strength: '125 mg' });
+  refused(await put(second.id, { strength: '250 mg' }), 409, 'SAME_PRODUCT', { product_id: first.id });
+  assert.equal((await get(second.id)).strength, '125 mg');
+  assert.equal((await t.call(tokens.admin, 'DELETE', `/products/${first.id}`)).status, 200);
+  assert.equal((await put(second.id, { strength: '250 mg' })).status, 200); // the deleted one is no longer in the way
+});
+
+test('products that already were the same can still be edited', async () => {
+  const add = async (sku) => (await t.db.query(`INSERT INTO invex.products (name, sku, category_id) VALUES ('Twin', $1, $2) RETURNING id`, [sku, category_id])).rows[0].id;
+  const [one] = [await add('T-1'), await add('T-2')];
+  assert.equal((await put(one, { name: 'TWIN', reorder_level: 3 })).status, 200);
+  assert.equal((await put(one, { name: 'Twin 2' })).status, 200);
+  refused(await put(one, { name: 'twin' }), 409, 'SAME_PRODUCT');
+});
+
+test('one barcode belongs to one product, in every form it can be sent', async () => {
+  const first = await made({ name: 'Dermavex', strength: '250 mg', barcodes: [{ code: EAN }] });
+  const owner = { product_id: first.id, name: 'Dermavex', strength: '250 mg', barcode: GTIN, item: 1 };
+  const second = await made({ barcodes: [{ code: OTHER }] });
+  for (const code of [EAN, GTIN, ` ${EAN} `, `]d201${GTIN}1728033110DV22`, `(01)${GTIN}(10)DV22`, `https://id.gs1.org/01/${GTIN}`]) {
+    refused(await post({ barcodes: [{ code: 'NEW' }, { code }] }), 409, 'BARCODE_TAKEN', owner);
+    refused(await put(second.id, { barcodes: [{ code: OTHER }, { code }] }), 409, 'BARCODE_TAKEN', owner);
+  }
+  assert.deepEqual((await get(second.id)).barcodes.map((b) => b.code), [`0${OTHER}`]);
+  // Twice in one list is once, with the pack size that was given.
+  assert.deepEqual((await made({ barcodes: [{ code: 'P1' }, { code: 'P1', pack_size: 4 }, { code: 'P1', pack_size: null }] })).barcodes.map((b) => [b.code, b.pack_size]), [['P1', 4]]);
+  await t.call(tokens.admin, 'DELETE', `/products/${first.id}`);
+  assert.equal((await put(second.id, { barcodes: [{ code: EAN }] })).status, 200); // free again
+});
+
+test('at the same moment only one gets the barcode, and only one the product', async () => {
+  const codes = await Promise.all([1, 2, 3, 4].map(() => post({ barcodes: [{ code: EAN }] })));
+  assert.deepEqual(codes.map((r) => r.body.code ?? r.status).sort(), [201, 'BARCODE_TAKEN', 'BARCODE_TAKEN', 'BARCODE_TAKEN']);
+  const [a, b] = [await made(), await made()];
+  const moved = await Promise.all([a, b].map((p) => put(p.id, { barcodes: [{ code: OTHER }] })));
+  assert.deepEqual(moved.map((r) => r.body.code ?? r.status).sort(), [200, 'BARCODE_TAKEN']);
+  const same = await Promise.all([1, 2, 3, 4].map(() => post({ name: 'Midacalm', strength: '5 mg/5 mL' })));
+  assert.deepEqual(same.map((r) => r.body.code ?? r.status).sort(), [201, 'SAME_PRODUCT', 'SAME_PRODUCT', 'SAME_PRODUCT']);
+});
+
+test('a change touches only what was sent', async () => {
+  const p = await made({ strength: '250 mg', maker: 'Harbor Pharma', notes: 'x', is_controlled: true, barcodes: [{ code: EAN, pack_size: 10 }, { code: OTHER }] });
+  const renamed = (await put(p.id, { name: 'Dermavex New' })).body.data;
+  assert.deepEqual(renamed, { ...p, name: 'Dermavex New' });
+  const cleared = (await put(p.id, { maker: '', notes: null, is_controlled: false })).body.data;
+  assert.deepEqual(cleared, { ...renamed, maker: null, notes: null, is_controlled: false });
+  assert.deepEqual((await put(p.id, {})).body.data, cleared);
+  assert.equal((await put(999999, { name: 'x' })).status, 404);
+
+  const codes = async (barcodes) => (await put(p.id, { barcodes })).body.data.barcodes;
+  const [first] = p.barcodes;
+  assert.deepEqual(await codes([{ code: EAN }, { code: 'NEW', pack_size: 2 }]).then((list) => list.map((b) => [b.code, b.pack_size])), [[GTIN, 10], ['NEW', 2]]);
+  assert.equal((await codes([{ code: EAN, pack_size: 12 }]))[0].pack_size, 12);
+  assert.deepEqual(await codes([{ code: EAN, pack_size: null }]), [{ ...first, pack_size: null }]); // the same row, asked again
+  assert.deepEqual(await codes([]), []);
+});
+
+test('a photo can be replaced one side at a time, and its version changes', async () => {
+  const p = await made({ photos: photos('OLD') });
+  const old = await photo(p.id, 'back');
+  const r = await put(p.id, { photos: { front: side('NEW') }, front_text: 'new words' });
+  assert.equal(r.status, 200, r.text);
+  assert.notEqual(r.body.data.photo_version, p.photo_version);
+  assert.deepEqual(await bytes(await photo(p.id, 'front')), Buffer.from(side('NEW').image, 'base64'));
+  const back = await photo(p.id, 'back');
+  assert.deepEqual([await bytes(back), back.headers.get('etag')], [Buffer.from(photos('OLD').back.image, 'base64'), old.headers.get('etag')]);
+  refused(await put(p.id, { photos: { back: { image: side().image } } }), 400, 'INVALID_PHOTO', { side: 'back' });
+  // An imported product has none yet; one side alone is not enough.
+  const one = await put(t.ids.widget, { photos: { front: side() } });
+  assert.deepEqual([one.body.data.has_photos, typeof one.body.data.photo_version], [false, 'string']);
+  assert.equal((await put(t.ids.widget, { photos: { back: side() } })).body.data.has_photos, true);
+});
+
+test('photos are shown to everyone who is signed in with a site, as pictures and nothing else', async () => {
+  const p = await made({ photos: photos('SHOWN') });
+  for (const token of Object.values(tokens)) {
+    for (const name of ['front', 'back']) {
+      for (const [query, key] of [['', 'image'], ['?size=thumb', 'thumb']]) {
+        const res = await photo(p.id, name + query, token);
+        assert.deepEqual([res.status, res.headers.get('content-type'), res.headers.get('x-content-type-options'), res.headers.get('cache-control')],
+          [200, 'image/jpeg', 'nosniff', 'private, no-cache']);
+        assert.deepEqual(await bytes(res), Buffer.from(photos('SHOWN')[name][key], 'base64'));
+      }
+    }
+  }
+  const lost = await signIn(t.db, await addUser(t.db, 'staff-lost', 'staff'));
+  assert.equal((await photo(p.id, 'front', 'nonsense')).status, 401);
+  assert.equal((await photo(p.id, 'front', lost)).status, 403);
+  const etags = await Promise.all(['front', 'back', 'front?size=thumb'].map(async (name) => (await photo(p.id, name)).headers.get('etag')));
+  assert.equal(new Set(etags).size, 3);
+  const again = await photo(p.id, 'front', tokens.staff, { 'If-None-Match': etags[0] });
+  assert.deepEqual([again.status, (await bytes(again)).length], [304, 0]);
+  assert.equal((await photo(p.id, 'front', tokens.staff, { 'If-None-Match': etags[1] })).status, 200);
+  for (const [id, name] of [[p.id, 'top'], [t.ids.gadget, 'front'], [999999, 'front']]) assert.equal((await photo(id, name)).status, 404, `${id} ${name}`);
+  await t.call(tokens.admin, 'DELETE', `/products/${p.id}`);
+  assert.equal((await photo(p.id, 'front')).status, 404);
+});
+
+test('how many are in a pack: staff answer once, an admin may correct it', async () => {
+  const p = await made({ barcodes: [{ code: EAN }] });
+  const [{ id }] = p.barcodes;
+  const answer = (pack_size, token = tokens.staff, product = p.id) => t.call(token, 'PUT', `/products/${product}/barcodes/${id}/pack-size`, { pack_size });
+  for (const wrong of [0, -1, 1.5, 'ten', null, undefined, 100001]) assert.equal((await answer(wrong)).status, 400, String(wrong));
+  refused(await answer(5, tokens.super_admin), 403, 'NOT_ALLOWED');
+  assert.equal((await answer(5, tokens.staff, t.ids.gadget)).status, 404);
+  const race = await Promise.all([answer(10), answer(20)]);
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+  const { data } = race.find((r) => r.status === 200).body;
+  assert.deepEqual(data, { id, code: GTIN, pack_size: data.pack_size });
+  assert.equal((await answer(data.pack_size)).status, 200); // the same answer again
+  refused(await answer(7), 409, 'PACK_SIZE_SET', { pack_size: data.pack_size });
+  assert.equal((await answer(7, tokens.admin)).body.data.pack_size, 7);
+  assert.equal((await get(p.id)).barcodes[0].pack_size, 7);
+  const trail = (await t.db.query(`SELECT count(*)::int AS n FROM invex.audit_logs WHERE table_name = 'product_barcodes' AND action = 'UPDATE' AND record_id = $1`, [id])).rows[0].n;
+  assert.equal(trail, 2);
+  await t.call(tokens.admin, 'DELETE', `/products/${p.id}`);
+  assert.equal((await answer(7, tokens.admin)).status, 404);
+});
+
+test('only an admin may send photos, and nothing large is read for anyone else', async () => {
+  const big = { front: { image: jpeg({ bytes: 1_400_000 }).toString('base64'), thumb: side().thumb } };
+  big.back = big.front;
+  const p = await made({ photos: big });
+  for (const [token, status] of [[tokens.staff, 403], [tokens.super_admin, 403], ['nonsense', 401]]) {
+    assert.equal((await post({ photos: big }, {}, token)).status, status);
+    assert.equal((await put(p.id, { photos: big }, token)).status, status);
+  }
+  refused(await post({ notes: 'x'.repeat(6_300_000) }), 413, 'TOO_LARGE');
+  // Every other route keeps its small limit.
+  const wide = { note: 'x'.repeat(150_000) };
+  for (const [method, url] of [['POST', '/adjustments'], ['POST', `/products/${p.id}/set-stock`], ['PUT', `/products/${p.id}/barcodes/1/pack-size`], ['POST', '/categories']]) {
+    refused(await t.call(tokens.admin, method, url, wide), 413, 'TOO_LARGE');
+  }
+});
+
+test('sending the form twice saves one product, and the photos are only where they belong', async () => {
+  const key = { 'Idempotency-Key': randomUUID() };
+  const body = { name: 'Lidoplex', strength: '5%', photos: photos('KEEP-MARK-4417c0'), barcodes: [{ code: EAN }] };
+  const [one, two] = await Promise.all([post(body, key), post(body, key)]);
+  assert.deepEqual([one.status, two.status].sort(), [200, 201]);
+  assert.deepEqual((one.status === 200 ? one : two).body, { success: true, duplicate: true, message: 'Already saved.' });
+  refused(await post({ ...body, name: 'Lidoplex 2' }, key), 409, 'ALREADY_SAVED');
+  assert.equal((await t.db.query(`SELECT 1 FROM invex.products WHERE name LIKE 'Lidoplex%'`)).rows.length, 1);
+  await new Promise((resolve) => setTimeout(resolve, 100)); // the activity log is written after the answer
+  const { rows: columns } = await t.db.query(
+    `SELECT table_name, column_name, udt_name FROM information_schema.columns JOIN information_schema.tables USING (table_schema, table_name)
+      WHERE table_schema = 'invex' AND table_type = 'BASE TABLE' AND udt_name ~ '(text|char|json|bytea)'`);
+  const inside = Buffer.from('KEEP-MARK-4417c0');
+  const shapes = ['KEEP-MARK-4417c0', ...[0, 1, 2].map((from) => inside.subarray(from, from + 12).toString('base64'))];
+  const found = new Set();
+  for (const { table_name, column_name, udt_name } of columns) {
+    const has = udt_name === 'bytea' ? `position(convert_to(m, 'UTF8') IN "${column_name}") > 0` : `position(m IN "${column_name}"::text) > 0`;
+    if ((await t.db.query(`SELECT 1 FROM invex.${table_name}, unnest($1::text[]) m WHERE ${has} LIMIT 1`, [shapes])).rows.length) found.add(`${table_name}.${column_name}`);
+  }
+  assert.deepEqual([...found].sort(), ['product_photos.image', 'product_photos.thumb']);
+});
+
+test('the largest form is checked for a repeat in a blink', async () => {
+  const { submitOnce } = require('../../backend/middleware/submitOnce');
+  const body = { photos: { front: { image: 'A'.repeat(3_000_000) }, back: { image: 'B'.repeat(3_000_000) } } };
+  const started = performance.now();
+  await new Promise((resolve) => submitOnce({ method: 'POST', originalUrl: '/', user: { id: 1 }, body, get: () => 'k'.repeat(20) }, {}, resolve));
+  assert.ok(performance.now() - started < 150, `${performance.now() - started} ms`);
+});
+
+test('the activity log says which fields changed, never their contents', async () => {
+  const p = await made();
+  await put(p.id, { notes: 'SECRET-NOTE', photos: { front: side() }, 'made-up field': 1 });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const { rows } = await t.db.query(`SELECT details FROM invex.activity_logs WHERE action = 'UPDATE_PRODUCT' AND entity_id = $1`, [p.id]);
+  assert.deepEqual(rows.map((r) => JSON.parse(r.details)), [{ updatedFields: ['notes', 'photos'] }]);
+});
+
+test('search finds a product by name with strength, maker, code or any form of its barcode', async () => {
+  const a = await made({ name: 'Dermavex', strength: '250 mg', maker: 'Harbor Pharma', barcodes: [{ code: EAN }] });
+  const b = await made({ name: 'Dermavex', strength: '500 mg', maker: 'Summit Labs' });
+  const c = await made({ name: 'Lidoplex', strength: '5%', sku: 'LIDO_5' });
+  const search = async (text) => (await t.call(tokens.admin, 'GET', `/products?search=${encodeURIComponent(text)}`)).body.data.map((p) => p.id).sort((x, y) => x - y);
+  for (const [text, found] of [
+    ['dermavex', [a, b]], ['Dermavex 250', [a]], ['250mg', [a]], ['250 MG', [a]], ['summit', [b]], [EAN, [a]], [GTIN, [a]], [`]d201${GTIN}10X`, [a]],
+    ['4800000', []], ['5%', [c]], ['%', [c]], ['lido_', [c]], ['_', [c]], ['\\', []], [` ${c.sku} `, [c]],
+  ]) assert.deepEqual(await search(text), found.map((p) => p.id), text);
+});
+
+test('a device gets strength, form, maker, the controlled switch, photo version and barcodes', async () => {
+  const p = await made({ name: 'Midacalm', strength: '5 mg/5 mL', form: 'ampoule', maker: 'Summit Labs', is_controlled: true, barcodes: [{ code: EAN, pack_size: 1 }, { code: OTHER }] });
+  const first = await t.call(tokens.staff, 'GET', '/sync/snapshot');
+  const { products } = first.body;
+  const mine = products.find((x) => x.id === p.id);
+  for (const key of ['name', 'strength', 'form', 'maker', 'is_controlled', 'photo_version', 'barcodes']) assert.deepEqual(mine[key], p[key], key);
+  const plain = products.find((x) => x.id === t.ids.empty);
+  assert.deepEqual([plain.strength, plain.is_controlled, plain.photo_version, plain.barcodes], [null, false, null, []]);
+  await put(p.id, { photos: { front: side('X') } });
+  assert.notEqual((await t.call(tokens.staff, 'GET', '/sync/snapshot')).headers.get('etag'), first.headers.get('etag'));
+});
+
+test('an imported row goes to a product only when the strength agrees too', async () => {
+  const { storeA } = t.ids;
+  const p250 = await made({ name: 'Dermavex', strength: '250 mg' });
+  const row = (more) => ({ name: 'dermavex', unit_price: 3, initial_quantity: 5, category_id, location_id: storeA, ...more });
+  const commit = (...rows) => t.call(tokens.admin, 'POST', '/import/products/commit', { rows });
+  const r = await commit(row({ strength: '250MG' }), row({ strength: '500 mg' }), row());
+  assert.equal(r.status, 201, r.text);
+  const [same, stronger, none] = r.body.data.map((x) => x.id);
+  assert.equal(same, p250.id);
+  assert.equal(new Set([same, stronger, none]).size, 3);
+  const fresh = await get(stronger);
+  assert.deepEqual([fresh.strength, fresh.track_expiry, fresh.has_photos, fresh.photo_version, Number(fresh.total_stock)], ['500 mg', true, false, null, 5]);
+  assert.equal((await commit(row({ strength: 'x'.repeat(61) }))).status, 400);
+  await made({ name: 'Dermavex', strength: '250 mg', maker: 'Summit Labs' });
+  const unclear = await commit(row({ name: 'Other' }), row({ strength: '250 mg' }));
+  assert.equal(unclear.status, 409, unclear.text);
+  assert.match(unclear.body.message, /Dermavex 250 mg/i);
+  assert.equal((await t.db.query(`SELECT 1 FROM invex.products WHERE name = 'Other'`)).rows.length, 0);
+  const file = new FormData();
+  file.append('file', new Blob(['name,strength,initial_quantity,unit_of_measure,reorder_level,unit_price\nDermavex,250 mg,1,pcs,0,2\n']), 'p.csv');
+  const parsed = await (await t.page('/api/import/products', { method: 'POST', headers: { Authorization: `Bearer ${tokens.admin}` }, body: file })).json();
+  assert.equal(parsed.data?.[0].strength, '250 mg', JSON.stringify(parsed));
+  assert.ok(parsed.fields.includes('strength'));
+});
+
+test('where only a name is shown, two strengths can be told apart', async () => {
+  const { storeA, storeB } = t.ids;
+  const p = await made({ name: 'Dermavex', strength: '250 mg', reorder_level: 50 });
+  const label = 'Dermavex 250 mg';
+  await setStock(t.db, p.id, storeA, 10);
+  const ok = async (method, url, body) => { const r = await t.call(tokens.admin, method, url, body); assert.ok(r.status < 300, `${url} ${r.text}`); return r; };
+  const soon = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
+  const { results: [{ record }] } = (await ok('POST', '/sync', { device_time: new Date().toISOString(), records: [{ id: randomUUID(), kind: 'stock_in', location_id: storeA,
+    made_at: new Date().toISOString(), live: true, data: { items: [{ product_id: p.id, quantity: 5, lot: 'L1', expiry: soon }] } }] })).body;
+  assert.equal(record.items[0].name, label);
+  await ok('POST', '/transfers', { product_id: p.id, from_location_id: storeA, to_location_id: storeB, quantity: 2 });
+  const { id: reason } = (await t.db.query(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`)).rows[0];
+  await ok('POST', '/adjustments', { product_id: p.id, location_id: storeA, adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: reason });
+  await t.db.query(`INSERT INTO invex.stock_reviews (kind, location_id, product_id, user_id) VALUES ('write_off', $1, $2, $3)`, [storeA, p.id, t.ids.admin]);
+  assert.equal((await t.call(tokens.super_admin, 'POST', '/notifications/scan')).status, 200);
+  for (const url of ['/orders', '/adjustments', '/transfers', '/batches', '/batches/expiring', '/reviews', '/reports/low-stock', '/reports/expiring',
+    '/reports/movement-log', '/dashboard/urgent-batches', '/export/stock-report', '/export/movement-log', '/locations/inventory-matrix', '/notifications', '/forecast']) {
+    const r = await ok('GET', url);
+    assert.ok(r.text.includes(label), `${url}: ${r.text.slice(0, 300)}`);
+  }
+  assert.match((await ok('GET', '/export/products')).text, /,Dermavex,250 mg,/); // two columns, as the import reads them
+
+  await made({ name: 'Dermavex', strength: '500 mg' });
+  const askModel = require('../../backend/models/askModel');
+  const names = async (text) => (await askModel.findProducts(text, null)).map((x) => x.name);
+  assert.deepEqual(await names('dermavex'), [label, 'Dermavex 500 mg']); // so Ask asks which one
+  assert.deepEqual(await names('Dermavex 500'), ['Dermavex 500 mg']);
+  assert.deepEqual((await names('dermavxe')).sort(), [label, 'Dermavex 500 mg']);
+  const { rows } = await t.db.query('SELECT invex.fn_product_label($1, $2) AS label', ['n'.repeat(100), '10 mg/5 mL']);
+  assert.deepEqual([rows[0].label.length, rows[0].label.slice(-13)], [100, 'nn 10 mg/5 mL']); // the strength is never cut
+});

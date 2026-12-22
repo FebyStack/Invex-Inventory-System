@@ -39,7 +39,7 @@ const errors = {
   403: 'The account may not do this, or not at this site.',
   404: 'The requested record was not found.',
   409: 'The request conflicts with existing inventory data.',
-  413: 'Too many records in one request.',
+  413: 'Too many records or too much data in one request.',
   429: 'Too many tries or questions, or the summary is still in its cooldown window.',
   503: 'The service or database feature is unavailable.',
 };
@@ -50,7 +50,7 @@ function add(tag, path, method, summary, options = {}) {
     publicRoute = false, needs, description, parameters = [], requestBody,
     status = 200, response, failures = [],
   } = options;
-  const pathParameters = [...path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({ name, in: 'path', required: true, schema: id }));
+  const pathParameters = [...path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({ name, in: 'path', required: true, schema: name === 'side' ? choice('front', 'back') : id }));
   const responses = { [status]: response ?? { description: status === 201 ? 'Created.' : 'Successful response.' } };
   for (const code of new Set([...(publicRoute ? [] : [401, 403]), ...failures])) {
     responses[code] = { description: errors[code], content: json(errorSchema) };
@@ -157,20 +157,46 @@ add('Sites', '/locations/import-stock', 'post', 'Receive stock at selected sites
   }, ['product_id', 'allocations'])),
 });
 
+const upTo = (maxLength, example) => ({ type: 'string', maxLength, nullable: true, ...(example && { example }) });
 const productDetails = {
-  name: text, category_id: id, supplier_id: { ...id, nullable: true }, unit_price: amount,
+  name: { ...text, maxLength: 100 }, strength: upTo(60, '250 mg'), category_id: id, supplier_id: { ...id, nullable: true }, unit_price: amount,
   unit_of_measure: { ...text, example: 'pcs' }, reorder_level: count, expiry_date: date,
 };
 const productCode = { ...text, maxLength: 50, example: 'P-00001' };
 const stockedProduct = { ...productDetails, location_id: id, initial_quantity: count };
-const productOptions = { track_expiry: boolean, notes: { ...text, nullable: true } };
+const jpeg = (limits) => ({ ...text, description: `JPEG in base64, without the data: part. ${limits}` });
+const photo = object({ image: jpeg('At most 1280 px and 1.5 MB.'), thumb: jpeg('At most 320 px and 100 KB.') }, ['image', 'thumb']);
+const packSize = { ...id, maximum: 100000, nullable: true, description: 'How many are inside; null: not asked yet.' };
+const productOptions = {
+  form: upTo(60, 'capsule'), maker: upTo(100), track_expiry: { ...boolean, default: true },
+  is_controlled: { ...boolean, default: false, description: 'Staff must scan the barcode when they take this out.' },
+  photos: object({ front: photo, back: photo }),
+  barcodes: { type: 'array', maxItems: 20, items: object({ code: { ...text, description: 'Exactly as scanned.' }, pack_size: packSize }, ['code']) },
+  front_text: upTo(2000), back_text: upTo(2000), notes: upTo(2000),
+};
 resource('Products', '/products', 'product', {
   needs: 'products.edit',
-  fields: { ...stockedProduct, ...productOptions, sku: productCode }, required: ['name', 'category_id', 'unit_price'],
+  fields: { ...stockedProduct, ...productOptions, sku: productCode }, required: ['name', 'category_id', 'photos'],
   updateFields: { ...productDetails, ...productOptions, sku: productCode },
   listParameters: [query('search'), query('category_id', id), query('supplier_id', id), location],
 });
 add('Products', '/products/next-sku', 'get', 'Preview the next free product code');
+add('Products', '/products/read-photos', 'post', 'Read what is printed on a box from its photos', {
+  needs: 'products.edit',
+  description: 'Send the front, the back or both. Saves neither the photos nor the answer. What is not readable is null. 503 with AI_NOT_CONFIGURED, AI_LIMIT, AI_TIMEOUT or AI_UNAVAILABLE: fill in the form by hand.',
+  requestBody: body(object({ front: photo.properties.image, back: photo.properties.image })),
+  failures: [400, 413, 503],
+});
+add('Products', '/products/{id}/photos/{side}', 'get', 'Get a photo of a product', {
+  description: 'Answers 304 when If-None-Match holds the ETag of the last answer.',
+  parameters: [query('size', choice('thumb'))], failures: [404],
+  response: { description: 'The photo.', content: { 'image/jpeg': { schema: binary } } },
+});
+add('Products', '/products/{id}/barcodes/{barcodeId}/pack-size', 'put', 'Say how many are inside a pack', {
+  needs: 'stock.move',
+  description: 'Without products.edit only while nobody has said it yet: after that 409 PACK_SIZE_SET.',
+  requestBody: body(object({ pack_size: { ...packSize, nullable: false } }, ['pack_size'])), failures: [400, 404, 409],
+});
 add('Products', '/products/{id}/stock', 'get', 'Get stock for a product');
 add('Products', '/products/{id}/history', 'get', 'Get stock movement history for a product', { parameters: [location] });
 add('Products', '/products/{id}/set-stock', 'post', 'Set a product’s total stock', {

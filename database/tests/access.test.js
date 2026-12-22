@@ -16,6 +16,7 @@ const STAFF_UP = ['staff', 'admin', 'super_admin'];
 const ROUTES = [
   [STAFF_UP, `GET /auth/me, PUT /auth/change-password, GET /auth/sessions, DELETE /auth/sessions/:id,
     GET /products, GET /products/next-sku, GET /products/:id, GET /products/:id/stock, GET /products/:id/history,
+    GET /products/:id/photos/:side,
     GET /categories, GET /categories/:id, GET /suppliers, GET /suppliers/:id, GET /orders, GET /orders/:id,
     GET /batches, GET /batches/expiring, GET /batches/:id, GET /adjustments, GET /adjustments/:id,
     GET /transfers, GET /transfers/:id, GET /locations, GET /locations/summary, GET /locations/inventory-matrix,
@@ -24,8 +25,8 @@ const ROUTES = [
     GET /notifications, POST /notifications/read-all, POST /notifications/:id/read, GET /ask, POST /ask,
     POST /sync, GET /sync/snapshot, GET /reviews, GET /reviews/count`],
   [['staff', 'admin'], `POST /adjustments, POST /transfers, POST /products/:id/set-stock,
-    POST /products/:id/adjust-stock, POST /locations/import-stock`],
-  [['admin'], `POST /products, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
+    POST /products/:id/adjust-stock, PUT /products/:id/barcodes/:barcodeId/pack-size, POST /locations/import-stock`],
+  [['admin'], `POST /products, POST /products/read-photos, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
     DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, POST /batches, PUT /batches/:id,
     DELETE /batches/:id, POST /import/products, POST /import/products/commit, POST /reviews/:id/decide`],
   [['admin', 'super_admin'], `PUT /orders/:id, DELETE /orders/:id, DELETE /adjustments/:id, DELETE /transfers/:id,

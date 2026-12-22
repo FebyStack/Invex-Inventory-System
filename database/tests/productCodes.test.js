@@ -4,6 +4,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { signIn } = require('./setup');
 const { start } = require('./api');
+const { photos } = require('./photos');
 
 let t;
 let admin;
@@ -16,7 +17,8 @@ before(async () => {
 });
 after(() => t.stop());
 
-const create = (body) => t.call(admin, 'POST', '/products', { name: 'Gauze', category_id, unit_price: 1, ...body });
+let n = 0;
+const create = (body) => t.call(admin, 'POST', '/products', { name: `Gauze ${n += 1}`, category_id, unit_price: 1, photos: photos(), ...body });
 const next = async () => (await t.call(admin, 'GET', '/products/next-sku')).body.data.sku;
 
 test('the first code is P-00001, and showing it reserves nothing', async () => {
@@ -59,7 +61,7 @@ test('an unknown or deleted category or supplier is refused with a plain message
   const total = await count();
   for (const [bad, message] of [
     [{ category_id: 999999 }, /^That category does not exist/], [{ supplier_id: 999999 }, /^That supplier does not exist/],
-    [{ category_id: gone }, /was deleted/], [{ category_id: 'abc' }, /^Choose a valid category/], [{ category_id: null }, /required/],
+    [{ category_id: gone }, /was deleted/], [{ category_id: 'abc' }, /^Choose a valid category/], [{ category_id: null }, /^Choose a valid category/],
   ]) {
     for (const r of [await create({ name: 'Never', ...bad }), await t.call(admin, 'PUT', `/products/${id}`, { name: 'Never', ...bad })]) {
       assert.equal(r.status, 400, `${JSON.stringify(bad)} ${r.text}`);

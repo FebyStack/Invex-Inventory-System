@@ -41,7 +41,9 @@ async function request(path: string, init: RequestInit): Promise<Response> {
   try {
     const res = await fetch(apiUrl(path), { cache: 'no-store', ...init });
     // A gateway answering for a server that is down is not an answer; the app's own 503 replies are JSON.
-    setOnline(!(res.status >= 502 && res.status <= 504) || !!res.headers.get('Content-Type')?.includes('json'));
+    const type = res.headers.get('Content-Type') ?? '';
+    if (res.ok && type.includes('text/html')) throw new Error('A web page, not Invex: Wi-Fi that wants a sign-in first.');
+    setOnline(!(res.status >= 502 && res.status <= 504) || type.includes('json'));
     return res;
   } catch {
     setOnline(false);

@@ -42,7 +42,10 @@ export type Kept = {
 
 /** The device refused to keep something: storage full, blocked or broken. */
 export class StorageError extends Error {
-  constructor() { super('This device could not save it. Free some space and try again.'); }
+  constructor(cause?: unknown) {
+    super((cause as Error)?.name === 'VersionError' // another tab runs a newer Invex
+      ? 'Invex was updated. Reload this page and enter it again.' : 'This device could not save it. Free some space and try again.');
+  }
 }
 
 type StoreName = 'meta' | 'snapshot' | 'outbox' | 'photos';
@@ -135,7 +138,7 @@ export const keepSnapshot = (snapshot: Snapshot) => tx('readwrite', async (store
 
 /** Resolves once the record is on the device's disk. Throws StorageError when it could not be kept. */
 export const addEntry = (entry: Omit<Entry, 'seq'>): Promise<number> =>
-  tx('readwrite', (store) => ask(store('outbox').add(entry)) as Promise<number>).catch(() => { throw new StorageError(); });
+  tx('readwrite', (store) => ask(store('outbox').add(entry)) as Promise<number>).catch((e) => { throw new StorageError(e); });
 
 /**
  * The next records of `userId` to send, in the order they were made, marked as sent once more. Stops before a record

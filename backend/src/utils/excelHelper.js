@@ -1,5 +1,14 @@
 const ExcelJS = require('exceljs');
 
+/** What the cell shows, where its raw value is something else: 5% is stored as 0.05, a date as a Date. */
+const cellValue = (cell) => {
+  const { numFmt } = cell;
+  const value = cell.value?.result ?? (cell.value?.richText || cell.value?.hyperlink ? cell.text : cell.value);
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (typeof value === 'number' && /%/.test(numFmt || '')) return `${Number((value * 100).toFixed(6))}%`;
+  return value;
+};
+
 /**
  * Parse an Excel file into an array of objects
  * @param {string} filePath - Path to the Excel file
@@ -28,7 +37,7 @@ const parseExcel = async (filePath) => {
       row.eachCell((cell, colNumber) => {
         // Skip if there's no header for this column
         if (headers[colNumber]) {
-          rowData[headers[colNumber]] = cell.value;
+          rowData[headers[colNumber]] = cellValue(cell);
         }
       });
       // Ensure empty cells are at least represented if headers exist

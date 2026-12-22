@@ -162,7 +162,7 @@ const getProductName = async (id, client) =>
 
 /** The active products an imported row can mean: the same name, and certainly the same strength. */
 const findForImport = async (client, { name, strength }) => (await client.query(
-  'SELECT id, name, strength, sku FROM invex.active_products WHERE TRIM(LOWER(name)) = TRIM(LOWER($1)) ORDER BY id', [name])).rows
+  'SELECT id, name, strength, sku, track_expiry FROM invex.active_products WHERE TRIM(LOWER(name)) = TRIM(LOWER($1)) ORDER BY id', [name])).rows
   .filter((p) => sameStrength(p.strength, strength));
 
 /**

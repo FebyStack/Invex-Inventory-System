@@ -497,5 +497,13 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   `POST /api/orders`, `sp_process_stock_in/out` and `fn_calculate_order_total` are gone: 020 goes live together with the
   code. The service worker comes from a small plugin in `frontend/vite.config.ts` and needs https or localhost. Cookie
   path is now `/api`. 020 is **not applied on Supabase**.
+- Clinic 4 of 11 (branch `clinic-4-product-photos`, migration `021_product_photos_barcodes.sql`): a product has a front
+  and a back photo (`invex.product_photos`, in the database, served only to signed-in people), a strength, form and maker,
+  and barcodes with their pack size (`invex.product_barcodes`). Page `/products/new`: two photos, the AI fills in what it
+  can read (`backend/services/photoReadService.js`, `GROQ_VISION_MODEL`, `PHOTO_READS_PER_DAY`), the person checks it.
+  Photos taken for reading are never stored or logged; `invex.photo_reads` keeps only who, when and how it went. Barcodes
+  are read on the device (`frontend/src/lib/barcode.ts`, `zxing-wasm`, own wasm file). `components/scan/Camera.tsx` is
+  the only camera code. Same name with another strength is another product. Small photos are kept offline and removed at
+  sign-out. 021 is **not applied on Supabase**.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

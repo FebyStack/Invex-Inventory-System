@@ -1,4 +1,7 @@
 # Invex Inventory System — Master Test Sheet
+
+> Since migration 020, `sp_process_stock_in`, `sp_process_stock_out` and `fn_calculate_order_total` are gone. Stock in and out is saved
+> from device records and tested by `sync.test.js`, `reviews.test.js` and `deviceStock.test.js`. The cases below for those three are history.
 **Owner & QA Lead:** Lev  
 **Project:** Invex Inventory Management System  
 **Test Cycle:** Database, Stored Procedures, Functions, Triggers, Views & API Verification  

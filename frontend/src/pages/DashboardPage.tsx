@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
+import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import { Skeleton, SkeletonCards } from '@/components/Skeleton';
@@ -187,7 +188,7 @@ export default function DashboardPage() {
 
   const stats = [
     {
-      tag: 'amber', label: 'SKU registry', value: s?.totalProducts, hint: 'items on file',
+      tag: 'amber', label: 'Products', value: s?.totalProducts, hint: 'items on file',
       delta: delta(s && s.productsAdded7d > 0 ? s.productsAdded7d : null, 'this wk', 'Products added in the last 7 days'), spark: netSeries, color: 'var(--accent)',
     },
     {
@@ -201,7 +202,7 @@ export default function DashboardPage() {
       delta: delta(s && (s.ordersLastWeek > 0 || s.ordersThisWeek > 0) ? s.ordersThisWeek - s.ordersLastWeek : null, 'vs last wk', `Last week: ${s?.ordersLastWeek ?? 0} orders`), spark: inSeries, color: 'var(--accent)',
     },
     {
-      tag: 'sage', label: 'Active sites', value: s?.activeLocations, hint: s?.activeLocations === 1 ? 'tracked location' : 'tracked locations',
+      tag: 'sage', label: 'Active sites', value: s?.activeLocations, hint: s?.activeLocations === 1 ? 'site' : 'sites',
       delta: null as Delta, spark: s ? Array(8).fill(s.activeLocations || 0) : [], color: 'var(--fg-4)',
     },
   ];
@@ -218,13 +219,13 @@ export default function DashboardPage() {
         <div className="header-title">
           <div className="header-eyebrow"><span>Inventory &middot; Live</span></div>
           <h1>Operations overview</h1>
-          <p id="header-sub">Real-time stock posture across every site</p>
+          <p id="header-sub">What needs attention today</p>
         </div>
         <div className="header-actions">
-          <button className="btn btn-accent" onClick={() => nav('/orders')}>
+          {can('stock.move') && <button className="btn btn-accent" onClick={() => nav('/orders')}>
             <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
             New order
-          </button>
+          </button>}
         </div>
       </header>
 

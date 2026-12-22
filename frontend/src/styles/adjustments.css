@@ -117,6 +117,7 @@ body.light .adjustments-page .combobox-option.recommended {
   color: var(--fg-4);
 }
 .adjustments-page .combobox-hint.warn { color: var(--warning); }
+.adj-site { color: var(--fg-4); font-size: 12px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .adjustments-pad { padding: 0 32px; }
 .adjustments-stats { margin: 0 32px 32px !important; }
 .adjustments-section-head { padding: 24px 32px 16px; }

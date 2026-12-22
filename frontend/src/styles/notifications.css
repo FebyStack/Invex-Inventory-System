@@ -173,6 +173,7 @@ body.light .notif-panel { box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12); }
   /* Below the fixed mobile top bar; the header actions wrap to their own row there, so the title makes room instead. */
   .main-content > .notif-dock { top: calc(56px + 12px); }
   .top-header .header-actions { margin-right: 0; }
+  .top-header .header-actions:empty { display: none; }
   .top-header .header-title { padding-right: 42px; }
   .notif-panel { max-width: calc(100vw - 32px); }
 }

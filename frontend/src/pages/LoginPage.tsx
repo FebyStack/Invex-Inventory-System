@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from "react";
-import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { apiJson } from "@/lib/api";
-import { clearSession, setSession } from "@/lib/session";
+import { getUser, setSession } from "@/lib/session";
 import ParticleWave from "@/components/ParticleWave";
 import { toast } from "@/components/Toast";
 
@@ -14,14 +14,24 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const [sp] = useSearchParams();
   const expired = sp.get("reason") === "expired";
-  const msg =
-    error || (expired ? "Your session ended. Please sign in again." : "");
+  // After too many wrong tries the server says when to come back.
+  const [retryAt, setRetryAt] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const minutes = Math.ceil((retryAt - now) / 60_000);
+  const blocked = minutes > 0;
+  useEffect(() => {
+    if (!blocked) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [blocked]);
+  const msg = blocked
+    ? `Too many tries. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`
+    : error || (expired ? "Your session ended. Please sign in again." : "");
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError("");
     setLoading(true);
-    clearSession();
     try {
       const isEmail = identifier.includes("@");
       const body = isEmail
@@ -31,9 +41,14 @@ export default function LoginPage() {
         method: "POST",
         body: JSON.stringify(body),
       });
-      setSession(data.token, data.user, data.refresh_token);
+      setSession(data.token, data.user);
       navigate("/dashboard", { replace: true });
     } catch (err: any) {
+      if (err.code === "TOO_MANY_TRIES") {
+        setNow(Date.now());
+        setRetryAt(Date.now() + err.data.retry_after * 1000);
+        return;
+      }
       setError(err.message || "Sign-in failed. Please try again.");
       toast(err.message || "Sign-in failed. Please try again.", "error");
     } finally {
@@ -41,6 +56,7 @@ export default function LoginPage() {
     }
   }
 
+  if (getUser()) return <Navigate to="/dashboard" replace />;
   return (
     <div className="auth-page min-h-screen w-full flex items-center justify-center px-4 py-6 relative overflow-hidden bg-[var(--bg)] text-[var(--fg-1)] font-sans">
       <ParticleWave />
@@ -58,7 +74,7 @@ export default function LoginPage() {
         </div>
 
         <h1 className="text-[26px] font-normal tracking-[-0.035em] text-[var(--fg-1)] mb-1.5">
-          Login
+          Sign in
         </h1>
         <p className="text-[13px] text-[var(--fg-3)] mb-4">
           Welcome back. Let's get your stock under control.
@@ -70,10 +86,13 @@ export default function LoginPage() {
               id="identifier"
               className="auth-field-input auth-input"
               value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
+              onChange={(e) => {
+                setIdentifier(e.target.value);
+                setRetryAt(0); // the wait is for one account; a colleague can still sign in
+              }}
               required
               autoComplete="username"
-              placeholder="you@example"
+              placeholder="Email or username"
             />
             <label htmlFor="identifier" className="auth-field-label">
               Email or username
@@ -140,21 +159,11 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            disabled={loading}
-            className="w-full h-[42px] rounded-md bg-[#F5F5F1] text-[#14120D] border border-[#F5F5F1] text-sm font-semibold inline-flex items-center justify-center transition-colors hover:bg-white disabled:opacity-55 disabled:cursor-not-allowed"
+            disabled={loading || blocked}
+            className="w-full h-11 rounded-md bg-[var(--fg-1)] text-[var(--bg)] text-sm font-semibold inline-flex items-center justify-center transition-opacity hover:opacity-90 disabled:opacity-55 disabled:cursor-not-allowed"
           >
             {loading ? "Signing in…" : "Sign in"}
           </button>
-
-          <div className="mt-2 text-[14px] text-[var(--fg-4)]">
-            Don't have an account?{" "}
-            <Link
-              to="/register"
-              className="text-[var(--fg-2)] hover:text-[var(--fg-1)] transition-colors"
-            >
-              Create one
-            </Link>
-          </div>
         </form>
 
         <div

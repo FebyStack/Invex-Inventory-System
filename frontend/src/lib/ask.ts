@@ -49,7 +49,7 @@ export const askQuestion = (question: string, history: Exchange[], extra: AskExt
 // per signed-in user so refresh keeps it, and cleared on logout/user switch so no leftovers leak to next account.
 type AskState = { exchanges: Exchange[]; asking: boolean; threadStart: number };
 const STORAGE_PREFIX = 'invex_ask_thread_';
-const storageKey = (id: unknown) => `${STORAGE_PREFIX}${id ?? 'anon'}`;
+const storageKey = (id: unknown) => `${STORAGE_PREFIX}${id}`;
 
 function loadExchanges(id: unknown): Exchange[] {
   try {
@@ -70,28 +70,26 @@ function persistExchanges(id: unknown, exchanges: Exchange[]) {
   }
 }
 
-export function clearAskStorage(id?: unknown) {
+/** Removes saved conversations except `keep`'s, so nobody finds another person's questions on a shared computer. */
+function clearSaved(keep?: unknown) {
   try {
-    if (id !== undefined && id !== null) localStorage.removeItem(storageKey(id));
-    // also clear any leftover ask-thread keys (prevents cross-account leftovers)
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith(STORAGE_PREFIX)) localStorage.removeItem(k);
-    }
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith(STORAGE_PREFIX) && (keep === undefined || k !== storageKey(keep)))
+      .forEach((k) => localStorage.removeItem(k));
   } catch {
     /* ignore */
   }
 }
 
-export function clearAskSession() {
-  clearAskStorage(owner);
+function clearAskSession() {
+  clearSaved();
   owner = undefined;
   state = { exchanges: [], asking: false, threadStart: 0 };
   listeners.forEach((l) => l());
 }
 
-let owner = getUser()?.id;
-let state: AskState = { exchanges: loadExchanges(owner), asking: false, threadStart: loadExchanges(owner).length };
+let owner: number | undefined; // set by startThread: nobody is signed in yet when this file loads
+let state: AskState = { exchanges: [], asking: false, threadStart: 0 };
 const listeners = new Set<() => void>();
 const set = (next: Partial<AskState>) => {
   state = { ...state, ...next };
@@ -110,7 +108,7 @@ export const askStore = {
 export function startThread() {
   const id = getUser()?.id;
   if (id !== owner) {
-    clearAskStorage(owner);
+    clearSaved(id);
     owner = id;
     const exchanges = loadExchanges(id);
     set({ exchanges, asking: false, threadStart: exchanges.length });
@@ -156,9 +154,4 @@ export async function choose(from: Exchange, i: number) {
   }
 }
 
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('invex:session-cleared', () => {
-    clearAskSession();
-  });
-}
+window.addEventListener('invex:session-cleared', clearAskSession);

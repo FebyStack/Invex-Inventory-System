@@ -89,10 +89,10 @@ export default function ReportsPage() {
         <div className="header-actions">
           <Select
             style={{ width: 200 }}
-            ariaLabel="Location"
+            ariaLabel="Site"
             value={locationId}
             onChange={(v) => { setLocationId(v); setMovePage(0); }}
-            options={[{ value: '', label: 'All Locations' }, ...(locations.data?.map((l) => ({ value: String(l.id), label: l.name })) || [])]}
+            options={[{ value: '', label: 'All sites' }, ...(locations.data?.map((l) => ({ value: String(l.id), label: l.name })) || [])]}
           />
           <button className="btn btn-primary" onClick={() => exportReport('stock-report', 'xlsx')}>
             <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -102,7 +102,7 @@ export default function ReportsPage() {
           </button>
         </div>
       </header>
-      <section className="reports-page" style={{ padding: '0 32px' }}>
+      <section className="reports-page page-pad">
         <ErrorText message={exportError} />
         <div className="tabs" role="tablist">
           {TABS.map(([id, label]) => (
@@ -113,21 +113,21 @@ export default function ReportsPage() {
         <div className={panel('low-stock')}>
           {exportButtons('stock-report')}
           <div className="table-container">
-          <table>
+          <table className="stack-table">
             <thead><tr><th>Product</th><th style={right}>Current Stock</th><th style={right}>Reorder Level</th><th>Status</th></tr></thead>
             <tbody>
               {!lowStock.error && lowStock.data?.map((i) => {
                 const out = Number(i.current_stock) === 0;
                 return (
                   <tr key={`${i.product_id}-${i.sku}`}>
-                    <td>
+                    <td><div>
                       <div style={nameStyle}>{i.product_name}</div>
                       <div style={skuStyle}>{i.sku}</div>
                       {i.location_name && <div style={{ fontSize: 12, color: 'var(--fg-3)', marginTop: 2 }}>{i.location_name}</div>}
-                    </td>
-                    <td style={{ ...num, color: out ? 'var(--danger)' : 'var(--warning)' }}>{Number(i.current_stock) || 0}</td>
-                    <td style={{ ...num, color: 'var(--fg-3)' }}>{Number(i.reorder_level) || 0}</td>
-                    <td><StatusBadge tone={out ? 'danger' : 'warn'}>{out ? 'Out' : 'Low'}</StatusBadge></td>
+                    </div></td>
+                    <td data-label="Current stock" style={{ ...num, color: out ? 'var(--danger)' : 'var(--warning)' }}>{Number(i.current_stock) || 0}</td>
+                    <td data-label="Reorder level" style={{ ...num, color: 'var(--fg-3)' }}>{Number(i.reorder_level) || 0}</td>
+                    <td data-label="Status"><StatusBadge tone={out ? 'danger' : 'warn'}>{out ? 'Out' : 'Low'}</StatusBadge></td>
                   </tr>
                 );
               })}
@@ -150,17 +150,17 @@ export default function ReportsPage() {
             />
           </div>
           <div className="table-container">
-          <table>
-            <thead><tr><th>Product</th><th>Batch #</th><th>Location</th><th style={right}>Qty</th><th>Expiry</th><th>Status</th></tr></thead>
+          <table className="stack-table">
+            <thead><tr><th>Product</th><th>Batch #</th><th>Site</th><th style={right}>Qty</th><th>Expiry</th><th>Status</th></tr></thead>
             <tbody>
               {!expiring.error && expiring.data?.map((i, idx) => (
                 <tr key={`${i.sku}-${i.batch_no}-${idx}`}>
-                  <td><div style={nameStyle}>{i.product_name}</div><div style={skuStyle}>{i.sku}</div></td>
-                  <td style={{ fontFamily: mono, color: 'var(--fg-2)' }}>{i.batch_no || '-'}</td>
-                  <td style={{ color: 'var(--fg-2)' }}>{i.location_name}</td>
-                  <td style={num}>{Number(i.quantity) || 0}</td>
-                  <td style={{ color: 'var(--fg-2)' }}>{fmtDate(i.expiry_date)}</td>
-                  <td>{expiryBadge(i.days_until_expiry)}</td>
+                  <td><div><div style={nameStyle}>{i.product_name}</div><div style={skuStyle}>{i.sku}</div></div></td>
+                  <td data-label="Batch" style={{ fontFamily: mono, color: 'var(--fg-2)' }}>{i.batch_no || '-'}</td>
+                  <td data-label="Site" style={{ color: 'var(--fg-2)' }}>{i.location_name}</td>
+                  <td data-label="Qty" style={num}>{Number(i.quantity) || 0}</td>
+                  <td data-label="Expiry" style={{ color: 'var(--fg-2)' }}>{fmtDate(i.expiry_date)}</td>
+                  <td data-label="Status">{expiryBadge(i.days_until_expiry)}</td>
                 </tr>
               ))}
               {expiring.loading && !expiring.data && <TableSkeletonRows rows={6} cols={[{w:'65%',lines:2},{w:'45%'},{w:'45%'},{w:40,right:true},{w:'55%'},{w:90,pill:90}]} />}
@@ -175,22 +175,22 @@ export default function ReportsPage() {
           {exportButtons('stock-report')}
           {summaryRows.length > 0 && (
             <div className="stat-row">
-              <div className="stat-card"><div className="label">Locations</div><div className="value">{summaryRows.length}</div></div>
+              <div className="stat-card"><div className="label">Sites</div><div className="value">{summaryRows.length}</div></div>
               <div className="stat-card"><div className="label">Total Items</div><div className="value">{totalItems.toLocaleString()}</div></div>
               <div className="stat-card"><div className="label">Total Value</div><div className="value">{peso(totalValue)}</div></div>
             </div>
           )}
           <div className="table-container">
-          <table>
-            <thead><tr><th>Location</th><th style={right}>Products</th><th style={right}>Items</th><th style={right}>Value</th><th style={right}>Action</th></tr></thead>
+          <table className="stack-table">
+            <thead><tr><th>Site</th><th style={right}>Products</th><th style={right}>Items</th><th style={right}>Value</th><th style={right}>Action</th></tr></thead>
             <tbody>
               {!summary.error && summaryRows.map((l) => (
                 <tr key={l.location_id}>
                   <td style={nameStyle}>{l.location_name}</td>
-                  <td style={num}>{Number(l.total_unique_products) || 0}</td>
-                  <td style={num}>{(parseInt(l.total_items, 10) || 0).toLocaleString()}</td>
-                  <td style={num}>{peso(parseFloat(l.total_value) || 0)}</td>
-                  <td style={right}>
+                  <td data-label="Products" style={num}>{Number(l.total_unique_products) || 0}</td>
+                  <td data-label="Items" style={num}>{(parseInt(l.total_items, 10) || 0).toLocaleString()}</td>
+                  <td data-label="Value" style={num}>{peso(parseFloat(l.total_value) || 0)}</td>
+                  <td style={right} data-label="Action">
                     <ExportButton format="xlsx" label={`Export ${l.location_name} as Excel`} onClick={() => exportReport('stock-report', 'xlsx', String(l.location_id))} />
                   </td>
                 </tr>
@@ -199,15 +199,15 @@ export default function ReportsPage() {
             </tbody>
           </table>
           </div>
-          {!summary.loading && <Status q={summary} empty="No locations yet." cols={4} />}
-          {summary.loading && summary.error && <Status q={summary} empty="No locations yet." cols={4} />}
+          {!summary.loading && <Status q={summary} empty="No sites yet." cols={4} />}
+          {summary.loading && summary.error && <Status q={summary} empty="No sites yet." cols={4} />}
         </div>
 
         <div className={panel('movement-log')}>
           {exportButtons('movement-log')}
           <div className="table-container">
-          <table>
-            <thead><tr><th>Date</th><th>Product</th><th>Location</th><th style={right}>Qty</th><th>Type</th><th>By</th><th>Notes</th></tr></thead>
+          <table className="stack-table">
+            <thead><tr><th>Date</th><th>Product</th><th>Site</th><th style={right}>Qty</th><th>Type</th><th>By</th><th>Notes</th></tr></thead>
             <tbody>
               {!movements.error && movements.data?.slice(movePage * 50, (movePage + 1) * 50).map((m, idx) => {
                 const date = new Date(m.movement_date);
@@ -217,12 +217,12 @@ export default function ReportsPage() {
                     <td style={{ color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
                       {fmtDateTime(date)}
                     </td>
-                    <td><div style={nameStyle}>{m.product_name}</div><div style={skuStyle}>{m.sku}</div></td>
-                    <td style={{ color: 'var(--fg-2)' }}>{m.location_name}</td>
-                    <td style={{ ...num, color: positive ? 'var(--success)' : 'var(--danger)' }}>{positive ? '+' : ''}{Number(m.quantity_change) || 0}</td>
-                    <td><StatusBadge tone={positive ? 'ok' : 'danger'}>{m.source_type || '-'}</StatusBadge></td>
-                    <td style={{ color: 'var(--fg-3)' }}>{m.performed_by || '-'}</td>
-                    <td style={{ color: 'var(--fg-4)', fontSize: 12, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.notes || '-'}</td>
+                    <td data-label="Product"><div><div style={nameStyle}>{m.product_name}</div><div style={skuStyle}>{m.sku}</div></div></td>
+                    <td data-label="Site" style={{ color: 'var(--fg-2)' }}>{m.location_name}</td>
+                    <td data-label="Qty" style={{ ...num, color: positive ? 'var(--success)' : 'var(--danger)' }}>{positive ? '+' : ''}{Number(m.quantity_change) || 0}</td>
+                    <td data-label="Type"><StatusBadge tone={positive ? 'ok' : 'danger'}>{m.source_type || '-'}</StatusBadge></td>
+                    <td data-label="By" style={{ color: 'var(--fg-3)' }}>{m.performed_by || '-'}</td>
+                    <td data-label="Notes" style={{ color: 'var(--fg-3)', fontSize: 12 }}>{m.notes || '-'}</td>
                   </tr>
                 );
               })}

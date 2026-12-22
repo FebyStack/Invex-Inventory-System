@@ -4,7 +4,7 @@ import AuditLogsPage from '@/pages/AuditLogsPage';
 
 const TABS = [['activity', 'Activity'], ['audit', 'Data changes']] as const;
 
-/** Super-admin Logs: user actions (Activity) and row-level audit trail (Data changes) under one nav entry.
+/** Logs: user actions (Activity) and row-level audit trail (Data changes) under one nav entry.
  *  The tab lives in `?tab=` so links and the back button keep working. */
 export default function LogsPage() {
   const [params, setParams] = useSearchParams();

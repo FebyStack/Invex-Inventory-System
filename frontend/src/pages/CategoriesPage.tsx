@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
-import { isSuperAdmin } from '@/lib/session';
+import { can } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
 import ColorPicker from '@/components/ColorPicker';
@@ -21,7 +21,7 @@ function colorFor(cat: Category) {
   for (const ch of cat.name || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return PALETTE[h % PALETTE.length];
 }
-const skuFor = (name: string) => 'CAT-' + (name.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2) || 'XX'); // "Electronics"  "CAT-EL"
+const codeFor = (name: string) => 'CAT-' + (name.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2) || 'XX'); // "Consumables"  "CAT-CO"
 function formatValue(v: unknown) {
   const n = Number(v) || 0;
   if (!n) return '₱0';
@@ -32,7 +32,7 @@ const PlusIcon = ({ size }: { size?: number }) => (
 );
 
 export default function CategoriesPage() {
-  const canEdit = isSuperAdmin(); // the server allows create, edit and delete for super admins only
+  const canEdit = can('products.edit');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Category | 'new' | null>(null);
   const [deleting, setDeleting] = useState<Category | null>(null);
@@ -47,7 +47,7 @@ export default function CategoriesPage() {
         <div className="header-title">
           <div className="header-eyebrow"><span>Catalog &middot; Taxonomy</span></div>
           <h1>Categories</h1>
-          <p>Group SKUs by family for quicker location and reporting</p>
+          <p>Group products so they are easier to find and report on</p>
         </div>
         <div className="header-actions">
           {canEdit && <button className="btn btn-accent" onClick={() => setEditing('new')}><PlusIcon size={13} />New category</button>}
@@ -67,7 +67,7 @@ export default function CategoriesPage() {
         {!cats && error ? (
           <ErrorText message={error} onRetry={reload} />
         ) : !cats ? (
-          <div className="table-container" aria-hidden="true"><table><thead><tr><th>Category</th><th>SKU</th><th>Description</th><th style={{textAlign:'right'}}>Items</th><th style={{textAlign:'right'}}>Value</th><th style={{textAlign:'right'}}>Actions</th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'60%'},{w:70},{w:'75%'},{w:30,right:true},{w:70,right:true},{w:64,right:true}]} /></tbody></table></div>
+          <div className="table-container" aria-hidden="true"><table><thead><tr><th>Category</th><th>Code</th><th>Description</th><th style={{textAlign:'right'}}>Items</th><th style={{textAlign:'right'}}>Value</th><th style={{textAlign:'right'}}>Actions</th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'60%'},{w:70},{w:'75%'},{w:30,right:true},{w:70,right:true},{w:64,right:true}]} /></tbody></table></div>
         ) : (
           <>
             <ErrorText message={error} />
@@ -78,11 +78,11 @@ export default function CategoriesPage() {
               </div>
             ) : (
               <div className="table-container">
-                <table>
+                <table className="stack-table">
                   <thead>
                     <tr>
                       <th>Category</th>
-                      <th>SKU</th>
+                      <th>Code</th>
                       <th>Description</th>
                       <th style={{ textAlign: 'right' }}>Items</th>
                       <th style={{ textAlign: 'right' }}>Value</th>
@@ -100,12 +100,12 @@ export default function CategoriesPage() {
                               <span style={{ color: 'var(--fg-1)', fontWeight: 500 }}>{c.name}</span>
                             </div>
                           </td>
-                          <td style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)', fontSize: 12 }}>{skuFor(c.name)}</td>
-                          <td style={{ color: 'var(--fg-3)' }}>{c.description || '—'}</td>
-                          <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{Number(c.product_count ?? 0)}</td>
-                          <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{formatValue(c.total_value)}</td>
+                          <td data-label="Code" style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)', fontSize: 12, whiteSpace: 'nowrap' }}>{codeFor(c.name)}</td>
+                          <td data-label="Description" style={{ color: 'var(--fg-3)' }}>{c.description || '—'}</td>
+                          <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }} data-label="Items">{Number(c.product_count ?? 0)}</td>
+                          <td style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }} data-label="Value">{formatValue(c.total_value)}</td>
                           {canEdit && (
-                            <td style={{ textAlign: 'right' }}>
+                            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }} data-label="Actions">
                               <button type="button" className="action-btn edit-btn" title="Edit category" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>
                                 <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                               </button>
@@ -163,11 +163,11 @@ function CategoryDialog({ cat, onClose, onSaved }: { cat: Category | null; onClo
           <ErrorText message={error} />
           <div className="form-group">
             <label htmlFor="cat-name">Category name</label>
-            <input type="text" id="cat-name" className="form-control" required maxLength={80} placeholder="e.g. Electronics, Furniture, Office" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+            <input type="text" id="cat-name" className="form-control" required maxLength={80} placeholder="e.g. Consumables" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="form-group">
             <label htmlFor="cat-description">Description <span style={{ color: 'var(--fg-4)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></label>
-            <textarea id="cat-description" className="form-control" rows={3} placeholder="Devices, peripherals, cables…" value={description} onChange={(e) => setDescription(e.target.value)} />
+            <textarea id="cat-description" className="form-control" rows={3} placeholder="What belongs in this category" value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
           <div className="form-group">
             <ColorPicker id="cat-color" label="Color" colors={PALETTE} value={color} onChange={setColor} />

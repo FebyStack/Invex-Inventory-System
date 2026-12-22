@@ -4,7 +4,7 @@ import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
-import { fmtDateTime, humanize } from '@/lib/format';
+import { fmtDateTime, humanize, roleLabel } from '@/lib/format';
 
 type Log = {
   id: number; user_id: number | null; username: string | null; full_name: string | null; role: string | null;
@@ -49,9 +49,9 @@ function details(raw: unknown, action: string): ReactNode {
     case 'CREATE_SUPPLIER': return <>Added new supplier: {b('name')}.</>;
     case 'UPDATE_SUPPLIER': return <>Updated supplier info for {b('name')}.</>;
     case 'DELETE_SUPPLIER': return 'Removed supplier record.';
-    case 'CREATE_LOCATION': return <>Created new location: {b('name')} ({v('code')}).</>;
-    case 'UPDATE_LOCATION': return <>Modified location details for {b('name')}.</>;
-    case 'DELETE_LOCATION': return 'Removed location from the system.';
+    case 'CREATE_LOCATION': return <>Created new site: {b('name')} ({v('code')}).</>;
+    case 'UPDATE_LOCATION': return <>Modified site details for {b('name')}.</>;
+    case 'DELETE_LOCATION': return 'Removed site from the system.';
     case 'STOCK_INCREASE':
     case 'STOCK_DECREASE':
     case 'STOCK_ADJUSTMENT': {
@@ -59,7 +59,7 @@ function details(raw: unknown, action: string): ReactNode {
       return <>{direction} {String(p.quantity_change || p.quantity)} unit(s) of <strong>{String(p.product_name || `product #${p.product_id}`)}</strong> due to {v('reason', 'manual adjustment')}.</>;
     }
     case 'STOCK_TRANSFER':
-      return <>Transferred {String(p.quantity_change)} unit(s) of <strong>{String(p.product_name || `product #${p.product_id}`)}</strong> between locations.</>;
+      return <>Transferred {String(p.quantity_change)} unit(s) of <strong>{String(p.product_name || `product #${p.product_id}`)}</strong> between sites.</>;
     case 'CREATE_BATCH': return <>Created new batch {b('batch_no')} for {b('product_name', 'product')}.</>;
     case 'UPDATE_BATCH': return <>Updated batch details for {b('batch_no')}.</>;
     case 'DELETE_BATCH': return 'Removed product batch from the system.';
@@ -74,10 +74,10 @@ function details(raw: unknown, action: string): ReactNode {
     case 'DELETE_TRANSFER': return 'Deleted transfer record and reversed stock movements.';
     case 'DELETE_ADJUSTMENT': return 'Deleted manual stock adjustment.';
     case 'ADJUST_STOCK_BATCH':
-      return <>Applied a batch of stock adjustments to {b('product_name', 'product')} across {Array.isArray(p.applied) ? p.applied.length : 0} location(s).</>;
+      return <>Applied a batch of stock adjustments to {b('product_name', 'product')} across {Array.isArray(p.applied) ? p.applied.length : 0} site(s).</>;
     case 'IMPORT_PRODUCTS': return <>Bulk imported <strong>{String(p.count || 0)}</strong> new product(s) into the catalog.</>;
     case 'IMPORT_STOCK':
-      return <>Bulk imported <strong>{String(p.total_units || p.count || 0)}</strong> unit(s) across <strong>{String(p.location_count || 1)}</strong> location(s).</>;
+      return <>Bulk imported <strong>{String(p.total_units || p.count || 0)}</strong> unit(s) across <strong>{String(p.location_count || 1)}</strong> site(s).</>;
     case 'EXPORT_PRODUCTS': return 'Generated product export file.';
     case 'ASK': {
       // Ask Invex logs the question and how it went: show those, not the raw JSON.
@@ -117,7 +117,7 @@ function actionTone(action: string) {
   return 'tone-neutral';
 }
 
-/** Super-admin audit trail: every action in the workspace, filterable and paged. */
+/** Audit trail: every action in the workspace, filterable and paged. */
 export default function ActivityLogPage() {
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -188,11 +188,11 @@ export default function ActivityLogPage() {
 
         <div className="list-wrap" style={{ padding: 0 }}>
           <div className="table-container">
-          <table className="list-table">
+          <table className="list-table stack-table">
             <thead>
               <tr>
                 <th style={{ width: 140 }}>When</th><th style={{ width: 160 }}>User</th><th style={{ width: 180 }}>Action</th>
-                <th style={{ width: 120 }}>Entity</th><th>Details</th><th style={{ width: 120 }}>Location</th>
+                <th style={{ width: 120 }}>Entity</th><th>Details</th><th style={{ width: 120 }}>Site</th>
               </tr>
             </thead>
             <tbody>
@@ -203,19 +203,19 @@ export default function ActivityLogPage() {
                   return (
                     <tr key={r.id}>
                       <td className="mono" style={{ color: 'var(--fg-3)', fontSize: 12 }}>{r.created_at ? when(r.created_at) : '—'}</td>
-                      <td>
+                      <td data-label="User">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           <div className="avatar-circle sm">{initials(userLabel)}</div>
                           <div>
                             <div style={{ fontSize: 13, color: 'var(--fg-1)' }}>{userLabel}</div>
-                            <div style={{ fontSize: 12, color: 'var(--fg-4)' }}>{r.role || ''}</div>
+                            <div style={{ fontSize: 12, color: 'var(--fg-4)' }}>{r.role && roleLabel(r.role)}</div>
                           </div>
                         </div>
                       </td>
-                      <td><span className={`status-badge ${actionTone(r.action)}`}>{r.action || '—'}</span></td>
-                      <td style={{ color: 'var(--fg-2)', fontSize: 12 }}>{entity(r)}</td>
-                      <td style={{ color: 'var(--fg-2)', fontSize: 12 }}>{details(r.details, r.action || '')}</td>
-                      <td>
+                      <td data-label="Action"><span className={`status-badge ${actionTone(r.action)}`}>{r.action || '—'}</span></td>
+                      <td data-label="Entity" style={{ color: 'var(--fg-2)', fontSize: 12 }}><span>{entity(r)}</span></td>
+                      <td data-label="Details" style={{ color: 'var(--fg-2)', fontSize: 12 }}><span>{details(r.details, r.action || '')}</span></td>
+                      <td data-label="Site">
                         {r.location_name
                           ? <><span className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{r.location_code || '—'}</span> <span style={{ color: 'var(--fg-2)', fontSize: 12 }}>{r.location_name}</span></>
                           : <span style={muted}>—</span>}

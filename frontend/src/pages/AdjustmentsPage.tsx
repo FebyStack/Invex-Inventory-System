@@ -1,6 +1,7 @@
-import { useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
+import { can, canAtSite } from '@/lib/session';
 import { ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
@@ -16,15 +17,13 @@ type Adjustment = {
   product_name: string | null; sku: string | null; location_name: string | null;
   reason_code: string | null; reason_description: string | null; adjusted_by: string | null;
 };
-// by_location: stock per location id; by_location_sku: the SKU each location holds the product under
-// (it can differ from the base SKU after transfers).
-type CatalogItem = { id: number; name: string; sku: string; by_location: Record<string, number>; by_location_sku: Record<string, string> };
+// by_location: stock per site id.
+type CatalogItem = { id: number; name: string; sku: string; by_location: Record<string, number> };
 type Location = { id: number; name: string };
 type ReasonCode = { id: number; code: string; description: string };
 
 const LAST_LOCATION_KEY = 'invex.adjustments.lastLocation';
 const MAX_OPTIONS = 50;
-const grid2: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
 
 const initials = (name: string | null) => String(name || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 function fmtWhen(d: string | null) {
@@ -32,8 +31,7 @@ function fmtWhen(d: string | null) {
   return fmtDateTime(d);
 }
 
-const skuAt = (p: CatalogItem, loc: string) => (loc && p.by_location_sku[loc]) || p.sku;
-// Decrease and transfer need stock at the chosen location; increase can seed stock anywhere.
+// Decrease and transfer need stock at the chosen site; increase can add stock anywhere.
 const eligible = (catalog: CatalogItem[], type: AdjType, loc: string) =>
   type !== 'INCREASE' && loc ? catalog.filter((p) => Number(p.by_location[loc] || 0) > 0) : catalog;
 
@@ -62,14 +60,14 @@ function summarize(rows: Adjustment[]) {
     return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
   }).length;
   const net = rows.reduce((sum, a) => sum + (a.adjustment_type === 'DECREASE' ? -1 : 1) * Number(a.quantity_change || 0), 0);
-  const skus = new Set(rows.map((a) => a.sku).filter(Boolean)).size;
+  const products = new Set(rows.map((a) => a.sku).filter(Boolean)).size;
   let largest: Adjustment | null = null;
   let size = 0;
   for (const a of rows) {
     const v = Math.abs(Number(a.quantity_change || 0));
     if (v > size) { size = v; largest = a; }
   }
-  return { month, net, skus, largest, size };
+  return { month, net, products, largest, size };
 }
 
 export default function AdjustmentsPage() {
@@ -79,7 +77,7 @@ export default function AdjustmentsPage() {
     apiJson<{ data: CatalogItem[] }>('/locations/inventory-matrix'),
     apiJson<{ data: Location[] }>('/locations'),
   ]).then(([m, l]) => ({
-    catalog: (m.data || []).map((p) => ({ ...p, sku: p.sku || '', by_location: p.by_location || {}, by_location_sku: p.by_location_sku || {} })),
+    catalog: m.data || [],
     locations: l.data || [],
   })), []);
 
@@ -96,15 +94,15 @@ export default function AdjustmentsPage() {
           <p>Manual count corrections, transfers, and write-offs</p>
         </div>
         <div className="header-actions">
-          <button className="btn btn-accent" onClick={() => setCreating(true)}>
+          {can('stock.move') && <button className="btn btn-accent" onClick={() => setCreating(true)} disabled={!lookups.data}>
             <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
             New adjustment
-          </button>
+          </button>}
         </div>
       </header>
 
       <section className="page-shell adjustments-page">
-        <div className="adjustments-pad"><ErrorText message={(rows && list.error) || lookups.error} /></div>
+        <div className="adjustments-pad"><ErrorText message={(rows && list.error) || lookups.error} onRetry={() => { list.reload(); lookups.reload(); }} /></div>
 
         <div className="stats-strip cols-3 adjustments-stats">
           {!rows && list.loading ? <SkeletonCards count={3} minHeight={118} /> : (
@@ -117,7 +115,7 @@ export default function AdjustmentsPage() {
               <div className="stat" data-tag="steel">
                 <div className="stat-label">Net unit change</div>
                 <div className={`stat-value${s && s.net > 0 ? ' success' : s && s.net < 0 ? ' danger' : ''}`}>{s ? `${s.net > 0 ? '+' : ''}${s.net}` : '—'}</div>
-                <div className="stat-hint">{s ? `across ${s.skus} SKUs` : 'across SKUs'}</div>
+                <div className="stat-hint">{s ? `across ${s.products} products` : 'across products'}</div>
               </div>
               <div className="stat" data-tag="rose">
                 <div className="stat-label">Largest adjustment</div>
@@ -145,14 +143,14 @@ export default function AdjustmentsPage() {
           {rows?.length === 0 && (
             <div className="list-empty">
               <div className="title">No adjustments yet</div>
-              <div>Create your first adjustment to track stock corrections.</div>
+              {can('stock.move') && <div>Select New adjustment to record the first one.</div>}
             </div>
           )}
           {rows?.map((a) => {
             const sign = a.adjustment_type === 'DECREASE' ? '-' : a.adjustment_type === 'TRANSFER' ? '' : '+';
             const color = a.adjustment_type === 'INCREASE' ? 'var(--success)' : a.adjustment_type === 'DECREASE' ? 'var(--danger)' : 'var(--warning)';
             return (
-              <div key={a.id} className="row adj-row" style={{ gridTemplateColumns: '120px 1fr 80px 1fr 140px 60px' }}>
+              <div key={a.id} className="row adj-row" style={{ gridTemplateColumns: '120px 1fr 80px 1fr 140px 110px' }}>
                 <div className="mono" style={{ color: 'var(--fg-4)', fontSize: 12 }}>{fmtWhen(a.adjustment_date)}</div>
                 <div>
                   <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--fg-1)' }}>{a.product_name || 'Unknown'}</div>
@@ -164,17 +162,17 @@ export default function AdjustmentsPage() {
                   <div className="avatar-circle sm">{initials(a.adjusted_by)}</div>
                   <span style={{ color: 'var(--fg-3)', fontSize: 12 }}>{a.adjusted_by || 'System'}</span>
                 </div>
-                <div className="mono" style={{ color: 'var(--fg-4)', fontSize: 12, textAlign: 'right' }}>{(a.location_name || '—').slice(0, 6).toUpperCase()}</div>
+                <div className="adj-site" title={a.location_name || undefined}>{a.location_name || '—'}</div>
               </div>
             );
           })}
         </div>
 
         {/* Inside the section so the adjustments-page scoped combobox styles apply. */}
-        {creating && (
+        {creating && lookups.data && (
           <AdjustmentDialog
-            catalog={lookups.data?.catalog ?? []} locations={lookups.data?.locations ?? []}
-            onClose={() => setCreating(false)}
+            {...lookups.data}
+            onClose={() => { setCreating(false); list.reload(); lookups.reload(); }}
             onSaved={() => { setCreating(false); list.reload(); lookups.reload(); }}
           />
         )}
@@ -190,10 +188,12 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const mySites = locations.filter((l) => canAtSite(l.id)); // a transfer can go to any other site
   const [location, setLocation] = useState(() => {
+    if (mySites.length === 1) return String(mySites[0].id);
     try {
       const last = localStorage.getItem(LAST_LOCATION_KEY) || '';
-      return locations.some((l) => String(l.id) === last) ? last : '';
+      return mySites.some((l) => String(l.id) === last) ? last : '';
     } catch { return ''; }
   });
   const [type, setType] = useState<AdjType>('INCREASE');
@@ -224,30 +224,23 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   // Says what the picker is filtered by, so a missing product is never a mystery.
   const locName = locations.find((l) => String(l.id) === location)?.name || '';
   const hint = type === 'INCREASE' ? null
-    : !location ? { warn: true, text: isTransfer ? 'Pick a source location below to see its products.' : 'Pick a location below to see its products.' }
+    : !location ? { warn: true, text: 'Pick a site below to see its products.' }
     : { warn: false, text: `Showing products in stock at ${locName}.` };
-
-  // The destination keeps its own location SKU (created on first arrival), so say which SKU the product will have there.
-  const toName = locations.find((l) => String(l.id) === toLocation)?.name || 'destination';
-  const destSku = product && toLocation ? product.by_location_sku[toLocation] : undefined;
-  const transferHint = !isTransfer || !product || !toLocation ? ''
-    : destSku ? `At ${toName} this product is tracked as SKU ${destSku}.`
-    : `${toName} will assign a new SKU on first arrival (location-specific).`;
 
   const reason = reasons.data?.find((r) => String(r.id) === reasonId);
   const needsNotes = !!reason && `${reason.code} — ${reason.description}`.includes('OTHER');
 
   function pick(p: CatalogItem) {
     setProductId(String(p.id));
-    setQuery(`${p.name} (${skuAt(p, location)})`);
+    setQuery(`${p.name} (${p.sku})`);
     setOpen(false);
   }
   function openList() { setOpen(true); setActive(0); }
-  // After the type or location changes, keep the picked product only if it is still eligible.
+  // After the type or site changes, keep the picked product only if it is still eligible.
   function recheckProduct(nextType: AdjType, nextLoc: string) {
     if (!product) return;
     if (eligible(catalog, nextType, nextLoc).includes(product)) {
-      setQuery(`${product.name} (${skuAt(product, nextLoc)})`);
+      setQuery(`${product.name} (${product.sku})`);
     } else {
       setProductId(''); setQuery(''); setOpen(false);
     }
@@ -307,7 +300,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
       });
       toast('Adjustment recorded');
       onSaved();
-    } catch (err: any) { setError(err.message || 'Could not save adjustment.'); setSaving(false); }
+    } catch (err: any) { setError(err.message || 'Could not save the adjustment. Try again.'); setSaving(false); }
   }
 
   return (
@@ -320,7 +313,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
             <div className="combobox" id="product-combobox">
               <input
                 ref={searchRef} type="text" id="product_search" className="form-control" required
-                placeholder="Search product by name or SKU…" autoComplete="off" spellCheck={false}
+                placeholder="Search by name or code…" autoComplete="off" spellCheck={false}
                 role="combobox" aria-expanded={open} aria-controls="product-suggestions" aria-autocomplete="list"
                 value={query}
                 onChange={(e) => { setQuery(e.target.value); setProductId(''); openList(); }}
@@ -330,7 +323,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
                 // preventDefault keeps focus in the input, so picking an option doesn't blur-close the list first.
                 <div className="combobox-panel" id="product-suggestions" role="listbox" ref={panelRef} onMouseDown={(e) => e.preventDefault()}>
                   {shown.length === 0 ? (
-                    <div className="combobox-empty">{pool.length === 0 ? 'No products available for this location.' : 'No matches.'}</div>
+                    <div className="combobox-empty">{pool.length === 0 ? 'No products in stock at this site.' : 'No matches.'}</div>
                   ) : shown.map((p, i) => {
                     const top = i === 0 && q.length > 0;
                     return (
@@ -340,7 +333,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
                         <div className="opt-main">
                           <span className="opt-name">{top && <span className="opt-tag">Top match</span>}{highlight(p.name, q)}</span>
                           <span className="opt-sku">
-                            {highlight(skuAt(p, location), q)}{' '}
+                            {highlight(p.sku, q)}{' '}
                             {location && <span className="opt-tag" style={{ background: 'var(--bg-3)', color: 'var(--fg-2)' }}>{Number(p.by_location[location] || 0)} on hand</span>}
                           </span>
                         </div>
@@ -353,11 +346,11 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
             </div>
           </div>
 
-          <div style={grid2}>
+          <div className="form-row">
             <div className="form-group">
-              <label htmlFor="location_id">{isTransfer ? 'Source location' : 'Location'}</label>
+              <label htmlFor="location_id">{isTransfer ? 'From site' : 'Site'}</label>
               <Select id="location_id" required value={location} onChange={(v) => changeLocation(v)}
-                options={[{ value: '', label: 'Select a location…' }, ...locations.map((l) => ({ value: String(l.id), label: l.name }))]} />
+                placeholder="Choose a site" options={mySites.map((l) => ({ value: String(l.id), label: l.name }))} />
             </div>
             <div className="form-group">
               <label htmlFor="adjustment_type">Type</label>
@@ -368,14 +361,13 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
 
           {isTransfer && (
             <div className="form-group" id="to-location-group">
-              <label htmlFor="to_location_id">Destination location</label>
+              <label htmlFor="to_location_id">To site</label>
               <Select id="to_location_id" required value={toLocation} onChange={setToLocation}
-                options={[{ value: '', label: 'Select destination…' }, ...locations.filter((l) => String(l.id) !== location).map((l) => ({ value: String(l.id), label: l.name }))]} />
-              {transferHint && <div id="transfer-sku-hint" className="combobox-hint" style={{ marginTop: 4, fontSize: 12, color: 'var(--fg-4)' }}>{transferHint}</div>}
+                placeholder="Choose a site" options={locations.filter((l) => String(l.id) !== location).map((l) => ({ value: String(l.id), label: l.name }))} />
             </div>
           )}
 
-          <div style={grid2}>
+          <div className="form-row">
             <div className="form-group">
               <label htmlFor="quantity_change">Quantity</label>
               <input type="number" id="quantity_change" className="form-control" min={1} required placeholder="10" value={quantity} onChange={(e) => setQuantity(e.target.value)} />

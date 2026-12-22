@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { apiJson } from '@/lib/api';
-import { needsLocation, setTokens, setUser } from '@/lib/session';
+import { needsLocation } from '@/lib/session';
 
 /**
- * Blocking pop-up for staff and sub-admins with no location: they cannot use the inventory until a super admin
- * assigns one. "Check again" re-reads the account; once a location is set the app reloads with full access.
+ * Blocking pop-up for staff with no site: they cannot use the inventory until an admin gives them one.
+ * "Check again" re-reads the account; once a site is set the app reloads with full access.
  */
-export default function NoLocationDialog({ onSignOut }: { onSignOut: () => void }) {
+export default function NoLocationDialog({ onSignOut }: { onSignOut: () => Promise<void> }) {
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState('');
 
@@ -15,9 +15,7 @@ export default function NoLocationDialog({ onSignOut }: { onSignOut: () => void 
     setNote('');
     try {
       const data = await apiJson<any>('/auth/me');
-      if (data.token) setTokens(data.token); // the backend's own JWT is reissued when the location changed
-      setUser(data.user);
-      if (needsLocation(data.user)) setNote('Still no location assigned. Ask a super admin, then check again.');
+      if (needsLocation(data.user)) setNote('You still have no site. Ask an admin, then check again.');
       else window.location.reload();
     } catch (e: any) {
       setNote(e.message || 'Could not reach the server. Try again.');
@@ -34,13 +32,13 @@ export default function NoLocationDialog({ onSignOut }: { onSignOut: () => void 
         </div>
         <h2 id="no-location-title" className="role-guard-title">No access yet</h2>
         <p id="no-location-msg" className="role-guard-message">
-          Your account doesn't have a location assigned, so you can't use the inventory system yet.
-          Ask a super admin to assign you to a location, then select Check again.
+          Your account has no site yet, so there is no stock to show.
+          Ask an admin to give you a site, then select Check again.
         </p>
         {note && <p className="role-guard-message" role="status">{note}</p>}
         <div className="role-guard-actions">
-          <button type="button" className="role-guard-btn" onClick={onSignOut}>Sign out</button>
-          <button type="button" className="role-guard-btn primary" onClick={checkAgain} disabled={checking} autoFocus>
+          <button type="button" className="btn btn-secondary" onClick={() => onSignOut().catch((e) => setNote(e.message))}>Sign out</button>
+          <button type="button" className="btn btn-primary" onClick={checkAgain} disabled={checking} autoFocus>
             {checking ? 'Checking…' : 'Check again'}
           </button>
         </div>

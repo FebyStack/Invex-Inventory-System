@@ -46,7 +46,7 @@
   width: 36px;
   height: 36px;
   border-radius: 8px;
-  background: #13151A;
+  background: var(--surface);
   color: var(--fg-1);
 }
 

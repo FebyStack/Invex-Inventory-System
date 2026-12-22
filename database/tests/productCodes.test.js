@@ -59,7 +59,7 @@ test('an unknown or deleted category or supplier is refused with a plain message
   const total = await count();
   for (const [bad, message] of [
     [{ category_id: 999999 }, /^That category does not exist/], [{ supplier_id: 999999 }, /^That supplier does not exist/],
-    [{ category_id: gone }, /was deleted/], [{ category_id: 'abc' }, /not a valid number/], [{ category_id: null }, /required/],
+    [{ category_id: gone }, /was deleted/], [{ category_id: 'abc' }, /^Choose a valid category/], [{ category_id: null }, /required/],
   ]) {
     for (const r of [await create({ name: 'Never', ...bad }), await t.call(admin, 'PUT', `/products/${id}`, { name: 'Never', ...bad })]) {
       assert.equal(r.status, 400, `${JSON.stringify(bad)} ${r.text}`);

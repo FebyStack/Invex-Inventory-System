@@ -195,7 +195,7 @@ export default function DashboardPage() {
       tag: 'warn', label: 'Below reorder', value: s?.lowStock, hint: 'flagged for replenishment',
       // No historical baseline: the chip repeats the count, red while anything is low.
       // No history to compare with: the chip says how many of these are already at zero.
-      delta: s ? { text: `${s.outOfStock || 0} out`, cls: s.outOfStock > 0 ? 'down' : 'neutral', title: s.outOfStock === 1 ? '1 of these is out of stock' : `${s.outOfStock || 0} of these are out of stock` } : null, spark: outSeries, color: 'var(--warning)',
+      delta: s ? { text: `${s.outOfStock || 0} out`, cls: s.outOfStock > 0 ? 'down' : 'neutral', title: `${s.outOfStock || 0} more out of stock` } : null, spark: outSeries, color: 'var(--warning)',
     },
     {
       tag: 'steel', label: 'Orders · 7d', value: s?.ordersThisWeek, hint: 'orders in the last 7 days',

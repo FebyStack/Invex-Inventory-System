@@ -329,6 +329,18 @@ $$;
 DROP INDEX IF EXISTS invex.idx_invex_product_stock_location_sku;
 ALTER TABLE invex.product_stock DROP COLUMN IF EXISTS location_sku;
 
+-- Names and codes that differ only in capitals are the same one. A database that already has such a pair keeps it; the
+-- code refuses new ones either way.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM invex.users GROUP BY lower(username) HAVING count(*) > 1) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON invex.users (lower(username));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM invex.products GROUP BY lower(sku) HAVING count(*) > 1) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_products_sku_lower ON invex.products (lower(sku));
+    END IF;
+END $$;
+
 -- The screens say "site" now.
 UPDATE invex.reason_codes SET description = REPLACE(description, 'location', 'site')
  WHERE code IN ('TRANSFER_OUT', 'TRANSFER_IN', 'GLOBAL_ADJUST', 'RECEIVE', 'TRANSFER') AND description LIKE '%location%';

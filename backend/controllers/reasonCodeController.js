@@ -1,5 +1,6 @@
 const reasonCodeModel = require('../models/reasonCodeModel');
 const { logActivity } = require('../src/utils/logger');
+const { checkText } = require('../src/utils/input');
 
 /**
  * GET /api/reason-codes
@@ -34,6 +35,7 @@ exports.getById = async (req, res, next) => {
 exports.create = async (req, res, next) => {
   try {
     const { code, description, adjustment_type } = req.body;
+    checkText(req.body, { code: 30, description: 255 });
 
     if (!code || !description || !adjustment_type) {
       return res.status(400).json({

@@ -12,14 +12,27 @@ const getAllUsers = async () => (await query(`SELECT ${COLUMNS} ${FROM} ORDER BY
 const getUserById = async (id) => (await query(`SELECT ${COLUMNS} ${FROM} AND u.id = $1`, [id])).rows[0] || null;
 
 /**
- * The account a person means when signing in, with its password hash. A username wins; an email counts only when
- * exactly one account has it (older data may repeat one).
+ * The account a person means when signing in, with its password hash. Capitals do not matter. A username wins over an
+ * email; older data may hold two that differ only in capitals (or repeat an email), and then only what names exactly
+ * one account counts.
  */
 const findForSignIn = async (typed) => {
   const { rows } = await query(
-    `SELECT ${COLUMNS}, u.password ${FROM} AND (u.username = $1 OR LOWER(u.email) = LOWER($1))`, [typed]);
-  return rows.find((user) => user.username === typed) || (rows.length === 1 ? rows[0] : null);
+    `SELECT ${COLUMNS}, u.password ${FROM} AND (LOWER(u.username) = LOWER($1) OR LOWER(u.email) = LOWER($1))`, [typed]);
+  const exact = rows.find((user) => user.username === typed);
+  if (exact) return exact;
+  const named = rows.filter((user) => user.username.toLowerCase() === typed.toLowerCase());
+  const found = named.length ? named : rows;
+  return found.length === 1 ? found[0] : null;
 };
+
+/**
+ * True when another account has this username, whatever the capitals. Deleted accounts keep theirs. Checked here
+ * because an index could not be added to older data that already holds such a pair.
+ */
+const usernameTaken = async (username, exceptId = null) => (await query(
+  'SELECT 1 FROM invex.users WHERE LOWER(username) = LOWER($1) AND id IS DISTINCT FROM $2',
+  [username, exceptId])).rows.length > 0;
 
 /** True when another account already has this email. Checked here because older data may repeat one. */
 const emailTaken = async (email, exceptId = null) => (await query(
@@ -50,4 +63,4 @@ const deleteNewUser = async (id) => {
   await query('DELETE FROM invex.users WHERE id = $1', [id]);
 };
 
-module.exports = { getAllUsers, getUserById, findForSignIn, emailTaken, createUser, updateUser, deleteNewUser };
+module.exports = { getAllUsers, getUserById, findForSignIn, usernameTaken, emailTaken, createUser, updateUser, deleteNewUser };

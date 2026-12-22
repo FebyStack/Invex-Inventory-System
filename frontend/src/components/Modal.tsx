@@ -18,9 +18,11 @@ export function Modal({ title, onClose, children, width, scope }: { title: strin
   const [asking, setAsking] = useState(false);
   const askingRef = useRef(false);
   askingRef.current = asking;
-  const [opener] = useState(() => document.activeElement as HTMLElement | null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // What had focus when the dialog opened (read on the first render: autoFocus inside it moves focus before effects run).
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  const root = useRef<HTMLDivElement>(null);
   const requestClose = () => { if (dirty.current) setAsking(true); else onCloseRef.current(); };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -30,10 +32,13 @@ export function Modal({ title, onClose, children, width, scope }: { title: strin
     };
     document.addEventListener('keydown', onKey);
     document.body.classList.add('modal-open');
+    const dialog = root.current;
     return () => {
+      // Back to the button that opened it. Checked a moment later: React's development mode runs this cleanup once
+      // while the dialog stays.
+      queueMicrotask(() => { if (!dialog?.isConnected && opener?.isConnected) opener.focus(); });
       document.removeEventListener('keydown', onKey);
       document.body.classList.remove('modal-open');
-      if (document.activeElement === document.body) opener?.focus(); // unless closing already moved the focus
     };
     // requestClose reads refs only, so the listener never needs replacing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -41,7 +46,7 @@ export function Modal({ title, onClose, children, width, scope }: { title: strin
   // Portal to <body>: `.main-content` is a stacking context (z-index 1), so a modal rendered inside it sits under the
   // fixed sidebar (z-index 100) no matter how high its own z-index is.
   return createPortal(
-    <div className={scope ? `modal ${scope}` : 'modal'} style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label={title}
+    <div ref={root} className={scope ? `modal ${scope}` : 'modal'} style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label={title}
       onMouseDown={(e) => { pressedBackdrop.current = e.target === e.currentTarget; }}
       onClick={(e) => { if (pressedBackdrop.current && e.target === e.currentTarget) requestClose(); }}>
       <div className="modal-content" style={width ? { maxWidth: width } : undefined}

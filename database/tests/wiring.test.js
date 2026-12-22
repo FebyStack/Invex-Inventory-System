@@ -85,13 +85,13 @@ test('POST /transfers refuses more than the source holds with the procedure\'s m
   assert.equal(await count('location_transfer_logs'), logs);
 });
 
-test('POST /transfers answers 404 for a batch that is not at the source', async () => {
+test('POST /transfers refuses a batch that is not this product at the source', async () => {
   const r = await api('POST', '/transfers', {
     product_id: ids.gadget, from_location_id: ids.storeA, to_location_id: ids.storeB, quantity: 1, batch_id: ids.batch,
   });
 
-  assert.equal(r.status, 404);
-  assert.equal(r.body.message, 'Batch not found at source site.');
+  assert.equal(r.status, 400);
+  assert.match(r.body.message, /^That batch is not of this product at this site/);
 });
 
 test('POST /adjustments runs sp_adjust_stock and answers with the saved adjustment', async () => {

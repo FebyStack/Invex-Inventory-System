@@ -488,5 +488,14 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   database (5 per account and address, 30 per address, 15 minutes); `TRUST_PROXY` must match the host. One product
   code (`products.sku`); `product_stock.location_sku` is gone. Alerts are per site. 019 is **not applied on Supabase**,
   goes live together with the code (old code reads the dropped column), and no older migration may run after it.
+- Clinic 3 of 11 (branch `clinic-3-offline-sync`, migration `020_offline_sync.sql`): Stock, Stock out and Stock in work
+  without a connection. The app keeps its site's stock and the records people make in IndexedDB
+  (`frontend/src/lib/offline/`; rules in `stock.ts` mirror the server's and are tested by `deviceStock.test.js`), and
+  `POST /api/sync` saves each record once, by its id. A new kind of record is one file in `backend/services/records/`
+  (`capability`, `validate`, `apply`). Sent at once (`live`), a record is refused when it cannot be done; sent later, it is
+  always kept: saved with a review or held. Reviews (`invex.stock_reviews`, page To review) are decided by an admin.
+  `POST /api/orders`, `sp_process_stock_in/out` and `fn_calculate_order_total` are gone: 020 goes live together with the
+  code. The service worker comes from a small plugin in `frontend/vite.config.ts` and needs https or localhost. Cookie
+  path is now `/api`. 020 is **not applied on Supabase**.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

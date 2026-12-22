@@ -47,7 +47,7 @@ const fileFilter = (req, file, cb) => {
     return cb(null, true);
   }
 
-  return cb(new Error('Only .csv and .xlsx files are allowed.'), false);
+  return cb(Object.assign(new Error('Only .csv and .xlsx files are allowed.'), { statusCode: 400 }), false);
 };
 
 const upload = multer({

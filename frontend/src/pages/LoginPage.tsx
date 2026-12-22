@@ -93,6 +93,9 @@ export default function LoginPage() {
               }}
               required
               autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               placeholder="Email or username"
             />
             <label htmlFor="identifier" className="auth-field-label">

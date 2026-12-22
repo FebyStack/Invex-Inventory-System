@@ -2,6 +2,7 @@ const batchModel = require('../models/batchModel');
 const productModel = require('../models/productModel');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { logActivity } = require('../src/utils/logger');
+const { requireId, wholeNumber, checkText } = require('../src/utils/input');
 const notificationService = require('../services/notificationService');
 
 /**
@@ -63,8 +64,12 @@ exports.createBatch = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Missing required batch fields.' });
     }
 
+    checkText(req.body, { batch_no: 50 });
+    const productId = requireId(product_id, 'product');
+    const amount = wholeNumber(quantity, 'The quantity');
+
     // Validation: Product must have track_expiry = TRUE
-    const product = await productModel.getProductById(product_id);
+    const product = await productModel.getProductById(productId);
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
@@ -72,7 +77,7 @@ exports.createBatch = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Cannot create batch: Product does not track expiry.' });
     }
 
-    const batch = await batchModel.createBatch({ product_id, location_id, batch_no, quantity, expiry_date });
+    const batch = await batchModel.createBatch({ product_id: productId, location_id, batch_no, quantity: amount, expiry_date });
     void logActivity(req.user.id, 'CREATE_BATCH', 'product_batches', batch.id, { batch_no });
 
     notificationService.requestScan();
@@ -91,7 +96,9 @@ exports.createBatch = async (req, res, next) => {
  */
 exports.updateBatch = async (req, res, next) => {
   try {
-    const { batch_no, quantity, expiry_date } = req.body;
+    const { batch_no, expiry_date } = req.body;
+    checkText(req.body, { batch_no: 50 });
+    const quantity = req.body.quantity === undefined ? undefined : wholeNumber(req.body.quantity, 'The quantity');
     const updated = await batchModel.updateBatch(req.params.id, { batch_no, quantity, expiry_date });
     
     if (!updated) {

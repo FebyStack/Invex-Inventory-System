@@ -2,6 +2,7 @@ const orderModel = require('../models/orderModel');
 const stockModel = require('../src/models/stockModel');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
+const { checkText } = require('../src/utils/input');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
@@ -50,6 +51,7 @@ exports.getOrderById = async (req, res, next) => {
 exports.updateOrder = async (req, res, next) => {
   try {
     const { reference_no, notes } = req.body;
+    checkText(req.body, { reference_no: 50 });
     const updated = await orderModel.updateOrder(toId(req.params.id), { reference_no, notes });
     if (!updated) {
       return res.status(404).json({ success: false, message: 'Order not found.' });

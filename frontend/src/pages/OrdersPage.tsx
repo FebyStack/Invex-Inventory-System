@@ -152,7 +152,7 @@ export default function OrdersPage() {
         {creating && (
           <OrderDialog
             products={lookups.data?.products ?? []} locations={lookups.data?.locations ?? []} suppliers={lookups.data?.suppliers ?? []}
-            onClose={() => setCreating(false)} onSaved={() => { setCreating(false); orders.reload(); }}
+            onClose={() => { setCreating(false); orders.reload(); }} onSaved={() => { setCreating(false); orders.reload(); }}
           />
         )}
       </section>

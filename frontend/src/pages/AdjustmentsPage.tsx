@@ -174,7 +174,7 @@ export default function AdjustmentsPage() {
         {creating && (
           <AdjustmentDialog
             catalog={lookups.data?.catalog ?? []} locations={lookups.data?.locations ?? []}
-            onClose={() => setCreating(false)}
+            onClose={() => { setCreating(false); list.reload(); lookups.reload(); }}
             onSaved={() => { setCreating(false); list.reload(); lookups.reload(); }}
           />
         )}

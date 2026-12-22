@@ -194,9 +194,9 @@ export default function ProductsPage() {
         {products.data?.length === 0 && <div style={stateText}>No products found.</div>}
 
         {editing && <ProductDialog product={editing === 'new' ? null : editing} refs={refs.data ?? NO_REFS}
-          onClose={() => setEditing(null)} onSaved={() => { setEditing(null); products.reload(); }} />}
+          onClose={() => { setEditing(null); products.reload(); }} onSaved={() => { setEditing(null); products.reload(); }} />}
         {adjusting && <StockDialog product={adjusting} locations={refs.data?.locations ?? []}
-          onClose={() => setAdjusting(null)} onSaved={() => { setAdjusting(null); products.reload(); }} />}
+          onClose={() => { setAdjusting(null); products.reload(); }} onSaved={() => { setAdjusting(null); products.reload(); }} />}
         {deleting && <ConfirmDialog title="Delete product" text={`Are you sure you want to delete ${deleting.name}?`} confirmLabel="Delete" danger
           onConfirm={() => apiJson(`/products/${deleting.id}`, { method: 'DELETE' }).then(() => { toast(`Product “${deleting.name}” deleted`); products.reload(); })} onClose={() => setDeleting(null)} />}
       </section>

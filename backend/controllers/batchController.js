@@ -1,6 +1,7 @@
 const batchModel = require('../models/batchModel');
 const productModel = require('../models/productModel');
 const { logActivity } = require('../src/utils/logger');
+const notificationService = require('../services/notificationService');
 
 /**
  * GET /api/batches
@@ -66,6 +67,7 @@ exports.createBatch = async (req, res, next) => {
     const batch = await batchModel.createBatch({ product_id, location_id, batch_no, quantity, expiry_date });
     void logActivity(req.user.id, 'CREATE_BATCH', 'product_batches', batch.id, { batch_no });
 
+    notificationService.requestScan();
     return res.status(201).json({ success: true, data: batch });
   } catch (error) {
     // Unique constraint violation check
@@ -89,6 +91,7 @@ exports.updateBatch = async (req, res, next) => {
     }
 
     void logActivity(req.user.id, 'UPDATE_BATCH', 'product_batches', updated.id, { batch_no });
+    notificationService.requestScan();
     return res.json({ success: true, data: updated });
   } catch (error) {
     if (error.code === '23505') {
@@ -109,6 +112,7 @@ exports.deleteBatch = async (req, res, next) => {
     }
     
     void logActivity(req.user.id, 'DELETE_BATCH', 'product_batches', req.params.id);
+    notificationService.requestScan();
     return res.json({ success: true, message: 'Batch deleted successfully.' });
   } catch (error) {
     // Prevent deletion if linked to order items or adjustments

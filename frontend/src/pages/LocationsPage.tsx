@@ -333,11 +333,11 @@ export default function LocationsPage() {
         )}
 
         {adding && summary && (
-          <AddLocationDialog codes={summary.locations.map((l) => l.code)} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); reload(); }} />
+          <AddLocationDialog codes={summary.locations.map((l) => l.code)} onClose={() => { setAdding(false); reload(); }} onSaved={() => { setAdding(false); reload(); }} />
         )}
         {importing && data && (
           <ImportStockDialog products={data.products} locations={data.summary.locations} active={isAll ? 'all' : active}
-            onClose={() => setImporting(false)} onDone={() => { setImporting(false); reload(); }} />
+            onClose={() => { setImporting(false); reload(); }} onDone={() => { setImporting(false); reload(); }} />
         )}
         {deleting && (
           <ConfirmDialog title="Delete location?" danger confirmLabel="Delete"

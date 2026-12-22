@@ -1,4 +1,4 @@
-const { sameStrength, normaliseStrength, normaliseName } = require('../src/utils/strength');
+const { sameStrength, deniedBy, normaliseStrength, normaliseName } = require('../src/utils/strength');
 
 // Which saved product a photo of a box shows. A person confirms every answer, but people tap Yes: so a match needs the
 // same name, certainly the same strength, and no other product that could be meant. Everything else is a choice between
@@ -30,6 +30,7 @@ function answer(result, products, read) {
  * { result: 'match', product_id } | { result: 'choose', product_ids } | { result: 'none', reason }.
  */
 function match(read, products) {
+  if (read.strength && deniedBy(read.strength, `${read.front_text ?? ''}\n${read.back_text ?? ''}`)) return NOT_RECOGNISED;
   // '' when nothing readable: never "the same" as a product without one.
   const strength = normaliseStrength(read.strength);
   const agrees = (p) => (strength ? Boolean(normaliseStrength(p.strength)) && sameStrength(p.strength, read.strength) : !normaliseStrength(p.strength));

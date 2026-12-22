@@ -606,6 +606,7 @@ body.modal-open { overflow: hidden; }
 }
 body.light .modal { background: rgba(0,0,0,0.25); }
 
+.modal:focus { outline: none; }
 .modal-content {
   background: var(--surface);
   border: 1px solid var(--border);

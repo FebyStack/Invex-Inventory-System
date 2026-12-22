@@ -43,6 +43,15 @@ test('a strength that could not be read is never taken for the same', () => {
   assert.deepEqual(match(read('Dermavex'), [D250, product('Dermavex')]), NONE, 'with and without a strength are two strengths');
 });
 
+test('a strength that the printed text denies is not trusted', () => {
+  assert.deepEqual(match(read('Dermavex', '500 mg', { front_text: 'Dermavex 250 mg 30 tablets' }), all), NONE);
+  assert.deepEqual(match(read('Dermavex', '500 mg', { front_text: 'DERMAVEX', back_text: 'each tablet: 250mg' }), all), NONE);
+  assert.deepEqual(match(read('Dermavex', '0.5 g', { front_text: 'Dermavex 500 mg' }), all), is(D500));
+  assert.deepEqual(match(read('Calmora', '5 mg/5 mL', { front_text: 'Calmora 5 mg/5 mL syrup 60 mL' }), all), is(PER5));
+  assert.deepEqual(match(read('Dermavex', '250 mg', { front_text: 'Dermavex 60 mL' }), all), is(D250), 'another kind of amount says nothing about it');
+  assert.deepEqual(match(read('Dermavex', '250 mg', { front_text: 'Dermavex' }), all), is(D250));
+});
+
 test('a product saved without a strength agrees only when none was read', () => {
   const gauze = product('Sterile Gauze');
   assert.deepEqual(match(read('Sterile gauze'), [gauze, ...all]), is(gauze));

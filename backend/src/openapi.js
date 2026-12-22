@@ -309,7 +309,6 @@ add('Transfers', '/transfers', 'post', 'Transfer stock between sites', {
     product_id: id, from_location_id: id, to_location_id: id, batch_id: id, quantity: id, notes: text,
   }, ['product_id', 'from_location_id', 'to_location_id', 'quantity'])),
 });
-add('Transfers', '/transfers/{id}', 'delete', 'Delete a transfer log entry (stock is not reversed)', { needs: 'records.undo', failures: [400, 404, 409] });
 
 add('Adjustments', '/adjustments', 'get', 'List stock adjustments', {
   parameters: [location, query('product_id', id), query('adjustment_type', adjustmentType)],

@@ -3,6 +3,8 @@ import type { Person } from '@/lib/offline/db';
 import type { Pin } from '@/lib/pin';
 import { Modal } from '@/components/Modal';
 
+const FAST_MS = 30;
+
 /**
  * On a shared device: tap your name, enter your PIN. `onPin` gives back what is wrong, to try again. The digits are
  * never in React's state, only how many there are.
@@ -14,7 +16,8 @@ export default function WhoAreYou({ people, onPin, onClose }: { people: Person[]
   const [error, setError] = useState('');
   const digits = useRef('');
   const lastKey = useRef(0);
-  useEffect(() => () => { digits.current = ''; }, []);
+  const typing = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => { digits.current = ''; clearTimeout(typing.current); }, []);
 
   function type(next: string) {
     digits.current = next;
@@ -39,8 +42,9 @@ export default function WhoAreYou({ people, onPin, onClose }: { people: Person[]
     const onKey = (e: KeyboardEvent) => {
       const pause = e.timeStamp - lastKey.current;
       lastKey.current = e.timeStamp;
-      if (pause < 30) return; // a hand scanner, not a person: it would use up the tries
-      if (/^\d$/.test(e.key)) void press(e.key);
+      // A hand scanner types much faster than a person: its digits would use up the tries, and its Enter press a button.
+      if (pause < FAST_MS) { clearTimeout(typing.current); e.preventDefault(); return; }
+      if (/^\d$/.test(e.key)) typing.current = setTimeout(() => press(e.key), FAST_MS); // the first of a scan is known by the next
       else if (e.key === 'Backspace') back();
     };
     document.addEventListener('keydown', onKey);

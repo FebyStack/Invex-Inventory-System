@@ -41,6 +41,17 @@ function normaliseStrength(text) {
   return /\d/.test(kept) ? kept : kept.toLowerCase();
 }
 
+/** The amounts with a unit in a longer text, each in one spelling. */
+const amountsIn = (text) => [...String(text ?? '').normalize('NFC').replaceAll('µ', 'μ').matchAll(/(?<![\d.,])(\d[\d.,]*) ?([A-Za-zμ]+|%)/g)]
+  .map(([, number, unit]) => UNITS.has(unit.toLowerCase()) && amount(`${number} ${unit}`)).filter(Boolean);
+const kindOf = (one) => one.replace(/^.*?e-?\d+/, '');
+
+/** Does the printed text say other amounts than `strength`, and that one nowhere? Then one of the two was misread. */
+function deniedBy(strength, text) {
+  const printed = amountsIn(text);
+  return amountsIn(strength).some((one) => !printed.includes(one) && printed.some((other) => kindOf(other) === kindOf(one)));
+}
+
 /** True only when both are certainly the same strength, or neither product has one. */
 const sameStrength = (a, b) => normaliseStrength(a) === normaliseStrength(b);
 
@@ -55,4 +66,4 @@ function normaliseName(text) {
   return name || written;
 }
 
-module.exports = { sameStrength, normaliseStrength, normaliseName };
+module.exports = { sameStrength, deniedBy, normaliseStrength, normaliseName };

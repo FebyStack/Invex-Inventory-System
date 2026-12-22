@@ -302,7 +302,8 @@ export async function takeBack(id: string): Promise<Undo | null> {
 /** `pin`: on a shared device, who undoes it. */
 export async function undoRecord({ kind, id }: Undo, { reason, pin }: { reason?: string; pin?: Pin }) {
   const who = pin && await sealPin(state.snapshot?.pin_key, pin, `undo:${kind}:${id}`);
-  await apiJson(`/records/${kind}/${id}/undo`, { method: 'POST', body: JSON.stringify({ reason, who }) });
+  await apiJson(`/records/${kind}/${id}/undo`, { method: 'POST', body: JSON.stringify({ reason, who }) })
+    .catch((e) => { if (e.code !== 'ALREADY_UNDONE') throw e; }); // the answer to an earlier try got lost, or somebody was first
   void syncNow();
 }
 

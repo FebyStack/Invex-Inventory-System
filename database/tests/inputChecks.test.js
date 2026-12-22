@@ -85,7 +85,7 @@ test('bad ids and quantities are refused on every write, and nothing is saved', 
   await each('/products', (b, v) => { b.levels = [{ location_id: t.ids.storeA, low_level: v, fill_level: 2147483647 }]; }, BAD_QUANTITIES);
   for (const url of ['/products', '/categories', '/suppliers', '/batches']) await refused(admin, 'PUT', `${url}/abc`, { name: 'x', quantity: 1 });
   for (const url of ['/products', '/categories', '/suppliers', '/batches']) await refused(admin, 'DELETE', `${url}/abc`);
-  for (const url of ['/transfers', '/reason-codes']) await refused(boss, 'DELETE', `${url}/abc`);
+  await refused(boss, 'DELETE', '/reason-codes/abc');
   assert.deepEqual(await count(), start);
 });
 

@@ -11,7 +11,7 @@ Object.assign(process.env, {
 });
 const { pool } = require('../../backend/src/config/db');
 const model = require('../../backend/models/notificationModel');
-const { runScan } = require('../../backend/services/notificationService');
+const { runScan, composeDigest } = require('../../backend/services/notificationService');
 
 if (pool.options.host !== DB.host || pool.options.database !== DB.database) {
   throw new Error(`Backend pool points at ${pool.options.host}/${pool.options.database}, not the test database.`);
@@ -75,4 +75,11 @@ test('an expiry alert comes back when the batch is refilled', async () => {
   await setBatch(4);
 
   assert.equal((await scan()).newlyCreated.filter(isExpiring).length, 1);
+});
+
+test('names are shown as text in the alert email, never as HTML', () => {
+  const { html, text } = composeDigest([{ type: 'LOW_STOCK', title: '<a href="https://x.test">Fix</a>', body: "3 'left' & low" }]);
+  assert.ok(!html.includes('<a '));
+  assert.ok(html.includes('&#60;a href=&#34;https://x.test&#34;&#62;Fix&#60;/a&#62;') && html.includes('3 &#39;left&#39; &#38; low'));
+  assert.ok(text.includes('<a href="https://x.test">Fix</a>'));
 });

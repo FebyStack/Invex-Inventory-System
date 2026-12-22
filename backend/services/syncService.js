@@ -228,6 +228,7 @@ async function decide(id, action, note, user) {
       applied = await apply(client, {
         user: { id: review.user_id }, who: user, raw, key: review.submission_id, live: false, now: new Date(), made_at: review.made_at,
       });
+      applied.sent_by = review.details.sent_by_name;
     }
     await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id });
     return applied;
@@ -236,7 +237,10 @@ async function decide(id, action, note, user) {
   if (['approve', 'apply'].includes(action)) notificationService.requestScan();
   if (!result) return undefined;
   const { after, record, reviews } = result;
-  if (after) void logActivity(...after.log);
+  if (after) {
+    const [who, what, table, recordId, details] = after.log;
+    void logActivity(who, what, table, recordId, { ...details, applied_by: user.id, ...(result.sent_by && { sent_by: result.sent_by }) });
+  }
   return { record, reviews };
 }
 

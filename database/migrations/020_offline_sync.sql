@@ -73,6 +73,29 @@ ALTER TABLE invex.stock_reviews ADD CONSTRAINT stock_reviews_kind_check
 CREATE INDEX IF NOT EXISTS idx_stock_reviews_waiting ON invex.stock_reviews (location_id, product_id) WHERE status = 'waiting';
 CREATE INDEX IF NOT EXISTS idx_stock_reviews_user ON invex.stock_reviews (user_id);
 
+-- As in 005, without what the device sent (details.record): the trail is for reading, and that is anyone's text.
+CREATE OR REPLACE FUNCTION invex.fn_audit_row()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_user INTEGER := NULLIF(current_setting('app.user_id', true), '')::INTEGER;
+    v_old JSONB;
+    v_new JSONB;
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        v_old := (to_jsonb(OLD) - 'password') #- '{details,record}';
+    END IF;
+
+    IF TG_OP <> 'DELETE' THEN
+        v_new := (to_jsonb(NEW) - 'password') #- '{details,record}';
+    END IF;
+
+    INSERT INTO invex.audit_logs (table_name, record_id, action, old_data, new_data, changed_by)
+    VALUES (TG_TABLE_NAME, COALESCE((v_new ->> 'id')::INTEGER, (v_old ->> 'id')::INTEGER), TG_OP, v_old, v_new, v_user);
+
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
 DROP TRIGGER IF EXISTS trg_audit_stock_reviews ON invex.stock_reviews;
 CREATE TRIGGER trg_audit_stock_reviews
 AFTER INSERT OR UPDATE OR DELETE ON invex.stock_reviews

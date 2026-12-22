@@ -58,7 +58,7 @@ async function handOverEnded(req, res) {
   }
   const records = readRecords(req, 200);
   const results = await actor.run(userId, () => syncService.holdAll({ id: userId }, records, req.body.device_time,
-    { code: 'SESSION_ENDED', message: 'This device was signed out before the record was sent.' }));
+    { code: 'SESSION_ENDED', message: 'The device was signed out before this record was sent.' }));
   if (req.body.more !== true) clearSession(req, res);
   return answer(res, results);
 }

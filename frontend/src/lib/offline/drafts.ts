@@ -1,0 +1,15 @@
+import { useCallback, useState } from 'react';
+
+// Forms being filled in, in memory only: going to another page and back keeps them. Nothing here is a record yet.
+const drafts = new Map<string, unknown>();
+
+/** Like useState for a form, kept under `key` while the app is open. Change to null to empty it. */
+export function useDraft<T>(key: string, empty: T) {
+  const [draft, setDraft] = useState<T>(() => (drafts.get(key) as T | undefined) ?? empty);
+  const change = useCallback((next: null | ((draft: T) => T)) => {
+    const value = next ? next((drafts.get(key) as T | undefined) ?? empty) : empty;
+    drafts.set(key, value);
+    setDraft(value);
+  }, [key, empty]);
+  return [draft, change] as const;
+}

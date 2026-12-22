@@ -13,12 +13,19 @@ const { HttpError, withTransaction } = require('../src/utils/transaction');
 const { toId } = require('../src/utils/ids');
 
 // Signing in opens a session (invex.sessions). The browser keeps the session's token in a cookie no script can read,
-// sent only to /api (signing in and out, and handing over what a signed-out device still holds), and trades it for a 15-minute access token that every other call carries.
+// sent only to /api (signing in and out, and handing over what a signed-out device still holds), and trades it for a
+// 15-minute access token that every other call carries.
 // With Supabase configured, Supabase checks the passwords; the session is Invex's own either way.
 
 const ACCESS_SECONDS = 15 * 60;
 const COOKIE = 'invex_session';
 const cookieOptions = (req) => ({ httpOnly: true, sameSite: 'strict', path: '/api', secure: req.secure });
+// Until part 3 the path was /api/auth. The browser sends that older cookie first there, so it goes too: otherwise a
+// refresh after signing in as someone else would answer with the person before.
+const OLD_PATH = '/api/auth';
+const clearSession = (req, res) => {
+  for (const path of ['/api', OLD_PATH]) res.clearCookie(COOKIE, { ...cookieOptions(req), path });
+};
 const cookieToken = (req) => /(?:^|;\s*)invex_session=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 
 const CLOSED = { SESSION_ENDED: 'You were signed out on this device.', SESSION_EXPIRED: 'Please sign in again.' };
@@ -71,7 +78,7 @@ async function tryPassword(req, res, user, typed, password) {
 }
 
 exports.cookieToken = cookieToken;
-exports.clearSession = (req, res) => res.clearCookie(COOKIE, cookieOptions(req));
+exports.clearSession = clearSession;
 
 exports.login = async (req, res) => {
   const { username, email, password } = req.body;
@@ -90,6 +97,7 @@ exports.login = async (req, res) => {
 
   const { id, token } = await sessionModel.create(user.id, req.get('user-agent'));
   res.cookie(COOKIE, token, { ...cookieOptions(req), maxAge: 30 * 24 * 60 * 60 * 1000 });
+  res.clearCookie(COOKIE, { ...cookieOptions(req), path: OLD_PATH });
   void logActivity(user.id, 'LOGIN', 'users', user.id, {
     username: user.username,
     full_name: user.full_name,
@@ -105,7 +113,7 @@ exports.refresh = async (req, res) => {
   if (session) return res.json(signedIn(session));
   const { code } = await sessionModel.whyClosed(token);
   // Someone else ended it: the device needs the cookie once more, to hand over what it still holds (syncController).
-  if (code !== 'SESSION_ENDED') res.clearCookie(COOKIE, cookieOptions(req));
+  if (code !== 'SESSION_ENDED') clearSession(req, res);
   return res.status(401).json({ success: false, code: code || 'NO_SESSION', message: CLOSED[code] || 'Please sign in.' });
 };
 
@@ -121,7 +129,7 @@ exports.logout = async (req, res) => {
   } catch (err) {
     console.error('[auth] session not ended at sign-out:', err.message);
   }
-  res.clearCookie(COOKIE, cookieOptions(req));
+  clearSession(req, res);
   return res.json({ success: true, message: 'Signed out.' });
 };
 

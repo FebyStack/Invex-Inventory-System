@@ -82,6 +82,7 @@
   padding: 16px 32px;
   flex-wrap: wrap;
 }
+.page-pad > .tab-bar { padding: 0 0 16px; }
 .tab-bar button {
   font-size: 12px;
   font-weight: 500;
@@ -442,5 +443,5 @@ body.light .list-table th { background: #ECEEF2; }
   .list-wrap { overflow-x: auto; }
 }
 
-.orders-page.page-shell, .page-pad { padding: 24px 32px 32px; }
-@media (max-width: 768px) { .orders-page.page-shell, .page-pad { padding: 16px; } }
+.page-pad { padding: 24px 32px 32px; }
+@media (max-width: 768px) { .page-pad { padding: 16px; } }

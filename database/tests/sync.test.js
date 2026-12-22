@@ -689,7 +689,7 @@ test('refresh says why a session is over, and keeps the cookie of one that was e
   await t.db.query('UPDATE invex.sessions SET ended_at = now() WHERE id = $1', [ended.id]);
   assert.deepEqual(code(await refresh(ended.headers)), [401, 'SESSION_ENDED', false]);
   await t.db.query(`UPDATE invex.sessions SET expires_at = now() - INTERVAL '1 day' WHERE id = $1`, [ended.id]);
-  assert.deepEqual(code(await refresh(ended.headers)), [401, 'SESSION_ENDED', false]);
+  assert.deepEqual(code(await refresh(ended.headers)), [401, 'SESSION_EXPIRED', true]);
   const old = await cookieFor(userId);
   await t.db.query(`UPDATE invex.sessions SET expires_at = now() - INTERVAL '1 day' WHERE id = $1`, [old.id]);
   assert.deepEqual(code(await refresh(old.headers)), [401, 'SESSION_EXPIRED', true]);
@@ -744,6 +744,14 @@ test('handing over needs an ended session: no cookie, a made-up one and an expir
   }
 });
 
+test('signing out makes a copy of the cookie worthless, also for handing over', async () => {
+  const s = await cookieFor(staffId);
+  const out = await t.call(null, 'POST', '/auth/logout', undefined, s.headers);
+  assert.deepEqual(out.headers.getSetCookie().map((c) => /Path=([^;]+)/.exec(c)[1]), ['/api', '/api/auth']);
+  const r = await handover(s.headers, [used([], later)]);
+  assert.deepEqual([r.status, r.body.code], [401, 'SESSION_EXPIRED']);
+});
+
 test('records another person left on the device are held for that person, with who sent them', async () => {
   const id = await product([['L1', day(30), 5]]);
   const other = await signIn(t.db, await addUser(t.db, 'ben', 'staff', ids.storeB));
@@ -756,6 +764,14 @@ test('records another person left on the device are held for that person, with w
   const [review] = await reviewsOf(rec.id);
   assert.deepEqual([review.user_id, review.reason, review.details.sent_by_name], [staffId, 'left_on_device', 'ben']);
   assert.equal(await stock(id), 4);
+  const { rows: trail } = await t.db.query("SELECT new_data FROM invex.audit_logs WHERE table_name = 'stock_reviews' AND record_id = $1", [review.id]);
+  assert.equal(trail.length, 1);
+  assert.ok(trail[0].new_data.details.sent_by_name && !('record' in trail[0].new_data.details));
+  const applied = await t.call(await signIn(t.db, ids.admin), 'POST', `/reviews/${review.id}/decide`, { action: 'apply' });
+  assert.equal(applied.status, 200, applied.text);
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  const log = await one("SELECT user_id, details::jsonb AS details FROM invex.activity_logs WHERE action = 'CREATE_OUT_ORDER' ORDER BY id DESC LIMIT 1");
+  assert.deepEqual([log.user_id, log.details.sent_by, log.details.applied_by], [staffId, 'ben', ids.admin]);
   for (const from_user_id of [999999, 'x', {}, -1]) {
     const bad = await handover({}, [used([], later)], { from_user_id }, other);
     assert.deepEqual([bad.status, bad.body.code], [400, 'INVALID_PERSON']);

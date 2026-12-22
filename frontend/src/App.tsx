@@ -1,10 +1,16 @@
-import { useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import { refreshSession, friendlyError, type RefreshOutcome } from '@/lib/api';
+import { friendlyError } from '@/lib/api';
+import { count, tryAgain, useSync } from '@/lib/offline/sync';
+import { isOnline } from '@/lib/online';
+import { can } from '@/lib/session';
 import { Toaster } from '@/components/Toast';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import AppLayout from '@/components/AppLayout';
+import OnlinePage from '@/components/OnlinePage';
 import LoginPage from '@/pages/LoginPage';
+import StockPage from '@/pages/StockPage';
+import StockMovePage from '@/pages/StockMovePage';
+import ReviewsPage from '@/pages/ReviewsPage';
 import DashboardPage from '@/pages/DashboardPage';
 import UsersPage from '@/pages/UsersPage';
 import ProductsPage from '@/pages/ProductsPage';
@@ -23,16 +29,15 @@ import LogsPage from '@/pages/LogsPage';
 import ProfilePage from '@/pages/ProfilePage';
 
 export default function App() {
-  // The session cookie signs the user back in on every load, before anything else renders.
-  const [boot, setBoot] = useState<RefreshOutcome | null>(null);
-  useEffect(() => { refreshSession().then(setBoot); }, []);
-  const retry = () => { setBoot(null); refreshSession().then(setBoot); };
-
-  if (boot === null) return <div className="boot-screen" role="status"><img src="/assets/logo.png" alt="" width="40" height="40" /><span className="sr-only">Loading Invex…</span></div>;
-  if (boot === 'unavailable') return (
+  const { phase, waiting } = useSync(); // lib/offline/sync.ts opens the app: with the server, or from the device
+  if (phase === 'opening') return <div className="boot-screen" role="status"><img src="/icons/icon-192.png" alt="" width="40" height="40" /><span className="sr-only">Loading Invex…</span></div>;
+  if (phase !== 'ready') return (
     <div className="boot-screen" role="alert">
-      <p>{friendlyError(0)}</p>
-      <button type="button" className="btn btn-primary" onClick={retry}>Try again</button>
+      <p>
+        {phase === 'locked' ? 'Connect to the internet to keep using Invex.' : friendlyError(0)}
+        {waiting.length > 0 && ` ${count(waiting.length)} ${waiting.length === 1 ? 'is' : 'are'} safe on this device.`}
+      </p>
+      <button type="button" className="btn btn-primary" onClick={tryAgain}>Try again</button>
     </div>
   );
   return (
@@ -42,38 +47,46 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
-          <Route index element={<Navigate to="/dashboard" replace />} />
-          <Route path="dashboard" element={<DashboardPage />} />
-          <Route path="products" element={<ProductsPage />} />
-          <Route path="categories" element={<CategoriesPage />} />
-          <Route path="suppliers" element={<SuppliersPage />} />
-          <Route path="batches" element={<BatchesPage />} />
-          <Route path="orders" element={<OrdersPage />} />
-          <Route path="adjustments" element={<AdjustmentsPage />} />
-          <Route path="import-export" element={<ImportExportPage />} />
-          <Route path="profile" element={<ProfilePage />} />
-          <Route path="stock-history" element={<StockHistoryPage />} />
-          <Route element={<ProtectedRoute capability="sites.all" />}>
-            <Route path="locations" element={<LocationsPage />} />
+          <Route index element={<Navigate to={can('sites.all') && isOnline() ? '/dashboard' : '/stock'} replace />} />
+          <Route path="stock" element={<StockPage />} />
+          <Route element={<ProtectedRoute capability="stock.move" />}>
+            <Route path="stock/out" element={<StockMovePage key="stock_out" kind="stock_out" />} />
+            <Route path="stock/in" element={<StockMovePage key="stock_in" kind="stock_in" />} />
           </Route>
-          <Route element={<ProtectedRoute capability="analytics.view" />}>
-            <Route path="reports" element={<ReportsPage />} />
-            <Route path="forecast" element={<ForecastPage />} />
-          </Route>
-          <Route element={<ProtectedRoute capability="users.staff" />}>
-            <Route path="users" element={<UsersPage />} />
-          </Route>
-          <Route element={<ProtectedRoute capability="logs.view" />}>
-            <Route path="logs" element={<LogsPage />} />
-            <Route path="activity-log" element={<Navigate to="/logs" replace />} />
-            <Route path="audit-logs" element={<Navigate to="/logs?tab=audit" replace />} />
-          </Route>
-          <Route element={<ProtectedRoute capability="settings.manage" />}>
-            <Route path="reason-codes" element={<ReasonCodesPage />} />
+          <Route element={<OnlinePage />}>
+            <Route path="dashboard" element={<DashboardPage />} />
+            <Route path="products" element={<ProductsPage />} />
+            <Route path="categories" element={<CategoriesPage />} />
+            <Route path="suppliers" element={<SuppliersPage />} />
+            <Route path="batches" element={<BatchesPage />} />
+            <Route path="orders" element={<OrdersPage />} />
+            <Route path="adjustments" element={<AdjustmentsPage />} />
+            <Route path="import-export" element={<ImportExportPage />} />
+            <Route path="profile" element={<ProfilePage />} />
+            <Route path="stock-history" element={<StockHistoryPage />} />
+            <Route element={<ProtectedRoute capability="sites.all" />}>
+              <Route path="reviews" element={<ReviewsPage />} />
+              <Route path="locations" element={<LocationsPage />} />
+            </Route>
+            <Route element={<ProtectedRoute capability="analytics.view" />}>
+              <Route path="reports" element={<ReportsPage />} />
+              <Route path="forecast" element={<ForecastPage />} />
+            </Route>
+            <Route element={<ProtectedRoute capability="users.staff" />}>
+              <Route path="users" element={<UsersPage />} />
+            </Route>
+            <Route element={<ProtectedRoute capability="logs.view" />}>
+              <Route path="logs" element={<LogsPage />} />
+              <Route path="activity-log" element={<Navigate to="/logs" replace />} />
+              <Route path="audit-logs" element={<Navigate to="/logs?tab=audit" replace />} />
+            </Route>
+            <Route element={<ProtectedRoute capability="settings.manage" />}>
+              <Route path="reason-codes" element={<ReasonCodesPage />} />
+            </Route>
           </Route>
         </Route>
       </Route>
-      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     </>
   );

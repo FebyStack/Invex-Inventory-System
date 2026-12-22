@@ -66,7 +66,7 @@ test('sign-in works with a username or an email and says who the person is', asy
 });
 
 test('the session cookie is out of reach of scripts and other sites, and Secure over HTTPS', async () => {
-  const flags = (r) => r.headers.get('set-cookie').split('; ').filter((part) => !/^(invex_session|Expires)=/.test(part)).sort();
+  const flags = (r) => r.headers.getSetCookie()[0].split('; ').filter((part) => !/^(invex_session|Expires)=/.test(part)).sort();
   const plain = await login();
   assert.match(plain.headers.get('set-cookie'), /^invex_session=[0-9a-f]{64};/);
   assert.deepEqual(flags(plain), ['HttpOnly', 'Max-Age=2592000', 'Path=/api', 'SameSite=Strict']);
@@ -119,7 +119,7 @@ test('signing out ends the session at once, sockets included, and always answers
   assert.equal(r.status, 200);
   assert.match(r.headers.get('set-cookie'), /^invex_session=;/);
   assert.equal(await socket.closed, 4401);
-  await signedOut(d);
+  await signedOut(d, 'SESSION_EXPIRED'); // nothing left to hand over
   assert.equal((await me(other)).status, 200);
   assert.equal((await t.call(null, 'POST', '/auth/logout')).status, 200);
 });

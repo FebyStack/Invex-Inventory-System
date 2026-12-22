@@ -155,7 +155,9 @@ function read(value, user, device_time, now) {
     user, sent, raw, valid, now, id: typeof raw.id === 'string' ? raw.id : null,
     // Without a usable id the contents are the key, so sending it again still adds nothing.
     key: valid ? raw.id : sha256(`${user.id}\n${JSON.stringify(sent)}`),
-    hash: sha256(contents), live: raw.live === true, ...readTime(raw.made_at, device_time, now),
+    hash: sha256(contents), live: raw.live === true,
+    // Sent the moment it was made: the server's time is right, whatever the device's clock says.
+    ...(raw.live === true ? { made_at: now } : readTime(raw.made_at, device_time, now)),
   };
 }
 

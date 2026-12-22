@@ -603,6 +603,14 @@ test('the time a record was made is corrected by the device\'s own clock error',
   }
 });
 
+test('a record sent the moment it was made has the server\'s time, whatever the device\'s clock says', async () => {
+  const id = await product([['L1', day(30), 5]]);
+  const rec = used([{ product_id: id, quantity: 1 }], { made_at: ago(400 * HOUR) });
+  const r = await save(rec, staff, { device_time: ago(9 * HOUR) });
+  assert.deepEqual([r.status, r.reviews], ['saved', []]);
+  assert.ok(Date.now() - (await one('SELECT made_at FROM invex.orders WHERE id = $1', [r.record.id])).made_at < 5000);
+});
+
 // ---- the snapshot ----
 
 const snapshot = (token, query = '', headers = {}) => t.call(token, 'GET', `/sync/snapshot${query}`, undefined, headers);

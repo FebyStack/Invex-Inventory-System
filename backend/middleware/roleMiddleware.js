@@ -1,4 +1,5 @@
 const { can } = require('../src/utils/capabilities');
+const { siteId } = require('../src/utils/ids');
 
 /** Someone who works at one site can do nothing until an admin assigns it: say so instead of showing empty data. */
 const requireAssignedLocation = (req, res, next) => {
@@ -14,18 +15,14 @@ const requireAssignedLocation = (req, res, next) => {
  * Which site a request works on. `requestedRaw` is the location_id the client sent, if any.
  *   with `sites.all`  → the requested site, or null for every site
  *   without           → always the person's own site; asking for another one gives `ok: false`
+ * Something that is not a site id throws 400 INVALID_SITE. Use the returned `locationId` from here on, never the raw value.
  */
 function resolveLocationScope(req, requestedRaw) {
-  const requested = requestedRaw === undefined || requestedRaw === null || requestedRaw === ''
-    ? null
-    : parseInt(requestedRaw, 10);
-
-  if (can(req.user.role, 'sites.all')) {
-    return { ok: true, locationId: Number.isInteger(requested) ? requested : null };
-  }
+  const requested = siteId(requestedRaw);
+  if (can(req.user.role, 'sites.all')) return { ok: true, locationId: requested };
 
   const own = req.user.location_id;
-  if (own == null || (Number.isInteger(requested) && requested !== own)) return { ok: false };
+  if (own == null || (requested && requested !== own)) return { ok: false };
   return { ok: true, locationId: own };
 }
 

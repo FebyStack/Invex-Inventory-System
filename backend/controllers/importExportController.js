@@ -10,6 +10,7 @@ const { logActivity } = require('../src/utils/logger');
 const { withTransaction } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
+const { toId } = require('../src/utils/ids');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 
 // ── Import-template fields ─────────────────────────────────────────────
@@ -161,12 +162,12 @@ const commitImportedProducts = async (req, res, next) => {
   const errors = [];
   const cleaned = rows.map((raw, idx) => {
     const r = normalizeRow(raw);
-    const location_id = toIntStrict(raw.location_id);
+    const location_id = toId(raw.location_id);
     const category_id = toIntStrict(raw.category_id);
     const supplier_id = toIntStrict(raw.supplier_id);
 
     const rowErrors = validateRow(r);
-    if (!Number.isInteger(location_id) || !validLocs.has(location_id)) {
+    if (!validLocs.has(location_id)) {
       rowErrors.push('location_id is required and must reference an active site');
     }
     if (!Number.isInteger(category_id) || !validCats.has(category_id)) {

@@ -101,8 +101,8 @@ add('Auth', '/auth/logout', 'post', 'Sign out: end the session in the cookie', {
 add('Auth', '/auth/me', 'get', 'Get the signed-in account');
 add('Auth', '/auth/change-password', 'put', 'Change the signed-in account password', {
   requestBody: body(object({ current_password: password, new_password: newPassword }, ['current_password', 'new_password'])),
-  description: 'Signs out the other devices.',
-  failures: [400, 503],
+  description: 'Signs out the other devices. A wrong current password counts as a wrong sign-in try: 429 after 5.',
+  failures: [400, 429, 503],
 });
 const devices = { response: { description: 'Open sessions, last used first.', content: json(object({
   success: boolean,

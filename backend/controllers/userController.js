@@ -4,6 +4,7 @@ const { createAccount, friendly } = require('../services/accountService');
 const supabaseAuth = require('../services/supabaseAuthService');
 const realtimeService = require('../services/realtimeService');
 const { can, canManage } = require('../src/utils/capabilities');
+const { toId, siteId } = require('../src/utils/ids');
 const { logActivity } = require('../src/utils/logger');
 const { validatePassword } = require('../src/utils/passwordPolicy');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
@@ -15,8 +16,8 @@ const manages = (req, user) => canManage(req.user.role, user.role) || can(req.us
 
 /** The account in the address, once the person asking may manage it. */
 async function managedUser(req) {
-  const id = Number(req.params.id);
-  const user = Number.isInteger(id) && await userModel.getUserById(id);
+  const id = toId(req.params.id);
+  const user = id && await userModel.getUserById(id);
   if (!user) throw new HttpError(404, 'Account not found.');
   if (!manages(req, user)) throw notAllowed('You can only manage staff accounts.');
   return user;
@@ -25,8 +26,8 @@ async function managedUser(req) {
 /** Someone who works at one site needs it; anyone else has none. */
 function siteFor(role, raw) {
   if (can(role, 'sites.all')) return null;
-  const id = Number(raw);
-  if (!raw || !Number.isInteger(id)) throw new HttpError(400, 'Choose the site this person works at.');
+  const id = siteId(raw);
+  if (!id) throw new HttpError(400, 'Choose the site this person works at.');
   return id;
 }
 
@@ -155,8 +156,8 @@ exports.getSessions = async (req, res) => {
 /** DELETE /api/users/:id/sessions/:sessionId: sign out one device, e.g. a lost phone. */
 exports.endSession = async (req, res) => {
   const user = await managedUser(req);
-  const id = Number(req.params.sessionId);
-  const ended = Number.isInteger(id) ? await sessionModel.end(user.id, { id }) : [];
+  const id = toId(req.params.sessionId);
+  const ended = id ? await sessionModel.end(user.id, { id }) : [];
   if (!ended.length) throw new HttpError(404, 'That device is already signed out.');
   realtimeService.closeSessions(ended);
   void logActivity(req.user.id, 'END_SESSION', 'users', user.id, { username: user.username });

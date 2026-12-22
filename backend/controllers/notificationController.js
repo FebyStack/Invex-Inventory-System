@@ -2,6 +2,7 @@ const notificationModel = require('../models/notificationModel');
 const notificationService = require('../services/notificationService');
 const realtimeService = require('../services/realtimeService');
 const { resolveLocationScope } = require('../middleware/roleMiddleware');
+const { toId } = require('../src/utils/ids');
 
 const siteOf = (req) => resolveLocationScope(req).locationId;
 
@@ -16,8 +17,8 @@ exports.list = async (req, res, next) => {
 
 exports.markRead = async (req, res, next) => {
   try {
-    const id = Number(req.params.id);
-    const read = Number.isInteger(id) && await notificationModel.markRead(siteOf(req), id);
+    const id = toId(req.params.id);
+    const read = id && await notificationModel.markRead(siteOf(req), id);
     if (!read) return res.status(404).json({ success: false, message: 'Alert not found.' });
     realtimeService.broadcast({ type: 'notification:read', data: { id } }, read.location_id);
     return res.json({ success: true });

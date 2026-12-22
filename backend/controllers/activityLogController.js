@@ -1,4 +1,5 @@
 const activityLogModel = require('../models/activityLogModel');
+const { scopeLocation } = require('../src/utils/locationScope');
 
 /**
  * GET /api/activity-logs
@@ -8,11 +9,13 @@ const activityLogModel = require('../models/activityLogModel');
  */
 exports.list = async (req, res, next) => {
   try {
+    const scope = scopeLocation(req, res, req.query.location_id);
+    if (!scope) return;
     const rows = await activityLogModel.getAll({
       user_id: req.query.user_id ? parseInt(req.query.user_id, 10) : undefined,
       action: req.query.action || undefined,
       entity_type: req.query.entity_type || undefined,
-      location_id: req.query.location_id ? parseInt(req.query.location_id, 10) : undefined,
+      location_id: scope.locationId,
       start_date: req.query.start_date || undefined,
       end_date: req.query.end_date || undefined,
       search: req.query.search || undefined,

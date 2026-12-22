@@ -12,15 +12,10 @@ function forecastScope(req, res, params = req.query) {
   const { horizon: rawHorizon, location_id: rawLocation } = params;
   const horizon = rawHorizon == null || rawHorizon === '' ? '30'
     : typeof rawHorizon === 'number' ? String(rawHorizon) : rawHorizon;
-  const requested = typeof rawLocation === 'number' ? String(rawLocation) : rawLocation ?? undefined;
   if (!horizons.has(horizon)) {
     throw new HttpError(400, 'Choose a horizon of 7, 14, 30, 60 or 90 days.', { code: 'INVALID_HORIZON' });
   }
-  if (requested !== undefined && requested !== '' &&
-      (typeof requested !== 'string' || !/^[1-9]\d*$/.test(requested) || Number(requested) > 2147483647)) {
-    throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_LOCATION' });
-  }
-  const scope = scopeLocation(req, res, requested);
+  const scope = scopeLocation(req, res, rawLocation);
   return scope && { locationId: scope.locationId, horizon: Number(horizon) };
 }
 

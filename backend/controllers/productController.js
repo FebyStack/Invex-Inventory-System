@@ -5,6 +5,7 @@ const reasonCodeModel = require('../models/reasonCodeModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { can } = require('../src/utils/capabilities');
+const { siteId } = require('../src/utils/ids');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { callProcedure, call } = require('../src/utils/callProcedure');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
@@ -89,7 +90,6 @@ exports.createProduct = async (req, res, next) => {
   try {
     const {
       name,
-      location_id,
       category_id,
       supplier_id,
       unit_price,
@@ -101,7 +101,9 @@ exports.createProduct = async (req, res, next) => {
       initial_quantity, // Optional initial stock quantity
     } = req.body;
     const sku = String(req.body.sku ?? '').trim();
-    const locationId = parseInt(location_id, 10) || null;
+    const scope = scopeLocation(req, res, req.body.location_id);
+    if (!scope) return;
+    const { locationId } = scope;
     const initQty = Number(initial_quantity || 0);
     const firstExpiry = track_expiry ? expiry_date : null;
 
@@ -385,9 +387,9 @@ exports.adjustStock = async (req, res, next) => {
     // input we'll reject anyway.
     const normalized = [];
     for (const c of changes) {
-      const locationId = parseInt(c && c.location_id, 10);
+      const locationId = siteId(c && c.location_id);
       const target = Number(c && c.target_quantity);
-      if (!Number.isInteger(locationId) || locationId <= 0) {
+      if (!locationId) {
         return res.status(400).json({ success: false, message: 'Each change needs a valid location_id.' });
       }
       if (!Number.isFinite(target) || !Number.isInteger(target) || target < 0) {

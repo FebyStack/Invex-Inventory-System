@@ -9,7 +9,8 @@ const realtimeService = require('../services/realtimeService');
 const config = require('../src/config/env');
 const { logActivity } = require('../src/utils/logger');
 const { validatePassword } = require('../src/utils/passwordPolicy');
-const { withTransaction } = require('../src/utils/transaction');
+const { HttpError, withTransaction } = require('../src/utils/transaction');
+const { toId } = require('../src/utils/ids');
 
 // Signing in opens a session (invex.sessions). The browser keeps the session's token in a cookie no script can read,
 // sent only to /api/auth, and trades it for a 15-minute access token that every other call carries.
@@ -45,6 +46,28 @@ async function passwordMatches(user, password) {
   return supabaseAuth.invexUserId(data.user) === user.id;
 }
 
+/**
+ * passwordMatches() behind the limit on wrong tries (signInTryModel): 429 while the account or the address has to wait.
+ * The try is counted before the check, so guesses sent at the same moment cannot slip past it.
+ */
+async function tryPassword(req, res, user, typed, password) {
+  const account = signInTryModel.accountKey(user, typed);
+  const wait = await signInTryModel.count(account, req.ip);
+  if (wait) {
+    res.set('Retry-After', String(wait));
+    throw new HttpError(429, `Too many wrong tries. Try again in ${Math.ceil(wait / 60)} min.`, { code: 'TOO_MANY_TRIES', retry_after: wait });
+  }
+  let matches;
+  try {
+    matches = await passwordMatches(user, password);
+  } catch (err) {
+    await signInTryModel.giveBack(account, req.ip);
+    throw err;
+  }
+  if (matches) await signInTryModel.clear(account, req.ip);
+  return matches;
+}
+
 exports.login = async (req, res) => {
   const { username, email, password } = req.body;
   const typed = [username, email].find((value) => typeof value === 'string' && value.trim())?.trim();
@@ -53,28 +76,9 @@ exports.login = async (req, res) => {
   }
 
   const user = await userModel.findForSignIn(typed);
-  const account = signInTryModel.accountKey(user, typed);
-  const wait = await signInTryModel.count(account, req.ip);
-  if (wait) {
-    return res.status(429).set('Retry-After', String(wait)).json({
-      success: false,
-      code: 'TOO_MANY_TRIES',
-      retry_after: wait,
-      message: `Too many wrong tries. Try again in ${Math.ceil(wait / 60)} min.`,
-    });
-  }
-
-  let matches;
-  try {
-    matches = await passwordMatches(user, password);
-  } catch (err) {
-    await signInTryModel.giveBack(account, req.ip);
-    throw err;
-  }
-  if (!matches) {
+  if (!(await tryPassword(req, res, user, typed, password))) {
     return res.status(401).json({ success: false, code: 'INVALID_LOGIN', message: 'Wrong username or password.' });
   }
-  await signInTryModel.clear(account, req.ip);
   if (user.disabled_at) {
     return res.status(403).json({ success: false, code: 'ACCOUNT_DISABLED', message: 'This account is disabled. Ask an admin.' });
   }
@@ -127,7 +131,7 @@ exports.changePassword = async (req, res) => {
   if (!pwCheck.ok) return res.status(400).json({ success: false, code: 'WEAK_PASSWORD', message: pwCheck.message });
 
   const user = await userModel.findForSignIn(req.user.username);
-  if (!(await passwordMatches(user, current_password))) {
+  if (!(await tryPassword(req, res, user, req.user.username, current_password))) {
     return res.status(400).json({ success: false, code: 'WRONG_PASSWORD', message: 'Current password is incorrect.' });
   }
   if (supabaseAuth.isSupabaseAuthConfigured()) {
@@ -152,8 +156,8 @@ exports.getSessions = async (req, res) => {
 
 /** DELETE /api/auth/sessions/:id: sign out one of my own devices. */
 exports.endSession = async (req, res) => {
-  const id = Number(req.params.id);
-  const ended = Number.isInteger(id) ? await sessionModel.end(req.user.id, { id }) : [];
+  const id = toId(req.params.id);
+  const ended = id ? await sessionModel.end(req.user.id, { id }) : [];
   if (!ended.length) return res.status(404).json({ success: false, message: 'That device is already signed out.' });
   realtimeService.closeSessions(ended);
   void logActivity(req.user.id, 'END_SESSION', 'users', req.user.id);

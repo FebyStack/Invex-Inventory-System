@@ -5,17 +5,18 @@ const { logActivity } = require('../src/utils/logger');
 const { callProcedure } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
+const { siteId } = require('../src/utils/ids');
 
 /**
  * GET /api/transfers
  */
 exports.getAllTransfers = async (req, res, next) => {
   try {
-    const { product_id, from_location_id, to_location_id, transferred_by, date_from, date_to } = req.query;
+    const { product_id, transferred_by, date_from, date_to } = req.query;
     const rows = await transferModel.listTransfers({
       product_id,
-      from_location_id,
-      to_location_id,
+      from_location_id: siteId(req.query.from_location_id),
+      to_location_id: siteId(req.query.to_location_id),
       // Without `sites.all` only transfers with the person's own site on either side.
       location_id: scopeLocation(req, res).locationId,
       transferred_by,
@@ -49,7 +50,9 @@ exports.getTransferById = async (req, res, next) => {
  */
 exports.createTransfer = async (req, res, next) => {
   try {
-    const { from_location_id, to_location_id, product_id, batch_id, quantity, notes } = req.body;
+    const { product_id, batch_id, quantity, notes } = req.body;
+    const from_location_id = siteId(req.body.from_location_id);
+    const to_location_id = siteId(req.body.to_location_id);
     const transferQuantity = Number(quantity);
 
     if (!from_location_id || !to_location_id || !product_id || quantity === undefined || quantity === null) {
@@ -59,7 +62,7 @@ exports.createTransfer = async (req, res, next) => {
       });
     }
 
-    if (String(from_location_id) === String(to_location_id)) {
+    if (from_location_id === to_location_id) {
       return res.status(400).json({
         success: false,
         message: 'from_location_id and to_location_id must not be equal.',

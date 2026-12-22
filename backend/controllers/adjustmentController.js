@@ -3,6 +3,7 @@ const productModel = require('../models/productModel');
 const reasonCodeModel = require('../models/reasonCodeModel');
 const stockModel = require('../src/models/stockModel');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
+const { siteId } = require('../src/utils/ids');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction } = require('../src/utils/transaction');
 const { callProcedure } = require('../src/utils/callProcedure');
@@ -48,7 +49,9 @@ exports.getAdjustmentById = async (req, res, next) => {
  */
 exports.createAdjustment = async (req, res, next) => {
   try {
-    const { product_id, location_id, batch_id, adjustment_type, quantity_change, reason_code_id, notes } = req.body;
+    const { product_id, batch_id, adjustment_type, quantity_change, reason_code_id, notes } = req.body;
+    const location_id = siteId(req.body.location_id);
+    const to_location_id = siteId(req.body.to_location_id);
 
     // --- Validation ---
     if (!product_id || !location_id || !adjustment_type || !quantity_change || !reason_code_id) {
@@ -65,7 +68,6 @@ exports.createAdjustment = async (req, res, next) => {
       });
     }
 
-    const { to_location_id } = req.body;
     if (adjustment_type === 'TRANSFER' && !to_location_id) {
       return res.status(400).json({
         success: false,
@@ -73,7 +75,7 @@ exports.createAdjustment = async (req, res, next) => {
       });
     }
 
-    if (adjustment_type === 'TRANSFER' && String(location_id) === String(to_location_id)) {
+    if (adjustment_type === 'TRANSFER' && location_id === to_location_id) {
       return res.status(400).json({
         success: false,
         message: 'Source and destination sites must be different.',

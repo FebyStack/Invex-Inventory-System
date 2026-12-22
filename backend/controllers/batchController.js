@@ -54,7 +54,10 @@ exports.getBatchById = async (req, res, next) => {
  */
 exports.createBatch = async (req, res, next) => {
   try {
-    const { product_id, location_id, batch_no, quantity, expiry_date } = req.body;
+    const { product_id, batch_no, quantity, expiry_date } = req.body;
+    const scope = scopeLocation(req, res, req.body.location_id);
+    if (!scope) return;
+    const location_id = scope.locationId;
 
     if (!product_id || !location_id || !batch_no || quantity === undefined || !expiry_date) {
       return res.status(400).json({ success: false, message: 'Missing required batch fields.' });

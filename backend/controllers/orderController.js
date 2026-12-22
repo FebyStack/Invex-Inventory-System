@@ -3,6 +3,7 @@ const productModel = require('../models/productModel');
 const transferModel = require('../models/transferModel');
 const stockModel = require('../src/models/stockModel');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
+const { siteId } = require('../src/utils/ids');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction } = require('../src/utils/transaction');
 const { callProcedure } = require('../src/utils/callProcedure');
@@ -28,9 +29,8 @@ const lockOrderStock = (client, items, locationIds) => stockModel.lockStock(clie
  * An IN or OUT order is one stored procedure (sp_process_stock_in / sp_process_stock_out): the order, its lines,
  * the stock and the batches. A missing reference number is generated after. Returns the saved order row.
  */
-const createStockOrder = (user, { order_type, source_location_id, destination_location_id, supplier_id, reference_no, notes, items }) => {
+const createStockOrder = (user, locationId, { order_type, supplier_id, reference_no, notes, items }) => {
   const incoming = order_type === 'IN';
-  const locationId = incoming ? destination_location_id : source_location_id;
   const lines = JSON.stringify(items.map((item) => ({
     product_id: item.product_id,
     quantity: item.quantity,
@@ -94,13 +94,13 @@ exports.createOrder = async (req, res, next) => {
   try {
     const {
       order_type,
-      source_location_id,
-      destination_location_id,
       supplier_id,
       reference_no,
       notes,
       items, // Array of { product_id, quantity, unit_price, batch_no, expiry_date }
     } = req.body;
+    const source_location_id = siteId(req.body.source_location_id);
+    const destination_location_id = siteId(req.body.destination_location_id);
 
     if (!order_type || !items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: 'order_type and items[] are required.' });
@@ -125,11 +125,12 @@ exports.createOrder = async (req, res, next) => {
     // Without `sites.all`: stock in lands at the person's own site, stock out and transfers leave from it (a transfer
     // may go to any site). Only the side the stock moves at is checked: an OUT order naming their site as destination
     // would otherwise empty another site's source.
-    if (!scopeLocation(req, res, order_type === 'IN' ? destination_location_id : source_location_id)) return;
+    const scope = scopeLocation(req, res, order_type === 'IN' ? destination_location_id : source_location_id);
+    if (!scope) return;
 
     // IN and OUT run as one stored procedure. A TRANSFER order has no procedure: each line moves with
     // stockModel.applyMovement (the same database batch rules) and is logged as a transfer.
-    const order = order_type !== 'TRANSFER' ? await createStockOrder(req.user, req.body) : await withTransaction(async (client) => {
+    const order = order_type !== 'TRANSFER' ? await createStockOrder(req.user, scope.locationId, req.body) : await withTransaction(async (client) => {
       await lockOrderStock(client, items, [source_location_id, destination_location_id]);
       const created = await orderModel.createOrder(client, {
         order_type,

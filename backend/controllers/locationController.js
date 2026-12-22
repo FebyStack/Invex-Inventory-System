@@ -4,6 +4,7 @@ const reasonCodeModel = require('../models/reasonCodeModel');
 const stockModel = require('../src/models/stockModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
+const { siteId } = require('../src/utils/ids');
 const { withTransaction } = require('../src/utils/transaction');
 const { call } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
@@ -45,7 +46,7 @@ exports.getAllLocations = async (req, res, next) => {
 
 exports.getLocationById = async (req, res, next) => {
   try {
-    const location = await locationModel.getLocationById(req.params.id);
+    const location = await locationModel.getLocationById(siteId(req.params.id));
 
     if (!location) {
       return res.status(404).json({ success: false, message: 'Site not found.' });
@@ -119,7 +120,7 @@ exports.updateLocation = async (req, res, next) => {
       });
     }
 
-    const updated = await locationModel.updateLocation(req.params.id, {
+    const updated = await locationModel.updateLocation(siteId(req.params.id), {
       name,
       code,
       address_line,
@@ -188,7 +189,7 @@ exports.importStock = async (req, res, next) => {
     }
 
     const valid = allocations
-      .map((a) => ({ location_id: a.location_id, quantity: Number(a.quantity) }))
+      .map((a) => ({ location_id: siteId(a.location_id), quantity: Number(a.quantity) }))
       .filter((a) => a.location_id && a.quantity > 0);
 
     if (valid.length === 0) {
@@ -239,7 +240,8 @@ exports.deleteLocation = async (req, res, next) => {
     // Block deletion when products still hold stock at this location.
     // Stock has to be moved out (transfer) or zeroed (adjustment) before
     // the location can be retired.
-    const productsHere = await locationModel.countProductsAtLocation(req.params.id);
+    const id = siteId(req.params.id);
+    const productsHere = await locationModel.countProductsAtLocation(id);
     if (productsHere > 0) {
       return res.status(409).json({
         success: false,
@@ -247,7 +249,7 @@ exports.deleteLocation = async (req, res, next) => {
       });
     }
 
-    const deleted = await locationModel.softDeleteLocation(req.params.id);
+    const deleted = await locationModel.softDeleteLocation(id);
 
     if (!deleted) {
       return res.status(404).json({ success: false, message: 'Site not found.' });

@@ -207,3 +207,85 @@ test('stock moves: staff at their own site only, an admin at both, the super adm
     }
   }
 });
+
+// PostgreSQL reads '1_0' as 10 and '0x1' as 1; JavaScript's parseInt reads 1 and 0. A site id is digits only, or refused.
+const oddIds = (id) => [`${id}_0`, ` ${id}`, `${id} `, `+${id}`, `${id}.0`, `${id}e1`, `0x${id}`, `-${id}`, 'abc', '0', '2147483648',
+  '99999999999999999999', 0, -id, id + 0.5, 2147483648, true, [id], [id, 2], { id }];
+
+test('a site id that is not a plain whole number is refused everywhere, before anything moves', async () => {
+  const { db, ids: { widget, gadget, storeA, storeB }, call } = t;
+  // The site PostgreSQL would read in `<storeA>_0`.
+  await db.query(`INSERT INTO invex.locations (id, name, code, type) VALUES ($1, 'Store Ten', 'TEN', 'store')`, [storeA * 10]);
+  for (const site of [storeA, storeB, storeA * 10]) await setStock(db, widget, site, 50);
+  const stock = () => Promise.all([storeA, storeB, storeA * 10].map((site) => stockAt(widget, site)));
+  const refused = async (who, method, url, body) => {
+    const r = await call(tokens[who], method, url, body);
+    assert.deepEqual([r.status, r.body?.code], [400, 'INVALID_SITE'], `${who} ${method} ${url} ${JSON.stringify(body)} → ${r.status} ${r.text.slice(0, 200)}`);
+  };
+  const swap = (body, from, to) => JSON.parse(JSON.stringify(body), (key, value) => (key.endsWith('location_id') && value === from ? to : value));
+
+  for (const who of ['staff', 'admin']) {
+    const all = await moves(storeA, storeB, tokens[who]);
+    for (const odd of oddIds(storeA)) {
+      for (const [url, body] of all) {
+        // A required field answers an empty value (0, false) with its own 400.
+        if (odd !== 0) await refused(who, 'POST', url, swap(body, storeA, odd));
+        if (odd !== 0 && JSON.stringify(swap(body, storeB, odd)) !== JSON.stringify(body)) await refused(who, 'POST', url, swap(body, storeB, odd));
+      }
+    }
+  }
+  assert.deepEqual(await stock(), [50, 50, 50]);
+
+  const lists = ['/products', '/orders', '/adjustments', '/batches', '/batches/expiring', `/products/${widget}/history`, '/reports/dashboard',
+    '/reports/low-stock', '/export/products', '/export/stock-report', '/export/movement-log'];
+  const adminLists = ['/reports/expiring', '/reports/movement-log', '/forecast', '/forecast/summary', '/export/forecast', '/activity-logs'];
+  for (const odd of oddIds(storeA).filter((id) => typeof id !== 'object' && id !== true)) {
+    const q = encodeURIComponent(odd);
+    for (const url of lists) await refused('staff', 'GET', `${url}?location_id=${q}`);
+    for (const url of [...lists, ...adminLists]) await refused('admin', 'GET', `${url}?location_id=${q}`);
+    for (const side of ['from', 'to']) await refused('staff', 'GET', `/transfers?${side}_location_id=${q}`);
+    await refused('staff', 'GET', `/locations/${q}`);
+    await refused('super_admin', 'PUT', `/locations/${q}`, { name: 'Renamed' });
+    await refused('super_admin', 'DELETE', `/locations/${q}`);
+  }
+  await refused('staff', 'GET', `/products?location_id=${storeA}&location_id=${storeB}`);
+
+  const product = { name: 'New', category_id: 1, unit_price: 1 };
+  const person = { username: 'odd-site', full_name: 'Odd', email: 'odd@example.com', password: 'Correct-Horse-1', role: 'staff' };
+  const staffId = (await db.query(`SELECT id FROM invex.users WHERE username = 'staff-a'`)).rows[0].id;
+  for (const odd of oddIds(storeA).filter(Boolean)) {
+    await refused('admin', 'POST', '/products', { ...product, location_id: odd });
+    await refused('admin', 'POST', '/batches', { product_id: widget, location_id: odd, batch_no: 'ODD', quantity: 1, expiry_date: '2027-01-01' });
+    await refused('admin', 'POST', '/forecast/summary', { location_id: odd });
+    await refused('admin', 'POST', '/users', { ...person, location_id: odd });
+    await refused('admin', 'PUT', `/users/${staffId}`, { location_id: odd });
+    const row = { name: 'Imported', sku: 'ODD-1', unit_price: 1, category_id: 1, location_id: odd };
+    assert.equal((await call(tokens.admin, 'POST', '/import/products/commit', { rows: [row] })).status, 400, JSON.stringify(odd));
+  }
+  assert.equal((await db.query(`SELECT location_id FROM invex.users WHERE id = $1`, [staffId])).rows[0].location_id, storeA);
+
+  // Digits in a string are fine, and mean the same site to the check and to the database.
+  assert.equal((await call(tokens.staff, 'POST', '/transfers', {
+    product_id: widget, from_location_id: `0${storeA}`, to_location_id: String(storeB), quantity: 1 })).status, 201);
+  assert.equal((await call(tokens.staff, 'POST', '/transfers', {
+    product_id: widget, from_location_id: storeA, to_location_id: `0${storeA}`, quantity: 1 })).status, 400); // the same site twice
+  assert.deepEqual(await stock(), [49, 51, 50]);
+  assert.equal((await call(tokens.staff, 'GET', `/products/${gadget}/history?location_id=`)).status, 200); // empty = not given
+});
+
+test('an account or device id that is not a plain whole number finds nothing', async () => {
+  const { db, call } = t;
+  const { id } = (await db.query(`SELECT id FROM invex.users WHERE username = 'staff-a'`)).rows[0];
+  const device = (await db.query('SELECT max(id) AS id FROM invex.sessions WHERE user_id = $1', [id])).rows[0].id;
+  const odd = (n) => oddIds(n).filter((value) => typeof value === 'string').concat(`0x${n.toString(16)}`, `${n}e0`).map(encodeURIComponent);
+  for (const n of odd(id)) {
+    for (const [method, url, body] of [['GET', ''], ['PUT', '', { full_name: 'X' }], ['GET', '/sessions'], ['DELETE', '/sessions'], ['DELETE', `/sessions/${device}`]]) {
+      assert.equal((await call(tokens.admin, method, `/users/${n}${url}`, body)).status, 404, `${method} /users/${n}${url}`);
+    }
+  }
+  for (const n of odd(device)) {
+    assert.equal((await call(tokens.admin, 'DELETE', `/users/${id}/sessions/${n}`)).status, 404, n);
+    assert.equal((await call(tokens.staff, 'DELETE', `/auth/sessions/${n}`)).status, 404, n);
+  }
+  assert.equal((await call(tokens.staff, 'GET', '/auth/me')).status, 200);
+});

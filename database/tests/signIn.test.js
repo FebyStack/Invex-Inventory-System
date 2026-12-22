@@ -296,6 +296,35 @@ test('tries sent at the same moment cannot slip past the limit', async () => {
   assert.equal(all.filter((r) => r.status === 429).length, 7);
 });
 
+test('the password cannot be guessed on a borrowed screen: a password change counts tries like a sign-in', async () => {
+  const { token } = await device();
+  const change = (current_password, ip, new_password = 'Another-Horse-2') =>
+    t.call(token, 'PUT', '/auth/change-password', { current_password, new_password }, from(ip));
+
+  // A right password clears the count, a request that never reaches the check is not a try, and sign-in shares the count.
+  for (let i = 0; i < 4; i += 1) assert.equal((await change('wrong', '10.0.2.1')).status, 400);
+  assert.equal((await login({}, from('10.0.2.1'))).status, 200);
+  for (let i = 0; i < 3; i += 1) assert.equal((await change('wrong', '10.0.2.1')).body.code, 'WRONG_PASSWORD');
+  assert.equal((await change('wrong', '10.0.2.1', 'short')).body.code, 'WEAK_PASSWORD');
+  for (let i = 0; i < 2; i += 1) assert.equal((await login({ password: 'wrong' }, from('10.0.2.1'))).status, 401);
+
+  const r = await change(PASSWORD, '10.0.2.1'); // even the right password waits
+  assert.deepEqual([r.status, r.body.code], [429, 'TOO_MANY_TRIES']);
+  assert.ok(r.body.retry_after > 890 && r.body.retry_after <= 900);
+  assert.equal(r.headers.get('retry-after'), String(r.body.retry_after));
+  assert.equal((await login({}, from('10.0.2.1'))).status, 429);
+  assert.equal((await me({ token })).status, 200); // still signed in
+
+  const all = await Promise.all(Array.from({ length: 12 }, () => change('wrong', '10.0.2.2')));
+  assert.equal(all.filter((x) => x.status === 400).length, 5);
+  assert.equal(all.filter((x) => x.status === 429).length, 7);
+
+  for (let i = 0; i < 4; i += 1) assert.equal((await change('wrong', '10.0.2.3')).status, 400);
+  assert.equal((await change(PASSWORD, '10.0.2.3')).status, 200);
+  for (let i = 0; i < 5; i += 1) assert.equal((await change('wrong', '10.0.2.3')).status, 400);
+  assert.equal((await change('wrong', '10.0.2.3')).status, 429);
+});
+
 test('a sign-in without a name or a password is 400 and not a try', async () => {
   for (const body of [{ username: '' }, { password: '' }, { password: { $ne: 1 } }, { username: ['tester'] }]) {
     assert.equal((await login(body, from('10.0.0.6'))).status, 400, JSON.stringify(body));
@@ -327,6 +356,8 @@ test('with Supabase, only the password check changes: the session, the cookie an
   // Supabase down is not a wrong password, however often it happens.
   answer = async () => { throw Object.assign(new Error('The sign-in service is unavailable. Try again shortly.'), { statusCode: 503 }); };
   for (let i = 0; i < 7; i += 1) assert.equal((await login({}, from('10.0.0.8'))).status, 503);
+  const change = { current_password: PASSWORD, new_password: 'Another-Horse-2' };
+  for (let i = 0; i < 7; i += 1) assert.equal((await t.call(r.body.token, 'PUT', '/auth/change-password', change, from('10.0.0.8'))).status, 503);
 });
 
 // ---- the outside world ----

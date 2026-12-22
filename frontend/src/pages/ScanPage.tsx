@@ -102,7 +102,8 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   }
   /** Expired boxes are one record of their own: this one, when it is still empty. */
   function recordExpired(box: Box) {
-    const lot = lotOf(box);
+    const known = lotOf(box);
+    const lot = known && isExpired(known) ? known : null;
     const add = (list: Row[]) => addBox(list, box, { out }).map((r) => (r.product_id === box.product.id && !r.lot ? { ...r, lot } : r));
     change((f) => (f.rows.length ? { ...f, expired: add(f.expired) } : { ...f, reason: 'expired', rows: add([]) }));
     setStatus(rows.length ? `${fullName(box.product)}: comes next, as expired. Press Done for this list first.` : `${fullName(box.product)}: on the list as expired.`);
@@ -227,17 +228,19 @@ function PackSizeDialog({ box, onSave, onClose }: { box: Box; onSave: (pack: num
 /** `onRecord`: only where expired pieces can go out. `onWrongDate`: only for a date that was read from a photo. */
 function ExpiredDialog({ box, onRecord, onWrongDate, onClose }: { box: Box; onRecord?: () => void; onWrongDate?: () => void; onClose: () => void }) {
   const expiry = box.expiry ?? lotOf(box)?.expiry;
+  const known = box.product.lots.some((l) => isExpired(l) && l.quantity > 0);
   return (
     <Modal title="This box has expired" onClose={onClose} width={440}>
       <div className="modal-body">
         <p><b>{fullName(box.product)}</b>{box.lot && `, lot ${box.lot}`}</p>
         <p className="expired-on">Expired {fmtDay(expiry)}</p>
-        <p>{onRecord ? 'Do not use it. Take it off the shelf and record it as expired.' : 'It cannot go into the stock. Put it aside for the supplier.'}</p>
+        <p>{onRecord ? known ? 'Do not use it. Take it off the shelf and record it as expired.'
+          : 'Do not use it. Take it off the shelf and show it to an admin. Invex has no expired pieces of this product here, so there is nothing to record.' : 'It cannot go into the stock. Put it aside for the supplier.'}</p>
       </div>
       <div className="modal-footer sign-out-choices">
         <button type="button" className="btn btn-ghost btn-lg" onClick={onClose}>Close</button>
         {onWrongDate && <button type="button" className="btn btn-secondary btn-lg" onClick={onWrongDate}>The date was read wrong</button>}
-        {onRecord && <button type="button" className="btn btn-primary btn-lg" onClick={onRecord} autoFocus>Record as expired</button>}
+        {onRecord && known && <button type="button" className="btn btn-primary btn-lg" onClick={onRecord} autoFocus>Record as expired</button>}
       </div>
     </Modal>
   );

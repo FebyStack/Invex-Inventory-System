@@ -25,14 +25,16 @@ export function Modal({ title, onClose, children, width, scope }: { title: strin
   const root = useRef<HTMLDivElement>(null);
   const requestClose = () => { if (dirty.current) setAsking(true); else onCloseRef.current(); };
   useEffect(() => {
+    const dialog = root.current;
+    if (!dialog?.contains(document.activeElement)) dialog?.focus();
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') return stayInside(dialog, e);
       if (e.key !== 'Escape') return;
       if (askingRef.current) setAsking(false); // Escape on the question means "keep editing"
       else requestClose();
     };
     document.addEventListener('keydown', onKey);
     document.body.classList.add('modal-open');
-    const dialog = root.current;
     return () => {
       // Back to the button that opened it. Checked a moment later: React's development mode runs this cleanup once
       // while the dialog stays.
@@ -46,7 +48,7 @@ export function Modal({ title, onClose, children, width, scope }: { title: strin
   // Portal to <body>: `.main-content` is a stacking context (z-index 1), so a modal rendered inside it sits under the
   // fixed sidebar (z-index 100) no matter how high its own z-index is.
   return createPortal(
-    <div ref={root} className={scope ? `modal ${scope}` : 'modal'} style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label={title}
+    <div ref={root} tabIndex={-1} className={scope ? `modal ${scope}` : 'modal'} style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label={title}
       onMouseDown={(e) => { pressedBackdrop.current = e.target === e.currentTarget; }}
       onClick={(e) => { if (pressedBackdrop.current && e.target === e.currentTarget) requestClose(); }}>
       <div className="modal-content" style={width ? { maxWidth: width } : undefined}
@@ -58,6 +60,17 @@ export function Modal({ title, onClose, children, width, scope }: { title: strin
     </div>,
     document.body,
   );
+}
+
+/** Tab goes round inside the dialog on top, never to the page behind it. */
+function stayInside(dialog: HTMLElement | null, e: KeyboardEvent) {
+  if (!dialog || [...document.querySelectorAll('.modal')].at(-1) !== dialog) return;
+  const stops = [...dialog.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex="0"]')].filter((el) => !el.matches(':disabled') && el.offsetParent);
+  const [first, last] = e.shiftKey ? [stops.at(-1), stops[0]] : [stops[0], stops.at(-1)];
+  const now = document.activeElement;
+  if (now !== last && now !== dialog && dialog.contains(now)) return;
+  e.preventDefault();
+  first?.focus();
 }
 
 /** "Discard your changes?" asked inside a dialog before unsaved input is thrown away. */

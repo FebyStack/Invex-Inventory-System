@@ -62,6 +62,19 @@ test('two codes of one box are one sighting; the lot that is readable later come
   assert.deepEqual(other([GS1], 200), []);
 });
 
+test('another lot of the same product is another box, also without a pause', () => {
+  const NEXT = `]d201${GTIN}1725013110LX2025Z`;
+  const look = app.makeSightings();
+  const boxes = (raws, now) => look(raws, now).map((s) => [s.lot, s.again]);
+  assert.deepEqual(boxes([EAN, GS1], 0), [['LX2027A', false]]);
+  assert.deepEqual(boxes([NEXT], 150), [['LX2025Z', false]]);
+  assert.deepEqual(boxes([EAN, NEXT], 300), []);
+  assert.deepEqual(boxes([GS1, NEXT, EAN], 450), []); // both in view: each once
+  assert.deepEqual(app.makeSightings()([GS1, NEXT], 0).length, 2);
+  // Two codes of one box, one with the lot and one with the date.
+  assert.equal(app.makeSightings()([`]d201${GTIN}10LX2027A`, `]d201${GTIN}17280331`], 0).length, 1);
+});
+
 const P = (over = {}) => ({ id: 1, name: 'Lidoplex', strength: '5%', sku: 'P-1', track_expiry: true, is_controlled: false, on_hand: 9, low: 0, lots: [], barcodes: [{ id: 5, code: GTIN, pack_size: null }], ...over });
 const box = (raw = EAN, product = P()) => app.boxOf([product], { raw, ...app.parseCode(raw) });
 const rows = (list) => list.map((r) => [r.quantity, r.lotNo, r.expiry].join(' ').trim());

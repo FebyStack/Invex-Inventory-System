@@ -3,6 +3,7 @@ import { fmtDateTime, fmtRecent } from '@/lib/format';
 import { removeUnsent, type Entry } from '@/lib/offline/db';
 import { count, deviceChanged, syncNow, useSync } from '@/lib/offline/sync';
 import { useOnline } from '@/lib/online';
+import { getUser } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
 
@@ -22,6 +23,9 @@ export function SyncSheet({ onClose }: { onClose: () => void }) {
   const { waiting, syncedAt, syncing, error } = useSync();
   const online = useOnline();
   const [removing, setRemoving] = useState<Entry | null>(null);
+  const me = getUser()?.id ?? 0;
+  const mine = waiting.filter((e) => e.user_id === me);
+  const others = waiting.length - mine.length;
   const [busy, setBusy] = useState(false);
 
   async function sync() {
@@ -30,7 +34,7 @@ export function SyncSheet({ onClose }: { onClose: () => void }) {
     setBusy(false);
   }
   async function remove(entry: Entry) {
-    const removed = await removeUnsent(entry.seq);
+    const removed = await removeUnsent(entry.seq, me);
     await deviceChanged();
     if (!removed) throw new Error('This record was already on its way to Invex, so it cannot be removed here.');
     toast('Record removed');
@@ -52,7 +56,7 @@ export function SyncSheet({ onClose }: { onClose: () => void }) {
           <>
             <h3 className="waiting-head">{count(waiting.length)} waiting on this device</h3>
             <ul className="waiting-list">
-              {waiting.map((e) => (
+              {mine.map((e) => (
                 <li key={e.seq}>
                   <div>
                     <div className="name">{e.label.title}</div>
@@ -66,6 +70,7 @@ export function SyncSheet({ onClose }: { onClose: () => void }) {
                 </li>
               ))}
             </ul>
+            {others > 0 && <p className="field-hint">{count(others)} from someone else who used this device. Invex sends what is left to an admin.</p>}
           </>
         )}
       </div>

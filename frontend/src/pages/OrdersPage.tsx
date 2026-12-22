@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type FormEvent } from 'react';
-import { apiJson } from '@/lib/api';
+import { apiJson, newSubmitKey } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { getUser, isSuperAdmin } from '@/lib/session';
 import { fmtDate } from '@/lib/format';
@@ -174,6 +174,7 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState<Item[]>(() => [newItem()]);
   const [error, setError] = useState('');
+  const [submitKey] = useState(newSubmitKey);
   const [saving, setSaving] = useState(false);
 
   const showSource = type !== 'IN';
@@ -206,6 +207,7 @@ function OrderDialog({ products, locations, suppliers, onClose, onSaved }: {
     try {
       await apiJson('/orders', {
         method: 'POST',
+        headers: { 'Idempotency-Key': submitKey },
         body: JSON.stringify({
           order_type: type,
           reference_no: reference || null,

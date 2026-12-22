@@ -210,6 +210,10 @@ async function scan({ silent = false } = {}) {
     }
   }
 
+  // Restocked items and used-up batches leave the bell, and alert again if the problem returns.
+  const cleared = await notificationModel.resolveMissing(findings.map((n) => n.dedup_key));
+  if (cleared.length > 0) realtimeService.broadcast({ type: 'notification:read', data: { ids: cleared } });
+
   // Push new notifications to every connected bell so it lights up
   // immediately instead of waiting for the next poll.
   if (newlyCreated.length > 0) {

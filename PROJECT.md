@@ -469,4 +469,14 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   017 applied to Supabase `invex-sg` 2026-12-09 (Febriel said to; verified: 10 views security_barrier, reader still
   reads all 10, anon/authenticated none, EXPLAIN puts the asker's WHERE above the location filter). The other 10 medium / 14 low findings are not fixed.
 
+- 2026-12-22 (clinic version, eight stacked PRs "Clinic N of 8", merge in order): Invex becomes the stock system of one
+  clinic business with two sites. Approved spec: `~/Desktop/Invex/Invex Clinic Locked Spec.md`; progress:
+  `~/Desktop/Invex/Invex Clinic Build Progress.md`. The repo is public: site names never go in it ("Site A"/"Site B").
+- Clinic 1 of 8 (branch `alert-and-submit-fixes`): a form sent twice saves once. The page sends an `Idempotency-Key`
+  header (`newSubmitKey` in `lib/api.ts`, one per opened form); `backend/middleware/submitOnce.js` puts it in
+  `submission` and `withTransaction` claims it in `invex.submissions` (migration `018_submissions.sql`) inside the same
+  transaction. A repeat answers 200 `{ duplicate: true }`; the same key with different contents answers 409
+  `ALREADY_SAVED`. Low-stock and expiry alerts are closed when the problem is gone (`notificationModel.resolveMissing`)
+  so they return when it returns. 018 is **not applied on Supabase**; run it before deploying.
+
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

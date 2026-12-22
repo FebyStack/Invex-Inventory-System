@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { apiJson } from '@/lib/api';
+import { apiJson, newSubmitKey } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -426,6 +426,7 @@ function ImportStockDialog({ products, locations, active, onClose, onDone }: {
   const [qty, setQty] = useState('');
   const [multi, setMulti] = useState<Record<number, string>>({}); // a key per ticked location
   const [error, setError] = useState('');
+  const [submitKey] = useState(newSubmitKey);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState<{ title: string; sub: string } | null>(null);
   const { data: current } = useLoad(() => apiJson<any>(`/products/${productId}/stock`)
@@ -444,13 +445,13 @@ function ImportStockDialog({ products, locations, active, onClose, onDone }: {
     if (allocations.length === 0) return;
     setSaving(true); setError('');
     try {
-      const r = await apiJson<any>('/locations/import-stock', { method: 'POST', body: JSON.stringify({ product_id: productId, allocations }) });
+      await apiJson('/locations/import-stock', { method: 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify({ product_id: productId, allocations }) });
       const product = products.find((p) => p.id === productId);
       setDone({
-        title: `Imported ${fmt(r.data.total_units)} units`,
+        title: `Imported ${fmt(add)} units`,
         sub: `${product ? product.name : ''} · ${allocations.length} location${allocations.length === 1 ? '' : 's'}`,
       });
-      toast(`Imported ${fmt(r.data.total_units)} units${product ? ` of “${product.name}”` : ''}`);
+      toast(`Imported ${fmt(add)} units${product ? ` of “${product.name}”` : ''}`);
       setTimeout(onDone, 800);
     } catch (err: any) { setError(err.message || 'Failed to import stock.'); setSaving(false); }
   }

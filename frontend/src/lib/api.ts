@@ -77,6 +77,12 @@ export async function apiFetch(path: string, init: RequestInit = {}, retried = f
   return res;
 }
 
+/**
+ * One key per opened form, sent as the `Idempotency-Key` header: a double tap or a retry after a dropped connection
+ * is saved once. (Not crypto.randomUUID: that needs https, and dev servers are opened over plain http on phones.)
+ */
+export const newSubmitKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+
 export async function apiJson<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await apiFetch(path, init);
   const data = await res.json().catch(() => null);

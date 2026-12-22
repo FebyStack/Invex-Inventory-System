@@ -28,6 +28,7 @@ const auditRoutes = require('../routes/auditRoute');
 const { errorHandler, asyncHandler } = require('../middleware/errorMiddleware');
 const { authenticate } = require('../middleware/authMiddleware');
 const { requireAssignedLocation } = require('../middleware/roleMiddleware');
+const { submitOnce } = require('../middleware/submitOnce');
 
 const app = express();
 
@@ -80,6 +81,9 @@ app.use(
   authenticate,
   requireAssignedLocation
 );
+
+// Forms that move stock: a repeat of the same submission is saved once.
+app.use(['/api/products', '/api/orders', '/api/adjustments', '/api/transfers', '/api/locations', '/api/import'], submitOnce);
 
 app.use('/api/products', productRoutes);
 app.use('/api/categories', categoryRoutes);

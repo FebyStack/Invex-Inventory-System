@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { apiJson } from '@/lib/api';
+import { apiJson, newSubmitKey } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
@@ -202,6 +202,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   const [reasonId, setReasonId] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
+  const [submitKey] = useState(newSubmitKey);
   const [saving, setSaving] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -293,6 +294,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
     try {
       await apiJson('/adjustments', {
         method: 'POST',
+        headers: { 'Idempotency-Key': submitKey },
         body: JSON.stringify({
           product_id: Number(productId),
           location_id: Number(location),

@@ -7,6 +7,7 @@ const { scopeLocation } = require('../src/utils/locationScope');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { callProcedure, call } = require('../src/utils/callProcedure');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
+const notificationService = require('../services/notificationService');
 
 // Reason code recorded when stock is edited from the Products page. Created on first use so a
 // fresh install doesn't fail.
@@ -403,6 +404,7 @@ exports.setStock = async (req, res, next) => {
       delta,
       location_id: locationId,
     }, locationId);
+    notificationService.requestScan();
 
     return res.json({
       success: true,
@@ -514,6 +516,7 @@ exports.adjustStock = async (req, res, next) => {
         via: 'products-page',
         applied,
       });
+      notificationService.requestScan();
     }
 
     return res.json({ success: true, data: { product_id: productId, applied } });

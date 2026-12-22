@@ -6,7 +6,7 @@ import { needsLocation } from '@/lib/session';
  * Blocking pop-up for staff with no site: they cannot use the inventory until an admin gives them one.
  * "Check again" re-reads the account; once a site is set the app reloads with full access.
  */
-export default function NoLocationDialog({ onSignOut }: { onSignOut: () => Promise<void> }) {
+export default function NoLocationDialog({ onSignOut }: { onSignOut: () => void }) {
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState('');
 
@@ -37,7 +37,7 @@ export default function NoLocationDialog({ onSignOut }: { onSignOut: () => Promi
         </p>
         {note && <p className="role-guard-message" role="status">{note}</p>}
         <div className="role-guard-actions">
-          <button type="button" className="btn btn-secondary" onClick={() => onSignOut().catch((e) => setNote(e.message))}>Sign out</button>
+          <button type="button" className="btn btn-secondary" onClick={onSignOut}>Sign out</button>
           <button type="button" className="btn btn-primary" onClick={checkAgain} disabled={checking} autoFocus>
             {checking ? 'Checking…' : 'Check again'}
           </button>

@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
+import { getSync } from '@/lib/offline/sync';
 import { can, canAtSite } from '@/lib/session';
 import { ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
@@ -22,7 +23,6 @@ type CatalogItem = { id: number; name: string; sku: string; by_location: Record<
 type Location = { id: number; name: string };
 type ReasonCode = { id: number; code: string; description: string };
 
-const LAST_LOCATION_KEY = 'invex.adjustments.lastLocation';
 const MAX_OPTIONS = 50;
 
 const initials = (name: string | null) => String(name || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -189,13 +189,8 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const mySites = locations.filter((l) => canAtSite(l.id)); // a transfer can go to any other site
-  const [location, setLocation] = useState(() => {
-    if (mySites.length === 1) return String(mySites[0].id);
-    try {
-      const last = localStorage.getItem(LAST_LOCATION_KEY) || '';
-      return mySites.some((l) => String(l.id) === last) ? last : '';
-    } catch { return ''; }
-  });
+  // The only site, or the one this device works for.
+  const [location, setLocation] = useState(() => String((mySites.length === 1 ? mySites[0] : mySites.find((l) => l.id === getSync().siteId))?.id ?? ''));
   const [type, setType] = useState<AdjType>('INCREASE');
   const [toLocation, setToLocation] = useState('');
   const [quantity, setQuantity] = useState('');
@@ -253,9 +248,6 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   }
   function changeLocation(next: string) {
     setLocation(next);
-    if (next) {
-      try { localStorage.setItem(LAST_LOCATION_KEY, next); } catch { /* storage unavailable */ }
-    }
     if (toLocation === next) setToLocation(''); // source and destination must differ
     recheckProduct(type, next);
   }

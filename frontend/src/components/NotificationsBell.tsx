@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiJson, refreshSession } from '@/lib/api';
 import { WS_BASE } from '@/lib/env';
+import { useOnline } from '@/lib/online';
 import { can, getToken } from '@/lib/session';
 import { timeAgo } from '@/lib/format';
 
@@ -28,12 +29,14 @@ export default function NotificationsBell() {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLSpanElement>(null);
   const navigate = useNavigate();
+  const online = useOnline();
 
   // A failed fetch keeps the last good list.
   const refresh = useCallback(() =>
     apiJson<any>('/notifications').then((r) => { setItems(r.data ?? []); setFailed(false); }).catch(() => setFailed(true)), []);
 
   useEffect(() => {
+    if (!online) return; // starts again when the server answers
     let ws: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failed = 0; // connects since the socket was last open: sets the backoff, and means alerts may have been missed
@@ -70,8 +73,7 @@ export default function NotificationsBell() {
       ws.onclose = reconnect;
     }
 
-    refresh();
-    connect();
+    refresh().then(connect); // in this order: opened offline, the first request gets the token
     const poll = setInterval(refresh, POLL_MS);
     return () => {
       stopped = true;
@@ -79,7 +81,7 @@ export default function NotificationsBell() {
       clearTimeout(timer);
       ws?.close();
     };
-  }, [refresh]);
+  }, [refresh, online]);
 
   useEffect(() => {
     if (!open) return;

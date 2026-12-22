@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { apiJson } from '@/lib/api';
 import { fmtDate, timeAgo } from '@/lib/format';
-import { signOutAllTabs } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
+import SignOutDialog from '@/components/SignOutDialog';
 import { Skeleton } from '@/components/Skeleton';
 import { toast } from '@/components/Toast';
 
@@ -14,13 +14,14 @@ export default function DeviceList({ path, everywhere }: { path: string; everywh
   const { data, error, reload } = useLoad(() => apiJson<{ data: Device[] }>(path).then((r) => r.data), [path]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
+  const [leaving, setLeaving] = useState(false);
 
   /** Signs out one device, or all of them when none is given. */
   async function signOut(d?: Device) {
+    if (d?.current) return setLeaving(true); // this device may hold records that were not sent yet
     setBusy(true); setFailed('');
     try {
       await apiJson(d ? `${path}/${d.id}` : path, { method: 'DELETE' });
-      if (d?.current) { signOutAllTabs(); window.location.replace('/login'); return; }
       toast(d ? `${d.device} is signed out` : 'Signed out everywhere');
     } catch (e: any) { setFailed(e.message || 'Could not sign out that device. Try again.'); }
     setBusy(false);
@@ -43,6 +44,7 @@ export default function DeviceList({ path, everywhere }: { path: string; everywh
           </li>
         ))}
       </ul>
+      {leaving && <SignOutDialog onClose={() => setLeaving(false)} />}
       {everywhere && data.length > 0 && <button type="button" className="btn btn-danger" disabled={busy} onClick={() => signOut()}>Sign out everywhere</button>}
     </>
   );

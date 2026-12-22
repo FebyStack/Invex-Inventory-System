@@ -1,8 +1,12 @@
 import { API_BASE } from './env';
-import { getToken, getUser, setSession, signOutAllTabs } from './session';
+import { keepUser } from './offline/db';
+import { setOnline } from './online';
+import { getToken, getUser, setSession } from './session';
 
 /** Fired when the server says the signed-in user has no site yet; AppLayout shows the blocking pop-up. */
 export const NO_LOCATION_EVENT = 'invex:no-location';
+/** Fired after a review was decided; AppLayout counts the waiting ones again. */
+export const REVIEWS_EVENT = 'invex:reviews';
 
 export class ApiError extends Error {
   status: number;
@@ -26,27 +30,42 @@ export function friendlyError(status: number): string {
 
 const apiUrl = (path: string) => (path.startsWith('http') ? path : `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`);
 
+/** Starts the app again: opening it hands over or keeps the waiting records and says why (openDevice in lib/offline). */
 function endSession(): never {
-  signOutAllTabs();
-  window.location.href = '/login?reason=expired';
-  throw new ApiError('Session expired', 401);
+  window.location.replace('/login');
+  throw new ApiError('Your session ended. Please sign in again.', 401);
+}
+
+/** Every request goes through here, so the app knows whether the server answers. Replies are never kept by the browser. */
+async function request(path: string, init: RequestInit): Promise<Response> {
+  try {
+    const res = await fetch(apiUrl(path), { cache: 'no-store', ...init });
+    // A gateway answering for a server that is down is not an answer; the app's own 503 replies are JSON.
+    setOnline(!(res.status >= 502 && res.status <= 504) || !!res.headers.get('Content-Type')?.includes('json'));
+    return res;
+  } catch {
+    setOnline(false);
+    throw new ApiError(friendlyError(0), 0);
+  }
 }
 
 // Access tokens last 15 minutes; the session cookie gets a new one. One refresh at a time.
-// 'unavailable' means the server could not answer: keep the session and let the caller show the error.
-export type RefreshOutcome = 'ok' | 'expired' | 'unavailable';
+// 'ended': someone signed this device out or disabled the account. 'expired': there is no session any more.
+// 'unavailable': the server could not answer: keep the session and let the caller show the error.
+export type RefreshOutcome = 'ok' | 'ended' | 'expired' | 'unavailable';
 let refreshing: Promise<RefreshOutcome> | null = null;
 async function doRefresh(): Promise<RefreshOutcome> {
   try {
-    const res = await fetch(apiUrl('/auth/refresh'), { method: 'POST', signal: AbortSignal.timeout(15_000) });
-    if (res.status === 401) return 'expired';
+    const res = await request('/auth/refresh', { method: 'POST', signal: AbortSignal.timeout(15_000) });
     const data = await res.json().catch(() => null);
+    if (res.status === 401 && data?.code) return data.code === 'SESSION_ENDED' ? 'ended' : 'expired';
     if (!res.ok || !data?.token) return 'unavailable';
     const current = getUser();
     // Someone else signed in from another tab, or this person's role or site changed: start over, so nothing is saved
     // under the wrong name or site.
     if (current && (current.id !== data.user.id || current.role !== data.user.role || current.location_id !== data.user.location_id)) { window.location.reload(); return 'unavailable'; }
     setSession(data.token, data.user);
+    await keepUser(data.user).catch(() => {}); // without storage the app still works online
     return 'ok';
   } catch { return 'unavailable'; }
 }
@@ -56,11 +75,17 @@ export function refreshSession(): Promise<RefreshOutcome> {
 }
 
 export async function apiFetch(path: string, init: RequestInit = {}, retried = false): Promise<Response> {
-  const token = getToken();
+  let token = getToken();
+  if (!token && getUser()) { // opened without a connection: the session starts with the first request that gets through
+    const outcome = await refreshSession();
+    if (outcome === 'ended' || outcome === 'expired') endSession();
+    token = getToken();
+    if (!token) throw new ApiError(friendlyError(0), 0);
+  }
   const headers = new Headers(init.headers || {});
   if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  const res = await fetch(apiUrl(path), { ...init, headers }).catch(() => { throw new ApiError(friendlyError(0), 0); });
+  const res = await request(path, { ...init, headers });
 
   // Only a request that carried a token can end the session (a failed sign-in must not look like an expiry).
   if (token && (res.status === 401 || res.status === 403)) {
@@ -68,7 +93,7 @@ export async function apiFetch(path: string, init: RequestInit = {}, retried = f
     if (!retried && /^(TOKEN_|AUTH_FAILED)/.test(code)) {
       const outcome = await refreshSession();
       if (outcome === 'ok') return apiFetch(path, init, true);
-      if (outcome === 'expired') endSession();
+      if (outcome !== 'unavailable') endSession();
     }
     if (code === 'NO_LOCATION_ASSIGNMENT') window.dispatchEvent(new Event(NO_LOCATION_EVENT));
   }

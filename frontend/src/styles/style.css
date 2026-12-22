@@ -1,4 +1,4 @@
-/* font loaded in index.html */
+/* font loaded in main.tsx */
 
 /* ============================================
    INVEX — Dark minimalist theme (with light mode)
@@ -491,10 +491,12 @@ body.light select.form-control option {
   background: #ffffff;
   color: #1a1a1e;
 }
+/* The browser's own calendar button, visible in both themes. */
+.form-control[type="date"] { color-scheme: dark; }
+body.light .form-control[type="date"] { color-scheme: light; }
 
 .form-group { margin-bottom: 16px; }
-.form-group label,
-.form-group .form-label-spacer {
+.form-group label {
   display: block;
   margin-bottom: 6px;
   font-size: 11px;
@@ -572,6 +574,7 @@ td[data-type="qty"], th[data-type="qty"] {
   border: 1px solid var(--border);
   border-radius: 2px 4px 4px 2px;
   text-transform: uppercase;
+  white-space: nowrap;
   line-height: 1.4;
 }
 
@@ -1046,10 +1049,10 @@ img, svg, video, canvas { max-width: 100%; height: auto; }
 /* Fingers (phones, iPads): every control is at least 44px. min-* wins over the fixed sizes set elsewhere. */
 @media (pointer: coarse) {
   button, summary, [role="button"], [role="listbox"] > [role="option"], .form-control, .search input, .nav-item, .user-menu-item, label:has(> input[type="checkbox"]) { min-height: 44px; }
-  .btn, .action-btn, .icon-btn, .ask-trigger, .mobile-menu-btn, .mobile-close-btn, .password-toggle, .auth-eye-btn, .back-btn, .remove-btn, .toast-close, .color-picker .swatch { min-width: 44px; min-height: 44px; }
+  .btn, .action-btn, .icon-btn, .ask-trigger, .mobile-menu-btn, .mobile-close-btn, .password-toggle, .auth-eye-btn, .back-btn, .toast-close, .color-picker .swatch { min-width: 44px; min-height: 44px; }
   input[type="checkbox"] { min-width: 20px; min-height: 20px; }
   .password-toggle { min-height: 44px !important; right: 0; }
-  .range-toggle button { min-width: 44px; }
+  .range-toggle button, .tab-bar button { min-width: 44px; }
   .view-all, .ie-template-link a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 @media (pointer: coarse) and (min-width: 769px) {

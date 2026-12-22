@@ -1,17 +1,25 @@
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { can, getUser, needsLocation, signOutAllTabs, type Capability } from '@/lib/session';
-import { apiJson, NO_LOCATION_EVENT } from '@/lib/api';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { can, getUser, needsLocation, type Capability } from '@/lib/session';
+import { apiJson, NO_LOCATION_EVENT, REVIEWS_EVENT } from '@/lib/api';
+import { useOnline } from '@/lib/online';
+import { useLoad } from '@/lib/useLoad';
 import { roleLabel } from '@/lib/format';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ConfirmDialog } from '@/components/Modal';
 import NoLocationDialog from '@/components/NoLocationDialog';
 import NotificationsBell from '@/components/NotificationsBell';
 import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
+import SignOutDialog from '@/components/SignOutDialog';
+import { SyncLabel, SyncSheet } from '@/components/SyncStatus';
+import UpdateBar from '@/components/UpdateBar';
 
 /** One outline icon family (Lucide paths, 24px grid, stroke drawn by sidebar.css). */
 const Icon = ({ children }: { children: ReactNode }) => <svg viewBox="0 0 24 24" aria-hidden="true">{children}</svg>;
 const icons = {
   dashboard: <><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></>,
+  stock: <><path d="M3 9l9-6 9 6v12H3z"/><path d="M7 21v-8h10v8M7 17h10"/></>,
+  stockOut: <path d="M12 15V3M7 8l5-5 5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>,
+  stockIn: <path d="M12 3v12M7 10l5 5 5-5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>,
+  reviews: <path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>,
   products: <><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12M3.3 7l8.7 5 8.7-5M7.5 4.27l9 5.15"/></>,
   categories: <><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1"/></>,
   batches: <><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M22 17.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></>,
@@ -35,7 +43,7 @@ const icons = {
 type NavItem = [label: string, to: string, icon: keyof typeof icons, needs?: Capability];
 /** `needs` mirrors the route guards in App.tsx: nobody sees a link they cannot open. */
 const navGroups = (): { label?: string; items: NavItem[] }[] => [
-  { items: [['Dashboard', '/dashboard', 'dashboard']] },
+  { items: [['Dashboard', '/dashboard', 'dashboard'], ['Stock', '/stock', 'stock'], ['Stock out', '/stock/out', 'stockOut', 'stock.move'], ['Stock in', '/stock/in', 'stockIn', 'stock.move'], ['To review', '/reviews', 'reviews', 'sites.all']] },
   { label: 'Catalog', items: [['Products', '/products', 'products'], ['Categories', '/categories', 'categories'], ['Batches', '/batches', 'batches']] },
   { label: 'Operations', items: [['Orders', '/orders', 'orders'], ['Adjustments', '/adjustments', 'adjustments'], ['Suppliers', '/suppliers', 'suppliers'], ['Sites', '/locations', 'locations', 'sites.all']] },
   { label: 'Insights', items: [['Reports', '/reports', 'reports', 'analytics.view'], ['Forecast', '/forecast', 'forecast', 'analytics.view']] },
@@ -45,7 +53,6 @@ const navGroups = (): { label?: string; items: NavItem[] }[] => [
 
 export default function AppLayout() {
   const user = getUser();
-  const navigate = useNavigate();
   const { pathname } = useLocation();
   const [theme, setThemeState] = useState<'dark'|'light'>(() => {
     try { const saved = localStorage.getItem('invex_theme'); if (saved === 'light' || saved === 'dark') return saved; } catch {}
@@ -55,7 +62,12 @@ export default function AppLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [noLocation, setNoLocation] = useState(() => needsLocation(user));
   const [askOpen, setAskOpen] = useState(false);
-  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const online = useOnline();
+  const reviews = useLoad(() => (can('sites.all') && online ? apiJson('/reviews/count').then((r) => r.data.waiting as number) : Promise.resolve(null)), [pathname, online]);
+  const recount = reviews.reload;
+  useEffect(() => { window.addEventListener(REVIEWS_EVENT, recount); return () => window.removeEventListener(REVIEWS_EVENT, recount); }, [recount]);
   const menuRef = useRef<HTMLDivElement>(null);
   const groups = navGroups().map((g) => ({ ...g, items: g.items.filter(([, , , needs]) => !needs || can(needs)) })).filter((g) => g.items.length);
   const name = user?.full_name || user?.username || 'User';
@@ -94,13 +106,6 @@ export default function AppLayout() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [noLocation]);
-  // Only the server can end the session cookie: if it can't be reached the dialog says so and the user stays signed in.
-  async function logout() {
-    await apiJson('/auth/logout', { method: 'POST' });
-    signOutAllTabs();
-    navigate('/login');
-  }
-
   return (
     <>
     <div className="min-h-screen flex" inert={noLocation}>
@@ -108,22 +113,23 @@ export default function AppLayout() {
         <button className="mobile-menu-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>
-        <div className="mobile-brand"><img draggable={false} src="/assets/logo.png" alt="Invex" /><span>Invex</span></div>
-        {!noLocation && <AskTrigger onClick={() => setAskOpen(true)} />}
+        <div className="mobile-brand"><img draggable={false} src="/icons/icon-192.png" alt="Invex" /><span aria-hidden="true">Invex</span></div>
+        {!noLocation && <><SyncLabel onClick={() => setSyncOpen(true)} /><AskTrigger onClick={() => setAskOpen(true)} /></>}
       </div>
       <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
       <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''} ${menuOpen ? 'menu-open' : ''}`}>
         <div className="sidebar-header">
           <button className="mobile-close-btn" onClick={()=>setMobileOpen(false)} aria-label="Close menu"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-          <div className="logo-container"><img draggable={false} src="/assets/logo.png" alt="Invex Logo" className="logo-image" /><div className="logo-text-wrapper"><span className="logo-text">Invex</span></div></div>
+          <div className="logo-container"><img draggable={false} src="/icons/icon-192.png" alt="Invex Logo" className="logo-image" /><div className="logo-text-wrapper"><span className="logo-text">Invex</span></div></div>
         </div>
         <nav className="nav-menu" aria-label="Main">
           {groups.map((g, i) => (
             <div className="nav-group" key={g.label ?? i} role="group" aria-label={g.label}>
               {g.label && <div className="nav-section-label" aria-hidden="true">{g.label}</div>}
               {g.items.map(([label, to, icon]) => (
-                <NavLink key={to} to={to} title={label} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+                <NavLink key={to} to={to} end title={label} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
                   <Icon>{icons[icon]}</Icon><span className="nav-label">{label}</span>
+                  {to === '/reviews' && !!reviews.data && <span className="nav-badge"><span className="sr-only">, </span>{reviews.data}<span className="sr-only"> waiting</span></span>}
                 </NavLink>
               ))}
             </div>
@@ -137,7 +143,7 @@ export default function AppLayout() {
                 <Icon>{theme === 'dark' ? icons.sun : icons.moon}</Icon><span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
               </button>
               <div className="user-menu-sep" />
-              <button role="menuitem" className="user-menu-item danger" onClick={() => { setMenuOpen(false); setConfirmLogout(true); }}><Icon>{icons.logout}</Icon><span>Log out</span></button>
+              <button role="menuitem" className="user-menu-item danger" onClick={() => { setMenuOpen(false); setSigningOut(true); }}><Icon>{icons.logout}</Icon><span>Log out</span></button>
             </div>
           )}
           <button className="user-profile-card" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={`Account menu for ${name}`} onClick={() => setMenuOpen((o) => !o)}>
@@ -148,20 +154,13 @@ export default function AppLayout() {
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /><Outlet /></>}</main>
+      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} /><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /><Outlet /></>}</main>
     </div>
     <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
-    {confirmLogout && (
-      <ConfirmDialog
-        title="Log out"
-        text="Are you sure you want to log out? You'll need to sign in again to access Invex."
-        confirmLabel="Log out"
-        danger
-        onConfirm={logout}
-        onClose={() => setConfirmLogout(false)}
-      />
-    )}
-    {noLocation && <NoLocationDialog onSignOut={logout} />}
+    {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}
+    {noLocation && !signingOut && <NoLocationDialog onSignOut={() => setSigningOut(true)} />}
+    {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}
+    <UpdateBar />
     </>
   );
 }

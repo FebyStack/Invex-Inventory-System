@@ -18,6 +18,7 @@ export function Modal({ title, onClose, children, width, scope }: { title: strin
   const [asking, setAsking] = useState(false);
   const askingRef = useRef(false);
   askingRef.current = asking;
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const requestClose = () => { if (dirty.current) setAsking(true); else onCloseRef.current(); };
@@ -32,6 +33,7 @@ export function Modal({ title, onClose, children, width, scope }: { title: strin
     return () => {
       document.removeEventListener('keydown', onKey);
       document.body.classList.remove('modal-open');
+      if (document.activeElement === document.body) opener?.focus(); // unless closing already moved the focus
     };
     // requestClose reads refs only, so the listener never needs replacing.
     // eslint-disable-next-line react-hooks/exhaustive-deps

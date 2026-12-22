@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
@@ -222,10 +222,7 @@ export default function DashboardPage() {
           <p id="header-sub">What needs attention today</p>
         </div>
         <div className="header-actions">
-          {can('stock.move') && <button className="btn btn-accent" onClick={() => nav('/orders')}>
-            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-            New order
-          </button>}
+          {can('stock.move') && <><Link to="/stock/in" className="btn btn-secondary">Stock in</Link><Link to="/stock/out" className="btn btn-primary">Stock out</Link></>}
         </div>
       </header>
 

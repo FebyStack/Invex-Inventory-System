@@ -1,0 +1,46 @@
+import { useId, useState, type KeyboardEvent } from 'react';
+import type { StockProduct } from '@/lib/offline/db';
+import { findProducts } from '@/lib/offline/stock';
+
+const MAX = 8;
+
+/** Finds a product on the device by name or code. A scanner that types the code and presses Enter works too. */
+export default function ItemSearch({ products, onPick }: { products: StockProduct[]; onPick: (product: StockProduct) => void }) {
+  const id = useId();
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const found = query.trim() ? findProducts(products, query) : [];
+  const shown = found.slice(0, MAX);
+
+  function pick(product: StockProduct) {
+    onPick(product);
+    setQuery(''); setActive(0);
+  }
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Enter') { e.preventDefault(); if (shown[active]) pick(shown[active]); } // never submits the form around it
+    else if (e.key === 'Escape') setQuery('');
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(active + 1, shown.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(active - 1, 0)); }
+  }
+
+  return (
+    <div className="item-search form-group">
+      <label htmlFor="item-search">Add an item</label>
+      <input id="item-search" type="text" className="form-control" placeholder="Search by name or code" autoComplete="off" autoCapitalize="none" spellCheck={false} enterKeyHint="done"
+        role="combobox" aria-expanded={shown.length > 0} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={shown.length ? `${id}-${active}` : undefined}
+        value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }} onKeyDown={onKeyDown} />
+      <div id={`${id}-list`} role="listbox" aria-label="Products" className="item-search-list" hidden={!shown.length}>
+        {shown.map((p, i) => (
+          <div key={p.id} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseEnter={() => setActive(i)} onClick={() => pick(p)}>
+            <span><span className="name">{p.name}</span><span className="sub">{p.sku}</span></span>
+            <span className="on-hand">{p.on_hand} here</span>
+          </div>
+        ))}
+      </div>
+      <p className="field-hint" role="status">
+        {query.trim() && !found.length ? `Nothing here is called "${query.trim()}". Check the spelling, or ask an admin to add the product.`
+          : found.length > MAX ? `${found.length} products match. Type more to narrow it down.` : ''}
+      </p>
+    </div>
+  );
+}

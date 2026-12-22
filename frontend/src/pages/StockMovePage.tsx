@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { fmtDay } from '@/lib/format';
+import { fmtDay, fullName } from '@/lib/format';
 import { fieldError } from '@/lib/formErrors';
 import type { Lot, Snapshot, StockProduct } from '@/lib/offline/db';
 import { useDraft } from '@/lib/offline/drafts';
@@ -79,8 +79,9 @@ function MoveForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
       ...(out ? r.lot && { batch_id: r.lot.id ?? undefined, lot: r.lot.lot } : r.expiry && { lot: r.lotNo.trim() || undefined, expiry: r.expiry }),
     }));
     const lines = rows.map((r) => {
+      const product = stock.products.find((p) => p.id === r.product_id);
       const lot = out ? r.lot : r.expiry ? { lot: r.lotNo.trim(), expiry: r.expiry } : null;
-      return `${r.quantity} × ${stock.products.find((p) => p.id === r.product_id)?.name ?? 'Unknown product'}${lot ? ` (${lot.lot ? lotText(lot) : `expires ${fmtDay(lot.expiry)}`})` : ''}`;
+      return `${r.quantity} × ${product ? fullName(product) : 'Unknown product'}${lot ? ` (${lot.lot ? lotText(lot) : `expires ${fmtDay(lot.expiry)}`})` : ''}`;
     });
     const title = !out ? 'Stock in' : reason === 'used' ? 'Stock out' : `Stock out, ${reason}`;
     try {

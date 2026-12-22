@@ -7,6 +7,7 @@ import {
   addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, readDevice, settle, takeBatch,
   type Entry, type Kept, type OfflineRecord, type Snapshot,
 } from './db';
+import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
 
 // Every daily action is a record: kept on the device first (db.ts), then sent from here, online or not. A record leaves
@@ -219,6 +220,7 @@ async function run(live?: Live) {
     }
     if (trouble) throw trouble;
     await markSynced();
+    void fetchPhotos();
   } catch (e) {
     set({ error: e instanceof ApiError ? (e.status ? e.message : '') : 'This device does not let Invex save on it. Free some space, or leave private browsing, then try again.' });
   } finally {
@@ -275,6 +277,7 @@ export const chooseSite = (siteId: number) => inTurn(async () => {
   const fresh = await fetchStock(siteId, null);
   if (fresh) await keepStock(fresh);
   await markSynced();
+  void fetchPhotos();
 });
 
 // ---- Opening, session end and sign-out ----

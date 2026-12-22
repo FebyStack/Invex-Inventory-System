@@ -12,15 +12,15 @@ type Refs = { locations: Ref[]; categories: Ref[]; suppliers: Ref[] };
 type RowError = { row: number; errors?: string[] };
 /** A parsed row as edited in the review dialog; inputs keep their text and the picks their option value ('' = none). */
 type Row = {
-  name: string; initial_quantity: number | string; unit_of_measure: string; reorder_level: number | string;
+  name: string; strength?: string | null; initial_quantity: number | string; unit_of_measure: string; reorder_level: number | string;
   unit_price: number | string; expiry_date: string | null; location_id: string; category_id: string; supplier_id: string;
 };
 type Result = { ok: true; message: string } | { ok: false; message: string; errors?: RowError[] };
 
-const TEMPLATE_FIELDS = ['name', 'initial_quantity', 'unit_of_measure', 'reorder_level', 'unit_price', 'expiry_date'];
+const TEMPLATE_FIELDS = ['name', 'strength', 'initial_quantity', 'unit_of_measure', 'reorder_level', 'unit_price', 'expiry_date'];
 const TEMPLATE_ROWS = [
-  ['Sample Product', '50', 'pcs', '10', '25.50', ''],
-  ['Expiry Tracked Item', '20', 'box', '5', '150.00', '2030-12-31'],
+  ['Sample Product', '250 mg', '50', 'pcs', '10', '25.50', ''],
+  ['Expiry Tracked Item', '', '20', 'box', '5', '150.00', '2030-12-31'],
 ];
 const EXPORTS = [
   ['products', 'Products catalog', 'All active products with categories and suppliers'],
@@ -283,7 +283,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
             <table className="review-table">
               <thead>
                 <tr>
-                  <th>Name</th><th className="num">Qty</th><th>Unit</th><th className="num">Reorder</th><th className="num">Unit price</th>
+                  <th>Name</th><th>Strength</th><th className="num">Qty</th><th>Unit</th><th className="num">Reorder</th><th className="num">Unit price</th>
                   <th>Expiry</th>{PICKS.map(([, label]) => <th key={label}>{label}</th>)}
                 </tr>
               </thead>
@@ -294,6 +294,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
                       {input(i, 'name', { type: 'text' })}
                       {rowErrors[i] && <div className="row-error-msg">{rowErrors[i]}</div>}
                     </td>
+                    <td className="strength-cell">{input(i, 'strength', { type: 'text' })}</td>
                     <td className="num num-cell">{input(i, 'initial_quantity', { type: 'number', min: '0' })}</td>
                     <td className="uom-cell">{input(i, 'unit_of_measure', { type: 'text' })}</td>
                     <td className="num num-cell">{input(i, 'reorder_level', { type: 'number', min: '0' })}</td>

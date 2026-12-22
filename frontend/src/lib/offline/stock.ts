@@ -15,12 +15,12 @@ export const lotName = (lot: string | undefined, expiry: string) => lot?.trim() 
 /** Tells the lots of one product apart, also those made on this device that have no id yet. */
 export const lotKey = (lot: Lot) => String(lot.id ?? `new ${lot.lot}`);
 
-/** The products matching every word of `query` in name or code; the ones that start with it come first. */
+/** The products matching every word of `query` in name, strength or code; the ones that start with it come first. */
 export function findProducts(products: StockProduct[], query: string) {
   const q = query.trim().toLowerCase();
   const words = q.split(/\s+/);
   return products
-    .filter((p) => words.every((w) => p.name.toLowerCase().includes(w) || p.sku.toLowerCase().includes(w)))
+    .filter((p) => words.every((w) => `${p.name} ${p.strength ?? ''}`.toLowerCase().includes(w) || p.sku.toLowerCase().includes(w)))
     .sort((a, b) => Number(b.sku.toLowerCase() === q) - Number(a.sku.toLowerCase() === q)
       || Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q)));
 }

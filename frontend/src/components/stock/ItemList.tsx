@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
+import { fullName } from '@/lib/format';
 import type { StockProduct } from '@/lib/offline/db';
+import ProductPhoto from '@/components/ProductPhoto';
 import Stepper from './Stepper';
 
 export type ItemRow = { key: number; product_id: number; quantity: string; /** What the server refused about it. */ error?: string };
@@ -13,10 +15,11 @@ export default function ItemList<T extends ItemRow>({ rows, products, onChange, 
     <ul className="item-list">
       {rows.map((row) => {
         const product = products.find((p) => p.id === row.product_id);
-        const name = product?.name ?? 'This product is no longer in Invex';
+        const name = product ? fullName(product) : 'This product is no longer in Invex';
         return (
           <li key={row.key} aria-label={name}>
             <div className="item-head">
+              {product && <ProductPhoto product={product} />}
               <div className="item-name"><span className="name">{name}</span>{product && <span className="sub">{product.sku}</span>}</div>
               <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove ${name}`} onClick={() => onRemove(row.key)}>Remove</button>
             </div>

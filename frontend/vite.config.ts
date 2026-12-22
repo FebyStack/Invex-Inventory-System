@@ -8,6 +8,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
 /**
  * Writes dist/sw.js, which keeps the built app on the device so that it opens without a connection. Only the app's own
  * files: anything under /api and /ws never passes through it. Every build gets its own cache, filled before it is used; from then on every opening gets that build.
+ * It also shows the notifications of the restock list (lib/push.ts).
  */
 function serviceWorker(): Plugin {
   let dist = ''
@@ -32,6 +33,30 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || origin !== location.origin || /^\\/(api|ws)/.test(pathname)) return;
   const file = e.request.mode === 'navigate' ? '/index.html' : pathname;
   if (FILES.includes(file)) e.respondWith(caches.open(CACHE).then((cache) => cache.match(file)).then((hit) => hit || fetch(e.request)));
+});
+self.addEventListener('push', (e) => {
+  let sent = null;
+  try { sent = e.data.json(); } catch { /* the browser wants to see a notification for every push, so a plain one follows */ }
+  const known = typeof sent?.title === 'string' && sent.title;
+  const tag = known && typeof sent.tag === 'string' ? sent.tag : '';
+  e.waitUntil(self.registration.showNotification(known || 'Open Invex', {
+    body: known && typeof sent.body === 'string' ? sent.body : '', tag, renotify: !!tag, icon: '/icons/icon-192.png', data: { link: sent?.link },
+  }));
+});
+/** Only a page of this app: '//other.site' starts with a / too. */
+const pageOf = (link) => {
+  if (typeof link !== 'string' || !link.startsWith('/')) return '/';
+  try { const to = new URL(link, location.origin); return to.origin === location.origin ? to.pathname + to.search + to.hash : '/'; } catch { return '/'; }
+};
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const link = pageOf(e.notification.data?.link);
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then(async (open) => {
+    const page = open.find((c) => c.focused) || open[0];
+    if (!page) return self.clients.openWindow(link);
+    page.postMessage({ link }); // the app goes there itself, so a form with something in it can ask first
+    return page.focus();
+  }));
 });
 `)
     },

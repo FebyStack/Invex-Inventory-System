@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { apiJson, REVIEWS_EVENT } from '@/lib/api';
-import { fmtDateTime, fmtDay, humanize } from '@/lib/format';
+import { fmtDate, fmtDateTime, fmtDay, humanize } from '@/lib/format';
 import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
@@ -16,12 +16,13 @@ type Review = {
   product_name: string | null; sku: string | null; lot: string | null; expiry: string | null; quantity: number | null;
   reason: string | null; note: string | null; made_by: string | null; made_at: string | null; created_at: string;
   decided_by_name: string | null; decided_at: string | null; decision_note: string | null; details: any;
+  label_code: string | null;
 };
 type Action = 'approve' | 'apply' | 'checked' | 'refuse';
 
 const PAGE = 50;
 const TABS = [['waiting', 'Waiting'], ['', 'All']] as const;
-const KIND: Record<string, string> = { short: 'Not enough', expired_lot: 'Expired lot', lot_changed: 'Lot changed', clock: 'Date to check', write_off: 'Write-off', held: 'Not applied', person: 'Person not confirmed', no_barcode: 'No barcode' };
+const KIND: Record<string, string> = { short: 'Not enough', expired_lot: 'Expired lot', lot_changed: 'Lot changed', clock: 'Date to check', write_off: 'Write-off', held: 'Not applied', person: 'Person not confirmed', no_barcode: 'No barcode', label_used: 'Label used before' };
 const TONE: Record<Review['status'], Tone> = { waiting: 'warn', approved: 'ok', checked: 'ok', refused: 'neutral', undone: 'neutral' };
 const DONE: Record<Action, string> = { approve: 'Written off', apply: 'Applied', checked: 'Marked as checked', refuse: 'Refused' };
 
@@ -49,6 +50,8 @@ function sentence(r: Review) {
     case 'write_off': return `${who} wants to write off ${pieces(r.quantity)} as ${r.reason}${r.lot ? `, from lot ${r.lot}${r.expiry ? ` (expires ${fmtDay(r.expiry)})` : ''}` : ''}.`;
     case 'person': return `${d.picked_name ? `${d.picked_name} was chosen on ${r.device}, ${UNSURE[d.why] ?? 'without a PIN'}` : `A record came from ${r.device} without a name`}. The stock has changed. Ask who made this record.`;
     case 'no_barcode': return `${who} recorded ${pieces(r.quantity)} of this controlled product without scanning its barcode. Check the shelf.`;
+    case 'label_used': return d.status === 'void' ? `${who} received a box with a label that was cancelled. Nothing was added. Print a new label for the box, then record it as stock in.`
+      : `${who} received a box that Invex already had${d.received_at ? `, since ${fmtDate(d.received_at)}` : ''}${d.location_name ? ` at ${d.location_name}` : ''}. Nothing was added. Check that the box was counted once.`;
     case 'held': return `A record of ${who} was not applied${d.sent_by_name ? `, sent by ${d.sent_by_name}` : ''}. ${d.message ?? ''}`;
     default: return `${who} made a record that needs a look.`;
   }
@@ -104,10 +107,10 @@ export default function ReviewsPage() {
               {r.note && <p>Note: {r.note}</p>}
               {r.kind === 'held' && r.details?.items?.length > 0 && (
                 <ul className="lots">
-                  {r.details.items.map((i: any, n: number) => <li key={n}><b>{i.quantity}</b> × {i.name ?? 'Unknown product'}{i.lot && `, lot ${i.lot}`}</li>)}
+                  {r.details.items.map((i: any, n: number) => <li key={n}><b>{i.quantity}</b> × {i.name ?? 'Unknown product'}{i.lot && `, lot ${i.lot}`}{i.label_code && `, label ${i.label_code}`}</li>)}
                 </ul>
               )}
-              <p className="sub">{[r.location_name, r.device, r.sku, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>
+              <p className="sub">{[r.location_name, r.device, r.sku, r.label_code && `Label ${r.label_code}`, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>
               {r.status !== 'waiting' && <p className="sub">{humanize(r.status)} by {r.decided_by_name ?? 'someone'} on {fmtDateTime(r.decided_at)}{r.decision_note && `: ${r.decision_note}`}</p>}
               {failed?.id === r.id && <ErrorText message={failed.text} />}
               {r.status === 'waiting' && can('reviews.decide') && (

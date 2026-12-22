@@ -31,6 +31,11 @@
   .main-content > .sync-label ~ .top-header .header-actions,
   .main-content > .sync-label ~ .top-header .forecast-actions { margin-right: 260px !important; }
 }
+@media (min-width: 769px) and (max-width: 1100px) { /* three buttons go under the title: beside it they leave no room for a name */
+  .top-header:has(> .header-actions > :nth-child(3)) { flex-wrap: wrap; }
+  .top-header:has(> .header-actions > :nth-child(3)) .header-title { width: 100%; padding-right: 260px; }
+  .sync-label ~ .top-header:has(> .header-actions > :nth-child(3)) .header-actions { margin-right: 0 !important; }
+}
 @media (max-width: 768px) {
   .main-content > .sync-label { display: none; }
   .mobile-topbar > .sync-label { margin-left: auto; background: var(--surface); }
@@ -46,7 +51,7 @@
 .waiting-list li { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.5; }
 .waiting-list li > div { min-width: 0; overflow-wrap: anywhere; }
 .waiting-list .name, .review-list .name, .item-list .name, .item-search-list .name { color: var(--fg-1); font-weight: 500; }
-.waiting-list .sub, .review-list .sub, .item-list .sub, .item-search-list .sub, .saved-sheet .sub, .record-status .sub, .choose-list .sub, .action-sheet .sub { color: var(--fg-3); font-size: 12px; }
+.waiting-list .sub, .review-list .sub, .item-list .sub, .item-search-list .sub, .box-left .sub, .saved-sheet .sub, .record-status .sub, .choose-list .sub, .action-sheet .sub { color: var(--fg-3); font-size: 12px; }
 .waiting-list .attention { color: var(--danger); }
 
 .sign-out-choices { flex-wrap: wrap; }
@@ -74,6 +79,44 @@
 .lots .expired, .lots .warn { color: var(--danger); }
 @media (max-width: 767px) {
   .stock-search .search { width: 100%; }
+}
+
+/* ---------- Restock ---------- */
+.offline-note { margin-bottom: 16px; font-size: 14px; color: var(--fg-2); }
+.notification-card { max-width: 760px; margin-bottom: 20px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.notification-card h2 { margin-bottom: 4px; font-size: 15px; }
+.notifications { font-size: 14px; line-height: 1.5; color: var(--fg-2); }
+.notifications > * + * { margin-top: 8px; }
+.notifications > [role="status"]:empty { display: none; }
+.notifications ol { padding-left: 20px; list-style: decimal; }
+.notifications li svg { display: inline; vertical-align: -2px; }
+.notifications .btn, .restock-actions .btn, .suggestions .btn { min-height: 44px; }
+.notification-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.restock-page .list-table .sub { white-space: normal; }
+.restock-page td b { font-size: 16px; }
+.restock-state { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.restock-actions { text-align: right; white-space: nowrap; }
+.restock-actions .btn + .btn { margin-left: 8px; }
+.suggestions { max-width: 760px; margin-top: 32px; font-size: 14px; color: var(--fg-2); }
+.suggestions h2 { font-size: 16px; }
+.suggestions ul { list-style: none; margin-top: 8px; }
+.suggestions li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.suggestions li > div { min-width: 0; overflow-wrap: anywhere; }
+.suggestions .name, .suggestions b { color: var(--fg-1); font-weight: 600; }
+.suggestions .name { line-height: 20px; }
+.suggestions .sub { font-size: 12px; color: var(--fg-3); }
+.notifications summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; text-decoration: underline; }
+.notifications details .btn { margin-top: 8px; }
+@media (max-width: 767px) { .restock-state { align-items: flex-end; } }
+@media (min-width: 768px) and (max-width: 1100px) { /* iPad: six columns do not fit beside the menu, so each item is a card of two lines */
+  .restock-page table, .restock-page tbody { display: block; }
+  .restock-page thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .restock-page tr { display: grid; grid-template-columns: 3fr 4fr 3fr 4fr; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .restock-page td, .restock-page td.num { padding: 4px 8px 4px 0; border: 0; text-align: left; }
+  .restock-page td:first-child { grid-column: 1 / span 3; }
+  .restock-page td:nth-child(2) { grid-column: 1; } /* a new line, also when there are no buttons */
+  .restock-page .restock-actions { grid-area: 1 / 4; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding-right: 0; }
+  .restock-page td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font: 11px 'IBM Plex Mono', ui-monospace, monospace; letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-3); }
 }
 
 /* ---------- Stock out / in ---------- */
@@ -123,6 +166,9 @@
 .item-body { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 .item-body .unit { line-height: 48px; color: var(--fg-3); font-size: 13px; }
 .item-body .field-hint { flex-basis: 100%; margin: 0; }
+.box-pieces { font-size: 22px; line-height: 48px; color: var(--fg-1); font-variant-numeric: tabular-nums; }
+.box-left { flex-basis: 100%; font-size: 14px; color: var(--fg-1); }
+.box-left .sub { margin-left: 4px; }
 .field-hint.warn { color: var(--warning); }
 .stepper { display: inline-flex; gap: 6px; }
 .stepper .btn { width: 48px; height: 48px; padding: 0; font-size: 22px; line-height: 1; }

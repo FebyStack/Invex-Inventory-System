@@ -26,6 +26,8 @@ document.addEventListener('dragstart', (event) => {
 
 // This kind of router lets a form ask before it is left (useBlocker). The routes themselves are in App.
 const router = createBrowserRouter([{ path: '*', element: <App /> }]);
+// Somebody pressed a notification: the service worker hands its link to the page that is open.
+navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.link) void router.navigate(e.data.link); });
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

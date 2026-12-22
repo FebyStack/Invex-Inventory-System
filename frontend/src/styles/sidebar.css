@@ -280,6 +280,7 @@
 }
 
 .sidebar .nav-badge,
+.view-all .nav-badge,
 .sidebar.menu-open .nav-badge {
   opacity: 1;
   visibility: visible;

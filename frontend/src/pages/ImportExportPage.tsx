@@ -12,15 +12,17 @@ type Refs = { locations: Ref[]; categories: Ref[]; suppliers: Ref[] };
 type RowError = { row: number; errors?: string[] };
 /** A parsed row as edited in the review dialog; inputs keep their text and the picks their option value ('' = none). */
 type Row = {
-  name: string; strength?: string | null; initial_quantity: number | string; unit_of_measure: string; reorder_level: number | string;
+  name: string; strength?: string | null; initial_quantity: number | string; unit_of_measure: string;
+  /** For every site. Empty: a product that is there already keeps its own. */
+  low_level: number | string | null; fill_level: number | string | null;
   unit_price: number | string; expiry_date: string | null; location_id: string; category_id: string; supplier_id: string;
 };
 type Result = { ok: true; message: string } | { ok: false; message: string; errors?: RowError[] };
 
-const TEMPLATE_FIELDS = ['name', 'strength', 'initial_quantity', 'unit_of_measure', 'reorder_level', 'unit_price', 'expiry_date'];
+const TEMPLATE_FIELDS = ['name', 'strength', 'initial_quantity', 'unit_of_measure', 'low_level', 'fill_level', 'unit_price', 'expiry_date'];
 const TEMPLATE_ROWS = [
-  ['Sample Product', '250 mg', '50', 'pcs', '10', '25.50', ''],
-  ['Expiry Tracked Item', '', '20', 'box', '5', '150.00', '2030-12-31'],
+  ['Sample Product', '250 mg', '50', 'pcs', '10', '30', '25.50', ''],
+  ['Expiry Tracked Item', '', '20', 'box', '5', '15', '150.00', '2030-12-31'],
 ];
 const EXPORTS = [
   ['products', 'Products catalog', 'All active products with categories and suppliers'],
@@ -31,6 +33,7 @@ const PICKS = [['location_id', 'Site', 'locations'], ['category_id', 'Category',
 
 const int = (v: number | string) => (v === '' ? 0 : parseInt(String(v), 10));
 const float = (v: number | string) => (v === '' ? 0 : parseFloat(String(v)));
+const intOrNull = (v: number | string | null) => (v === null || v === '' ? null : int(v));
 const id = (v: string) => (v === '' ? null : parseInt(v, 10));
 
 const DownloadIcon = () => (
@@ -233,7 +236,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
     setError('');
     const payload = rows.map((r) => ({
       ...r,
-      initial_quantity: int(r.initial_quantity), reorder_level: int(r.reorder_level), unit_price: float(r.unit_price),
+      initial_quantity: int(r.initial_quantity), low_level: intOrNull(r.low_level), fill_level: intOrNull(r.fill_level), unit_price: float(r.unit_price),
       location_id: id(r.location_id), category_id: id(r.category_id), supplier_id: id(r.supplier_id),
     }));
     try {
@@ -283,7 +286,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
             <table className="review-table">
               <thead>
                 <tr>
-                  <th>Name</th><th>Strength</th><th className="num">Qty</th><th>Unit</th><th className="num">Reorder</th><th className="num">Unit price</th>
+                  <th>Name</th><th>Strength</th><th className="num">Qty</th><th>Unit</th><th className="num">Low</th><th className="num">Fill up to</th><th className="num">Unit price</th>
                   <th>Expiry</th>{PICKS.map(([, label]) => <th key={label}>{label}</th>)}
                 </tr>
               </thead>
@@ -297,7 +300,8 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
                     <td className="strength-cell">{input(i, 'strength', { type: 'text' })}</td>
                     <td className="num num-cell">{input(i, 'initial_quantity', { type: 'number', min: '0' })}</td>
                     <td className="uom-cell">{input(i, 'unit_of_measure', { type: 'text' })}</td>
-                    <td className="num num-cell">{input(i, 'reorder_level', { type: 'number', min: '0' })}</td>
+                    <td className="num num-cell">{input(i, 'low_level', { type: 'number', min: '0' })}</td>
+                    <td className="num num-cell">{input(i, 'fill_level', { type: 'number', min: '0' })}</td>
                     <td className="num num-cell">{input(i, 'unit_price', { type: 'number', min: '0', step: '0.01' })}</td>
                     <td className="date-cell">{input(i, 'expiry_date', { type: 'date' })}</td>
                     {PICKS.map(([field, label, list]) => (

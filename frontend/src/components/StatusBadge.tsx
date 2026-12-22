@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { isLow, type Levels } from '@/lib/offline/stock';
 
 export type Tone = 'ok' | 'warn' | 'danger' | 'neutral';
 
@@ -7,7 +8,5 @@ export default function StatusBadge({ tone, children, title }: { tone: Tone; chi
   return <span className={`status-badge tone-${tone}`} title={title}>{children}</span>;
 }
 
-/** Stock level for an on-hand quantity against its reorder level. */
-export function stockTone(qty: number, reorder: number): Tone {
-  return qty <= 0 ? 'danger' : qty <= reorder ? 'warn' : 'ok';
-}
+/** How the stock that can be used stands against the levels of its site. */
+export const stockTone = (usable: number, levels: Levels): Tone => (usable <= 0 ? 'danger' : isLow(levels, usable) ? 'warn' : 'ok');

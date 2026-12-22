@@ -3,6 +3,7 @@ import { toast } from '@/components/Toast';
 import { ApiError, apiFetch, apiJson, friendlyError, newSubmitKey, refreshSession } from '@/lib/api';
 import { isOnline } from '@/lib/online';
 import { sealPin, type Pin } from '@/lib/pin';
+import { dropPush, renewPush } from '@/lib/push';
 import { can, getToken, getUser, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
 import {
   addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, readDevice, removeUnsent, settle, takeBatch,
@@ -171,7 +172,7 @@ async function drain(userId: number, live?: Live) {
     // The stock kept here follows at once: the numbers must not jump back until the new ones arrive.
     const approves = can('reviews.decide');
     try {
-      await settle(done, notes, (stock) => ({ ...stock, etag: null, products: applyRecords(stock.products, applied.filter((r) => r.location_id === stock.site.id), approves) }))
+      await settle(done, notes, (stock) => ({ ...applyRecords(stock, applied.filter((r) => r.location_id === stock.site.id), approves), etag: null }))
         .catch(() => settle(done, notes)); // full: taking records off still works
     } catch (e) {
       // It is still on the device and is sent again, so that is what the person must hear.
@@ -194,7 +195,8 @@ async function fetchStock(siteId: number, etag: string | null): Promise<Snapshot
   if (res.status === 304) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.site) throw new ApiError(data?.message || friendlyError(res.status), res.status, data?.code);
-  return { site: data.site, products: data.products, sites: data.sites, people: data.people, pin_key: data.pin_key, etag: res.headers.get('ETag') };
+  const { site, products, restock_orders, labels, sites, people, pin_key } = data;
+  return { site, products, restock_orders, labels, sites, people, pin_key, etag: res.headers.get('ETag') };
 }
 
 async function keepStock(snapshot: Snapshot) {
@@ -330,6 +332,7 @@ export async function openDevice() {
     if (!getUser()) setSession(null, kept.user);
   } else if (getUser() === before) await closeDevice(outcome === 'ended'); // else someone signed in meanwhile
   set({ phase: 'ready' });
+  if (outcome === 'ok') renewPush().catch(() => {}); // tried again at the next start
   void syncNow();
 }
 
@@ -339,6 +342,7 @@ export async function signedIn(token: string, user: InvexUser) {
   await keepUser(user).catch(() => {}); // without storage the app still works online
   await deviceChanged();
   set({ notice: '' });
+  renewPush().catch(() => {});
   void syncNow();
 }
 
@@ -360,6 +364,7 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
   const left = theirs().length;
   const sent = before - left;
   await clearDevice([], left ? userId : null).catch(() => {});
+  await dropPush().catch(() => {});
   await deviceChanged();
   if (ended) set({ notice: [userId !== null && userId < 0 ? 'This is no longer a shared device. Sign in with your own account.' : 'You were signed out on this device.',
     sent > 0 && `${count(sent, 'waiting record')} ${sent === 1 ? 'was' : 'were'} sent to an admin.`,
@@ -374,6 +379,7 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
 export const signOut = (deleting: Entry[] = []) => inTurn(async () => {
   await apiJson('/auth/logout', { method: 'POST' });
   await clearDevice(deleting.map((e) => e.seq)).catch(() => {}); // opening the sign-in page tries it again
+  await dropPush().catch(() => {});
   signOutAllTabs();
   window.location.replace('/login');
 });

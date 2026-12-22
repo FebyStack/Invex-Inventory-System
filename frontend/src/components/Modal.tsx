@@ -90,8 +90,8 @@ export function ErrorText({ message, onRetry }: { message?: string; onRetry?: ()
  * Confirmation dialog for destructive or important actions. `onConfirm` may be async; while it runs the button is
  * busy, and if it throws, its message is shown and the dialog stays open.
  */
-export function ConfirmDialog({ title, text, confirmLabel = 'Confirm', danger = false, onConfirm, onClose }: {
-  title: string; text: ReactNode; confirmLabel?: string; danger?: boolean;
+export function ConfirmDialog({ title, text, confirmLabel = 'Confirm', closeLabel = 'Cancel', danger = false, onConfirm, onClose }: {
+  title: string; text: ReactNode; confirmLabel?: string; closeLabel?: string; danger?: boolean;
   onConfirm: () => Promise<unknown> | unknown; onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -105,7 +105,7 @@ export function ConfirmDialog({ title, text, confirmLabel = 'Confirm', danger = 
     <Modal title={title} onClose={onClose} width={420}>
       <div className="modal-body"><ErrorText message={error} /><div>{text}</div></div>
       <div className="modal-footer">
-        <button type="button" className="btn btn-ghost" onClick={onClose} autoFocus>Cancel</button>
+        <button type="button" className="btn btn-ghost" onClick={onClose} autoFocus>{closeLabel}</button>
         <button type="button" className={danger ? 'btn btn-danger' : 'btn btn-primary'} onClick={confirm} disabled={busy}>
           {busy ? 'Working…' : confirmLabel}
         </button>

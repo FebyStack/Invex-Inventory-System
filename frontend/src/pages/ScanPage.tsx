@@ -2,12 +2,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useBlocker, useNavigate } from 'react-router-dom';
 import { fmtDay, fullName } from '@/lib/format';
 import { fieldError } from '@/lib/formErrors';
-import type { Lot, Snapshot, StockProduct } from '@/lib/offline/db';
+import type { Lot, Snapshot, StockLabel, StockProduct } from '@/lib/offline/db';
 import { useDraft } from '@/lib/offline/drafts';
 import { isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
 import { getSync, saveRecord, syncNow, type Saved } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
-import { addBox, isPast, lotOf, packOf, type Box, type Row } from '@/lib/scan';
+import { addBox, isPast, labelTrouble, lotOf, packOf, type Box, type Row } from '@/lib/scan';
 import { can, isShared } from '@/lib/session';
 import { playSaved, wakeSound } from '@/lib/sound';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -29,7 +29,7 @@ const REASONS: [Reason, string][] = [['used', 'Used'], ['damaged', 'Damaged'], [
 const MAX_ITEMS = 100;
 const ABOUT_PIN = /^(PIN_|WHO_)/;
 
-const lotText = (lot: Pick<Lot, 'lot' | 'expiry'>) => `lot ${lot.lot}${lot.expiry ? `, ${isExpired(lot) ? 'expired' : 'expires'} ${fmtDay(lot.expiry)}` : ''}`;
+const lotText = ({ lot, expiry }: { lot: string | null; expiry: string | null }) => [lot && `lot ${lot}`, expiry && `${isExpired({ expiry }) ? 'expired' : 'expires'} ${fmtDay(expiry)}`].filter(Boolean).join(', ');
 
 export default function ScanPage({ kind }: { kind: Kind }) {
   return (
@@ -58,7 +58,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   const [questions, setQuestions] = useState<{ box: Box; again: boolean }[]>([]);
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<{ result: Saved; lines: string[] } | null>(null);
-  const last = useRef<{ before: Row[]; after: Row[] }>(null); // so that a box read better a moment later is not counted twice
+  const last = useRef<{ before: Row[]; after: Row[]; product: number }>(null); // so that a box read better a moment later is not counted twice
   const busy = useRef(false); // a double tap comes before React has disabled the button
   const leaving = useRef<AbortController | null>(null);
   useEffect(() => () => leaving.current?.abort(), []);
@@ -78,18 +78,19 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
 
   function put(box: Box, again: boolean, pack: number | null, asked = false) {
     change((f) => {
-      const before = again && f.rows === last.current?.after ? last.current.before : f.rows;
-      if (again && before === f.rows) return f; // counted already, and changed by hand since
+      const before = again && f.rows === last.current?.after && last.current.product === box.product.id ? last.current.before : f.rows;
+      if (again && before === f.rows && !box.label) return f; // counted already, and changed by hand since
       const after = addBox(before, box, { out, pack: pack ?? 1, asked });
       if (after.length > MAX_ITEMS) { setError(`One record holds up to ${MAX_ITEMS} items. Press Done, then add the rest.`); return f; }
-      last.current = { before, after };
+      last.current = { before, after, product: box.product.id };
       const row = after.find((r) => !before.includes(r))!;
-      setStatus(`${fullName(box.product)}: ${row.quantity} on the list.`);
+      setStatus(`${fullName(box.product)}: ${box.label ? `${out ? `the box with ${box.label.pieces_left} left` : `a box of ${box.label.pieces}`} is` : row.quantity} on the list.`);
       return { ...f, rows: after };
     });
   }
   function onBox(box: Box, again: boolean) {
     setError('');
+    if (box.label && [...rows, ...expired].some((r) => r.label?.code === box.label!.code)) return setStatus(`${fullName(box.product)}: this box is on the list already.`);
     const pack = box.raw && box.barcode ? packOf(box.barcode, rows, getSync().waiting.map((e) => e.record)) : 1;
     const refused = isPast(box) && !(out && (reason === 'expired' || reason === 'damaged'));
     if (refused && again) takeOffLast();
@@ -113,13 +114,14 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     busy.current = true;
     setSaving(true); setError('');
     const items = rows.map((r) => ({
-      product_id: r.product_id, quantity: Number(r.quantity), code: r.raw ?? undefined, pack_size: r.pack_size ?? undefined,
+      product_id: r.product_id, quantity: Number(r.quantity), code: r.raw ?? undefined, pack_size: r.pack_size ?? undefined, label_code: r.label?.code,
       ...(out ? r.lot && { batch_id: r.lot.id ?? undefined, lot: r.lot.lot } : r.expiry && { lot: r.lotNo.trim() || undefined, expiry: r.expiry }),
     }));
     const lines = rows.map((r) => {
       const product = stock.products.find((p) => p.id === r.product_id);
-      const lot = out ? r.lot : r.expiry ? { lot: r.lotNo.trim(), expiry: r.expiry } : null;
-      return `${r.quantity} × ${product ? fullName(product) : 'Unknown product'}${lot ? ` (${lot.lot ? lotText(lot) : `expires ${fmtDay(lot.expiry)}`})` : ''}`;
+      const lot = !out ? { lot: r.lotNo.trim(), expiry: r.expiry } : r.label ?? r.lot;
+      const from = lot && lotText(lot);
+      return `${r.quantity} × ${product ? fullName(product) : 'Unknown product'}${from ? ` (${from})` : ''}`;
     });
     const title = !out ? 'Stock in' : reason === 'used' ? 'Stock out' : `Stock out, ${reason}`;
     try {
@@ -159,7 +161,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   return (
     <form onSubmit={done} className="scan-form">
       <fieldset disabled={saving} className="scan-find">
-        <Scanner products={stock.products} siteId={stock.site.id} onBox={onBox} status={status} paused={saving || asking || !!question || !!saved || blocker.state === 'blocked'} />
+        <Scanner stock={stock} onBox={onBox} refuse={(label) => labelTrouble(label, out)} status={status} paused={saving || asking || !!question || !!saved || blocker.state === 'blocked'} />
       </fieldset>
       <fieldset disabled={saving} className="scan-list">
         {out && (
@@ -183,7 +185,10 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
         )}
         <ErrorText message={error} />
         <ItemList rows={rows} products={stock.products} onChange={setRow} onRemove={(key) => change((f) => ({ ...f, rows: f.rows.filter((r) => r.key !== key) }))}
-          detail={(row, product) => (out
+          pieces={({ label }) => (label ? out ? { max: (stock.labels.find((l) => l.code === label.code) ?? label).pieces_left } : { fixed: true } : {})}
+          detail={(row, product) => (row.label
+            ? <LabelledBox row={row} label={stock.labels.find((l) => l.code === row.label!.code) ?? row.label} product={product} reason={out ? reason : null} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />
+            : out
             ? <LotChoice row={row} product={product} reason={reason} onChange={(lot) => setRow(row.key, { lot, error: undefined })} />
             : product.track_expiry && <LotEntry row={row} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />)} />
         {expired.length > 0 && <p className="field-hint warn">{expired.length === 1 ? '1 expired item comes' : `${expired.length} expired items come`} next. Press Done for this list first.</p>}
@@ -282,8 +287,22 @@ function LotChoice({ row, product, reason, onChange }: { row: Row; product: Stoc
   );
 }
 
+/** A box with an Invex label: what is known about it, and its expiry date when the label has none. `reason`: null for stock in. */
+function LabelledBox({ row, label, product, reason, onChange }: { row: Row; label: StockLabel; product: StockProduct; reason: Reason | null; onChange: (next: Partial<Row>) => void }) {
+  const past = product.track_expiry && isExpired(label);
+  const warning = !reason ? '' : past && (reason === 'used' || reason === 'other') ? 'This box has expired. If you are throwing it away, choose Expired as the reason.'
+    : !past && reason === 'expired' && label.expiry ? 'This box has not expired yet.' : '';
+  return (
+    <>
+      <p className="box-left"><b>{reason ? `Box: ${label.pieces_left} of ${label.pieces} left` : `Box of ${label.pieces}`}</b>{' '}<span className="sub">{lotText(label)}</span></p>
+      {!reason && product.track_expiry && !label.expiry && <LotEntry row={row} lotOnLabel={!!label.lot} onChange={onChange} />}
+      {warning && !row.error && <p className="field-hint warn" role="status">{warning}</p>}
+    </>
+  );
+}
+
 /** Stock in: what is written on the box. */
-function LotEntry({ row, onChange }: { row: Row; onChange: (next: Partial<Row>) => void }) {
+function LotEntry({ row, lotOnLabel, onChange }: { row: Row; lotOnLabel?: boolean; onChange: (next: Partial<Row>) => void }) {
   return (
     <div className="lot-entry">
       <div className="form-group">
@@ -291,10 +310,10 @@ function LotEntry({ row, onChange }: { row: Row; onChange: (next: Partial<Row>) 
         <input id={`expiry-${row.key}`} type="date" className="form-control" required min="2000-01-01" max="2099-12-31" value={row.expiry} onChange={(e) => onChange({ expiry: e.target.value })} />
         {row.expiry && row.expiry < today() && <p className="field-hint warn" role="status">This date has passed.</p>}
       </div>
-      <div className="form-group">
+      {!lotOnLabel && <div className="form-group">
         <label htmlFor={`lot-no-${row.key}`}>Lot number (optional)</label>
         <input id={`lot-no-${row.key}`} type="text" className="form-control" maxLength={50} autoComplete="off" value={row.lotNo} onChange={(e) => onChange({ lotNo: e.target.value })} />
-      </div>
+      </div>}
     </div>
   );
 }

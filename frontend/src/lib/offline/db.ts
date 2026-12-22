@@ -1,5 +1,6 @@
 import type { Who } from '@/lib/pin';
 import { ownerId, type InvexUser } from '@/lib/session';
+import { fromOlder } from './stock';
 
 // Everything Invex keeps on the device (IndexedDB `invex`), and nothing else: the signed-in person, the last contact
 // with the server, the chosen site with that one site's stock and small photos of its products, and the records still
@@ -12,10 +13,22 @@ export type Barcode = { id: number; code: string; pack_size: number | null };
 export type StockProduct = {
   id: number; name: string; strength: string | null; form: string | null; maker: string | null; sku: string;
   unit_of_measure: string | null; track_expiry: boolean; is_controlled: boolean; photo_version: string | null;
-  barcodes: Barcode[]; low: number | null; on_hand: number; lots: Lot[];
+  barcodes: Barcode[]; on_hand: number; lots: Lot[];
+  /** On the restock list at `low_level` or less, to be filled up to `fill_level`. Both 0: never on it. */
+  low_level: number; fill_level: number;
+};
+/** Something of the restock list that somebody ordered and that is still to come. Dates are YYYY-MM-DD. */
+export type RestockOrder = { id: number; product_id: number; quantity: number; received: number; expected_date: string; ordered_at: string };
+/** The Invex label on one box: not received yet (`printed`), or in stock at this site. */
+export type StockLabel = {
+  code: string; product_id: number; pieces: number; pieces_left: number; lot: string | null; expiry: string | null;
+  status: 'printed' | 'in_stock' | 'empty' | 'void';
 };
 /** `people`: who can enter a PIN here, and `pin_key`: what it is encrypted with (lib/pin.ts). Both only on a shared device. */
-export type Snapshot = { site: Site; products: StockProduct[]; sites: Site[]; people?: Person[]; pin_key?: string; etag: string | null };
+export type Snapshot = {
+  site: Site; products: StockProduct[]; restock_orders: RestockOrder[]; labels: StockLabel[]; sites: Site[];
+  people?: Person[]; pin_key?: string; etag: string | null;
+};
 export type Person = { id: number; full_name: string };
 
 export type OfflineRecord = { id: string; kind: string; location_id: number; made_at: string; v: number; data: any; who?: Who };
@@ -53,7 +66,7 @@ const STORES: StoreName[] = ['meta', 'snapshot', 'outbox', 'photos'];
 let opening: Promise<IDBDatabase> | null = null;
 
 const open = () => (opening ||= new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('invex', 2);
+  const request = indexedDB.open('invex', 3);
   request.onupgradeneeded = ({ oldVersion }) => {
     const db = request.result;
     if (oldVersion < 1) {
@@ -61,7 +74,11 @@ const open = () => (opening ||= new Promise<IDBDatabase>((resolve, reject) => {
       db.createObjectStore('snapshot');
       db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
     }
-    db.createObjectStore('photos'); // key: PhotoKey
+    if (oldVersion < 2) db.createObjectStore('photos'); // key: PhotoKey
+    request.transaction!.objectStore('snapshot').openCursor().onsuccess = (e) => {
+      const cursor = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
+      if (cursor) { cursor.update(fromOlder(cursor.value)); cursor.continue(); }
+    };
   };
   request.onsuccess = () => {
     const db = request.result;

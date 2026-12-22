@@ -245,8 +245,8 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
         ...(photos.front && { front_text: form.texts.front ?? null }), ...(photos.back && { back_text: form.texts.back ?? null }),
         ...(all !== start.codes && { barcodes: all.map(({ code, pack, savedPack }) => ({ code, ...(pack !== savedPack && { pack_size: Number(pack) || null }) })) }),
       });
-      // The same contents again is the same save, so it cannot be saved twice; changed contents are a new one.
-      if (sent.current.body !== body) sent.current = { body, key: newSubmitKey() };
+      // One form adds one product, also when an answer got lost and something was changed since. Each edit is its own save.
+      if (!sent.current.key || (product && sent.current.body !== body)) sent.current = { body, key: newSubmitKey() };
       const answer = await apiJson<{ data?: { id: number } }>(product ? `/products/${product.id}` : '/products', {
         method: product ? 'PUT' : 'POST', headers: { 'Idempotency-Key': sent.current.key }, body, signal: AbortSignal.timeout(SAVE_MS),
       });
@@ -375,7 +375,7 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
           </label>
           <label className="switch-row">
             <span>Controlled: always scan the barcode
-              {form.controlled && !codes.length ? <span className="field-hint warn">Add a barcode, or nobody can take this product out.</span> : <span className="field-hint">A photo or the name alone is not enough.</span>}
+              {form.controlled && !codes.length ? <span className="field-hint warn">Add a barcode, or nobody can take this product out once this rule starts.</span> : <span className="field-hint">This rule starts when Stock out gets its scanner, in the next update.</span>}
             </span>
             <input type="checkbox" role="switch" checked={form.controlled} onChange={(e) => { const controlled = e.target.checked; setForm((f) => ({ ...f, controlled })); }} />
           </label>

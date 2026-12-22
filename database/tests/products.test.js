@@ -293,7 +293,7 @@ test('a device gets strength, form, maker, the controlled switch, photo version 
 
 test('an imported row goes to a product only when the strength agrees too', async () => {
   const { storeA } = t.ids;
-  const p250 = await made({ name: 'Dermavex', strength: '250 mg' });
+  const p250 = await made({ name: 'Dermavex', strength: '250 mg', track_expiry: false });
   const row = (more) => ({ name: 'dermavex', unit_price: 3, initial_quantity: 5, category_id, location_id: storeA, ...more });
   const commit = (...rows) => t.call(tokens.admin, 'POST', '/import/products/commit', { rows });
   const r = await commit(row({ strength: '250MG' }), row({ strength: '500 mg' }), row());
@@ -302,7 +302,7 @@ test('an imported row goes to a product only when the strength agrees too', asyn
   assert.equal(same, p250.id);
   assert.equal(new Set([same, stronger, none]).size, 3);
   const fresh = await get(stronger);
-  assert.deepEqual([fresh.strength, fresh.track_expiry, fresh.has_photos, fresh.photo_version, Number(fresh.total_stock)], ['500 mg', true, false, null, 5]);
+  assert.deepEqual([fresh.strength, fresh.track_expiry, fresh.has_photos, fresh.photo_version, Number(fresh.total_stock)], ['500 mg', false, false, null, 5]);
   assert.equal((await commit(row({ strength: 'x'.repeat(61) }))).status, 400);
   await made({ name: 'Dermavex', strength: '250 mg', maker: 'Summit Labs' });
   const unclear = await commit(row({ name: 'Other' }), row({ strength: '250 mg' }));
@@ -355,4 +355,36 @@ test('an exported name never runs as a formula in a spreadsheet, and numbers sta
   assert.equal(toCSV([{ name: 'Gauze', change: -5 }]).split('\r\n')[1], 'Gauze,-5');
   await t.db.query("UPDATE invex.products SET name = '=HYPERLINK(1)' WHERE id = $1", [t.ids.widget]);
   assert.match((await t.call(tokens.admin, 'GET', '/export/products')).text, /"'=HYPERLINK\(1\)"/);
+});
+
+test('imported pieces are always in a lot, or in a product that keeps none', async () => {
+  const { storeA } = t.ids;
+  const commit = (...rows) => t.call(tokens.admin, 'POST', '/import/products/commit', {
+    rows: rows.map((r) => ({ unit_price: 3, initial_quantity: 5, category_id, location_id: storeA, ...r })) });
+  const r = await commit({ name: 'Undated' }, { name: 'Dated', expiry_date: '2030-01-31' }, { name: 'No pieces yet', initial_quantity: 0 });
+  assert.equal(r.status, 201, r.text);
+  const tracked = [];
+  for (const { id } of r.body.data) tracked.push((await get(id)).track_expiry);
+  assert.deepEqual(tracked, [false, true, true]);
+  for (const name of ['Dated', 'No pieces yet']) {
+    const again = await commit({ name: 'Another' }, { name });
+    assert.deepEqual([again.status, again.body.message], [409, `Nothing was imported: ${name} needs an expiry date. Add it to that row, or use Stock in.`]);
+  }
+  assert.equal((await commit({ name: 'Undated' })).status, 201);
+  assert.equal((await t.db.query('SELECT count(*)::int AS n FROM invex.vw_batch_drift')).rows[0].n, 0);
+});
+
+test('an Excel file is read as it looks: 5%, dates, formulas and links', async () => {
+  const ExcelJS = require('exceljs');
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('Data');
+  sheet.addRow(['name', 'strength', 'initial_quantity', 'unit_price', 'expiry_date']);
+  const row = sheet.addRow([{ text: 'Lidoplex', hyperlink: 'https://example.test' }, 0.05, { formula: '2+3', result: 5 }, 2, new Date('2030-01-31T00:00:00Z')]);
+  row.getCell(2).numFmt = '0%';
+  sheet.addRow(['Vitavex', 0.125, 1, 2, '2030-02-28']).getCell(2).numFmt = '0.0%';
+  const file = new FormData();
+  file.append('file', new Blob([await book.xlsx.writeBuffer()]), 'p.xlsx');
+  const { data } = await (await t.page('/api/import/products', { method: 'POST', headers: { Authorization: `Bearer ${tokens.admin}` }, body: file })).json();
+  assert.deepEqual(data.map((r) => [r.name, r.strength, r.initial_quantity, r.expiry_date, r.errors ?? []]),
+    [['Lidoplex', '5%', 5, '2030-01-31', []], ['Vitavex', '12.5%', 1, '2030-02-28', []]]);
 });

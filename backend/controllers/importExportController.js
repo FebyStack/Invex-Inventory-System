@@ -28,6 +28,8 @@ const TEMPLATE_FIELDS = [
   'expiry_date',
 ];
 
+const fullName = ({ name, strength }) => [name, strength].filter(Boolean).join(' ');
+
 const toBool = (v) =>
   v === true || String(v).toLowerCase() === 'true' || v === 1 || v === '1';
 
@@ -204,11 +206,15 @@ const commitImportedProducts = async (req, res, next) => {
         // 1. Check for an existing product with this name and strength
         const [existing, another] = await productModel.findForImport(client, r);
         if (another) {
-          throw new HttpError(409, `Nothing was imported: there is more than one ${[existing.name, existing.strength].filter(Boolean).join(' ')}. Take that row out and receive it as stock.`);
+          throw new HttpError(409, `Nothing was imported: there is more than one ${fullName(existing)}. Take that row out and receive it as stock.`);
         }
 
         let productId, productSku;
         const trackExpiry = !!r.expiry_date;
+        // Pieces of a product that tracks expiry belong to a lot; without a date there is none to put them in.
+        if (existing?.track_expiry && r.initial_quantity > 0 && !trackExpiry) {
+          throw new HttpError(409, `Nothing was imported: ${fullName(existing)} needs an expiry date. Add it to that row, or use Stock in.`);
+        }
 
         if (existing) {
           // MATCH FOUND: Use existing product
@@ -236,6 +242,7 @@ const commitImportedProducts = async (req, res, next) => {
             unit_price: r.unit_price,
             reorder_level: r.reorder_level,
             unit_of_measure: r.unit_of_measure,
+            track_expiry: trackExpiry || r.initial_quantity === 0,
           });
           productId = inserted.id;
         }

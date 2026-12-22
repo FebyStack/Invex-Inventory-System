@@ -12,30 +12,38 @@ type Sighting = Read & { again: boolean };
 
 const AWAY_MS = 800;
 
+/** Could these be two codes of one box? Not when both say a lot or a date, and not the same. */
+const alike = (a: Pick<Read, 'code' | 'lot' | 'expiry'>, b: Pick<Read, 'code' | 'lot' | 'expiry'>) => a.code === b.code
+  && (!a.lot || !b.lot || a.lot === b.lot) && (!a.expiry || !b.expiry || a.expiry === b.expiry);
+const says = (read: Pick<Read, 'lot' | 'expiry'>) => Number(!!read.lot) + Number(!!read.expiry);
+
 /**
- * Tells which codes of a camera picture are new. A code counts again only after it was gone for 0.8 seconds and two
- * pictures: a slow phone takes longer than that for one. Call it for every picture, also one without codes.
+ * Tells which boxes of a camera picture are new. A box counts again only after it was gone for 0.8 seconds and two
+ * pictures: a slow phone takes longer than that for one. Another lot of the same product is another box at once. Call it
+ * for every picture, also one without codes.
  */
 export function makeSightings() {
-  const inView = new Map<string, { at: number; missed: number; dated: boolean }>();
+  let inView: { box: Read; at: number; missed: number }[] = [];
   return (raws: string[], now: number): Sighting[] => {
     // A box often has two codes for the same product; the one with the lot says more.
-    const seen = new Map<string, Read>();
+    const seen: Read[] = [];
     for (const raw of raws) {
       const read = parseCode(raw);
-      if (read.code && (!seen.has(read.code) || read.lot || read.expiry)) seen.set(read.code, { ...read, raw, code: read.code });
+      if (!read.code) continue;
+      const box = { ...read, raw, code: read.code };
+      const at = seen.findIndex((other) => alike(other, box));
+      if (at < 0) seen.push(box);
+      else if (says(box) > says(seen[at])) seen[at] = box;
     }
-    for (const [code, view] of inView) {
-      if (!seen.has(code) && ++view.missed >= 2 && now - view.at >= AWAY_MS) inView.delete(code);
-    }
-    const fresh: Sighting[] = [];
-    for (const [code, read] of seen) {
-      const view = inView.get(code);
-      const dated = !!(read.lot || read.expiry);
-      if (!view || (dated && !view.dated)) fresh.push({ ...read, again: !!view });
-      inView.set(code, { at: now, missed: 0, dated: dated || !!view?.dated });
-    }
-    return fresh;
+    inView = inView.filter((view) => seen.some((box) => alike(box, view.box)) || ++view.missed < 2 || now - view.at < AWAY_MS);
+    return seen.flatMap((box) => {
+      const views = inView.filter((view) => alike(view.box, box));
+      for (const view of views) { view.at = now; view.missed = 0; }
+      if (views.some((view) => says(view.box) >= says(box))) return [];
+      if (views.length) views[0].box = box;
+      else inView.push({ box, at: now, missed: 0 });
+      return [{ ...box, again: views.length > 0 }];
+    });
   };
 }
 

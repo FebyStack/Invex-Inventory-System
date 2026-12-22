@@ -213,12 +213,21 @@ body:has(.done-bar):has(.plus-button) .toast-region { bottom: 168px; }
 .record-list .pill { white-space: nowrap; }
 .why::first-letter { text-transform: uppercase; }
 .record-status { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+/* An upright iPad has no room for four columns beside the menu: what it was on the left, the rest under each other. */
+@media (min-width: 768px) and (max-width: 1099px) {
+  .record-list, .record-list tbody { display: block; }
+  .record-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .record-list tr { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 8px 20px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .record-list td { padding: 0 !important; border: 0 !important; }
+  .record-list td:first-child { grid-row: 1 / span 3; }
+}
 @media (max-width: 767px) {
   .record-filters { display: grid; grid-template-columns: 1fr 1fr; align-items: end; }
   .record-filters > :not(label):not(.btn) { width: 100%; }
   .record-filters label { flex-direction: column; align-items: flex-start; gap: 4px; }
   .record-filters input { width: 100%; }
   .record-status { align-items: flex-end; text-align: right; }
+  .record-list td:first-child { display: block; }
 }
 
 /* ---------- To review ---------- */

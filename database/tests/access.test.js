@@ -129,7 +129,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
     { items: [{ product_id: gadget, quantity: 7781, lot: 'SECRET-LOT', expiry: '2099-01-05' }] })] })).body;
   await ok('PUT', `/orders/${order.id}`, { reference_no: 'SECRET-IN', notes: 'SECRET' });
   // Reviews of Store B too: one odd time, one write-off.
-  await call(boss, 'POST', '/sync', { records: [record('stock_out', storeB, { reason: 'other', note: 'SECRET', items: [{ product_id: gadget, quantity: 1 }] })] });
+  await call(boss, 'POST', '/sync', { records: [{ ...record('stock_out', storeB, { reason: 'other', note: 'SECRET', items: [{ product_id: gadget, quantity: 1 }] }), live: false }] });
   const adjustment = await ok('POST', '/adjustments', { product_id: gadget, location_id: storeB, adjustment_type: 'DECREASE',
     quantity_change: 1, reason_code_id: reason, notes: 'SECRET' });
   const transfer = await ok('POST', '/transfers', { product_id: gadget, from_location_id: storeB, to_location_id: storeC, quantity: 2, notes: 'SECRET' });

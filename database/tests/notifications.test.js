@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { addUser, setStock, signIn } = require('./setup');
 const { start } = require('./api');
 const model = require('../../backend/models/notificationModel');
-const { runScan } = require('../../backend/services/notificationService');
+const { runScan, composeDigest } = require('../../backend/services/notificationService');
 
 let t;
 let db;
@@ -95,4 +95,11 @@ test('each site has its own alert, and staff only get their own site\'s: list, l
   assert.equal((await t.call(token.a, 'POST', '/notifications/read-all')).status, 200);
   assert.deepEqual(await seen('a'), []);
   assert.deepEqual(await seen('b'), [B]);
+});
+
+test('names are shown as text in the alert email, never as HTML', () => {
+  const { html, text } = composeDigest([{ type: 'LOW_STOCK', title: '<a href="https://x.test">Fix</a>', body: "3 'left' & low" }]);
+  assert.ok(!html.includes('<a '));
+  assert.ok(html.includes('&#60;a href=&#34;https://x.test&#34;&#62;Fix&#60;/a&#62;') && html.includes('3 &#39;left&#39; &#38; low'));
+  assert.ok(text.includes('<a href="https://x.test">Fix</a>'));
 });

@@ -163,6 +163,7 @@ exports.createProduct = async (req, res, next) => {
       initial_quantity: initQty,
     }, locationId);
 
+    notificationService.requestScan();
     return res.status(201).json({ success: true, data: product });
   } catch (err) {
     return next(productWriteError(err));
@@ -237,6 +238,7 @@ exports.updateProduct = async (req, res, next) => {
       updatedFields: Object.keys(req.body),
     });
 
+    notificationService.requestScan();
     return res.json({ success: true, data: updated });
   } catch (err) {
     return next(productWriteError(err));
@@ -255,6 +257,7 @@ exports.deleteProduct = async (req, res, next) => {
     // Log activity (fire-and-forget)
     void logActivity(req.user.id, 'DELETE_PRODUCT', 'products', Number(req.params.id));
 
+    notificationService.requestScan();
     return res.json({ success: true, message: 'Product deleted successfully.' });
   } catch (err) {
     return next(err);

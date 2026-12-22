@@ -329,6 +329,10 @@ $$;
 DROP INDEX IF EXISTS invex.idx_invex_product_stock_location_sku;
 ALTER TABLE invex.product_stock DROP COLUMN IF EXISTS location_sku;
 
+-- The screens say "site" now.
+UPDATE invex.reason_codes SET description = REPLACE(description, 'location', 'site')
+ WHERE code IN ('TRANSFER_OUT', 'TRANSFER_IN', 'GLOBAL_ADJUST', 'RECEIVE', 'TRANSFER') AND description LIKE '%location%';
+
 -- ---------------------------------------------------------------- who may read the new things
 
 -- anon / authenticated exist on Supabase, not on a local database.

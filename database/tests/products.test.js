@@ -351,6 +351,7 @@ test('where only a name is shown, two strengths can be told apart', async () => 
 test('an exported name never runs as a formula in a spreadsheet, and numbers stay numbers', async () => {
   const { toCSV } = require('../../backend/src/utils/csvHelper');
   for (const name of ['=1+1', '+1', '-1+2', '@SUM(A1)', '\t=1']) assert.equal(toCSV([{ name }]).split('\r\n')[1], `"'${name}"`);
+  assert.equal(toCSV([{ name: '=1+\n1' }]), `name\r\n"'=1+\n1"`);
   assert.equal(toCSV([{ name: 'Gauze', change: -5 }]).split('\r\n')[1], 'Gauze,-5');
   await t.db.query("UPDATE invex.products SET name = '=HYPERLINK(1)' WHERE id = $1", [t.ids.widget]);
   assert.match((await t.call(tokens.admin, 'GET', '/export/products')).text, /"'=HYPERLINK\(1\)"/);

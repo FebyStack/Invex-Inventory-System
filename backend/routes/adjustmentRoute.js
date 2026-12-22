@@ -14,10 +14,7 @@ router.get('/', asyncHandler(adjustmentController.getAllAdjustments));
 // GET    /api/adjustments/:id
 router.get('/:id', asyncHandler(adjustmentController.getAdjustmentById));
 
-// POST   /api/adjustments           (the controller holds staff to their own site)
-router.post('/', requireCan('stock.move'), asyncHandler(adjustmentController.createAdjustment));
-
-// DELETE /api/adjustments/:id
-router.delete('/:id', requireCan('records.undo'), asyncHandler(adjustmentController.deleteAdjustment));
+// POST   /api/adjustments
+router.post('/', requireCan('stock.correct'), asyncHandler(adjustmentController.createAdjustment));
 
 module.exports = router;

@@ -1,14 +1,8 @@
 const locationModel = require('../models/locationModel');
-const adjustmentModel = require('../models/adjustmentModel');
-const reasonCodeModel = require('../models/reasonCodeModel');
-const stockModel = require('../src/models/stockModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
-const { requireId, wholeNumber, checkText, empty } = require('../src/utils/input');
-const { withTransaction } = require('../src/utils/transaction');
-const { call } = require('../src/utils/callProcedure');
-const notificationService = require('../services/notificationService');
+const { checkText } = require('../src/utils/input');
 
 const LIMITS = { name: 100, code: 20, address_line: 255, barangay: 100, city: 100, province: 100, postal_code: 10, color: 7 };
 
@@ -170,75 +164,6 @@ exports.getInventoryMatrix = async (req, res, next) => {
   try {
     const matrix = await locationModel.getInventoryMatrix(scopeLocation(req, res).locationId);
     return res.json({ success: true, data: matrix });
-  } catch (err) {
-    return next(err);
-  }
-};
-
-/**
- * POST /api/locations/import-stock
- * Body: { product_id, allocations: [{ location_id, quantity }, ...], notes? }
- * Increments product_stock at each allocation in one transaction and writes
- * a stock_adjustment entry per allocation using the RECEIVE reason code.
- * Auto-creates the RECEIVE reason code if it doesn't exist.
- */
-exports.importStock = async (req, res, next) => {
-  try {
-    const { product_id: rawProduct, allocations, notes } = req.body;
-
-    if (!rawProduct || !Array.isArray(allocations) || allocations.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'product_id and a non-empty allocations array are required.',
-      });
-    }
-
-    const valid = allocations
-      .map((a) => ({
-        location_id: siteId(a?.location_id),
-        quantity: empty(a?.quantity) ? 0 : wholeNumber(a.quantity, 'The quantity'),
-      }))
-      .filter((a) => a.location_id && a.quantity > 0);
-
-    if (valid.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'At least one allocation must have a positive quantity.',
-      });
-    }
-    const product_id = requireId(rawProduct, 'product');
-    for (const a of valid) if (!scopeLocation(req, res, a.location_id)) return;
-
-    // Find or create RECEIVE reason code so audit trail is intact.
-    const receive = await reasonCodeModel.ensure('RECEIVE');
-
-    const results = await withTransaction(async (client) => {
-      await stockModel.lockStock(client, [product_id], valid.map((a) => a.location_id));
-      const adjustments = [];
-      for (const a of valid) {
-        // sp_adjust_stock saves the adjustment, adds the stock and keeps the batches in step.
-        const { p_adjustment_id } = await call(client, 'sp_adjust_stock', [
-          product_id, a.location_id, 'INCREASE', a.quantity, receive.id, req.user.id,
-          notes || 'Received from the Sites page', null, null, null,
-        ]);
-        adjustments.push(await adjustmentModel.getCreatedAdjustment(client, p_adjustment_id));
-      }
-      return adjustments;
-    });
-
-    const total = valid.reduce((s, a) => s + a.quantity, 0);
-    void logActivity(req.user.id, 'IMPORT_STOCK', 'stock_adjustments', null, {
-      product_id,
-      count: valid.length,
-      total_units: total,
-      location_count: valid.length
-    });
-    notificationService.requestScan();
-
-    return res.status(201).json({
-      success: true,
-      data: { imported: results.length, total_units: total, adjustments: results },
-    });
   } catch (err) {
     return next(err);
   }

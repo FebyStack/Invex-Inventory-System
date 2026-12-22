@@ -3,7 +3,8 @@ const { query } = require('../src/config/db');
 // Things an admin has to look at (migration 020). `waiting` until one of these actions decides it:
 //   write_off  pieces reported damaged or expired, still in stock: approve takes them out, refuse leaves them
 //   held       a record that could not be saved: apply tries again, refuse drops it
-//   short, expired_lot, lot_changed, clock   already saved, with something odd: checked
+//   short, expired_lot, lot_changed, clock, person, no_barcode   already saved, with something odd: checked
+// The record of a review can be undone (recordService): then what still waits becomes `undone`.
 const ACTIONS = {
   write_off: { approve: 'approved', refuse: 'refused' },
   held: { apply: 'approved', refuse: 'refused' },
@@ -14,10 +15,10 @@ const statusAfter = (kind, action) => new Map(Object.entries(ACTIONS[kind] || { 
 const insert = async (client, review) => {
   const { rows: [row] } = await client.query(
     `INSERT INTO invex.stock_reviews
-       (kind, location_id, product_id, batch_id, order_id, submission_id, quantity, reason, note, user_id, made_at, details)
-     VALUES ($1, (SELECT id FROM invex.locations WHERE id = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+       (kind, location_id, product_id, batch_id, order_id, submission_id, quantity, reason, note, user_id, device_id, made_at, details)
+     VALUES ($1, (SELECT id FROM invex.locations WHERE id = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
     [review.kind, review.location_id, review.product_id, review.batch_id, review.order_id, review.submission_id, review.quantity,
-      review.reason, review.note, review.user_id, review.made_at, JSON.stringify(review.details ?? {})]);
+      review.reason, review.note, review.user_id, review.device_id, review.made_at, JSON.stringify(review.details ?? {})]);
   return row;
 };
 
@@ -32,11 +33,12 @@ const decide = (client, id, { status, user_id, note = null, adjustment_id = null
 // `record` is what the device sent, unchecked: it never leaves the server.
 const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku,
          p.unit_of_measure, b.batch_no AS lot, b.expiry_date::text AS expiry, r.quantity, r.reason, r.note, r.order_id,
-         o.reference_no, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by,
+         o.reference_no, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, v.name AS device,
          r.made_at, r.created_at, r.decided_by, COALESCE(NULLIF(d.full_name, ''), d.username) AS decided_by_name, r.decided_at,
          r.decision_note, r.details - 'record' AS details
     FROM invex.stock_reviews r
-    JOIN invex.users u ON u.id = r.user_id
+    LEFT JOIN invex.users u ON u.id = r.user_id
+    LEFT JOIN invex.devices v ON v.id = r.device_id
     LEFT JOIN invex.users d ON d.id = r.decided_by
     LEFT JOIN invex.locations l ON l.id = r.location_id
     LEFT JOIN invex.products p ON p.id = r.product_id

@@ -1,0 +1,403 @@
+// Shared devices and PINs: what a device may do, whose record it is, and what a wrong PIN does.
+// Which routes a device may call at all is in access.test.js.
+// Run: pnpm test
+const { test, before, after, afterEach, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { addUser, signIn, setStock } = require('./setup');
+const { start } = require('./api');
+const { seal, shareDevice, setPin } = require('./pins');
+
+let t;
+let ids;
+let admin; // token
+let ipad; // shared, at Store A
+const people = {}; // name → id
+
+const rows = async (sql, params) => (await t.db.query(sql, params)).rows;
+const one = async (sql, params) => (await rows(sql, params))[0];
+const day = (d) => new Date(Date.now() + d * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+const PIN = { ana: '4821', ben: '7730', far: '5512', manager: '9064' };
+
+before(async () => {
+  t = await start();
+  ids = t.ids;
+  admin = await signIn(t.db, ids.admin);
+  people.ana = await addUser(t.db, 'ana', 'staff', ids.storeA);
+  people.ben = await addUser(t.db, 'ben', 'staff', ids.storeA);
+  people.far = await addUser(t.db, 'far', 'staff', ids.storeB);
+  people.manager = ids.admin;
+  for (const [name, pin] of Object.entries(PIN)) await setPin(t, people[name], pin);
+  ipad = await shareDevice(t);
+  // `ledger` rows of the tests below: a tracked product with lots, and one without.
+  await t.db.query('UPDATE invex.products SET track_expiry = TRUE WHERE id = $1', [ids.widget]);
+});
+after(() => t.stop());
+beforeEach(async () => {
+  await t.db.query('UPDATE invex.users SET pin_failed = 0, pin_locked_until = NULL, disabled_at = NULL');
+  await setStock(t.db, ids.widget, ids.storeA, 100);
+  await t.db.query(`UPDATE invex.product_batches SET quantity = 100, expiry_date = $2 WHERE id = $1`, [ids.batch, day(400)]);
+  await setStock(t.db, ids.gadget, ids.storeA, 100);
+});
+afterEach(async () => {
+  assert.deepEqual(await rows(`SELECT p.name, s.quantity, COALESCE(sum(b.quantity), 0)::int AS lots
+      FROM invex.product_stock s JOIN invex.products p ON p.id = s.product_id AND p.track_expiry
+      LEFT JOIN invex.product_batches b ON b.product_id = s.product_id AND b.location_id = s.location_id AND NOT b.is_deleted
+     GROUP BY s.location_id, 1, 2 HAVING s.quantity <> COALESCE(sum(b.quantity), 0) OR s.quantity < 0`), []);
+});
+
+const stock = async (id) => (await one('SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [id, ids.storeA])).quantity;
+const failed = async (name) => (await one('SELECT pin_failed AS n FROM invex.users WHERE id = $1', [people[name]])).n;
+const orderOf = async (id) => one('SELECT user_id, device_id FROM invex.orders WHERE id = $1', [id]);
+const reviewsOf = (key) => rows('SELECT kind, status, user_id, device_id, details FROM invex.stock_reviews WHERE submission_id = $1 ORDER BY id', [key]);
+
+const record = (extra = {}) => ({
+  id: randomUUID(), kind: 'stock_out', location_id: ids.storeA, made_at: new Date().toISOString(), live: true,
+  data: { reason: 'used', items: [{ product_id: ids.gadget, quantity: 1 }] }, ...extra });
+const send = async (records, token = ipad.token) => {
+  const r = await t.call(token, 'POST', '/sync', { device_time: new Date().toISOString(), waiting: 0, records });
+  assert.equal(r.status, 200, r.text);
+  return r.body.results;
+};
+/** One record from the shared device, with the PIN `pin` typed for `name`. */
+const save = async (name, pin = PIN[name], extra = {}) => {
+  const rec = record(extra);
+  if (name) rec.who = await ipad.who(people[name], rec.id, pin);
+  const [result] = await send([rec]);
+  return { ...result, sent: rec };
+};
+
+// ---- the device itself
+
+test('an admin turns this browser into a shared device: their session here ends, the device is signed in', async () => {
+  const token = await signIn(t.db, ids.admin);
+  const own = await one('SELECT max(id) AS id FROM invex.sessions WHERE user_id = $1', [ids.admin]);
+  const r = await t.call(token, 'POST', '/devices', { name: '  Room 2 iPad ', location_id: ids.storeA });
+  assert.equal(r.status, 201, r.text);
+  const user = { id: null, username: null, full_name: null, email: null, role: 'staff', location_id: ids.storeA, location_name: 'Store A',
+    device: { id: r.body.data.id, name: 'Room 2 iPad' }, capabilities: ['stock.move', 'records.view', 'records.undo.own'] };
+  assert.deepEqual(r.body.user, user);
+  assert.ok((await one('SELECT ended_at FROM invex.sessions WHERE id = $1', [own.id])).ended_at);
+  assert.equal((await t.call(token, 'GET', '/auth/me')).status, 401);
+  assert.deepEqual((await t.call(r.body.token, 'GET', '/auth/me')).body.user, user);
+
+  const setCookie = r.headers.get('set-cookie');
+  assert.match(setCookie, /HttpOnly/i);
+  assert.match(setCookie, /SameSite=Strict/i);
+  const again = await t.call(null, 'POST', '/auth/refresh', {}, { Cookie: setCookie.split(';')[0] });
+  assert.deepEqual(again.body.user, user);
+  assert.match(again.headers.get('set-cookie') || '', /invex_session=[0-9a-f]{64}/, 'the cookie of a device is renewed');
+  assert.equal((await one('SELECT expires_at = \'infinity\' AS ok FROM invex.sessions WHERE device_id = $1', [user.device.id])).ok, true);
+
+  const { data } = (await t.call(admin, 'GET', '/devices')).body;
+  const row = data.find((d) => d.id === user.device.id);
+  assert.deepEqual({ ...row, created_at: null, last_seen_at: null },
+    { id: user.device.id, name: 'Room 2 iPad', location_id: ids.storeA, location_name: 'Store A', created_by: 'manager', created_at: null, last_seen_at: null, waiting: null });
+});
+
+test('a device needs a name and a site that exists', async () => {
+  for (const [body, code] of [[{ name: ' ', location_id: ids.storeA }, 'INVALID_NAME'], [{ name: 'x'.repeat(61), location_id: ids.storeA }, 'INVALID_NAME'], [{ name: 5, location_id: ids.storeA }, 'INVALID_NAME'],
+    [{ name: 'A' }, 'INVALID_SITE'], [{ name: 'A', location_id: 999999 }, 'INVALID_SITE']]) {
+    const r = await t.call(admin, 'POST', '/devices', body);
+    assert.deepEqual([r.status, r.body.code], [400, code]);
+  }
+  assert.equal((await t.call(admin, 'GET', '/auth/me')).status, 200, 'a refused try signs nobody out');
+});
+
+test('nobody signs in or out on a shared device', async () => {
+  const headers = { Cookie: ipad.cookie };
+  const login = await t.call(null, 'POST', '/auth/login', { username: 'manager', password: 'whatever' }, headers);
+  assert.deepEqual([login.status, login.body.code], [409, 'SHARED_DEVICE']);
+  const logout = await t.call(null, 'POST', '/auth/logout', {}, headers);
+  assert.deepEqual([logout.status, logout.body.code], [403, 'SHARED_DEVICE']);
+  assert.equal((await t.call(ipad.token, 'GET', '/auth/me')).status, 200);
+});
+
+// ---- PINs
+
+test('a PIN is exactly four digits and not one everybody tries first', async () => {
+  const ana = await signIn(t.db, people.ana);
+  for (const pin of [undefined, 4821, '482', '48210', '48 1', 'abcd', '４８２１', '-482', null]) {
+    const r = await t.call(ana, 'PUT', '/auth/pin', { pin });
+    assert.deepEqual([r.status, r.body.code], [400, 'INVALID_PIN'], String(pin));
+  }
+  for (const pin of ['0000', '1111', '9999', '1234']) {
+    const r = await t.call(ana, 'PUT', '/auth/pin', { pin });
+    assert.deepEqual([r.status, r.body.code], [400, 'WEAK_PIN'], pin);
+  }
+  assert.equal((await t.call(ana, 'PUT', '/auth/pin', { pin: '0420' })).status, 200);
+  assert.equal((await save('ana', '0420')).status, 'saved');
+  assert.equal((await t.call(ana, 'PUT', '/auth/pin', { pin: PIN.ana })).status, 200);
+  assert.equal((await t.call(await signIn(t.db, ids.user), 'PUT', '/auth/pin', { pin: '4821' })).status, 403, 'who moves no stock needs none');
+});
+
+test('an admin sets, removes and unlocks the PIN of staff, not of another admin', async () => {
+  const other = await addUser(t.db, 'manager-2', 'admin');
+  assert.equal((await t.call(admin, 'PUT', `/users/${other}/pin`, { pin: '4821' })).status, 403);
+  assert.equal((await t.call(await signIn(t.db, people.ana), 'PUT', `/users/${people.ben}/pin`, { pin: '4821' })).status, 403);
+  await t.db.query(`UPDATE invex.users SET pin_failed = 5, pin_locked_until = now() + INTERVAL '9 minutes' WHERE id = $1`, [people.ben]);
+  const listed = async () => (await t.call(admin, 'GET', '/users')).body.data.find((u) => u.id === people.ben);
+  assert.ok((await listed()).pin_locked_until);
+  const r = await t.call(admin, 'PUT', `/users/${people.ben}/pin`, { pin: PIN.ben });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual([r.body.data.has_pin, r.body.data.pin_locked_until], [true, null]);
+  assert.equal((await save('ben')).status, 'saved');
+  assert.equal((await t.call(admin, 'PUT', `/users/${people.ben}/pin`, { pin: null })).body.data.has_pin, false);
+  assert.equal((await save('ben')).code, 'WHO_UNKNOWN');
+  await setPin(t, people.ben, PIN.ben);
+  assert.equal((await t.call(await signIn(t.db, people.ben), 'GET', '/auth/me')).body.user.has_pin, true);
+});
+
+test('the snapshot of a shared device names who can be picked, and nothing else about them', async () => {
+  await addUser(t.db, 'no-pin', 'staff', ids.storeA);
+  const snapshot = async (token, site = '') => (await t.call(token, 'GET', `/sync/snapshot${site}`)).body;
+  const { people: listed, pin_key } = await snapshot(ipad.token);
+  assert.deepEqual(listed, [{ id: people.ana, full_name: 'ana' }, { id: people.ben, full_name: 'ben' }, { id: ids.admin, full_name: 'manager' }]);
+  assert.equal(Buffer.from(pin_key, 'base64url').length, 65);
+  await t.db.query('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [people.ben]);
+  assert.equal((await snapshot(ipad.token)).people.length, 2);
+  for (const own of [await snapshot(admin, `?location_id=${ids.storeA}`), await snapshot(await signIn(t.db, people.ana))]) {
+    assert.deepEqual(['people' in own, 'pin_key' in own], [false, false]);
+  }
+});
+
+// ---- whose record it is
+
+test('the right PIN: the record is that person\'s, on that device, in the order, the audit trail and the activity log', async () => {
+  const r = await save('ana');
+  assert.equal(r.status, 'saved', JSON.stringify(r));
+  assert.deepEqual(await orderOf(r.record.id), { user_id: people.ana, device_id: ipad.id });
+  assert.deepEqual(await one(`SELECT changed_by, device_id FROM invex.audit_logs WHERE table_name = 'orders' AND record_id = $1`, [r.record.id]),
+    { changed_by: people.ana, device_id: ipad.id });
+  await new Promise((resolve) => setTimeout(resolve, 50)); // the activity log is written after the answer
+  assert.deepEqual(await one(`SELECT user_id, device_id FROM invex.activity_logs WHERE entity_type = 'orders' AND entity_id = $1`, [r.record.id]),
+    { user_id: people.ana, device_id: ipad.id });
+  // Sent again without a PIN, or with a wrong one: the first answer, and no try is counted.
+  const [again] = await send([{ ...r.sent, who: await ipad.who(people.ana, r.sent.id, '1112') }]);
+  assert.deepEqual([again.status, again.duplicate, again.record.id], ['saved', true, r.record.id]);
+  assert.equal(await failed('ana'), 0);
+  assert.equal(await stock(ids.gadget), 99);
+});
+
+test('online, a record without a confirmed person is refused and nothing is saved', async () => {
+  const n = (await one('SELECT count(*)::int AS n FROM invex.orders')).n;
+  const sendAs = async (make, code) => {
+    const rec = record();
+    rec.who = await make(rec.id);
+    const [r] = await send([rec]);
+    assert.deepEqual([r.status, r.code], ['refused', code], JSON.stringify(r));
+    return r;
+  };
+  await sendAs(() => undefined, 'WHO_REQUIRED');
+  await sendAs(() => null, 'WHO_REQUIRED');
+  await sendAs(() => 'ana', 'WHO_UNKNOWN');
+  await sendAs((id) => ipad.who(999999, id, PIN.ana), 'WHO_UNKNOWN');
+  await sendAs((id) => ipad.who(people.far, id, PIN.far), 'WHO_UNKNOWN'); // works at another site
+  await sendAs((id) => ipad.who(ids.user, id, '4821'), 'WHO_UNKNOWN'); // moves no stock
+  await sendAs(() => ipad.who(people.ana, randomUUID(), PIN.ana), 'PIN_UNREADABLE'); // made for another record
+  await sendAs(async (id) => ({ ...(await ipad.who(people.ben, id, PIN.ben)), user_id: people.ana }), 'PIN_UNREADABLE');
+  await t.db.query('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [people.ben]);
+  await sendAs((id) => ipad.who(people.ben, id, PIN.ben), 'WHO_UNKNOWN');
+  assert.deepEqual([await failed('ana'), await failed('ben')], [0, 0], 'none of these is a guess');
+  assert.equal((await sendAs((id) => ipad.who(people.ana, id, PIN.ben), 'PIN_WRONG')).tries_left, 4);
+  assert.equal((await one('SELECT count(*)::int AS n FROM invex.orders')).n, n);
+  assert.equal(await stock(ids.gadget), 100);
+});
+
+test('five wrong PINs in a row lock the person for 15 minutes, a right one starts the count again', async () => {
+  const wrong = () => save('ana', '1112');
+  for (const left of [4, 3, 2]) assert.equal((await wrong()).tries_left, left);
+  assert.equal((await save('ana')).status, 'saved');
+  for (const left of [4, 3, 2, 1]) assert.equal((await wrong()).tries_left, left);
+  const locked = await wrong();
+  assert.equal(locked.code, 'PIN_LOCKED');
+  assert.ok(Math.abs(Date.parse(locked.until) - Date.now() - 15 * 60_000) < 5000, locked.until);
+  const right = await save('ana');
+  assert.deepEqual([right.status, right.code, right.until], ['refused', 'PIN_LOCKED', locked.until], 'also with the right PIN');
+  assert.equal((await save('ben')).status, 'saved', 'only that person is locked');
+  await t.db.query(`UPDATE invex.users SET pin_locked_until = now() - INTERVAL '1 second' WHERE id = $1`, [people.ana]);
+  assert.equal((await wrong()).tries_left, 4, 'the count starts again after the lock');
+  assert.equal((await save('ana')).status, 'saved');
+  assert.deepEqual(await one('SELECT pin_failed, pin_locked_until FROM invex.users WHERE id = $1', [people.ana]), { pin_failed: 0, pin_locked_until: null });
+});
+
+test('guesses sent at the same moment cannot slip past the lock', async () => {
+  const results = await Promise.all(Array.from({ length: 25 }, (_, i) => save('ana', String(2000 + i))));
+  const codes = results.map((r) => r.code);
+  assert.equal(codes.filter((c) => c === 'PIN_WRONG').length, 4);
+  assert.equal(codes.filter((c) => c === 'PIN_LOCKED').length, 21);
+  assert.deepEqual(results.filter((r) => r.tries_left).map((r) => r.tries_left).sort(), [1, 2, 3, 4]);
+  // And right ones sent at the same moment never lock anybody out.
+  assert.deepEqual([...new Set((await Promise.all(Array.from({ length: 12 }, () => save('ben')))).map((r) => r.status))], ['saved']);
+});
+
+test('made offline: never lost, saved as made by the device and shown to an admin', async () => {
+  const cases = [
+    ['missing', () => undefined, null], ['unknown', (id) => ipad.who(people.far, id, PIN.far), 'far'], ['wrong', (id) => ipad.who(people.ana, id, '1112'), 'ana'],
+    ['unreadable', () => ipad.who(people.ana, 'something-else', PIN.ana), 'ana'],
+    ['locked', (id) => ipad.who(people.ben, id, PIN.ben), 'ben'],
+  ];
+  await t.db.query(`UPDATE invex.users SET pin_failed = 5, pin_locked_until = now() + INTERVAL '9 minutes' WHERE id = $1`, [people.ben]);
+  let gone = 0;
+  for (const [why, make, name] of cases) {
+    const rec = record({ live: false });
+    rec.who = await make(rec.id);
+    const [r] = await send([rec]);
+    gone += 1;
+    assert.deepEqual([r.status, r.reviews], ['review', ['person']], `${why}: ${JSON.stringify(r)}`);
+    assert.deepEqual(await orderOf(r.record.id), { user_id: null, device_id: ipad.id }, why);
+    const [review, ...more] = await reviewsOf(rec.id);
+    assert.deepEqual([more.length, review.kind, review.user_id, review.device_id, review.details],
+      [0, 'person', null, ipad.id, { picked: name && people[name], picked_name: name, why }]);
+    const [again] = await send([rec]);
+    assert.equal(again.duplicate, true);
+  }
+  assert.equal(await stock(ids.gadget), 100 - gone);
+  assert.equal(await failed('ana'), 1, 'one wrong try, although it was sent twice');
+  // The next offline ones count too, and lock.
+  for (let i = 0; i < 4; i += 1) assert.equal((await save('ana', '1112', { live: false })).status, 'review');
+  assert.equal((await save('ana')).code, 'PIN_LOCKED');
+  // Disabled meanwhile: kept as well.
+  await t.db.query('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [people.ana]);
+  assert.deepEqual((await save('ana', PIN.ana, { live: false })).reviews, ['person']);
+});
+
+test('made offline with the right PIN: that person\'s, without a review', async () => {
+  const r = await save('ana', PIN.ana, { live: false });
+  assert.equal(r.status, 'saved', JSON.stringify(r));
+  assert.deepEqual(await orderOf(r.record.id), { user_id: people.ana, device_id: ipad.id });
+});
+
+test('a record that cannot be saved is held with who was picked, and an admin can still apply it', async () => {
+  const gone = (await one(`INSERT INTO invex.products (name, sku, category_id, is_deleted, track_expiry) SELECT 'GONE', 'GONE', min(id), TRUE, FALSE FROM invex.categories RETURNING id`)).id;
+  const r = await save('ana', '1112', { live: false, data: { reason: 'used', items: [{ product_id: gone, quantity: 2 }] } });
+  assert.equal(r.status, 'held');
+  const [held] = await reviewsOf(r.sent.id);
+  assert.deepEqual([held.user_id, held.device_id, held.details.picked_name, held.details.why], [null, ipad.id, 'ana', 'wrong']);
+  assert.equal('who' in held.details.record, false);
+  await setStock(t.db, gone, ids.storeA, 5);
+  await t.db.query('UPDATE invex.products SET is_deleted = FALSE WHERE id = $1', [gone]);
+  const { id } = await one('SELECT id FROM invex.stock_reviews WHERE submission_id = $1', [r.sent.id]);
+  const applied = await t.call(admin, 'POST', `/reviews/${id}/decide`, { action: 'apply' });
+  assert.equal(applied.status, 200, applied.text);
+  assert.deepEqual([applied.body.data.made_by, applied.body.data.device], [null, 'Front desk']);
+  assert.deepEqual(await orderOf(applied.body.result.record.id), { user_id: null, device_id: ipad.id });
+});
+
+test('an admin on a shared device keeps their rights, at this site only', async () => {
+  const away = await save('manager', PIN.manager, { location_id: ids.storeB });
+  assert.deepEqual([away.status, away.code], ['refused', 'LOCATION_FORBIDDEN']);
+  // Their own write-off needs no second look, a staff member's does.
+  const damaged = { data: { reason: 'damaged', items: [{ product_id: ids.widget, quantity: 2 }] } };
+  assert.equal((await save('manager', PIN.manager, damaged)).status, 'saved');
+  assert.equal(await stock(ids.widget), 98);
+  const waiting = await save('ana', PIN.ana, damaged);
+  assert.equal(waiting.status, 'review');
+  const { id } = await one(`SELECT id FROM invex.stock_reviews WHERE submission_id = $1`, [waiting.sent.id]);
+
+  const decide = async (name, pin = PIN[name], about = `decide:${id}`, review = id) => t.call(ipad.token, 'POST', `/reviews/${review}/decide`,
+    { action: 'approve', ...(name && { who: await ipad.who(people[name], about, pin) }) });
+  assert.deepEqual((await decide(null)).body.code, 'WHO_REQUIRED');
+  assert.deepEqual((await decide('manager', '1112')).body.tries_left, 4);
+  assert.deepEqual((await decide('manager', PIN.manager, 'decide:1')).body.code, 'PIN_UNREADABLE');
+  const staff = await decide('ana');
+  assert.deepEqual([staff.status, staff.body.code], [403, 'NOT_ALLOWED']);
+  const ok = await decide('manager');
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal(await stock(ids.widget), 96);
+  assert.deepEqual(await one(`SELECT decided_by, status FROM invex.stock_reviews WHERE id = $1`, [id]), { decided_by: ids.admin, status: 'approved' });
+  assert.deepEqual(await one(`SELECT user_id, device_id FROM invex.stock_adjustments ORDER BY id DESC LIMIT 1`), { user_id: ids.admin, device_id: ipad.id });
+
+  const elsewhere = (await one(`INSERT INTO invex.stock_reviews (kind, location_id, user_id) VALUES ('clock', $1, $2) RETURNING id`, [ids.storeB, people.far])).id;
+  assert.equal((await decide('manager', PIN.manager, `decide:${elsewhere}`, elsewhere)).status, 404);
+  const seen = (await t.call(ipad.token, 'GET', '/reviews')).body;
+  assert.ok(seen.total > 0);
+  assert.deepEqual([...new Set(seen.data.map((r) => r.location_id))], [ids.storeA]);
+  const { waiting: count } = (await t.call(ipad.token, 'GET', '/reviews/count')).body.data;
+  assert.equal(count, (await one(`SELECT count(*)::int AS n FROM invex.stock_reviews WHERE status = 'waiting' AND location_id = $1`, [ids.storeA])).n);
+});
+
+test('a pack size from a shared device needs a person too', async () => {
+  const { id } = await one(`INSERT INTO invex.product_barcodes (product_id, code) VALUES ($1, 'BOX-1') RETURNING id`, [ids.widget]);
+  const put = (body) => t.call(ipad.token, 'PUT', `/products/${ids.widget}/barcodes/${id}/pack-size`, body);
+  assert.equal((await put({ pack_size: 10 })).body.code, 'WHO_REQUIRED');
+  const r = await put({ pack_size: 10, who: await ipad.who(people.ana, `pack:${id}`, PIN.ana) });
+  assert.deepEqual([r.status, r.body.data?.pack_size], [200, 10], r.text);
+  assert.deepEqual(await one(`SELECT changed_by, device_id FROM invex.audit_logs WHERE table_name = 'product_barcodes' ORDER BY id DESC LIMIT 1`),
+    { changed_by: people.ana, device_id: ipad.id });
+});
+
+test('a personal phone never sends a PIN', async () => {
+  const ana = await signIn(t.db, people.ana);
+  const rec = record();
+  rec.who = await ipad.who(people.ben, rec.id, PIN.ben);
+  assert.deepEqual((await send([rec], ana)).map((r) => [r.status, r.code]), [['refused', 'WHO_NOT_ALLOWED']]);
+  assert.deepEqual((await send([{ ...rec, live: false }], ana)).map((r) => [r.status, r.code]), [['held', 'WHO_NOT_ALLOWED']]);
+  const { id } = await one(`INSERT INTO invex.stock_reviews (kind, location_id, user_id) VALUES ('clock', $1, $2) RETURNING id`, [ids.storeA, people.ana]);
+  const r = await t.call(admin, 'POST', `/reviews/${id}/decide`, { action: 'checked', who: await ipad.who(ids.admin, `decide:${id}`, PIN.manager) });
+  assert.deepEqual([r.status, r.body.code], [400, 'WHO_NOT_ALLOWED']);
+});
+
+test('no PIN and no envelope is written down anywhere, and none is printed', async () => {
+  const printed = [];
+  const real = {};
+  for (const how of ['log', 'error', 'warn', 'info']) { real[how] = console[how]; console[how] = (...args) => printed.push(args.map(String).join(' ')); }
+  const sent = [];
+  try {
+    for (const live of [true, false]) {
+      sent.push((await save('ana', '3951', { live })).sent.who, (await save('ana', PIN.ana, { live })).sent.who);
+      sent.push((await save('ana', '3951', { live, data: { reason: 'nonsense' } })).sent.who);
+    }
+    await t.call(await signIn(t.db, people.ben), 'PUT', '/auth/pin', { pin: '3951' });
+    await setPin(t, people.ben, PIN.ben);
+  } finally { Object.assign(console, real); }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const secret = new RegExp(['3951', ...sent.flatMap((w) => [w.ct, w.epk, w.iv])].map((s) => s.replace(/[^\w]/g, '\\$&')).join('|'));
+  const tables = await rows(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'invex' AND table_type = 'BASE TABLE'`);
+  for (const { table_name } of tables) {
+    // Keys, hashes and times hold digits by chance; a PIN in clear would stand in a text or in JSON.
+    const text = JSON.stringify((await rows(`SELECT * FROM invex.${table_name}`)).map((row) => Object.entries(row)
+      .filter(([k, v]) => v !== null && !/_at$|_until$|^key$|hash$|submission_id/.test(k) && typeof v !== 'number').map(([, v]) => v)));
+    const found = secret.exec(text.replace(/"(id|submission_id|key|token_hash|request_hash)":"[^"]*"/g, '').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, ''));
+    assert.equal(found, null, `${table_name}: ${found && text.slice(Math.max(0, found.index - 80), found.index + 40)}`);
+  }
+  assert.doesNotMatch(printed.join('\n'), secret);
+  const hash = (await one('SELECT pin_hash FROM invex.users WHERE id = $1', [people.ana])).pin_hash;
+  assert.match(hash, /^\$2[aby]\$1\d\$/);
+  for (const url of ['/users', `/users/${people.ana}`, '/audit-logs?table_name=users&limit=100', '/activity-logs']) {
+    assert.doesNotMatch((await t.call(admin, 'GET', url)).text, /pin_hash|\$2[aby]\$/, url);
+  }
+});
+
+// ---- the end of a shared device
+
+test('removing a device cuts it off at once; what it still held goes to an admin', async () => {
+  const old = await shareDevice(t, { name: 'Old iPad' });
+  const socket = await t.openSocket(old.token);
+  const rec = record({ live: false });
+  rec.who = await old.who(people.ana, rec.id, PIN.ana);
+
+  assert.equal((await t.call(await signIn(t.db, people.ana), 'DELETE', `/devices/${old.id}`)).status, 403);
+  assert.equal((await t.call(admin, 'DELETE', `/devices/${old.id}`)).status, 200);
+  assert.equal(await socket.closed, 4401);
+  assert.equal((await t.call(admin, 'DELETE', `/devices/${old.id}`)).status, 404);
+  assert.equal((await t.call(admin, 'GET', '/devices')).body.data.some((d) => d.id === old.id), false);
+  assert.equal((await t.call(old.token, 'GET', '/auth/me')).status, 401);
+  const headers = { Cookie: old.cookie };
+  assert.equal((await t.call(null, 'POST', '/auth/refresh', {}, headers)).body.code, 'SESSION_ENDED');
+
+  const r = await t.call(null, 'POST', '/sync/handover', { device_time: new Date().toISOString(), records: [rec] }, headers);
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.body.results, [{ id: rec.id, status: 'held' }]);
+  const [held] = await reviewsOf(rec.id);
+  assert.deepEqual([held.kind, held.user_id, held.device_id, held.details.picked_name], ['held', null, old.id, 'ana']);
+  assert.equal('who' in held.details.record, false);
+  assert.equal(await stock(ids.gadget), 100);
+
+  // The cookie is gone too, and someone else is signed in now.
+  const left = record({ live: false });
+  const later = await t.call(admin, 'POST', '/sync/handover', { from_device_id: old.id, device_time: new Date().toISOString(), records: [left] });
+  assert.equal(later.status, 200, later.text);
+  assert.equal((await reviewsOf(left.id))[0].device_id, old.id);
+  assert.equal((await t.call(admin, 'POST', '/sync/handover', { from_device_id: 999999, records: [left] })).status, 400);
+});

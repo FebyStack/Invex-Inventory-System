@@ -85,7 +85,7 @@ test('staff see only what they made; admins and the super admin see every site; 
   assert.equal(order_id, mine.record.id);
   assert.deepEqual(rest, { kind: 'short', status: 'waiting', location_id: ids.storeA, location_name: 'Store A', product_id: id,
     product_name: 'ITEM1', sku: 'ITEM1', unit_of_measure: 'pcs', lot: null, expiry: null, quantity: 3, reason: null, note: null,
-    adjustment_id: null, submission_id: mine.id, user_id: staffId, made_by: 'ana', decided_by: null, decided_by_name: null,
+    adjustment_id: null, submission_id: mine.id, user_id: staffId, made_by: 'ana', device: null, decided_by: null, decided_by_name: null,
     decided_at: null, decision_note: null, details: { asked: 5, had: 2 } });
 });
 

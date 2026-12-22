@@ -1,4 +1,4 @@
-const { can } = require('./capabilities');
+const { everySite } = require('./capabilities');
 const { resolveLocationScope } = require('../../middleware/roleMiddleware');
 
 /**
@@ -17,6 +17,6 @@ function scopeLocation(req, res, requested) {
 }
 
 /** May this person see a record that belongs to these sites (one, or both sides of a transfer)? If not, answer 404. */
-const seesSite = (user, ...locationIds) => can(user.role, 'sites.all') || locationIds.includes(user.location_id);
+const seesSite = (user, ...locationIds) => everySite(user) || locationIds.includes(user.location_id);
 
 module.exports = { scopeLocation, seesSite };

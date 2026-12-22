@@ -3,9 +3,11 @@ const syncService = require('../services/syncService');
 const snapshotModel = require('../models/snapshotModel');
 const sessionModel = require('../models/sessionModel');
 const userModel = require('../models/userModel');
+const deviceModel = require('../models/deviceModel');
 const { cookieToken, clearSession } = require('./authController');
 const { authenticate } = require('../middleware/authMiddleware');
 const { actor } = require('../src/config/db');
+const { pinKey } = require('../src/utils/pinBox');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { HttpError } = require('../src/utils/transaction');
 const { toId } = require('../src/utils/ids');
@@ -23,18 +25,19 @@ const answer = (res, results) => res.json({ success: true, server_time: new Date
 exports.sync = async (req, res) => {
   const records = readRecords(req, 50);
   const results = await syncService.saveAll(req.user, records, req.body.device_time);
-  await sessionModel.synced(req.sessionId, req.body.waiting);
+  await sessionModel.synced(req.sessionId, req.body.waiting, req.user.device?.id);
   return answer(res, results);
 };
 
-/** GET /api/sync/snapshot: the stock of one site, all a device may keep. */
+/** GET /api/sync/snapshot: the stock of one site, all a device may keep. A shared device also gets who may be picked on it. */
 exports.snapshot = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
   if (!scope) return undefined;
   if (!scope.locationId) throw new HttpError(400, 'Choose a site.', { code: 'INVALID_SITE' });
   const snapshot = await snapshotModel.read(scope.locationId);
   if (!snapshot) throw new HttpError(404, 'This site no longer exists.', { code: 'INVALID_SITE' });
-  await sessionModel.synced(req.sessionId, req.query.waiting);
+  if (req.user.device) Object.assign(snapshot, { people: await userModel.peopleAt(scope.locationId), pin_key: pinKey });
+  await sessionModel.synced(req.sessionId, req.query.waiting, req.user.device?.id);
 
   const etag = `"${createHash('sha256').update(JSON.stringify(snapshot)).digest('base64url')}"`;
   res.set('ETag', etag);
@@ -51,30 +54,35 @@ const CLOSED = {
 
 /** Records of a session that someone ended, with that session's cookie. Nothing is applied. */
 async function handOverEnded(req, res) {
-  const { code, userId } = await sessionModel.whyClosed(cookieToken(req));
+  const { code, userId, deviceId } = await sessionModel.whyClosed(cookieToken(req));
   if (code !== 'SESSION_ENDED') {
     const [status, message] = CLOSED[code || 'SESSION_OPEN'];
     throw new HttpError(status, message, { code: code || 'SESSION_OPEN' });
   }
   const records = readRecords(req, 200);
-  const results = await actor.run(userId, () => syncService.holdAll({ id: userId }, records, req.body.device_time,
+  const from = { id: userId, ...(deviceId && { device: { id: deviceId } }) };
+  const results = await actor.run({ user_id: userId, device_id: deviceId }, () => syncService.holdAll(from, records, req.body.device_time,
     { code: 'SESSION_ENDED', message: 'The device was signed out before this record was sent.' }));
   if (req.body.more !== true) clearSession(req, res);
   return answer(res, results);
 }
 
-/** Records another person left on this device, sent by whoever is signed in now. */
+/** Records another person, or a shared device that was removed, left in this browser, sent by whoever is signed in now. */
 async function handOverLeft(req, res) {
   const records = readRecords(req, 200);
-  const from = toId(req.body.from_user_id);
-  if (!from || !(await userModel.getUserById(from))) throw new HttpError(400, 'This person is not in Invex.', { code: 'INVALID_PERSON' });
-  return answer(res, await syncService.holdAll({ id: from }, records, req.body.device_time,
+  const person = toId(req.body.from_user_id);
+  const device = person ? null : toId(req.body.from_device_id);
+  if (!(person ? await userModel.getUserById(person) : device && await deviceModel.exists(device))) {
+    throw new HttpError(400, 'This person or device is not in Invex.', { code: 'INVALID_PERSON' });
+  }
+  const from = person ? { id: person } : { id: null, device: { id: device } };
+  return answer(res, await syncService.holdAll(from, records, req.body.device_time,
     { code: 'LEFT_ON_DEVICE', message: 'Another person was signed in on the device when the record was sent.', sent_by: req.user }));
 }
 
 /** POST /api/sync/handover: see the two above. */
 exports.handover = (req, res, next) => {
   const run = (work) => () => work(req, res).catch(next);
-  if (req.body.from_user_id === undefined) return run(handOverEnded)();
+  if (req.body.from_user_id === undefined && req.body.from_device_id === undefined) return run(handOverEnded)();
   return authenticate(req, res, (err) => (err ? next(err) : run(handOverLeft)()));
 };

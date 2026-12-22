@@ -1,4 +1,5 @@
-// Who may call what: every route without a sign-in, every route by role, and staff at a site that is not theirs.
+// Who may call what: every route without a sign-in, every route by role and on a shared device, and staff at a site that
+// is not theirs.
 // A new route must be added to ROUTES below, or the tests fail.
 // Run: pnpm test
 const { test, before, after } = require('node:test');
@@ -6,6 +7,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { addUser, setStock, signIn } = require('./setup');
 const { start, routes } = require('./api');
+const { shareDevice, setPin } = require('./pins');
 
 // Handing over what a signed-out device still holds works with that session's cookie (sync.test.js), or signed in.
 const HANDOVER = 'POST /api/sync/handover';
@@ -23,13 +25,12 @@ const ROUTES = [
     GET /locations/:id, GET /reports/dashboard, GET /reports/low-stock, GET /dashboard/urgent-batches,
     GET /export/products, GET /export/stock-report, GET /export/movement-log, GET /reason-codes, GET /reason-codes/:id,
     GET /notifications, POST /notifications/read-all, POST /notifications/:id/read, GET /ask, POST /ask,
-    POST /sync, GET /sync/snapshot, GET /reviews, GET /reviews/count`],
-  [['staff', 'admin'], `POST /adjustments, POST /transfers, POST /products/:id/set-stock,
-    POST /products/:id/adjust-stock, PUT /products/:id/barcodes/:barcodeId/pack-size, POST /locations/import-stock`],
-  [['admin'], `POST /products, POST /products/read-photos, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
+    POST /sync, GET /sync/snapshot, GET /reviews, GET /reviews/count, GET /records, POST /records/:kind/:id/undo`],
+  [['staff', 'admin'], 'PUT /auth/pin, POST /transfers, POST /scan/code, POST /scan/photo, PUT /products/:id/barcodes/:barcodeId/pack-size'],
+  [['admin'], `POST /adjustments, POST /products, POST /products/read-photos, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
     DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, POST /batches, PUT /batches/:id,
     DELETE /batches/:id, POST /import/products, POST /import/products/commit, POST /reviews/:id/decide`],
-  [['admin', 'super_admin'], `PUT /orders/:id, DELETE /orders/:id, DELETE /adjustments/:id, DELETE /transfers/:id,
+  [['admin', 'super_admin'], `DELETE /transfers/:id, GET /devices, POST /devices, DELETE /devices/:id, PUT /users/:id/pin,
     GET /reports/expiring, GET /reports/stock-summary, GET /reports/movement-log, GET /export/forecast, GET /forecast,
     GET /forecast/summary, POST /forecast/summary, GET /activity-logs, GET /activity-logs/facets, GET /audit-logs,
     GET /users, GET /users/:id, POST /users, PUT /users/:id, GET /users/:id/sessions, DELETE /users/:id/sessions,
@@ -37,6 +38,11 @@ const ROUTES = [
   [['super_admin'], `POST /locations, PUT /locations/:id, DELETE /locations/:id, POST /reason-codes,
     DELETE /reason-codes/:id, POST /notifications/scan`],
 ].flatMap(([roles, list]) => list.split(',').map((route) => [route.trim(), roles]));
+
+// The whole list for a shared device, whoever holds it. The second ones also need somebody's PIN.
+const SHARED = ['GET /auth/me', 'POST /sync', 'GET /sync/snapshot', 'POST /scan/code', 'POST /scan/photo', 'GET /products/:id/photos/:side',
+  'GET /records', 'GET /reviews', 'GET /reviews/count'];
+const SHARED_WITH_PIN = ['PUT /products/:id/barcodes/:barcodeId/pack-size', 'POST /records/:kind/:id/undo', 'POST /reviews/:id/decide'];
 
 let t;
 let tokens;
@@ -56,7 +62,7 @@ after(() => t.stop());
 
 const send = (token, route, body) => {
   const [method, url] = route.split(' ');
-  return t.call(token, method, url.replace(/:\w+/g, '999999'), body ?? (method === 'GET' ? undefined : {}));
+  return t.call(token, method, url.replace(':side', 'front').replace(':kind', 'stock_out').replace(/:\w+/g, '999999'), body ?? (method === 'GET' ? undefined : {}));
 };
 
 test('every route is in the table', () => {
@@ -101,6 +107,35 @@ for (const role of STAFF_UP) {
   });
 }
 
+test('a shared device: every route answers or refuses as the list says, whoever holds it', async () => {
+  const { db, ids } = t;
+  await setPin(t, ids.admin, '9064');
+  const ipad = await shareDevice(t);
+  for (const [route] of ROUTES) {
+    const r = await send(ipad.token, route);
+    if (SHARED.includes(route)) {
+      assert.ok(![401, 403].includes(r.status) && (r.status < 500 || r.body.code === 'AI_NOT_CONFIGURED'), `${route} → ${r.status} ${r.text}`);
+    } else if (SHARED_WITH_PIN.includes(route)) {
+      assert.deepEqual([r.status, r.body.code], [400, 'WHO_REQUIRED'], route);
+    } else {
+      // An admin's PIN opens nothing more.
+      const who = await ipad.who(ids.admin, 'x'.repeat(20), '9064');
+      for (const reply of [r, ...(route.startsWith('GET') ? [] : [await send(ipad.token, route, { who })])]) {
+        assert.deepEqual([reply.status, reply.body.code], [403, 'NOT_ON_SHARED_DEVICE'], `${route} → ${reply.text}`);
+      }
+    }
+  }
+  assert.equal([...SHARED, ...SHARED_WITH_PIN].filter((route) => !ROUTES.some(([known]) => known === route)).length, 0);
+  // Written another way it is the same route, or none.
+  for (const url of ['/USERS', '/users/', '//users', '/sync/../users', '/sync/snapshot/../../users', '/records/../users', '/reviews%2f..%2fusers', '/auth/me/../sessions']) {
+    const r = await t.call(ipad.token, 'GET', url);
+    assert.ok([403, 404].includes(r.status), `${url} → ${r.status}`);
+  }
+  await assert.doesNotReject(async () => (await t.openSocket(ipad.token)).close());
+  const { rows } = await db.query('SELECT user_id FROM invex.activity_logs WHERE device_id = $1', [ipad.id]);
+  assert.deepEqual(rows.filter((row) => row.user_id !== null), []);
+});
+
 // Sending is the exception: what they made before their site was taken away must not be lost (it is held, sync.test.js).
 test('staff without a site can see their own account and send what their device holds, nothing else', async () => {
   for (const [route, roles] of ROUTES) {
@@ -128,7 +163,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   await db.query('UPDATE invex.products SET reorder_level = 9000 WHERE id = $1', [gadget]);
   const { results: [{ record: order }] } = (await call(boss, 'POST', '/sync', { device_time: new Date().toISOString(), records: [record('stock_in', storeB,
     { items: [{ product_id: gadget, quantity: 7781, lot: 'SECRET-LOT', expiry: '2099-01-05' }] })] })).body;
-  await ok('PUT', `/orders/${order.id}`, { reference_no: 'SECRET-IN', notes: 'SECRET' });
+  await db.query(`UPDATE invex.orders SET reference_no = 'SECRET-IN', notes = 'SECRET' WHERE id = $1`, [order.id]);
   // Reviews of Store B too: one odd time, one write-off.
   await call(boss, 'POST', '/sync', { records: [{ ...record('stock_out', storeB, { reason: 'other', note: 'SECRET', items: [{ product_id: gadget, quantity: 1 }] }), live: false }] });
   const adjustment = await ok('POST', '/adjustments', { product_id: gadget, location_id: storeB, adjustment_type: 'DECREASE',
@@ -150,7 +185,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
     if (/SECRET|7777/.test((await call(boss, 'GET', url)).text)) seenByAdmin.push(url);
   }
   // The same calls do show it to an admin, so the search above looks for the right thing.
-  for (const url of ['/orders', '/reviews', '/adjustments', '/transfers', '/batches', '/batches/expiring', '/notifications', '/locations/summary',
+  for (const url of ['/orders', '/records', '/reviews', '/adjustments', '/transfers', '/batches', '/batches/expiring', '/notifications', '/locations/summary',
     '/locations/inventory-matrix', '/export/movement-log', '/export/stock-report', '/dashboard/urgent-batches', `/products/${gadget}/stock`]) {
     assert.ok(seenByAdmin.includes(url), `${url} does not show Store B to an admin`);
   }
@@ -160,7 +195,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
     assert.equal((await call(boss, 'GET', url)).status, 200, url);
   }
 
-  for (const url of ['/products', '/orders', '/adjustments', '/batches', '/batches/expiring', `/products/${gadget}/history`,
+  for (const url of ['/products', '/orders', '/records', '/adjustments', '/batches', '/batches/expiring', `/products/${gadget}/history`,
     '/reports/dashboard', '/reports/low-stock', '/dashboard/urgent-batches', '/export/products', '/export/stock-report', '/export/movement-log']) {
     const other = await call(tokens.staff, 'GET', `${url}?location_id=${storeB}`);
     assert.ok(other.status === 403 ? other.body.code === 'LOCATION_FORBIDDEN' : !/SECRET|7777/.test(other.text), `${url} → ${other.status}`);
@@ -176,19 +211,16 @@ const record = (kind, location_id, data) => ({ id: randomUUID(), kind, location_
 const stockAt = async (product, location) => (await t.db.query(
   'SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [product, location])).rows[0]?.quantity ?? 0;
 
-/** One request per way of moving stock, all touching `site`. Each changes the widget's stock there. */
-const moves = async (site, elsewhere, token) => {
+/** One request per way of moving stock that `who` has besides /sync, all touching `site`. Each changes the widget's stock there. */
+const moves = async (site, elsewhere, who) => {
   const { widget } = t.ids;
   const reason = async (code) => (await t.db.query('SELECT id FROM invex.reason_codes WHERE code = $1', [code])).rows[0].id;
-  const now = await stockAt(widget, site);
-  const total = Number((await t.call(token, 'GET', `/products/${widget}`)).body.data.total_stock); // of the sites they see
   return [
-    ['/adjustments', { product_id: widget, location_id: site, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: await reason('RECOUNT') }],
-    ['/adjustments', { product_id: widget, location_id: site, to_location_id: elsewhere, adjustment_type: 'TRANSFER', quantity_change: 1, reason_code_id: await reason('TRANSFER') }],
     ['/transfers', { product_id: widget, from_location_id: site, to_location_id: elsewhere, quantity: 1 }],
-    [`/products/${widget}/set-stock`, { target_quantity: total + 5, location_id: site }],
-    [`/products/${widget}/adjust-stock`, { changes: [{ location_id: site, target_quantity: now + 6 }] }],
-    ['/locations/import-stock', { product_id: widget, allocations: [{ location_id: site, quantity: 1 }] }],
+    ...(who === 'staff' ? [] : [
+      ['/adjustments', { product_id: widget, location_id: site, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: await reason('RECOUNT') }],
+      ['/adjustments', { product_id: widget, location_id: site, to_location_id: elsewhere, adjustment_type: 'TRANSFER', quantity_change: 1, reason_code_id: await reason('TRANSFER') }],
+    ]),
   ];
 };
 
@@ -197,19 +229,16 @@ test('stock moves: staff at their own site only, an admin at both, the super adm
   await setStock(db, widget, storeA, 50);
   await setStock(db, widget, storeB, 50);
 
-  for (const [url, body] of await moves(storeB, storeA, tokens.staff)) {
+  for (const [url, body] of await moves(storeB, storeA, 'admin')) {
     const staff = await call(tokens.staff, 'POST', url, body);
-    assert.deepEqual([staff.status, staff.body.code], [403, 'LOCATION_FORBIDDEN'], `${url} ${staff.text}`);
+    assert.deepEqual([staff.status, staff.body.code], [403, url === '/adjustments' ? 'NOT_ALLOWED' : 'LOCATION_FORBIDDEN'], `${url} ${staff.text}`);
     const boss = await call(tokens.super_admin, 'POST', url, body);
     assert.deepEqual([boss.status, boss.body.code], [403, 'NOT_ALLOWED'], url);
   }
-  // A mixed request is refused as a whole.
-  const mixed = { product_id: widget, allocations: [{ location_id: storeA, quantity: 1 }, { location_id: storeB, quantity: 1 }] };
-  assert.equal((await call(tokens.staff, 'POST', '/locations/import-stock', mixed)).status, 403);
   assert.deepEqual([await stockAt(widget, storeA), await stockAt(widget, storeB)], [50, 50]);
 
   for (const [who, site, elsewhere] of [['staff', storeA, storeB], ['admin', storeA, storeB], ['admin', storeB, storeA]]) {
-    for (const [url, body] of await moves(site, elsewhere, tokens[who])) {
+    for (const [url, body] of await moves(site, elsewhere, who)) {
       const r = await call(tokens[who], 'POST', url, body);
       assert.ok([200, 201].includes(r.status), `${who} ${url} → ${r.status} ${r.text}`);
     }
@@ -233,7 +262,7 @@ test('a site id that is not a plain whole number is refused everywhere, before a
   const swap = (body, from, to) => JSON.parse(JSON.stringify(body), (key, value) => (key.endsWith('location_id') && value === from ? to : value));
 
   for (const who of ['staff', 'admin']) {
-    const all = await moves(storeA, storeB, tokens[who]);
+    const all = await moves(storeA, storeB, who);
     for (const odd of oddIds(storeA)) {
       for (const [url, body] of all) {
         // A required field answers an empty value (0, false) with its own 400.
@@ -244,7 +273,7 @@ test('a site id that is not a plain whole number is refused everywhere, before a
   }
   assert.deepEqual(await stock(), [50, 50, 50]);
 
-  const lists = ['/products', '/orders', '/adjustments', '/batches', '/batches/expiring', `/products/${widget}/history`, '/reports/dashboard',
+  const lists = ['/products', '/orders', '/records', '/adjustments', '/batches', '/batches/expiring', `/products/${widget}/history`, '/reports/dashboard',
     '/reports/low-stock', '/export/products', '/export/stock-report', '/export/movement-log'];
   const adminLists = ['/reports/expiring', '/reports/movement-log', '/forecast', '/forecast/summary', '/export/forecast', '/activity-logs'];
   for (const odd of oddIds(storeA).filter((id) => typeof id !== 'object' && id !== true)) {
@@ -265,6 +294,7 @@ test('a site id that is not a plain whole number is refused everywhere, before a
     await refused('admin', 'POST', '/products', { ...product, location_id: odd });
     await refused('admin', 'POST', '/batches', { product_id: widget, location_id: odd, batch_no: 'ODD', quantity: 1, expiry_date: '2027-01-01' });
     await refused('admin', 'POST', '/forecast/summary', { location_id: odd });
+    for (const url of ['/scan/code', '/scan/photo', '/devices']) await refused('admin', 'POST', url, { name: 'Odd', code: 'X-1', location_id: odd });
     await refused('admin', 'POST', '/users', { ...person, location_id: odd });
     await refused('admin', 'PUT', `/users/${staffId}`, { location_id: odd });
     const row = { name: 'Imported', sku: 'ODD-1', unit_price: 1, category_id: 1, location_id: odd };

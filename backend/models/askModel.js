@@ -154,9 +154,10 @@ const topMovers = ({ direction, days, locationId, limit = 10 }) => rowsOf(
   [locationId, days, limit, direction === 'slow']);
 
 const recentActivity = ({ action, days, limit = 20, locationId }) => rowsOf(
-  `SELECT a.created_at, u.username, a.action, a.entity_type, a.entity_id, l.name AS location_name
+  `SELECT a.created_at, COALESCE(u.username, d.name) AS username, a.action, a.entity_type, a.entity_id, l.name AS location_name
      FROM invex.activity_logs a
-     JOIN invex.users u ON u.id = a.user_id
+     LEFT JOIN invex.users u ON u.id = a.user_id
+     LEFT JOIN invex.devices d ON d.id = a.device_id
      LEFT JOIN invex.locations l ON l.id = a.location_id
     WHERE a.created_at > now() - make_interval(days => $2::int)
       AND ($1::text IS NULL OR a.action = $1)

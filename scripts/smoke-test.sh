@@ -146,6 +146,7 @@ for path in \
   "/api/batches" \
   "/api/batches/expiring" \
   "/api/orders" \
+  "/api/records" \
   "/api/adjustments" \
   "/api/transfers" \
   "/api/reason-codes" \
@@ -189,41 +190,44 @@ else
   expect_ok "GET /api/products/:id/stock"
 fi
 
-# ── 5. Adjust-stock round-trip (admin-only) ─────────────────────────────
-section "Adjust-stock round-trip"
+# ── 5. A correction and its undo (admin-only) ───────────────────────────
+section "Correction and undo"
 
 if [[ -n "${PRODUCT_ID:-}" && "$PRODUCT_ID" != "null" ]]; then
-  # Find a (product, location) row with positive qty so we can bump by 1 then back.
   last "$(api GET "/api/products/$PRODUCT_ID/stock")"
   LOC_ID="$(printf '%s' "$BODY" | jq -r '[.data[] | select(.quantity|tonumber > 0)][0].location_id // empty')"
   START_QTY="$(printf '%s' "$BODY" | jq -r '[.data[] | select(.quantity|tonumber > 0)][0].quantity // 0')"
-
-  if [[ -n "$LOC_ID" ]]; then
-    PLUS_ONE=$((START_QTY + 1))
-    BODY_JSON="$(jq -n --argjson loc "$LOC_ID" --argjson q "$PLUS_ONE" '{changes:[{location_id:$loc,target_quantity:$q}]}')"
-    last "$(api POST "/api/products/$PRODUCT_ID/adjust-stock" "$BODY_JSON")"
-    expect_ok "POST /api/products/:id/adjust-stock (+1)"
-
-    # Verify
+  last "$(api GET '/api/reason-codes?type=INCREASE')"
+  REASON_ID="$(printf '%s' "$BODY" | jq -r '.data[0].id // empty')"
+  quantity_now() {
     last "$(api GET "/api/products/$PRODUCT_ID/stock")"
-    NEW_QTY="$(printf '%s' "$BODY" | jq -r --arg lid "$LOC_ID" '.data[] | select(.location_id==($lid|tonumber)).quantity')"
-    if [[ "$NEW_QTY" == "$PLUS_ONE" ]]; then
-      ok "Stock incremented to $NEW_QTY at location $LOC_ID"
-    else
-      fail "Stock increment verification" "want $PLUS_ONE, got $NEW_QTY"
-    fi
+    printf '%s' "$BODY" | jq -r --arg lid "$LOC_ID" '.data[] | select(.location_id==($lid|tonumber)).quantity'
+  }
+  expect_quantity() {
+    local got; got="$(quantity_now)"
+    if [[ "$got" == "$2" ]]; then ok "$1 ($got)"; else fail "$1" "want $2, got $got"; fi
+  }
 
-    # Roll back to original
-    BODY_JSON="$(jq -n --argjson loc "$LOC_ID" --argjson q "$START_QTY" '{changes:[{location_id:$loc,target_quantity:$q}]}')"
-    last "$(api POST "/api/products/$PRODUCT_ID/adjust-stock" "$BODY_JSON")"
-    expect_ok "POST /api/products/:id/adjust-stock (rollback)"
+  if [[ -n "$LOC_ID" && -n "$REASON_ID" ]]; then
+    correction() {
+      jq -n --argjson p "$PRODUCT_ID" --argjson l "$LOC_ID" --argjson r "$REASON_ID" --argjson q "$1" \
+        '{product_id:$p,location_id:$l,reason_code_id:$r,adjustment_type:"INCREASE",quantity_change:$q}'
+    }
+    last "$(api POST /api/adjustments "$(correction 1)")"
+    expect_ok "POST /api/adjustments (+1)"
+    RECORD_ID="$(printf '%s' "$BODY" | jq -r '.data.id // empty')"
+    expect_quantity "Stock went up" "$((START_QTY + 1))"
 
-    # Negative test: refuse below 0
-    BODY_JSON="$(jq -n --argjson loc "$LOC_ID" '{changes:[{location_id:$loc,target_quantity:-5}]}')"
-    last "$(api POST "/api/products/$PRODUCT_ID/adjust-stock" "$BODY_JSON")"
-    expect_status "adjust-stock with negative target → 400" "400"
+    last "$(api POST "/api/records/correction/$RECORD_ID/undo" '{}')"
+    expect_ok "POST /api/records/correction/:id/undo"
+    expect_quantity "Stock is back" "$START_QTY"
+
+    last "$(api POST "/api/records/correction/$RECORD_ID/undo" '{}')"
+    expect_status "undo twice → 409" "409"
+    last "$(api POST /api/adjustments "$(correction -5)")"
+    expect_status "a negative quantity → 400" "400"
   else
-    fail "Adjust-stock round-trip" "no (product,location) with qty>0 found"
+    fail "Correction and undo" "no site with stock, or no reason code"
   fi
 fi
 
@@ -249,7 +253,7 @@ fi
 # ── 7. Optional cleanup ─────────────────────────────────────────────────
 if [[ "$CLEANUP" == "1" ]]; then
   section "Cleanup"
-  echo "  (nothing to clean — adjust-stock round-trip already restored stock)"
+  echo "  (nothing to clean: the correction was undone)"
 fi
 
 # ── Summary ─────────────────────────────────────────────────────────────

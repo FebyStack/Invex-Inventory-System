@@ -1,0 +1,40 @@
+const deviceModel = require('../models/deviceModel');
+const sessionModel = require('../models/sessionModel');
+const realtimeService = require('../services/realtimeService');
+const { setSession, signedIn } = require('./authController');
+const { toId } = require('../src/utils/ids');
+const { logActivity } = require('../src/utils/logger');
+const { withTransaction, HttpError } = require('../src/utils/transaction');
+
+/** POST /api/devices { name, location_id }: this browser becomes a shared device; the admin's own session in it ends. */
+exports.create = async (req, res) => {
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  if (!name || name.length > 60) throw new HttpError(400, 'Give this device a name of at most 60 characters.', { code: 'INVALID_NAME' });
+  const { device, session, ended } = await withTransaction(async (client) => {
+    const made = await deviceModel.create(client, { name, location_id: toId(req.body.location_id), created_by: req.user.id });
+    if (!made) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
+    return {
+      device: made,
+      session: await sessionModel.create({ deviceId: made.id }, req.get('user-agent'), client),
+      ended: await sessionModel.end(req.user.id, { id: req.sessionId }, client),
+    };
+  });
+  realtimeService.closeSessions(ended);
+  void logActivity(req.user.id, 'SHARE_DEVICE', 'devices', device.id, { name }, device.location_id);
+  const user = await sessionModel.findUser(session.id);
+  setSession(req, res, session.token, user);
+  return res.status(201).json({ ...signedIn({ id: session.id, user }), data: device });
+};
+
+/** GET /api/devices */
+exports.list = async (req, res) => res.json({ success: true, data: await deviceModel.list() });
+
+/** DELETE /api/devices/:id: signed out at once. What it still holds it hands over (syncController.handover). */
+exports.remove = async (req, res) => {
+  const id = toId(req.params.id);
+  const removed = id && await withTransaction((client) => deviceModel.revoke(client, id));
+  if (!removed) throw new HttpError(404, 'That device is already removed.');
+  realtimeService.closeSessions(removed.ended);
+  void logActivity(req.user.id, 'REMOVE_DEVICE', 'devices', id, { name: removed.name }, removed.location_id);
+  return res.json({ success: true, message: 'Device removed.' });
+};

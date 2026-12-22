@@ -102,23 +102,13 @@ test('a key belongs to the user who sent it', async () => {
   assert.equal(await stockAt(ids.widget, ids.storeA), start + 2);
 });
 
-test('transfers, stock import and quick edits are covered too', async () => {
-  const cases = [
-    ['/transfers', { product_id: ids.gadget, from_location_id: ids.storeA, to_location_id: ids.storeB, quantity: 1 }, -1],
-    ['/locations/import-stock', { product_id: ids.gadget, allocations: [{ location_id: ids.storeA, quantity: 6 }] }, 6],
-  ];
-  for (const [url, body, change] of cases) {
-    const start = await stockAt(ids.gadget, ids.storeA);
-    const key = randomUUID();
-    const first = await post(url, body, key);
-    assert.ok(first.status < 300, `${url}: ${JSON.stringify(first.body)}`);
-    assert.equal((await post(url, body, key)).body.duplicate, true, url);
-    assert.equal(await stockAt(ids.gadget, ids.storeA), start + change, url);
-  }
+test('transfers are covered too', async () => {
+  const start = await stockAt(ids.gadget, ids.storeA);
   const key = randomUUID();
-  const edit = { changes: [{ location_id: ids.storeA, target_quantity: 20 }] };
-  assert.equal((await post(`/products/${ids.gadget}/adjust-stock`, edit, key)).status, 200);
-  assert.equal((await post(`/products/${ids.gadget}/adjust-stock`, edit, key)).body.duplicate, true);
+  const body = { product_id: ids.gadget, from_location_id: ids.storeA, to_location_id: ids.storeB, quantity: 1 };
+  assert.equal((await post('/transfers', body, key)).status, 201);
+  assert.equal((await post('/transfers', body, key)).body.duplicate, true);
+  assert.equal(await stockAt(ids.gadget, ids.storeA), start - 1);
 });
 
 test('requests without a key work as before, and a malformed key is refused', async () => {

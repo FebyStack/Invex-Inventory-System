@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const userModel = require('../models/userModel');
 const sessionModel = require('../models/sessionModel');
 const signInTryModel = require('../models/signInTryModel');
+const pinService = require('../services/pinService');
 const supabaseAuth = require('../services/supabaseAuthService');
 const realtimeService = require('../services/realtimeService');
 const config = require('../src/config/env');
@@ -25,6 +26,11 @@ const cookieOptions = (req) => ({ httpOnly: true, sameSite: 'strict', path: '/ap
 const OLD_PATH = '/api/auth';
 const clearSession = (req, res) => {
   for (const path of ['/api', OLD_PATH]) res.clearCookie(COOKIE, { ...cookieOptions(req), path });
+};
+/** Gives this browser its session. A shared device keeps it until it is removed, for as long as a browser keeps any cookie. */
+const setSession = (req, res, token, user) => {
+  res.cookie(COOKIE, token, { ...cookieOptions(req), maxAge: (user.device ? 400 : 30) * 24 * 60 * 60 * 1000 });
+  res.clearCookie(COOKIE, { ...cookieOptions(req), path: OLD_PATH });
 };
 const cookieToken = (req) => /(?:^|;\s*)invex_session=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 
@@ -79,12 +85,19 @@ async function tryPassword(req, res, user, typed, password) {
 
 exports.cookieToken = cookieToken;
 exports.clearSession = clearSession;
+exports.setSession = setSession;
+exports.signedIn = signedIn;
 
 exports.login = async (req, res) => {
   const { username, email, password } = req.body;
   const typed = [username, email].find((value) => typeof value === 'string' && value.trim())?.trim();
   if (!typed || typeof password !== 'string' || !password) {
     return res.status(400).json({ success: false, message: 'Enter your username or email, and your password.' });
+  }
+
+  const token = cookieToken(req);
+  if (token && (await sessionModel.findByToken(token))?.user.device) {
+    return res.status(409).json({ success: false, code: 'SHARED_DEVICE', message: 'This is a shared device. An admin can remove it under Shared iPads.' });
   }
 
   const user = await userModel.findForSignIn(typed);
@@ -95,32 +108,37 @@ exports.login = async (req, res) => {
     return res.status(403).json({ success: false, code: 'ACCOUNT_DISABLED', message: 'This account is disabled. Ask an admin.' });
   }
 
-  const { id, token } = await sessionModel.create(user.id, req.get('user-agent'));
-  res.cookie(COOKIE, token, { ...cookieOptions(req), maxAge: 30 * 24 * 60 * 60 * 1000 });
-  res.clearCookie(COOKIE, { ...cookieOptions(req), path: OLD_PATH });
+  const session = await sessionModel.create({ userId: user.id }, req.get('user-agent'));
+  setSession(req, res, session.token, user);
   void logActivity(user.id, 'LOGIN', 'users', user.id, {
     username: user.username,
     full_name: user.full_name,
     message: 'User logged in successfully.',
   });
-  return res.json(signedIn({ id, user: sessionModel.toUser(user) }));
+  return res.json(signedIn({ id: session.id, user: sessionModel.toUser(user) }));
 };
 
 /** POST /api/auth/refresh: a new access token for the session in the cookie. The cookie stays: tabs share it. */
 exports.refresh = async (req, res) => {
   const token = cookieToken(req);
   const session = token && await sessionModel.use(token);
-  if (session) return res.json(signedIn(session));
+  if (session) {
+    if (session.user.device) setSession(req, res, token, session.user);
+    return res.json(signedIn(session));
+  }
   const { code } = await sessionModel.whyClosed(token);
   // Someone else ended it: the device needs the cookie once more, to hand over what it still holds (syncController).
   if (code !== 'SESSION_ENDED') clearSession(req, res);
   return res.status(401).json({ success: false, code: code || 'NO_SESSION', message: CLOSED[code] || 'Please sign in.' });
 };
 
-/** POST /api/auth/logout: always 200, so signing out never leaves someone stuck on a signed-in screen. */
+/** POST /api/auth/logout: always 200, so signing out never leaves someone stuck on a signed-in screen. Not on a shared device. */
 exports.logout = async (req, res) => {
   const token = cookieToken(req);
   try {
+    if (token && (await sessionModel.findByToken(token))?.user.device) {
+      return res.status(403).json({ success: false, code: 'SHARED_DEVICE', message: 'This is a shared device. An admin can remove it under Shared iPads.' });
+    }
     const ended = token && await sessionModel.endByToken(token);
     if (ended) {
       realtimeService.closeSessions([ended.id]);
@@ -160,6 +178,13 @@ exports.changePassword = async (req, res) => {
   realtimeService.closeSessions(ended);
   void logActivity(user.id, 'CHANGE_PASSWORD', 'users', user.id);
   return res.json({ success: true, message: 'Password changed. Your other devices were signed out.' });
+};
+
+/** PUT /api/auth/pin { pin }: my own, for shared devices. */
+exports.setPin = async (req, res) => {
+  await pinService.setPin(req.user, req.body.pin ?? undefined);
+  void logActivity(req.user.id, 'SET_PIN', 'users', req.user.id);
+  return res.json({ success: true, message: 'PIN saved.' });
 };
 
 /** GET /api/auth/sessions: the devices I am signed in on. */

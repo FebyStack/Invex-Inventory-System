@@ -89,13 +89,14 @@ after it, in name order.
 | 019 | Roles `admin` and `staff`, `sessions`, `sign_in_tries`, disabled accounts, alerts per site, one code per product |
 | 020 | Records from devices: `submissions.result`, what a stock out was for, `stock_reviews` for what an admin has to look at. Drops the two order procedures and `fn_calculate_order_total` |
 | 021 | Products: strength, form, maker, photos (`product_photos`), barcodes (`product_barcodes`), the count of photo readings (`photo_reads`). `fn_product_label`: name and strength together. New products track expiry unless told otherwise |
+| 022 | Undo (who, when, why), shared devices (`devices`), PINs (`users.pin_hash`), which device made a record, the reviews `person` and `no_barcode` |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
 
 **019 and 020 each go live together with the code that uses them**: older code reads a column 019 removes, and calls the
 procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
-**021 goes first, then its code**, which reads the new columns. Products from before it have no photos until an admin adds them.
+**021 and 022 go first, then their code**, which reads the new columns. Products from before it have no photos until an admin adds them.
 
 ### Stored procedures
 
@@ -105,11 +106,11 @@ does, so a refusal undoes everything.
 | Procedure | Used by |
 |---|---|
 | `sp_transfer_stock` | `POST /api/transfers` |
-| `sp_adjust_stock` | `POST /api/adjustments`, the quick stock edits on the Products page, stock import on the Sites page, an approved write-off |
+| `sp_adjust_stock` | `POST /api/adjustments`, an approved write-off |
 | `sp_soft_delete_product` | `DELETE /api/products/:id` |
 
 Stock in and stock out are saved in JavaScript (`backend/services/records`), because each line names its lots. So are
-undoing an order or an adjustment and the CSV product import (`backend/src/models/stockModel.js`).
+undoing a record and the CSV product import (`backend/src/models/stockModel.js`).
 
 ### Audit trail
 
@@ -144,6 +145,22 @@ Stock in and stock out are saved on the device first and sent with `POST /api/sy
 
 `GET /api/sync/snapshot` is all a device may keep: the products (with their barcodes) and lots of one site, no prices or suppliers. A new kind
 of record is a file in `backend/services/records` with `capability`, `validate` and `apply`, registered in its `index.js`.
+
+## Finding a product, undo and shared iPads
+
+- **Scan.** `POST /api/scan/code` finds the product of a barcode. `POST /api/scan/photo` has Groq read a photo of the box and
+  compares name and strength with the products (`backend/services/matchService.js`). It names one product only when both are
+  certainly the same; otherwise it gives up to three to pick from, or none. For a controlled product only the barcode counts.
+  Neither the photo nor what was read is kept.
+- **Undo.** `GET /api/records` lists everything that moved stock. `POST /api/records/:kind/:id/undo` puts the pieces back into
+  the lots they came from, once. Staff undo their own for 5 minutes, admins anything. What has been used since cannot be
+  undone: count it instead. Transfers cannot be undone.
+- **Shared iPads.** An admin turns a browser into a device of one site with `POST /api/devices`. It stays signed in until
+  an admin removes it, and may call only the routes listed in `backend/middleware/authMiddleware.js`.
+- **PIN.** On a shared iPad each record names a person, with their 4-digit PIN encrypted for that record only
+  (`backend/src/utils/pinBox.js`; the key comes from `JWT_SECRET`, so a new secret makes waiting PINs unreadable). Five
+  wrong ones lock the person for 15 minutes. A record made without a connection is saved even when its PIN is wrong; an
+  admin then sees "person not confirmed".
 
 ## Tests
 

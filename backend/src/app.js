@@ -50,9 +50,10 @@ app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
-// Before the parser below: these sign people in first and then read more than it allows (500 KB; 6 MB with photos).
+// Before the parser below: these sign people in first and then read more than it allows (500 KB; 6 MB with photos, 3 MB with one).
 app.use('/api/sync', require('../routes/syncRoute'));
 app.use('/api/products', require('../routes/productRoute'));
+app.use('/api/scan', require('../routes/scanRoute'));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -100,10 +101,11 @@ app.get('/api/health', (req, res) => {
 app.use('/api', authenticate, requireAssignedLocation);
 
 // Forms that move stock: a repeat of the same submission is saved once.
-app.use(['/api/adjustments', '/api/transfers', '/api/locations', '/api/import', '/api/reviews'], submitOnce);
+app.use(['/api/adjustments', '/api/transfers', '/api/import', '/api/reviews', '/api/records'], submitOnce);
 
 app.use('/api/categories', categoryRoutes);
 app.use('/api/suppliers', supplierRoutes);
+app.use('/api/records', require('../routes/recordRoute'));
 app.use('/api/orders', orderRoutes);
 app.use('/api/reviews', require('../routes/reviewRoute'));
 app.use('/api/batches', batchRoutes);
@@ -113,6 +115,7 @@ app.use('/api/locations', locationRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api', importExportRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/devices', require('../routes/deviceRoute'));
 app.use('/api/reason-codes', reasonCodeRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/dashboard', dashboardRoutes);

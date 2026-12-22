@@ -1,16 +1,14 @@
 const productModel = require('../models/productModel');
 const stockModel = require('../src/models/stockModel');
 const locationModel = require('../models/locationModel');
-const reasonCodeModel = require('../models/reasonCodeModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { can } = require('../src/utils/capabilities');
-const { siteId } = require('../src/utils/ids');
 const { requireId, wholeNumber } = require('../src/utils/input');
 const { SIDES, readFields, readPhotos, readBarcodes, packSize } = require('../src/utils/productInput');
 const { readPhoto } = require('../src/utils/jpeg');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
-const { callProcedure, call } = require('../src/utils/callProcedure');
+const { callProcedure } = require('../src/utils/callProcedure');
 const photoModel = require('../models/productPhotoModel');
 const barcodeModel = require('../models/productBarcodeModel');
 const { readBox } = require('../services/photoReadService');
@@ -286,176 +284,6 @@ exports.deleteProduct = async (req, res, next) => {
 
     notificationService.requestScan();
     return res.json({ success: true, message: 'Product deleted successfully.' });
-  } catch (err) {
-    return next(err);
-  }
-};
-
-/**
- * POST /api/products/:id/set-stock
- * Body: { target_quantity: number, location_id?: number }
- *
- * Sets the product's total on-hand quantity to `target_quantity` (without `sites.all`: the quantity at the person's
- * own site). The delta is applied as a single stock adjustment at the chosen site, or at the one currently holding
- * the most stock if none was supplied. The adjustment is recorded under an auto-created MANUAL_EDIT reason code so
- * the audit trail stays intact.
- *
- * Returns 409 if one site can't absorb the delta (e.g. the total must drop to 0 but the chosen site only holds part
- * of the stock). In that case the user has to redistribute via the Adjustments page.
- */
-exports.setStock = async (req, res, next) => {
-  try {
-    const productId = requireId(req.params.id, 'product');
-    const { target_quantity: targetRaw, location_id: requestedLocation } = req.body || {};
-    const targetQuantity = wholeNumber(targetRaw, 'The total');
-
-    // Permission checks happen here, before the transaction opens.
-    const scope = scopeLocation(req, res, requestedLocation);
-    if (!scope) return;
-
-    const product = await productModel.getProductById(productId, can(req.user.role, 'sites.all') ? null : scope.locationId);
-    if (!product) {
-      return res.status(404).json({ success: false, message: 'Product not found.' });
-    }
-
-    const currentTotal = Number(product.total_stock);
-    const delta = targetQuantity - currentTotal;
-    if (delta === 0) {
-      return res.json({ success: true, message: 'No change.', data: { delta: 0 } });
-    }
-
-    const locationId = scope.locationId ?? await stockModel.getPrimaryLocationId(productId);
-    if (!locationId) {
-      return res.status(409).json({ success: false, message: 'This product is not at any site yet. Choose a site for its first stock.' });
-    }
-
-    const reason = await reasonCodeModel.ensure('MANUAL_EDIT');
-    const adjustmentType = delta > 0 ? 'INCREASE' : 'DECREASE';
-    const quantityChange = Math.abs(delta);
-
-    const adjustmentId = await withTransaction(async (client) => {
-      const [{ quantity: available }] = await stockModel.lockStock(client, [productId], [locationId]);
-      if (available + delta < 0) {
-        throw new HttpError(409, `The chosen site only holds ${available} units. Use the Adjustments page to change stock at more than one site.`);
-      }
-
-      // sp_adjust_stock saves the adjustment, moves the stock and keeps the batches in step.
-      const { p_adjustment_id } = await call(client, 'sp_adjust_stock', [
-        productId, locationId, adjustmentType, quantityChange, reason.id, req.user.id,
-        `Total stock set to ${targetQuantity} from Products page (was ${currentTotal}).`, null, null, null,
-      ]);
-      return p_adjustment_id;
-    });
-
-    void logActivity(req.user.id, `STOCK_${adjustmentType}`, 'products', productId, {
-      via: 'set-stock',
-      target_quantity: targetQuantity,
-      previous_total: currentTotal,
-      delta,
-      location_id: locationId,
-    }, locationId);
-    notificationService.requestScan();
-
-    return res.json({
-      success: true,
-      data: {
-        product_id: productId,
-        location_id: locationId,
-        delta,
-        target_quantity: targetQuantity,
-        adjustment_id: adjustmentId,
-      },
-    });
-  } catch (err) {
-    return next(err);
-  }
-};
-
-/**
- * POST /api/products/:id/adjust-stock
- * Body: { changes: [{ location_id, target_quantity }, ...] }
- *
- * Applies per-location stock changes in a single transaction. For each
- * change, calculates the delta between the location's current quantity
- * and the requested target, then creates an INCREASE or DECREASE stock
- * adjustment for that location. Rolls back the whole batch if any single
- * change is invalid (negative target, insufficient stock to decrement,
- * etc.), so partial saves never happen.
- *
- * Unlike `setStock`, this endpoint never picks a primary location —
- * every change is location-scoped. Suited for the per-location editor on
- * the Products page.
- */
-exports.adjustStock = async (req, res, next) => {
-  try {
-    const productId = requireId(req.params.id, 'product');
-    const changes = Array.isArray(req.body && req.body.changes) ? req.body.changes : [];
-    if (changes.length === 0) {
-      return res.status(400).json({ success: false, message: 'No changes supplied.' });
-    }
-
-    // Validate every entry up front so we don't open a transaction for
-    // input we'll reject anyway.
-    const normalized = [];
-    for (const c of changes) {
-      const locationId = siteId(c && c.location_id);
-      if (!locationId) {
-        return res.status(400).json({ success: false, message: 'Each change needs a valid location_id.' });
-      }
-      const target = wholeNumber(c.target_quantity, 'The total');
-      // Every row's location must be in scope for the caller.
-      const rowScope = scopeLocation(req, res, locationId);
-      if (!rowScope) return;
-      normalized.push({ location_id: locationId, target_quantity: target });
-    }
-
-    const product = await productModel.getProductById(productId);
-    if (!product) {
-      return res.status(404).json({ success: false, message: 'Product not found.' });
-    }
-
-    // Adjustments are categorized as MANUAL_EDIT without forcing the operator to pick a reason.
-    const reason = await reasonCodeModel.ensure('MANUAL_EDIT');
-
-    const applied = await withTransaction(async (client) => {
-      const done = [];
-      // Read the current quantities under row locks so concurrent edits don't race each other.
-      const rows = await stockModel.lockStock(client, [productId], normalized.map((c) => c.location_id));
-      const current = new Map(rows.map((r) => [r.location_id, r.quantity]));
-      for (const change of normalized) {
-        const currentQty = current.get(change.location_id);
-        const delta = change.target_quantity - currentQty;
-        if (delta === 0) continue;
-        current.set(change.location_id, change.target_quantity);
-
-        const adjustmentType = delta > 0 ? 'INCREASE' : 'DECREASE';
-        const quantityChange = Math.abs(delta);
-
-        // sp_adjust_stock saves the adjustment, moves the stock and keeps the batches in step.
-        const { p_adjustment_id } = await call(client, 'sp_adjust_stock', [
-          productId, change.location_id, adjustmentType, quantityChange, reason.id, req.user.id,
-          `Set to ${change.target_quantity} from Products page (was ${currentQty}).`, null, null, null,
-        ]);
-
-        done.push({
-          location_id: change.location_id,
-          delta,
-          target_quantity: change.target_quantity,
-          adjustment_id: p_adjustment_id,
-        });
-      }
-      return done;
-    });
-
-    if (applied.length > 0) {
-      void logActivity(req.user.id, 'ADJUST_STOCK_BATCH', 'products', productId, {
-        via: 'products-page',
-        applied,
-      });
-      notificationService.requestScan();
-    }
-
-    return res.json({ success: true, data: { product_id: productId, applied } });
   } catch (err) {
     return next(err);
   }

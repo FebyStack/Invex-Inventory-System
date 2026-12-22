@@ -164,9 +164,6 @@ req('Products', 'Change it – staff token (409)', 'PUT', '/products/{{productId
 req('Products', 'Get product stock', 'GET', '/products/{{productId}}/stock', 200)
 req('Products', 'Update product', 'PUT', '/products/{{productId}}', 200,
     {'name': f'Postman Product {RUN} (edited)', 'unit_price': 27.75, 'reorder_level': 100000})  # forces a low-stock alert
-req('Products', 'Set product stock', 'POST', '/products/{{productId}}/set-stock', 200, {'target_quantity': 60})
-req('Products', 'Adjust product stock per site', 'POST', '/products/{{productId}}/adjust-stock', 200,
-    {'changes': [{'location_id': '{{locationId}}', 'target_quantity': 70}]})
 req('Products', 'Product history', 'GET', '/products/{{productId}}/history', 200)
 
 # ── Batches ──
@@ -209,6 +206,11 @@ req('Stock in and out', 'What a device keeps of one site', 'GET', '/sync/snapsho
 req('Stock in and out', 'Hand over records – still signed in (409 in the Postman app, 401 without the cookie)', 'POST', '/sync/handover',
     [401, 409], {'device_time': NOW, 'records': []}, token=None)
 
+# ── Scan: nothing is saved ──
+req('Scan', 'A barcode', 'POST', '/scan/code', 200, {'code': f'PM-{RUN}'}, token='staffToken')
+req('Scan', 'An unknown barcode (404)', 'POST', '/scan/code', 404, {'code': f'UNKNOWN-{RUN}'}, token='staffToken')
+req('Scan', 'A photo (503 without a Groq key)', 'POST', '/scan/photo', [200, 503], {'photo': JPEG}, token='staffToken')
+
 # ── Reviews ──
 req('Reviews', 'How many wait', 'GET', '/reviews/count', 200)
 req('Reviews', 'List waiting write-offs', 'GET', '/reviews', 200, query={'status': 'waiting', 'kind': 'write_off'},
@@ -220,8 +222,6 @@ req('Reviews', 'Approve again (409)', 'POST', '/reviews/{{reviewId}}/decide', 40
 # ── Orders: the saved stock ins and stock outs ──
 req('Orders', 'Get all orders', 'GET', '/orders', 200)
 req('Orders', 'Get order by id', 'GET', '/orders/{{orderId}}', 200)
-req('Orders', 'Update order', 'PUT', '/orders/{{orderId}}', 200,
-    {'reference_no': f'PM-REF-{RUN}', 'notes': 'Edited by Postman'})
 
 # ── Transfers ──
 req('Transfers', 'Create transfer', 'POST', '/transfers', 201,
@@ -243,10 +243,23 @@ req('Adjustments', 'Create adjustment – no reason code (400)', 'POST', '/adjus
 req('Adjustments', 'Get all adjustments', 'GET', '/adjustments', 200)
 req('Adjustments', 'Get adjustment by id', 'GET', '/adjustments/{{adjustmentId}}', 200)
 
-# ── Stock import, file import and export ──
-req('Import - Export', 'Import stock into sites', 'POST', '/locations/import-stock', [200, 201],
-    {'product_id': '{{productId}}', 'allocations': [{'location_id': '{{locationId2}}', 'quantity': 5}],
-     'notes': 'Postman import'})
+req('Adjustments', 'Create adjustment – staff token (403)', 'POST', '/adjustments', 403,
+    {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE', 'quantity_change': 1,
+     'reason_code_id': '{{reasonCodeId}}'}, token='staffToken')
+
+# ── Records and undo ──
+req('Records', 'List records', 'GET', '/records', 200, token='staffToken')
+req('Records', 'Undo a record of somebody else – staff token (403)', 'POST', '/records/correction/{{adjustmentId}}/undo', 403, {},
+    token='staffToken')
+req('Records', 'Undo a correction', 'POST', '/records/correction/{{adjustmentId}}/undo', 200, {})
+req('Records', 'Undo it again (409)', 'POST', '/records/correction/{{adjustmentId}}/undo', 409, {})
+
+# ── Shared devices ── (making one would sign the admin out: its session becomes the device's)
+req('Shared devices', 'List shared devices', 'GET', '/devices', 200)
+req('Shared devices', 'List shared devices – staff token (403)', 'GET', '/devices', 403, token='staffToken')
+req('Shared devices', 'Set my PIN – too easy (400)', 'PUT', '/auth/pin', 400, {'pin': '1234'}, token='staffToken')
+
+# ── File import and export ──
 req('Import - Export', 'Import products (upload CSV)', 'POST', '/import/products', 200,
     form=[{'key': 'file', 'type': 'file', 'src': 'fixtures/products-import.csv'}],
     script=("if (pm.response.code === 200) { const b = pm.response.json(); const rows = (b.data && (b.data.rows || b.data)) "
@@ -287,8 +300,6 @@ req('Activity Logs', 'Activity logs – staff token (403)', 'GET', '/activity-lo
 # ── Clean-up (soft deletes; accounts are disabled, never deleted) ──
 req('Clean-up', 'Delete product – staff token (403)', 'DELETE', '/products/{{productId}}', 403, token='staffToken')
 req('Clean-up', 'Delete transfer', 'DELETE', '/transfers/{{transferId}}', 200)
-req('Clean-up', 'Delete adjustment', 'DELETE', '/adjustments/{{adjustmentId}}', 200)
-req('Clean-up', 'Delete order', 'DELETE', '/orders/{{orderId}}', 200)
 req('Clean-up', 'Delete batch', 'DELETE', '/batches/{{batchId}}', 200)
 req('Clean-up', 'Delete product', 'DELETE', '/products/{{productId}}', 200)
 req('Clean-up', 'Delete reason code', 'DELETE', '/reason-codes/{{reasonCodeId}}', 200, token=BOSS)

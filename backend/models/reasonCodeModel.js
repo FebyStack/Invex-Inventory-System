@@ -76,21 +76,7 @@ const softDelete = async (id) => {
   return result.rows[0] || null;
 };
 
-// The codes Invex itself records.
-const SYSTEM_CODES = {
-  RECEIVE: { description: 'Stock received at a site', adjustment_type: 'INCREASE' },
-  MANUAL_EDIT: { description: 'Stock total edited from the Products page', adjustment_type: 'BOTH' },
-};
-
-/** Return the active reason code for one of SYSTEM_CODES, creating it on first use. */
-const ensure = async (code) => {
-  const existing = (await getAll()).find((r) => r.code === code);
-  return existing || create({ code, ...SYSTEM_CODES[code] });
-};
-
 module.exports = {
-  SYSTEM_CODES,
-  ensure,
   getAll,
   getById,
   codeExists,

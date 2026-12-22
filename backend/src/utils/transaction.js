@@ -1,5 +1,5 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
-const { pool, actor, SET_ACTOR } = require('../config/db');
+const { pool, actor, setActor } = require('../config/db');
 
 /**
  * An expected failure with a ready HTTP answer, e.g. `throw new HttpError(404, 'Batch not found.')`.
@@ -15,19 +15,20 @@ class HttpError extends Error {
   }
 }
 
-/** The keyed submission this request carries: { userId, key, hash, saved } (set by backend/middleware/submitOnce.js). */
+/** The keyed submission this request carries: { userId, deviceId, key, hash, saved } (set by backend/middleware/submitOnce.js). */
 const submission = new AsyncLocalStorage();
 
 /**
- * Claim the submission's key inside its transaction. A repeat sent at the same moment waits on the primary key until
+ * Claim the submission's key inside its transaction. A repeat sent at the same moment waits on the unique key until
  * the first one commits (then it is a duplicate) or rolls back (then it goes ahead).
  */
-const claimSubmission = async (client, { userId, key, hash }) => {
+const claimSubmission = async (client, { userId, deviceId, key, hash }) => {
   const claimed = await client.query(
-    'INSERT INTO invex.submissions (user_id, key, request_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [userId, key, hash]);
+    'INSERT INTO invex.submissions (user_id, device_id, key, request_hash) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
+    [userId, deviceId, key, hash]);
   if (claimed.rowCount === 1) return;
   const { rows: [first] } = await client.query(
-    'SELECT request_hash FROM invex.submissions WHERE user_id = $1 AND key = $2', [userId, key]);
+    'SELECT request_hash FROM invex.submissions WHERE (user_id = $1 OR device_id = $2) AND key = $3', [userId, deviceId, key]);
   if (first.request_hash === hash) throw new HttpError(200, 'Already saved.', { success: true, duplicate: true });
   throw new HttpError(409, 'Your first try was already saved, so this change was not. Close this form and check the records.',
     { code: 'ALREADY_SAVED' });
@@ -51,9 +52,9 @@ const withTransaction = async (work) => {
   let rollbackError;
   try {
     await client.query('BEGIN');
-    // The signed-in user becomes the author of every audit row this transaction writes.
-    const userId = actor.getStore();
-    if (userId != null) await client.query(SET_ACTOR, [String(userId)]);
+    // Whoever sent the request becomes the author of every audit row this transaction writes.
+    const who = actor.getStore();
+    if (who) await setActor(client, who);
     if (sent && !sent.saved) await claimSubmission(client, sent);
     const result = await work(client);
     await client.query('COMMIT');

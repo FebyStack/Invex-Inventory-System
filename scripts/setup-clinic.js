@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
- * Sets up the clinic on a database that has every migration: its sites, the reason codes Invex records itself, and the
- * one super admin. Safe to run again: it updates names and never makes a second super admin.
+ * Sets up the clinic on a database that has every migration: its sites and the one super admin. Safe to run again: it updates names and never makes a second super admin.
  *
  *   cp clinic.setup.example.json clinic.setup.json    # then fill it in; git ignores it
  *   node scripts/setup-clinic.js [file]               # shows which database it would write to, changes nothing
@@ -19,7 +18,6 @@ const config = require('../backend/src/config/env');
 const { query, pool } = require('../backend/src/config/db');
 const { createAccount } = require('../backend/services/accountService');
 const { emailTaken } = require('../backend/models/userModel');
-const reasonCodeModel = require('../backend/models/reasonCodeModel');
 const { validatePassword } = require('../backend/src/utils/passwordPolicy');
 const { withTransaction } = require('../backend/src/utils/transaction');
 
@@ -96,7 +94,6 @@ async function main() {
       await client.query('UPDATE invex.users SET full_name = $2 WHERE id = $1', [existing.id, owner.full_name]);
     }
   });
-  for (const code of Object.keys(reasonCodeModel.SYSTEM_CODES)) await reasonCodeModel.ensure(code);
   if (!existing) await createAccount({ ...owner, password, role: 'super_admin', location_id: null });
 
   console.log(existing ? `Done. The super admin is still ${existing.username}; the password was not changed.`

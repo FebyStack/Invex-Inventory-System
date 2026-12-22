@@ -22,6 +22,9 @@ router.post('/', asyncHandler(userController.createUser));
 // PUT    /api/users/:id
 router.put('/:id', asyncHandler(userController.updateUser));
 
+// PUT    /api/users/:id/pin        (for shared devices; null removes it)
+router.put('/:id/pin', asyncHandler(userController.setPin));
+
 // The devices an account is signed in on
 router.get('/:id/sessions', asyncHandler(userController.getSessions));
 router.delete('/:id/sessions', asyncHandler(userController.endAllSessions));

@@ -15,10 +15,4 @@ router.get('/', asyncHandler(orderController.getAllOrders));
 // GET    /api/orders/:id
 router.get('/:id', asyncHandler(orderController.getOrderById));
 
-// PUT    /api/orders/:id          (reference and notes of a saved order: the same right as undoing it)
-router.put('/:id', requireCan('records.undo'), asyncHandler(orderController.updateOrder));
-
-// DELETE /api/orders/:id
-router.delete('/:id', requireCan('records.undo'), asyncHandler(orderController.deleteOrder));
-
 module.exports = router;

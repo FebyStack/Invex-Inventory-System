@@ -1,9 +1,7 @@
 const { HttpError } = require('../../src/utils/transaction');
+const { isDate } = require('../../src/utils/input');
 const { manilaToday } = require('../askTime');
-const { invalid, readItems, openStock, lotsNamed, saveOrder, showDate } = require('./stock');
-
-const isDate = (value) => typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value)
-  && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
+const { invalid, readItems, openStock, readCodes, lotsNamed, saveOrder, showDate } = require('./stock');
 
 const validate = (data) => ({
   items: readItems(data, ({ expiry = null }, item) => {
@@ -30,7 +28,7 @@ async function apply(client, { user, record, mode, now }) {
   const live = mode === 'live';
   const today = manilaToday(live ? now : record.made_at);
   const stock = await openStock(client, record.location_id, items);
-  const reviews = [];
+  const reviews = await readCodes(client, items, stock, live);
 
   for (const line of items) {
     const { product_id, expiry, quantity, item } = line;

@@ -1,7 +1,7 @@
 const { HttpError } = require('../../src/utils/transaction');
 const { toId } = require('../../src/utils/ids');
 const { manilaToday } = require('../askTime');
-const { invalid, readText, readItems, openStock, pieces, lotsNamed, saveOrder, showDate, shown } = require('./stock');
+const { invalid, readText, readItems, openStock, readCodes, pieces, lotsNamed, saveOrder, showDate, shown } = require('./stock');
 
 // Used and other leave the stock at once. Damaged and expired stay in it until an admin approves the write-off.
 const MOVES = ['used', 'other'];
@@ -84,7 +84,7 @@ async function apply(client, { user, record, mode, now, approver }) {
   const stock = await openStock(client, record.location_id, items);
   if (!moves) await leaveOutReported(client, record.location_id, stock);
 
-  const reviews = [];
+  const reviews = await readCodes(client, items, stock, live);
   const pick = (line) => {
     const product = stock.get(line.product_id);
     const chosen = product.lots.find((l) => l.id && l.id === line.batch_id) || (line.lot && lotsNamed(product, line.lot)[0]);

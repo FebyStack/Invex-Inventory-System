@@ -39,7 +39,7 @@ const MONEY = ['ask_v_stock_value', 'ask_v_order_value', 'ask_v_suppliers'];
 
 const ACCEPTED = [
   ['staff', 'SELECT product, on_hand FROM invex.ask_v_stock ORDER BY on_hand LIMIT 10;'],
-  ['staff', 'WITH low AS (SELECT product FROM invex.ask_v_stock WHERE on_hand <= reorder_level) SELECT count(*) AS n FROM low ORDER BY n'],
+  ['staff', 'WITH low AS (SELECT product FROM invex.ask_v_stock WHERE on_hand <= low_level) SELECT count(*) AS n FROM low ORDER BY n'],
   ['staff', 'SELECT s.product, b.batch_no FROM invex.ask_v_stock s JOIN invex.ask_v_batches b ON b.product = s.product ORDER BY 1 LIMIT 5'],
   ['staff', 'SELECT extract(month FROM order_date) AS m, count(*) FROM invex.ask_v_orders GROUP BY 1 ORDER BY 1'],
   ['staff', "SELECT on_hand FROM invex.ask_v_stock WHERE product = 'Coke (Zero)' ORDER BY 1"],

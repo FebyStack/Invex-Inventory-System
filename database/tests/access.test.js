@@ -5,7 +5,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { addUser, setStock, signIn } = require('./setup');
+const { addUser, setLevels, setStock, signIn } = require('./setup');
 const { start, routes } = require('./api');
 const { shareDevice, setPin } = require('./pins');
 
@@ -25,11 +25,14 @@ const ROUTES = [
     GET /locations/:id, GET /reports/dashboard, GET /reports/low-stock, GET /dashboard/urgent-batches,
     GET /export/products, GET /export/stock-report, GET /export/movement-log, GET /reason-codes, GET /reason-codes/:id,
     GET /notifications, POST /notifications/read-all, POST /notifications/:id/read, GET /ask, POST /ask,
-    POST /sync, GET /sync/snapshot, GET /reviews, GET /reviews/count, GET /records, POST /records/:kind/:id/undo`],
+    POST /sync, GET /sync/snapshot, GET /reviews, GET /reviews/count, GET /records, POST /records/:kind/:id/undo,
+    GET /restock, GET /restock.pdf, GET /push/key, POST /push/subscribe, DELETE /push/subscribe, POST /push/test`],
   [['staff', 'admin'], 'PUT /auth/pin, POST /transfers, POST /scan/code, POST /scan/photo, PUT /products/:id/barcodes/:barcodeId/pack-size'],
   [['admin'], `POST /adjustments, POST /products, POST /products/read-photos, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
     DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, POST /batches, PUT /batches/:id,
-    DELETE /batches/:id, POST /import/products, POST /import/products/commit, POST /reviews/:id/decide`],
+    DELETE /batches/:id, POST /import/products, POST /import/products/commit, POST /reviews/:id/decide,
+    POST /restock/ordered, POST /restock/orders/:id/cancel, POST /restock/levels, GET /restock/suggestions,
+    POST /labels, GET /labels, GET /labels.pdf, POST /labels/:id/void`],
   [['admin', 'super_admin'], `DELETE /transfers/:id, GET /devices, POST /devices, DELETE /devices/:id, PUT /users/:id/pin,
     GET /reports/expiring, GET /reports/stock-summary, GET /reports/movement-log, GET /export/forecast, GET /forecast,
     GET /forecast/summary, POST /forecast/summary, GET /activity-logs, GET /activity-logs/facets, GET /audit-logs,
@@ -41,8 +44,10 @@ const ROUTES = [
 
 // The whole list for a shared device, whoever holds it. The second ones also need somebody's PIN.
 const SHARED = ['GET /auth/me', 'POST /sync', 'GET /sync/snapshot', 'POST /scan/code', 'POST /scan/photo', 'GET /products/:id/photos/:side',
-  'GET /records', 'GET /reviews', 'GET /reviews/count'];
+  'GET /records', 'GET /reviews', 'GET /reviews/count', 'GET /restock', 'GET /push/key', 'POST /push/subscribe', 'DELETE /push/subscribe'];
 const SHARED_WITH_PIN = ['PUT /products/:id/barcodes/:barcodeId/pack-size', 'POST /records/:kind/:id/undo', 'POST /reviews/:id/decide'];
+
+const OFF = ['AI_NOT_CONFIGURED', 'PUSH_OFF']; // a 503 that says the tests have no keys for it
 
 let t;
 let tokens;
@@ -97,7 +102,7 @@ for (const role of STAFF_UP) {
       const r = await send(tokens[role], route);
       if (roles.includes(role)) {
         assert.ok(![401, 403].includes(r.status), `${route} → ${r.status} ${r.text}`);
-        assert.ok(r.status < 500 || r.body.code === 'AI_NOT_CONFIGURED', `${route} → ${r.status} ${r.text}`);
+        assert.ok(r.status < 500 || OFF.includes(r.body.code), `${route} → ${r.status} ${r.text}`);
       } else {
         assert.equal(r.status, 403, `${route} → ${r.status} ${r.text}`);
         assert.equal(r.body.code, 'NOT_ALLOWED', route);
@@ -114,7 +119,7 @@ test('a shared device: every route answers or refuses as the list says, whoever 
   for (const [route] of ROUTES) {
     const r = await send(ipad.token, route);
     if (SHARED.includes(route)) {
-      assert.ok(![401, 403].includes(r.status) && (r.status < 500 || r.body.code === 'AI_NOT_CONFIGURED'), `${route} → ${r.status} ${r.text}`);
+      assert.ok(![401, 403].includes(r.status) && (r.status < 500 || OFF.includes(r.body.code)), `${route} → ${r.status} ${r.text}`);
     } else if (SHARED_WITH_PIN.includes(route)) {
       assert.deepEqual([r.status, r.body.code], [400, 'WHO_REQUIRED'], route);
     } else {
@@ -160,8 +165,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   // Everything at Store B carries the word SECRET or the number 7777, so one search finds a leak.
   const storeC = (await db.query(`INSERT INTO invex.locations (name, code, type) VALUES ('Store C', 'C', 'store') RETURNING id`)).rows[0].id;
   const reason = (await db.query(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`)).rows[0].id;
-  await db.query('UPDATE invex.products SET reorder_level = 9000 WHERE id = $1', [gadget]);
-  const { results: [{ record: order }] } = (await call(boss, 'POST', '/sync', { device_time: new Date().toISOString(), records: [record('stock_in', storeB,
+    const { results: [{ record: order }] } = (await call(boss, 'POST', '/sync', { device_time: new Date().toISOString(), records: [record('stock_in', storeB,
     { items: [{ product_id: gadget, quantity: 7781, lot: 'SECRET-LOT', expiry: '2099-01-05' }] })] })).body;
   await db.query(`UPDATE invex.orders SET reference_no = 'SECRET-IN', notes = 'SECRET' WHERE id = $1`, [order.id]);
   // Reviews of Store B too: one odd time, one write-off.
@@ -169,9 +173,11 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   const adjustment = await ok('POST', '/adjustments', { product_id: gadget, location_id: storeB, adjustment_type: 'DECREASE',
     quantity_change: 1, reason_code_id: reason, notes: 'SECRET' });
   const transfer = await ok('POST', '/transfers', { product_id: gadget, from_location_id: storeB, to_location_id: storeC, quantity: 2, notes: 'SECRET' });
+  await setLevels(db, gadget, 9000);
   const batch = (await db.query(`SELECT id FROM invex.product_batches WHERE batch_no = 'SECRET-LOT' AND location_id = $1`, [storeB])).rows[0].id;
   await db.query(`UPDATE invex.product_batches SET expiry_date = CURRENT_DATE + 3 WHERE id = $1`, [batch]);
-  await db.query(`INSERT INTO invex.notifications (type, severity, dedup_key, title, body, location_id) VALUES ('LOW_STOCK', 'warning', 'secret', 'SECRET', 'SECRET', $1)`, [storeB]);
+  // A scan after a change above may still run; it leaves a restock alert alone while Store B has something to order.
+  await db.query(`INSERT INTO invex.notifications (type, severity, dedup_key, title, body, location_id) VALUES ('RESTOCK', 'warning', 'secret', 'SECRET', 'SECRET', $1)`, [storeB]);
   const { rows: [{ quantity }] } = await db.query('SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [gadget, storeB]);
   assert.equal(quantity, 7777);
 
@@ -186,7 +192,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   }
   // The same calls do show it to an admin, so the search above looks for the right thing.
   for (const url of ['/orders', '/records', '/reviews', '/adjustments', '/transfers', '/batches', '/batches/expiring', '/notifications', '/locations/summary',
-    '/locations/inventory-matrix', '/export/movement-log', '/export/stock-report', '/dashboard/urgent-batches', `/products/${gadget}/stock`]) {
+    '/locations/inventory-matrix', '/export/movement-log', '/export/stock-report', '/dashboard/urgent-batches', '/restock', `/products/${gadget}/stock`]) {
     assert.ok(seenByAdmin.includes(url), `${url} does not show Store B to an admin`);
   }
 
@@ -196,7 +202,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   }
 
   for (const url of ['/products', '/orders', '/records', '/adjustments', '/batches', '/batches/expiring', `/products/${gadget}/history`,
-    '/reports/dashboard', '/reports/low-stock', '/dashboard/urgent-batches', '/export/products', '/export/stock-report', '/export/movement-log']) {
+    '/reports/dashboard', '/reports/low-stock', '/dashboard/urgent-batches', '/restock', '/export/products', '/export/stock-report', '/export/movement-log']) {
     const other = await call(tokens.staff, 'GET', `${url}?location_id=${storeB}`);
     assert.ok(other.status === 403 ? other.body.code === 'LOCATION_FORBIDDEN' : !/SECRET|7777/.test(other.text), `${url} → ${other.status}`);
     assert.equal((await call(tokens.staff, 'GET', `${url}?location_id=${storeA}`)).status, 200, url);

@@ -12,6 +12,8 @@ const CAPABILITIES = {
   'records.undo': [ADMIN, SUPER_ADMIN], // anyone's, at any time
   'reviews.decide': [ADMIN], // their own write-offs need no second look
   'products.edit': [ADMIN],
+  'restock.order': [ADMIN], // mark as ordered; everyone sees the list
+  'restock.alerts': [STAFF, ADMIN], // gets the hourly restock notification of the sites they see
   'users.staff': [ADMIN, SUPER_ADMIN],
   'users.admins': [SUPER_ADMIN],
   'settings.manage': [SUPER_ADMIN],

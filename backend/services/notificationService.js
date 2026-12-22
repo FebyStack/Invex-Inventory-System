@@ -1,7 +1,10 @@
 const { query, hasDbConfig } = require('../src/config/db');
 const env = require('../src/config/env');
 const notificationModel = require('../models/notificationModel');
+const restockModel = require('../models/restockModel');
+const restockService = require('./restockService');
 const realtimeService = require('./realtimeService');
+const { manilaToday } = require('./askTime');
 
 // ── Email transport (lazy + optional) ─────────────────────────────────
 // nodemailer is optional. If the package isn't installed (or SMTP isn't
@@ -58,17 +61,16 @@ async function sendEmail({ subject, html, text }) {
 // ── Scanners ────────────────────────────────────────────────────────────
 
 async function scanLowStock() {
-  // Each site on its own: a full shelf at one site does not help the other.
+  // Each site on its own: a full shelf at one site does not help the other. Low is what the restock list calls low.
   const { rows } = await query(`
-    SELECT p.id, p.sku, invex.fn_product_label(p.name, p.strength) AS name, p.reorder_level, ps.quantity, l.id AS location_id, l.name AS location_name
-    FROM invex.active_products p
-    JOIN invex.product_stock ps ON ps.product_id = p.id
-    JOIN invex.active_locations l ON l.id = ps.location_id
-    WHERE ps.quantity <= p.reorder_level
+    SELECT p.id, p.sku, invex.fn_product_label(p.name, p.strength) AS name, r.low_level, r.usable, r.state, l.id AS location_id, l.name AS location_name
+    FROM invex.fn_restock() r
+    JOIN invex.products p ON p.id = r.product_id
+    JOIN invex.locations l ON l.id = r.location_id
   `);
 
   return rows.map((r) => {
-    const isOut = r.quantity === 0;
+    const isOut = r.usable === 0;
     const type = isOut ? 'OUT_OF_STOCK' : 'LOW_STOCK';
     return {
       type,
@@ -77,8 +79,8 @@ async function scanLowStock() {
       location_id: r.location_id,
       title: `${isOut ? 'Out of stock' : 'Low stock'} — ${r.name}`,
       body: isOut
-        ? `${r.name} (${r.sku}) is out of stock at ${r.location_name}. Reorder level is ${r.reorder_level}.`
-        : `${r.name} (${r.sku}) is at ${r.quantity} units at ${r.location_name} (reorder level ${r.reorder_level}).`,
+        ? `${r.name} (${r.sku}) is out of stock at ${r.location_name}. Low level is ${r.low_level}.`
+        : `${r.name} (${r.sku}) is at ${r.usable} units at ${r.location_name} (low level ${r.low_level}).`,
       link: '/reports#low-stock',
     };
   });
@@ -190,6 +192,11 @@ async function scan({ silent = false } = {}) {
     } catch (err) {
       console.error('[notifications] upsert failed for', n.dedup_key, err.message);
     }
+  }
+
+  // Between two hourly messages the number in the bell follows what is still to order.
+  for (const site of await restockModel.waiting(manilaToday())) {
+    await notificationModel.retitle(`RESTOCK:${site.location_id}`, restockService.title(site));
   }
 
   // Restocked items and used-up batches leave the bell, and alert again if the problem returns.

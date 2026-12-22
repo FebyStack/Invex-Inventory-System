@@ -1,4 +1,5 @@
 const barcodeModel = require('../models/productBarcodeModel');
+const labelModel = require('../models/labelModel');
 const productModel = require('../models/productModel');
 const snapshotModel = require('../models/snapshotModel');
 const { readBox } = require('../services/photoReadService');
@@ -15,18 +16,29 @@ function siteOf(req, res) {
   return scope?.locationId ?? null;
 }
 
-/** POST /api/scan/code { code, location_id }: the product with this barcode, with what this site has of it. */
+/** A box label (labelModel) as the scan screens show it, or undefined when the code is not one Invex knows. */
+async function boxOf(sent, site) {
+  const code = labelModel.readCode(sent);
+  const found = code && await labelModel.find(code);
+  if (!found) return undefined;
+  const { id, product_id, pieces, pieces_left, status, lot, expiry, location_id, location_name } = found;
+  if (location_id && location_id !== site) throw new HttpError(409, `This box is at ${location_name}.`, { code: 'LABEL_OTHER_SITE', location_name });
+  return { product_id, label: { id, code, pieces, pieces_left, status, lot, expiry } };
+}
+
+/** POST /api/scan/code { code, location_id }: the product with this barcode or box label, with what this site has of it. */
 exports.code = async (req, res) => {
   const site = siteOf(req, res);
   if (!site) return undefined;
-  const { code, lot, expiry } = parseCode(req.body.code);
+  const box = await boxOf(req.body.code, site);
+  const { code, lot, expiry } = box ? box.label : parseCode(req.body.code);
   if (!code) throw new HttpError(400, 'This code could not be read. Scan it again.', { code: 'INVALID_CODE' });
-  const barcode = await barcodeModel.find(code);
+  const barcode = box ? { product_id: box.product_id } : await barcodeModel.find(code);
   if (!barcode) throw new HttpError(404, 'Invex does not know this barcode.', { code: 'UNKNOWN_CODE', barcode: code });
   const { product_id, ...rest } = barcode;
   const snapshot = await snapshotModel.read(site, product_id);
   if (!snapshot) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
-  return res.json({ success: true, product: snapshot.products[0], barcode: rest, lot: { lot, expiry } });
+  return res.json({ success: true, product: snapshot.products[0], barcode: box ? null : rest, lot: { lot, expiry }, label: box?.label ?? null });
 };
 
 /**

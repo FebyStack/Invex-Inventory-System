@@ -1,14 +1,27 @@
 const { HttpError } = require('../../src/utils/transaction');
 const { isDate } = require('../../src/utils/input');
+const labelModel = require('../../models/labelModel');
+const restockModel = require('../../models/restockModel');
 const { manilaToday } = require('../askTime');
-const { invalid, readItems, openStock, readCodes, lotsNamed, saveOrder, showDate } = require('./stock');
+const { invalid, readItems, openStock, openLabels, labelError, readCodes, lotsNamed, saveOrder, showDate } = require('./stock');
 
 const validate = (data) => ({
   items: readItems(data, ({ expiry = null }, item) => {
     if (expiry !== null && expiry !== '' && !isDate(expiry)) throw invalid('Enter a real expiry date.', item);
     return { expiry: expiry || null };
-  }),
+  }, { boxes: true }),
 });
+
+/** A label that cannot come in (again): refused `live`, else an admin looks at it (the review returned). */
+function usedLabel(line, live) {
+  const { status, received_at, location_name, pieces } = line.label;
+  if (live && status === 'void') throw labelError(line, 'LABEL_VOID', 'This label was cancelled.');
+  if (live) {
+    throw labelError(line, 'LABEL_USED', location_name ? `This box was already received on ${showDate(manilaToday(received_at))} at ${location_name}.`
+      : 'This box is on the list twice.', { received_at, location_name });
+  }
+  return { kind: 'label_used', product_id: line.product_id, label_id: line.label.id, quantity: pieces, details: { label_code: line.label_code, received_at, location_name, status } };
+}
 
 /** The new lot, empty; saveOrder puts the pieces in. A deleted lot of that name starts again. */
 async function addLot(client, product, locationId, lot, expiry) {
@@ -28,9 +41,19 @@ async function apply(client, { user, record, mode, now }) {
   const live = mode === 'live';
   const today = manilaToday(live ? now : record.made_at);
   const stock = await openStock(client, record.location_id, items);
+  await openLabels(client, items);
   const reviews = await readCodes(client, items, stock, live);
 
   for (const line of items) {
+    const { label } = line;
+    if (label && label.status !== 'printed') {
+      reviews.push(usedLabel(line, live));
+      continue; // nothing comes in
+    }
+    if (label) {
+      Object.assign(line, { quantity: label.pieces, lot: label.lot || line.lot, expiry: label.expiry || line.expiry });
+      Object.assign(label, { status: 'in_stock', received_at: record.made_at });
+    }
     const { product_id, expiry, quantity, item } = line;
     const product = stock.get(product_id);
     const no = (code, message, extra) => new HttpError(409, message, { code, item, product_id, ...extra });
@@ -60,15 +83,20 @@ async function apply(client, { user, record, mode, now }) {
     }
   }
 
-  const lines = items.map(({ product_id, quantity, lot_used }) => ({ product_id, batch_id: lot_used?.id ?? null, quantity, short: 0 }));
-  const order = await saveOrder(client, 'IN', { user, record, mode, stock, lines });
+  const lines = items.filter((line) => line.quantity)
+    .map(({ product_id, quantity, lot_used, label }) => ({ product_id, batch_id: lot_used?.id ?? null, label_id: label?.id ?? null, quantity, short: 0 }));
+  const order = lines.length ? await saveOrder(client, 'IN', { user, record, mode, stock, lines }) : null;
+  if (order) {
+    await labelModel.receive(client, lines.filter((line) => line.label_id).map(({ label_id: id, batch_id }) => ({ id, batch_id })), record.location_id, record.made_at);
+    await restockModel.receive(client, order.id, record.location_id, record.made_at, lines);
+  }
   return {
     order,
     log: 'CREATE_IN_ORDER',
     reviews,
-    result: { id: order.id, items: items.map(({ product_id, quantity, lot_used }) => {
+    result: { id: order?.id ?? null, items: items.map(({ product_id, quantity, lot_used }) => {
       const { name, on_hand, taken } = stock.get(product_id);
-      return { product_id, name, quantity, short: 0, lots: [{ lot: lot_used?.lot ?? null, expiry: lot_used?.expiry ?? null, quantity }], on_hand: on_hand + taken };
+      return { product_id, name, quantity, short: 0, lots: quantity ? [{ lot: lot_used?.lot ?? null, expiry: lot_used?.expiry ?? null, quantity }] : [], on_hand: on_hand + taken };
     }) },
   };
 }

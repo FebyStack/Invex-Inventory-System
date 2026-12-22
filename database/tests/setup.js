@@ -90,6 +90,10 @@ const setStock = (db, product, location, quantity) => db.query(
   `INSERT INTO invex.product_stock (product_id, location_id, quantity) VALUES ($1, $2, $3)
    ON CONFLICT (product_id, location_id) DO UPDATE SET quantity = EXCLUDED.quantity`, [product, location, quantity]);
 
+/** What counts as low and what to fill up to, at every site that has a stock row of `product` (one, or a list). */
+const setLevels = (db, product, low, fill = low * 2) => db.query(
+  'UPDATE invex.product_stock SET low_level = $2, fill_level = $3 WHERE product_id = ANY($1)', [[product].flat(), low, fill]);
+
 /** Signs a user in without the password step: a session row plus the short-lived token the API expects. */
 async function signIn(db, userId) {
   const { rows: [{ id }] } = await db.query(
@@ -108,4 +112,4 @@ async function connect() {
   return db;
 }
 
-module.exports = { DB, ASK_DB, rebuild, seed, setStock, signIn, addUser, connect, applyMigration };
+module.exports = { DB, ASK_DB, rebuild, seed, setStock, setLevels, signIn, addUser, connect, applyMigration };

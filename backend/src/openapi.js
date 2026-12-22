@@ -149,16 +149,18 @@ resource('Reason codes', '/reason-codes', 'reason code', {
   listParameters: [query('type', reasonType)],
 });
 
-const locationFields = { name: text, code: text, type: choice('warehouse', 'store', 'storeroom'), color: category.color, ...address };
+const clock = { ...text, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: '09:00', description: 'In Manila. The hourly restock message goes out from opening to closing.' };
+const locationFields = { name: text, code: text, type: choice('warehouse', 'store', 'storeroom'), color: category.color, open_time: clock, close_time: clock, ...address };
 resource('Sites', '/locations', 'site', {
   needs: 'settings.manage', fields: locationFields, required: ['name'], updateFields: locationFields,
 });
 add('Sites', '/locations/summary', 'get', 'Get stock totals per site');
 add('Sites', '/locations/inventory-matrix', 'get', 'Get every product with its stock per site');
 const upTo = (maxLength, example) => ({ type: 'string', maxLength, nullable: true, ...(example && { example }) });
+const siteLevels = { low_level: count, fill_level: { ...count, description: 'Not below low_level. 0: this site never orders it.' } };
 const productDetails = {
   name: { ...text, maxLength: 100 }, strength: upTo(60, '250 mg'), category_id: id, supplier_id: { ...id, nullable: true }, unit_price: amount,
-  unit_of_measure: { ...text, example: 'pcs' }, reorder_level: count, expiry_date: date,
+  unit_of_measure: { ...text, example: 'pcs' }, expiry_date: date,
 };
 const productCode = { ...text, maxLength: 50, example: 'P-00001' };
 const stockedProduct = { ...productDetails, location_id: id, initial_quantity: count };
@@ -170,6 +172,7 @@ const who = {
 };
 const packSize = { ...id, maximum: 100000, nullable: true, description: 'How many are inside; null: not asked yet.' };
 const productOptions = {
+  levels: { type: 'array', items: object({ location_id: id, ...siteLevels }, ['location_id', 'low_level', 'fill_level']), description: 'A site that is left out stays as it is.' },
   form: upTo(60, 'capsule'), maker: upTo(100), track_expiry: { ...boolean, default: true },
   is_controlled: { ...boolean, default: false, description: 'Staff must scan the barcode when they take this out.' },
   photos: object({ front: photo, back: photo }),
@@ -217,12 +220,13 @@ add('Orders', '/orders/{id}', 'get', 'Get an order', { failures: [404] });
 const time = { ...text, format: 'date-time' };
 const recordId = { ...text, minLength: 16, maxLength: 64, description: 'Made by the device; the same for every retry.' };
 const stockItem = object({
-  product_id: id, quantity: { ...id, maximum: 100000 }, lot: { ...text, maxLength: 50 },
+  product_id: id, quantity: { ...id, maximum: 100000, description: 'Needed, except for stock in with a label.' }, lot: { ...text, maxLength: 50 },
   batch_id: { ...id, description: 'Stock out: the lot, by its id in the snapshot.' },
   expiry: { ...date, description: 'Stock in: needed for a product that tracks expiry.' },
   code: { ...text, maxLength: 500, description: 'The barcode as scanned. A controlled product cannot be taken out without it.' },
   pack_size: { ...packSize, nullable: false, description: 'With code: how many are inside, kept when nobody has said it yet.' },
-}, ['product_id', 'quantity']);
+  label_code: { ...text, example: 'IVX-ABCDEFGHIKMNPQRS', description: 'The box label. Stock in: the whole box, so quantity, lot and expiry come from the label. Stock out: at most what is left in that box.' },
+}, ['product_id']);
 const deviceRecord = object({
   id: recordId, kind: choice('stock_in', 'stock_out'), location_id: id, made_at: time,
   live: { ...boolean, description: 'true: the person waits for the answer, so a rule that is broken refuses the record. false: made earlier, so it is saved as far as possible and an admin gets a review.' },
@@ -251,8 +255,8 @@ add('Records from devices', '/sync/handover', 'post', 'Hand over records that ca
 });
 
 add('Scan', '/scan/code', 'post', 'Find the product of a scanned barcode, with its stock at one site', {
-  needs: 'stock.move', description: 'Saves nothing. 404 UNKNOWN_CODE when no product has it.',
-  requestBody: body(object({ code: { ...text, maxLength: 500 }, location_id: id }, ['code'])), failures: [400, 404],
+  needs: 'stock.move', description: 'Saves nothing. Also takes the code of a box label, and then answers `label`: how many pieces that box has left. 404 UNKNOWN_CODE when no product has it, 409 LABEL_OTHER_SITE for a box at another site.',
+  requestBody: body(object({ code: { ...text, maxLength: 500 }, location_id: id }, ['code'])), failures: [400, 404, 409],
 });
 add('Scan', '/scan/photo', 'post', 'Find the product on a photo', {
   needs: 'stock.move',
@@ -284,7 +288,7 @@ add('Shared devices', '/devices/{id}', 'delete', 'Remove a shared device', { ...
 add('Reviews', '/reviews', 'get', 'List things an admin has to look at', {
   description: 'Staff get only those of their own records.',
   parameters: [location, query('status', choice('waiting', 'approved', 'refused', 'checked', 'undone')),
-    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'write_off', 'held')), ...pagination],
+    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'label_used', 'write_off', 'held')), ...pagination],
 });
 add('Reviews', '/reviews/count', 'get', 'Count what waits');
 add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
@@ -367,7 +371,7 @@ add('Import and export', '/import/products', 'post', 'Upload a CSV or Excel file
 });
 add('Import and export', '/import/products/commit', 'post', 'Commit the reviewed product import rows', {
   needs: 'products.edit', status: 201, failures: [400, 409],
-  requestBody: body(object({ rows: list(object(stockedProduct, ['name', 'location_id', 'category_id', 'unit_price'])) }, ['rows'])),
+  requestBody: body(object({ rows: list(object({ ...stockedProduct, ...siteLevels }, ['name', 'location_id', 'category_id', 'unit_price'])) }, ['rows'])),
 });
 const download = {
   description: 'CSV or Excel file.',
@@ -386,9 +390,48 @@ for (const [path, label] of Object.entries({
   });
 }
 
-add('Notifications', '/notifications', 'get', 'List active notifications');
-add('Notifications', '/notifications/{id}/read', 'post', 'Mark a notification as read', { failures: [404] });
-add('Notifications', '/notifications/read-all', 'post', 'Mark all notifications as read');
+const pdf = { description: 'A4.', content: { 'application/pdf': { schema: binary } } };
+add('Restock', '/restock', 'get', 'List what is low, how much to order and what is ordered already', {
+  needs: 'records.view', parameters: [location],
+  description: 'On the list: fill_level above 0 and what can still be used at or below low_level. state: to_order, ordered (until its expected date) or late.',
+});
+add('Restock', '/restock.pdf', 'get', 'The same list on paper', { needs: 'records.view', parameters: [location], response: pdf });
+add('Restock', '/restock/ordered', 'post', 'Say that an item on the list was ordered', {
+  needs: 'restock.order', status: 201, failures: [400, 409],
+  description: '409 ALREADY_ORDERED when somebody was first, NOT_ON_LIST when it is not low any more.',
+  requestBody: body(object({ product_id: id, location_id: id, quantity: id, expected_date: date }, ['product_id', 'location_id', 'quantity', 'expected_date'])),
+});
+add('Restock', '/restock/orders/{id}/cancel', 'post', 'Cancel an order that will not come', { needs: 'restock.order', failures: [404, 409] });
+add('Restock', '/restock/suggestions', 'get', 'Suggest levels from what was used in the last 28 days', { needs: 'products.edit', parameters: [location] });
+add('Restock', '/restock/levels', 'post', 'Set the levels of one product at one site', {
+  needs: 'products.edit', failures: [400, 404],
+  requestBody: body(object({ product_id: id, location_id: id, ...siteLevels }, ['product_id', 'location_id', 'low_level', 'fill_level'])),
+});
+
+add('Box labels', '/labels', 'post', 'Make labels for boxes, each with its own code', {
+  needs: 'products.edit', status: 201, failures: [400, 404],
+  description: 'Nothing is in stock until a box is scanned at stock in. Records from devices name a box with label_code.',
+  requestBody: body(object({
+    product_id: id, count: { ...id, maximum: 100 }, pieces: { ...id, maximum: 100000, description: 'In each box.' }, lot: upTo(50), expiry: { ...date, nullable: true },
+  }, ['product_id', 'count', 'pieces'])),
+});
+add('Box labels', '/labels', 'get', 'List the newest 500 labels of a product', { needs: 'products.edit', parameters: [query('product_id', id, true)], failures: [400] });
+add('Box labels', '/labels.pdf', 'get', 'Get labels as stickers of 70 × 37 mm, 24 on a page', {
+  needs: 'products.edit', parameters: [query('ids', { ...text, example: '1,2,3' }, true)], failures: [400, 404], response: pdf,
+});
+add('Box labels', '/labels/{id}/void', 'post', 'Cancel a label; the stock stays as it is', { needs: 'products.edit', failures: [404, 409] });
+
+add('Push', '/push/key', 'get', 'Get the public key to subscribe with; null when push is off');
+add('Push', '/push/subscribe', 'post', 'Send notifications to this browser while this session is open', {
+  description: 'The body is what PushSubscription.toJSON() gives.', failures: [400, 503],
+  requestBody: body(object({ endpoint: { ...text, maxLength: 1000 }, keys: object({ p256dh: text, auth: text }, ['p256dh', 'auth']) }, ['endpoint', 'keys'])),
+});
+add('Push', '/push/subscribe', 'delete', 'Stop them', { requestBody: body(object({ endpoint: text }, ['endpoint'])) });
+add('Push', '/push/test', 'post', 'Send a test message to my own browsers', { failures: [409, 503] });
+
+add('Notifications', '/notifications', 'get', 'List my active notifications');
+add('Notifications', '/notifications/{id}/read', 'post', 'Mark a notification as read by me', { failures: [404] });
+add('Notifications', '/notifications/read-all', 'post', 'Mark all notifications as read by me');
 add('Notifications', '/notifications/scan', 'post', 'Scan inventory for alerts', { needs: 'settings.manage' });
 
 const logDates = [query('start_date', date), query('end_date', date)];

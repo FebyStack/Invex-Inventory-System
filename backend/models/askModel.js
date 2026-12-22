@@ -87,7 +87,7 @@ const findProducts = async (text, locationId) => {
 
 const stockOfProduct = (productId, locationId) => rowsOf(
   `SELECT ${LABEL} AS product_name, p.sku, l.name AS location_name,
-          ps.quantity AS on_hand, p.reorder_level
+          ps.quantity AS on_hand, ps.low_level
      FROM invex.product_stock ps
      JOIN invex.products p ON p.id = ps.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = ps.location_id AND l.is_deleted = FALSE

@@ -25,6 +25,8 @@ did what.
 | Frontend | React, Vite and TypeScript in `frontend/`, built to `frontend/dist` |
 | Files | Multer uploads; CSV and Excel import/export with Papaparse and ExcelJS |
 | Email | Nodemailer, optional. Without SMTP settings the alerts stay in the app |
+| Push | `web-push`, optional: without VAPID keys only the bell |
+| PDFs, QR codes | `pdfkit` with IBM Plex Sans (`backend/assets/fonts`), `zxing-wasm` |
 | AI | Groq, optional: Ask Invex, the forecast summary, reading the photos of a box |
 
 ## 3. How a request travels
@@ -54,8 +56,10 @@ did what.
 | `records.view` | own site | yes | yes |
 | `records.undo.own`: undo what they made themselves, for 5 minutes | yes | no | no |
 | `records.undo`: undo any record, at any time; delete a transfer log entry | no | yes | yes, with a reason |
+| `restock.order`: say that an item was ordered, or cancel that | no | yes | no |
+| `restock.alerts`: get the hourly restock message | own site | yes | no |
 | `reviews.decide`: write-offs, held records and the rest of the review list | no | yes | no |
-| `products.edit`: products with their photos and barcodes, reading photos, categories, suppliers, batches, product import | no | yes | no |
+| `products.edit`: products with their photos, barcodes and levels, box labels, reading photos, categories, suppliers, batches, product import | no | yes | no |
 | `users.staff`: staff accounts | no | yes | yes |
 | `users.admins`: admin accounts, changing a role | no | no | yes |
 | `settings.manage`: sites, reason codes, the alert scan | no | no | yes |
@@ -93,13 +97,16 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 | --- | --- |
 | `users`, `sessions`, `sign_in_tries` | accounts, signed-in devices, wrong passwords |
 | `devices` | shared devices, each of one site. A person's PIN is on `users`: `pin_hash` (bcrypt), `pin_failed`, `pin_locked_until` |
-| `locations` | the sites: `name`, `code` (unique) |
+| `locations` | the sites: `name`, `code` (unique), `open_time`, `close_time` |
 | `categories`, `suppliers`, `reason_codes` | lists that products, orders and adjustments point at |
-| `products` | `name`, `strength`, `form`, `maker` (together unique), `sku` (unique; the app calls it Code), `unit_price`, `reorder_level`, `track_expiry`, `is_controlled` (scan the barcode to take it out), `front_text` and `back_text` (what was read from the photos) |
+| `products` | `name`, `strength`, `form`, `maker` (together unique), `sku` (unique; the app calls it Code), `unit_price`, `track_expiry`, `is_controlled` (scan the barcode to take it out), `front_text` and `back_text` (what was read from the photos) |
 | `product_photos` | front and back, each as a JPEG with a small copy. The only place a photo is kept |
 | `product_barcodes` | `code` (unique; 14 digits for a product number), `pack_size` (NULL: not asked yet) |
 | `photo_reads` | one row per photo reading, for the daily limit: who, when, how it ended. Nothing of the photo |
-| `product_stock` | quantity of one product at one site, never below 0. No row: never stocked there |
+| `product_stock` | quantity of one product at one site, never below 0, with that site's `low_level` and `fill_level`. No row: never stocked there |
+| `restock_orders`, `restock_receipts` | what an admin marked as ordered, and which stock in brought how much of it |
+| `restock_sends` | one row per site and hour: the hourly message was sent, or there was nothing to say |
+| `box_labels` | one row per printed box label: `code`, `pieces`, `pieces_left`, `status` (printed, in_stock, empty, void) |
 | `product_batches` | batches with an expiry date, per product and site |
 | `orders`, `order_items` | saved stock ins and stock outs, one line per lot (older rows can be transfers). `short_quantity`: pieces taken that Invex did not have |
 | `stock_reviews` | what an admin has to look at: write-offs, held records, and records that did not match the stock |
@@ -108,7 +115,8 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 | `submissions` | one row per saved form or device record, so sending it twice moves the stock once. `result`: the first answer to a device record |
 | `activity_logs` | what people did, written by the API |
 | `audit_logs` | old and new row as JSON, written only by triggers |
-| `notifications` | low-stock and expiry alerts, each for one site |
+| `notifications`, `notification_reads` | low-stock, expiry and restock alerts, each for one site; who read which |
+| `push_subscriptions` | browsers that want push messages, each tied to a session: it is deleted when the session ends |
 | `ask_history`, `forecast_summaries` | Ask Invex questions, saved summaries |
 
 Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points at something deleted. The views named
@@ -137,8 +145,18 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
   record, stock, lots. Refused when the pieces were used since, and for transfers. The record stays in the list as undone.
 - **Soft delete.** `DELETE` sets `is_deleted`. Deleting a transfer log entry does not move stock.
-- **Alerts.** A scan runs every 15 minutes and after each stock write. It compares each product at each site with its
-  `reorder_level`, and finds batches that expire within 7 days. Staff get the alerts of their own site.
+- **Low** means one thing: `fill_level` above 0, and stock minus expired lots at or below `low_level`. `invex.fn_restock` is the only
+  place that says so; the restock list, the alerts, the reports and Ask Invex all read it.
+- **Restock.** Ordered items are quiet until the day they are expected, then `late`. Stock in fills open orders oldest first; an item
+  above its low level closes them (a trigger at the end of each transaction). Undoing that stock in opens them again.
+- **The hourly message** (`backend/services/restockService.js`, looked at every minute): whoever inserts the row of a site and hour in
+  `restock_sends` sends it, so two servers send once, and a server that stops half way does not repeat it.
+- **Push** (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address
+  or a key. A message has a number and a link, never a product.
+- **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. Its row is locked after the stock rows. Taking pieces
+  without scanning the box leaves `pieces_left` as it was. A label counts as the barcode of a controlled product.
+- **Alerts.** A scan runs every 15 minutes and after each stock write: what is low, and batches that expire within 7 days. Staff get
+  the alerts of their own site. Reading one hides it for that person only.
 
 ## 8. API
 

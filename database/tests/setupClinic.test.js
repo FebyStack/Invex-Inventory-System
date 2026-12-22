@@ -30,7 +30,7 @@ const run = (args = ['--yes'], env = { SETUP_PASSWORD: PASSWORD }) => {
   assert.ok(!(stdout + stderr).includes(PASSWORD), 'the password was printed');
   return { status, out: stdout + stderr };
 };
-const sites = async () => (await db.query('SELECT name, code FROM invex.locations WHERE is_deleted = FALSE ORDER BY code')).rows;
+const sites = async () => (await db.query(`SELECT name, code, to_char(open_time, 'HH24:MI') AS open_time, to_char(close_time, 'HH24:MI') AS close_time FROM invex.locations WHERE is_deleted = FALSE ORDER BY code`)).rows;
 const owners = async () => (await db.query("SELECT * FROM invex.users WHERE role = 'super_admin' ORDER BY id")).rows;
 const untouched = async () => assert.deepEqual([await sites(), await owners()], [[], []]);
 
@@ -47,7 +47,7 @@ test('a missing or weak password, a broken file or an unknown option changes not
   assert.match(run(['--yes'], { SETUP_PASSWORD: 'short' }).out, /at least 12 characters/);
   assert.match(run([`--password=x`, '--yes']).out, /Usage/);
   for (const broken of [{ ...example, sites: [] }, { ...example, sites: [{ name: 'Site A' }] }, { sites: example.sites },
-    { ...example, sites: [example.sites[0], example.sites[0]] }, { ...example, super_admin: { ...example.super_admin, email: 'owner' } }]) {
+    { ...example, sites: [example.sites[0], example.sites[0]] }, { ...example, sites: [{ ...example.sites[0], open_time: '9:00' }] }, { ...example, sites: [{ ...example.sites[0], close_time: 18 }] }, { ...example, super_admin: { ...example.super_admin, email: 'owner' } }]) {
     save(broken);
     const { status, out } = run();
     assert.equal(status, 1, out);
@@ -65,11 +65,13 @@ test('it creates the sites and the super admin', async () => {
   assert.ok(await bcrypt.compare(PASSWORD, owner.password));
 });
 
-test('a second run updates names, keeps the password and makes no second super admin', async () => {
+test('a second run updates names and the opening hours that are given, keeps the password and makes no second super admin', async () => {
   const [first] = await owners();
+  save({ ...example, sites: [{ ...example.sites[0], open_time: '08:30', close_time: '20:00' }] });
+  assert.equal(run(['--yes'], {}).status, 0);
   save({ sites: [{ name: 'Site A renamed', code: 'site-a' }, example.sites[1]], super_admin: { ...example.super_admin, full_name: 'New Name' } });
   assert.equal(run(['--yes'], {}).status, 0); // needs no password
-  assert.deepEqual(await sites(), [{ name: 'Site A renamed', code: 'SITE-A' }, example.sites[1]]);
+  assert.deepEqual(await sites(), [{ name: 'Site A renamed', code: 'SITE-A', open_time: '08:30', close_time: '20:00' }, example.sites[1]]);
   save({ ...example, super_admin: { username: 'second', full_name: 'Second', email: 'second@example.com' } });
   assert.match(run().out, /still owner/);
   assert.deepEqual(await owners(), [{ ...first, full_name: 'New Name' }]);

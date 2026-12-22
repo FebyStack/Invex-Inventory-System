@@ -2,7 +2,7 @@
 // Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { addUser, setStock, signIn } = require('./setup');
+const { addUser, setLevels, setStock, signIn } = require('./setup');
 const { start } = require('./api');
 const model = require('../../backend/models/notificationModel');
 const { runScan, composeDigest } = require('../../backend/services/notificationService');
@@ -10,22 +10,24 @@ const { runScan, composeDigest } = require('../../backend/services/notificationS
 let t;
 let db;
 let ids;
+let me; // the one who reads
 const stockA = (quantity) => setStock(db, ids.gadget, ids.storeA, quantity);
 const scan = () => runScan({ silent: true });
 const isLow = (n) => n.title === 'Low stock — GADGET';
-const unreadLow = async () => (await model.listActive(null, 100)).filter(isLow);
+const unreadLow = async () => (await model.listActive(me, null, 100)).filter(isLow);
 
 before(async () => {
   t = await start();
   ({ db, ids } = t);
-  await db.query('UPDATE invex.products SET reorder_level = 5 WHERE id = $1', [ids.gadget]);
+  me = { id: ids.admin, role: 'admin' };
+  await setLevels(db, ids.gadget, 5);
 });
 after(() => t.stop());
 
 test('a read low-stock alert stays read while the item is still low', async () => {
   await stockA(3);
   assert.equal((await scan()).newlyCreated.filter(isLow).length, 1);
-  await model.markRead(null, (await unreadLow())[0].id);
+  await model.markRead(me, null, (await unreadLow())[0].id);
 
   assert.equal((await scan()).newlyCreated.filter(isLow).length, 0);
   assert.equal((await unreadLow()).length, 0);
@@ -55,7 +57,7 @@ test('an expiry alert comes back when the batch is refilled', async () => {
   const isExpiring = (n) => n.type === 'EXPIRING_BATCH';
   await setBatch(4);
   assert.equal((await scan()).newlyCreated.filter(isExpiring).length, 1);
-  await model.markAllRead(null);
+  await model.markAllRead(me, null);
   await setBatch(0);
   await scan();
   await setBatch(4);
@@ -64,7 +66,7 @@ test('an expiry alert comes back when the batch is refilled', async () => {
 });
 
 test('each site has its own alert, and staff only get their own site\'s: list, live push and read marks', async () => {
-  await model.markAllRead(null);
+  await db.query('UPDATE invex.product_batches SET quantity = 0'); // leaves only the alerts below
   const people = { a: await addUser(db, 'staff-a', 'staff', ids.storeA), b: await addUser(db, 'staff-b', 'staff', ids.storeB), admin: ids.admin, boss: ids.user };
   const token = {};
   const socket = {};
@@ -74,6 +76,7 @@ test('each site has its own alert, and staff only get their own site\'s: list, l
   }
   await stockA(2);
   await setStock(db, ids.gadget, ids.storeB, 0);
+  await setLevels(db, ids.gadget, 5);
   await runScan({ silent: false });
 
   const seen = async (who) => (await t.call(token[who], 'GET', '/notifications')).body.data.map((n) => `${n.type} ${n.location_id}`).sort();
@@ -95,6 +98,27 @@ test('each site has its own alert, and staff only get their own site\'s: list, l
   assert.equal((await t.call(token.a, 'POST', '/notifications/read-all')).status, 200);
   assert.deepEqual(await seen('a'), []);
   assert.deepEqual(await seen('b'), [B]);
+  assert.deepEqual(await seen('admin'), [A, B]); // reading is each person's own
+  assert.equal((await t.call(token.admin, 'POST', `/notifications/${id}/read`)).status, 200);
+  assert.equal((await t.call(token.admin, 'POST', `/notifications/${id}/read`)).status, 200); // twice is fine
+  assert.deepEqual([await seen('admin'), await seen('b'), await seen('boss')], [[A], [B], [A, B]]);
+
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  const reads = (who) => socket[who].messages.filter((m) => m.type.startsWith('notification:read') && !m.data?.ids).map((m) => m.type);
+  assert.deepEqual(['a', 'b', 'admin', 'boss'].map(reads), [['notification:read-all'], [], ['notification:read', 'notification:read'], []]);
+});
+
+test('low is what can still be used: expired pieces do not count, and without levels nothing is asked for', async () => {
+  const mine = async () => (await scan()).findings.filter((n) => n.title.endsWith('WIDGET') && n.type.includes('STOCK')).map((n) => `${n.type} ${n.body}`);
+  await setLevels(db, ids.widget, 0);
+  await setStock(db, ids.widget, ids.storeA, 0);
+  assert.deepEqual(await mine(), []);
+  await setStock(db, ids.widget, ids.storeA, 10);
+  await db.query(`UPDATE invex.product_batches SET quantity = 7, expiry_date = CURRENT_DATE - 5 WHERE id = $1`, [ids.batch]);
+  await setLevels(db, ids.widget, 3);
+  assert.deepEqual(await mine(), ['LOW_STOCK WIDGET (WIDGET) is at 3 units at Store A (low level 3).']);
+  await setStock(db, ids.widget, ids.storeA, 7);
+  assert.deepEqual(await mine(), ['OUT_OF_STOCK WIDGET (WIDGET) is out of stock at Store A. Low level is 3.']);
 });
 
 test('names are shown as text in the alert email, never as HTML', () => {

@@ -2,6 +2,7 @@ const http = require('http');
 const app = require('./backend/src/app');
 const config = require('./backend/src/config/env');
 const notificationService = require('./backend/services/notificationService');
+const restockService = require('./backend/services/restockService');
 const realtimeService = require('./backend/services/realtimeService');
 
 const PORT = config.port || 3000;
@@ -26,4 +27,5 @@ httpServer.listen(PORT, () => {
   if (config.notifications.intervalMs > 0) {
     notificationService.start(config.notifications.intervalMs);
   }
+  if (config.restockSender) restockService.start();
 });

@@ -1,7 +1,7 @@
 {
   "sites": [
-    { "name": "Site A", "code": "SITE-A" },
-    { "name": "Site B", "code": "SITE-B" }
+    { "name": "Site A", "code": "SITE-A", "open_time": "09:00", "close_time": "18:00" },
+    { "name": "Site B", "code": "SITE-B", "open_time": "09:00", "close_time": "18:00" }
   ],
   "super_admin": {
     "username": "owner",

@@ -1,7 +1,7 @@
 // Shared Ask Invex test data, committed on top of setup.js's seed(). Used by the askModel, askTools and askService tests.
 // arrange(db, ids) returns ids plus: widgetPro, staffa, nolocation, batchEmpty, batchSoon.
 
-const { setStock } = require('./setup');
+const { setStock, setLevels } = require('./setup');
 
 async function arrange(db, ids) {
   const one = async (sql, params) => (await db.query(`${sql} RETURNING id`, params)).rows[0].id;
@@ -10,7 +10,7 @@ async function arrange(db, ids) {
   const [{ id: category }] = (await db.query('SELECT id FROM invex.categories LIMIT 1')).rows;
   const widgetPro = await one(`INSERT INTO invex.products (name, sku, category_id, unit_price) VALUES ('WIDGET PRO', 'WIDGET PRO', $1, 10)`, [category]);
   await db.query('UPDATE invex.products SET unit_price = 9.99 WHERE id = $1', [widget]);
-  await db.query('UPDATE invex.products SET reorder_level = 8 WHERE id = $1', [gadget]);
+  await setLevels(db, gadget, 8);
 
   // Codes that differ from the names, so a test can tell which one matched.
   await db.query(`UPDATE invex.products SET sku = CASE name

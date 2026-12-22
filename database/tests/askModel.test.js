@@ -37,7 +37,7 @@ test('every function returns exactly its listed keys', async () => {
   const cases = [
     [model.findLocations('store a'), ['code', 'id', 'name']],
     [model.findProducts('widget', null), ['id', 'name', 'sku']],
-    [model.stockOfProduct(ids.widget, null), ['location_name', 'on_hand', 'product_name', 'reorder_level', 'sku']],
+    [model.stockOfProduct(ids.widget, null), ['location_name', 'low_level', 'on_hand', 'product_name', 'sku']],
     [model.expiringBatches({ days: 30, locationId: null }),
       ['batch_no', 'days_until_expiry', 'expiry_date', 'location_name', 'product_name', 'quantity', 'sku']],
     [model.productMovements({ productId: ids.widget, days: 30, locationId: null }),

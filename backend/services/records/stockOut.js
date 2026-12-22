@@ -1,7 +1,8 @@
 const { HttpError } = require('../../src/utils/transaction');
 const { toId } = require('../../src/utils/ids');
+const labelModel = require('../../models/labelModel');
 const { manilaToday } = require('../askTime');
-const { invalid, readText, readItems, openStock, readCodes, pieces, lotsNamed, saveOrder, showDate, shown } = require('./stock');
+const { invalid, readText, readItems, openStock, openLabels, labelError, readCodes, pieces, lotsNamed, saveOrder, showDate, shown } = require('./stock');
 
 // Used and other leave the stock at once. Damaged and expired stay in it until an admin approves the write-off.
 const MOVES = ['used', 'other'];
@@ -48,6 +49,30 @@ async function leaveOutReported(client, locationId, stock) {
   }
 }
 
+/**
+ * The labels of these items. A line takes from the lot of its box (`line.box`), and never more than the `usable` pieces in it:
+ * none when the box is not in stock here. `live` a label that cannot give the whole line is refused; later a void one counts
+ * for its lot only.
+ */
+async function openBoxes(client, locationId, items, { live, moves }) {
+  await openLabels(client, items);
+  const boxes = [...new Set(items.map((line) => line.label).filter(Boolean))];
+  const waiting = moves || !boxes.length ? new Map() : await labelModel.reported(client, boxes.map((label) => label.id));
+  for (const label of boxes) label.usable = label.status === 'in_stock' && label.location_id === locationId ? Math.max(0, label.pieces_left - (waiting.get(label.id) ?? 0)) : 0;
+  for (const line of items.filter((l) => l.label)) {
+    line.box = line.label.status === 'void' ? null : line.label;
+    if (line.label.batch_id && line.label.location_id === locationId) line.batch_id = line.label.batch_id;
+    if (!live) continue;
+    const { status, location_id, location_name, usable, product_name, lot } = line.label;
+    if (status === 'void') throw labelError(line, 'LABEL_VOID', 'This label was cancelled.');
+    if (status === 'printed') throw labelError(line, 'LABEL_NOT_RECEIVED', 'This box is not in stock yet. Record it as stock in first.');
+    if (location_id !== locationId) throw labelError(line, 'LABEL_OTHER_SITE', `This box is at ${location_name}.`, { location_name });
+    if (status === 'empty') throw labelError(line, 'LABEL_EMPTY', `This box of ${product_name} is empty.`);
+    const asked = items.reduce((sum, other) => sum + (other.label === line.label ? other.quantity : 0), 0);
+    if (asked > usable) throw labelError(line, 'NOT_ENOUGH', usable ? `Only ${usable} left in this box of ${product_name}.` : `All that is left in this box of ${product_name} is reported already.`, { left: usable, lot });
+  }
+}
+
 /** Throws unless these lots can give the whole line: the person is still there to change it. */
 function mustFit(line, product, { reason, chosen, lots, expired }) {
   const { item, product_id } = line;
@@ -83,7 +108,7 @@ async function apply(client, { user, record, mode, now, approver }) {
   const expired = (lot) => Boolean(lot.expiry) && lot.expiry < today;
   const stock = await openStock(client, record.location_id, items);
   if (!moves) await leaveOutReported(client, record.location_id, stock);
-
+  await openBoxes(client, record.location_id, items, { live, moves });
   const reviews = await readCodes(client, items, stock, live);
   const pick = (line) => {
     const product = stock.get(line.product_id);
@@ -92,13 +117,15 @@ async function apply(client, { user, record, mode, now, approver }) {
     const past = product.lots.filter(expired);
     const good = product.lots.filter((l) => !expired(l));
     const first = { expired: past, damaged: product.lots }[reason] || (product.track_expiry ? good : [...good, ...past]);
-    const lots = line.batch_id || line.lot ? [chosen].filter(Boolean) : first;
+    const loose = line.box && !line.box.batch_id && reason !== 'expired' ? product.lots.filter((l) => !l.id) : []; // the pieces of this box are in no lot
+    const lots = line.batch_id || line.lot ? [chosen].filter(Boolean) : [...new Set([...loose, ...first])];
     if (live) mustFit(line, product, { reason, chosen, lots, expired });
-    line.taken = take(product, live ? lots : [...lots, ...first, ...product.lots], line.quantity);
+    line.taken = take(product, live ? lots : [...lots, ...first, ...product.lots], Math.min(line.quantity, line.box?.usable ?? Infinity));
+    if (line.box) line.box.usable -= pieces(line.taken);
     line.short = line.quantity - pieces(line.taken);
 
     const ask = (kind, some, more) => reviews.push({
-      kind, product_id: line.product_id, batch_id: some.length === 1 ? some[0].id : null, quantity: pieces(some), ...more });
+      kind, product_id: line.product_id, label_id: line.box?.id, batch_id: some.length === 1 ? some[0].id : null, quantity: pieces(some), ...more });
     const others = line.batch_id || line.lot ? line.taken.filter((l) => l.id !== chosen?.id) : [];
     const asked = chosen?.lot ?? line.lot;
     if (moves) {
@@ -117,9 +144,10 @@ async function apply(client, { user, record, mode, now, approver }) {
   let order = null;
   if (moves) {
     // One line per lot. What was short is written on the last one.
-    const lines = items.flatMap(({ product_id, taken, short }) => (taken.length ? taken : [{ id: null, quantity: 0 }])
-      .map((lot, i, all) => ({ product_id, batch_id: lot.id, quantity: lot.quantity, short: i === all.length - 1 ? short : 0 })));
+    const lines = items.flatMap(({ product_id, taken, short, box }) => (taken.length ? taken : [{ id: null, quantity: 0 }])
+      .map((lot, i, all) => ({ product_id, batch_id: lot.id, label_id: box?.id ?? null, quantity: lot.quantity, short: i === all.length - 1 ? short : 0 })));
     order = await saveOrder(client, 'OUT', { user, record, mode, stock, lines });
+    for (const { label_id, quantity } of lines) if (label_id) await labelModel.take(client, label_id, quantity);
   }
   return {
     order,

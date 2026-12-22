@@ -3,14 +3,15 @@ const photoModel = require('./productPhotoModel');
 const barcodeModel = require('./productBarcodeModel');
 const { parseCode } = require('../src/utils/barcode');
 const { sameStrength, normaliseStrength, normaliseName } = require('../src/utils/strength');
-const { escapeLike } = require('../src/utils/input');
+const { escapeLike, MAX_INT } = require('../src/utils/input');
 
 const DETAILS = `p.strength, p.form, p.maker, p.is_controlled, COALESCE(photo.has_both, FALSE) AS has_photos, photo.version AS photo_version`;
 
 /**
  * Get all active products with optional filters.
  * Joins category and supplier names for display.
- * With location_id: only products ever stocked at that site, with its quantity (location_stock) and earliest expiry.
+ * With location_id: only products ever stocked at that site, with its quantity (location_stock), levels and earliest expiry;
+ * without it the levels of every site are added up, as the stock is.
  * @param {object} filters - { search, category_id, supplier_id, location_id }
  */
 const getAllProducts = async ({ search, category_id, supplier_id, location_id } = {}) => {
@@ -38,7 +39,7 @@ const getAllProducts = async ({ search, category_id, supplier_id, location_id } 
 
   const result = await query(
     `SELECT p.id, p.name, p.sku, p.unit_of_measure, p.unit_price,
-            p.reorder_level, p.track_expiry, p.notes, ${DETAILS},
+            COALESCE(stock.low_level, 0) AS low_level, COALESCE(stock.fill_level, 0) AS fill_level, p.track_expiry, p.notes, ${DETAILS},
             p.category_id, c.name AS category_name,
             p.supplier_id, s.name AS supplier_name,
             COALESCE(stock.quantity, 0) AS ${location_id ? 'location_stock' : 'total_stock'},
@@ -54,7 +55,8 @@ const getAllProducts = async ({ search, category_id, supplier_id, location_id } 
      LEFT JOIN invex.categories c ON p.category_id = c.id
      LEFT JOIN invex.suppliers  s ON p.supplier_id = s.id
      ${photoModel.JOIN}
-     LEFT JOIN (SELECT product_id, SUM(quantity)::bigint AS quantity
+     LEFT JOIN (SELECT product_id, SUM(quantity)::bigint AS quantity,
+                       LEAST(SUM(low_level), ${MAX_INT})::int AS low_level, LEAST(SUM(fill_level), ${MAX_INT})::int AS fill_level
                   FROM invex.product_stock
                  WHERE $1::int IS NULL OR location_id = $1
                  GROUP BY product_id) stock ON stock.product_id = p.id
@@ -67,12 +69,12 @@ const getAllProducts = async ({ search, category_id, supplier_id, location_id } 
 
 /**
  * Get a single active product by ID with category and supplier names.
- * total_stock and the first expiry date count every site, or only `locationId`.
+ * total_stock, the levels per site and the first expiry date are of every site, or only of `locationId`.
  */
 const getProductById = async (id, locationId = null) => {
   const result = await query(
     `SELECT p.id, p.name, p.sku, p.unit_of_measure, p.unit_price,
-            p.reorder_level, p.track_expiry, p.notes, ${DETAILS},
+            p.track_expiry, p.notes, ${DETAILS},
             p.category_id, c.name AS category_name,
             p.supplier_id, s.name AS supplier_name,
             COALESCE((SELECT SUM(ps.quantity) FROM invex.product_stock ps
@@ -85,6 +87,10 @@ const getProductById = async (id, locationId = null) => {
               ORDER BY pb.created_at ASC
               LIMIT 1) AS initial_expiry_date,
             ${barcodeModel.LIST} AS barcodes,
+            (SELECT COALESCE(json_agg(json_build_object('location_id', l.id, 'location_name', l.name, 'low_level', COALESCE(ps.low_level, 0),
+                                                        'fill_level', COALESCE(ps.fill_level, 0)) ORDER BY l.name, l.id), '[]')
+               FROM invex.active_locations l LEFT JOIN invex.product_stock ps ON ps.location_id = l.id AND ps.product_id = p.id
+              WHERE $2::int IS NULL OR l.id = $2) AS levels,
             p.created_at
      FROM invex.products p
      LEFT JOIN invex.categories c ON p.category_id = c.id
@@ -123,7 +129,7 @@ const codeTaken = async (sku, exceptId = null, client = { query }) => (await cli
       AND NOT EXISTS (SELECT 1 FROM invex.products own WHERE own.id = $2 AND LOWER(own.sku) = LOWER($1))`,
   [sku, exceptId])).rows.length > 0;
 
-const COLUMNS = ['name', 'strength', 'form', 'maker', 'sku', 'category_id', 'supplier_id', 'unit_price', 'reorder_level',
+const COLUMNS = ['name', 'strength', 'form', 'maker', 'sku', 'category_id', 'supplier_id', 'unit_price',
   'unit_of_measure', 'track_expiry', 'is_controlled', 'notes', 'front_text', 'back_text'];
 const given = (data) => COLUMNS.filter((column) => data[column] !== undefined);
 
@@ -170,15 +176,14 @@ const findForImport = async (client, { name, strength }) => (await client.query(
  * incoming row matches an existing product. Existing values are preserved
  * if the corresponding parameter is null/undefined.
  */
-const applyImportUpdate = async (client, id, { unit_price, unit_of_measure, reorder_level, track_expiry }) => {
+const applyImportUpdate = async (client, id, { unit_price, unit_of_measure, track_expiry }) => {
   await client.query(
     `UPDATE invex.products
      SET unit_price = COALESCE($1, unit_price),
          unit_of_measure = COALESCE($2, unit_of_measure),
-         reorder_level = COALESCE($3, reorder_level),
-         track_expiry = CASE WHEN $4 = TRUE THEN TRUE ELSE track_expiry END
-     WHERE id = $5`,
-    [unit_price, unit_of_measure, reorder_level, track_expiry, id]
+         track_expiry = CASE WHEN $3 = TRUE THEN TRUE ELSE track_expiry END
+     WHERE id = $4`,
+    [unit_price, unit_of_measure, track_expiry, id]
   );
 };
 

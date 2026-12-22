@@ -8,8 +8,8 @@ const both = (input, ceb, en) => {
   assert.equal(compose({ locationName: null, ...input, lang: 'ceb' }), ceb);
   assert.equal(compose({ locationName: null, ...input, lang: 'en' }), en);
 };
-const stock = (location_name, on_hand, reorder_level, product_name = 'Hotdog') => ({ product_name, sku: 'S-1', location_name, on_hand, reorder_level });
-const low = (product_name, location_name, current_stock, reorder_level) => ({ product_name, sku: 'S-1', location_name, current_stock, reorder_level });
+const stock = (location_name, on_hand, low_level, product_name = 'Hotdog') => ({ product_name, sku: 'S-1', location_name, on_hand, low_level });
+const low = (product_name, location_name, current_stock, low_level) => ({ product_name, sku: 'S-1', location_name, current_stock, low_level });
 const batch = (product_name, batch_no, quantity, days_until_expiry, location_name = 'Laboratory 1') => (
   { product_name, sku: 'S-1', batch_no, location_name, quantity, expiry_date: '2026-12-14', days_until_expiry });
 const day = (d, h = 10) => new Date(2026, 11, d, h);
@@ -21,19 +21,19 @@ test('stock: one location, none left', () => both(
   'Wala nay Hotdog sa Laboratory 1. Order na bay.',
   'Hotdog is out of stock at Laboratory 1. Order na bay.'));
 
-test('stock: one location, at or below reorder level', () => {
+test('stock: one location, at or below low level', () => {
   both({ tool: 'stock_of_product', args: {}, rows: [stock('Laboratory 1', 1, 10)] },
-    'Naa pay 1 ka Hotdog sa Laboratory 1, ubos na sa reorder level nga 10. Order na bay.',
-    'There are 1 Hotdog left at Laboratory 1, below the reorder level of 10. Order na bay.');
+    'Naa pay 1 ka Hotdog sa Laboratory 1, ubos na sa low level nga 10. Order na bay.',
+    'There are 1 Hotdog left at Laboratory 1, below the low level of 10. Order na bay.');
   both({ tool: 'stock_of_product', args: {}, rows: [stock('Laboratory 1', 10, 10)] },
-    'Naa pay 10 ka Hotdog sa Laboratory 1, ubos na sa reorder level nga 10. Order na bay.',
-    'There are 10 Hotdog left at Laboratory 1, below the reorder level of 10. Order na bay.');
+    'Naa pay 10 ka Hotdog sa Laboratory 1, ubos na sa low level nga 10. Order na bay.',
+    'There are 10 Hotdog left at Laboratory 1, below the low level of 10. Order na bay.');
 });
 
-test('stock: one location, above reorder level', () => both(
+test('stock: one location, above low level', () => both(
   { tool: 'stock_of_product', args: {}, rows: [stock('Laboratory 1', 28, 10, 'Keyboard')] },
-  'Naa pay 28 ka Keyboard sa Laboratory 1. Okay pa, reorder level kay 10.',
-  'There are 28 Keyboard at Laboratory 1. Still fine, the reorder level is 10.'));
+  'Naa pay 28 ka Keyboard sa Laboratory 1. Okay pa, low level kay 10.',
+  'There are 28 Keyboard at Laboratory 1. Still fine, the low level is 10.'));
 
 test('stock: several locations give the total and the biggest, ties by location name', () => {
   both({ tool: 'stock_of_product', args: {}, rows: [stock('Laboratory 1', 1, 10), stock('Cafeteria', 6, 10), stock('Laboratory 2', 3, 10)] },
@@ -54,22 +54,22 @@ const SCREENSHOT = [
 
 test('low stock: Febriel\'s screenshot, 9 rows across 4 locations', () => both(
   { tool: 'low_stock', args: {}, rows: SCREENSHOT },
-  '9 ka produkto ubos na sa reorder level sa 4 ka site. Pinakaubos ang Acer Laptop sa Cafeteria ug Mouse Pad sa Cafeteria, wala nay nabilin. Order na bay.',
-  '9 products are below reorder level across 4 sites. Lowest: Acer Laptop at Cafeteria and Mouse Pad at Cafeteria, with none left. Order na bay.'));
+  '9 ka produkto ubos na sa low level sa 4 ka site. Pinakaubos ang Acer Laptop sa Cafeteria ug Mouse Pad sa Cafeteria, wala nay nabilin. Order na bay.',
+  '9 products are below low level across 4 sites. Lowest: Acer Laptop at Cafeteria and Mouse Pad at Cafeteria, with none left. Order na bay.'));
 
 test('low stock: one location names it in the lead, never per item', () => both(
   { tool: 'low_stock', args: {}, locationName: 'Laboratory 1',
     rows: [low('Bag', 'Laboratory 1', 3, 10), low('Hotdog', 'Laboratory 1', 1, 10), low('Phone', 'Laboratory 1', 2, 5)] },
-  '3 ka produkto ubos na sa reorder level sa Laboratory 1. Pinakaubos ang Hotdog, 1 nalang. Order na bay.',
-  '3 products are below reorder level at Laboratory 1. Lowest: Hotdog, with 1 left. Order na bay.'));
+  '3 ka produkto ubos na sa low level sa Laboratory 1. Pinakaubos ang Hotdog, 1 nalang. Order na bay.',
+  '3 products are below low level at Laboratory 1. Lowest: Hotdog, with 1 left. Order na bay.'));
 
 test('low stock: one product, and at most two lowest named', () => {
   both({ tool: 'low_stock', args: {}, locationName: 'Cafeteria', rows: [low('Samsung', 'Cafeteria', 6, 15)] },
-    'Usa ka produkto ubos na sa reorder level sa Cafeteria. Pinakaubos ang Samsung, 6 nalang. Order na bay.',
-    '1 product is below reorder level at Cafeteria. Lowest: Samsung, with 6 left. Order na bay.');
+    'Usa ka produkto ubos na sa low level sa Cafeteria. Pinakaubos ang Samsung, 6 nalang. Order na bay.',
+    '1 product is below low level at Cafeteria. Lowest: Samsung, with 6 left. Order na bay.');
   both({ tool: 'low_stock', args: {}, rows: [low('C', 'X', 0, 5), low('A', 'X', 0, 5), low('B', 'X', 0, 5)] },
-    '3 ka produkto ubos na sa reorder level. Pinakaubos ang A ug B, wala nay nabilin. Order na bay.',
-    '3 products are below reorder level. Lowest: A and B, with none left. Order na bay.');
+    '3 ka produkto ubos na sa low level. Pinakaubos ang A ug B, wala nay nabilin. Order na bay.',
+    '3 products are below low level. Lowest: A and B, with none left. Order na bay.');
 });
 
 // ---- expiring_batches ----

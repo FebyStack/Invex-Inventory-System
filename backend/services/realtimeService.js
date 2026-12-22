@@ -1,7 +1,7 @@
 const { WebSocketServer } = require('ws');
 const url = require('url');
 const { resolveToken } = require('../middleware/authMiddleware');
-const { everySite } = require('../src/utils/capabilities');
+const { can, everySite } = require('../src/utils/capabilities');
 
 // Heartbeat keeps idle proxies from killing the socket and lets the server
 // notice half-open connections (no PONG within the interval => terminate).
@@ -81,19 +81,24 @@ function init(httpServer) {
   return wss;
 }
 
-/**
- * Send a JSON message to every signed-in client that may see it: with `locationId`, only people of that site and those
- * who see every site. No-op if the service hasn't been initialized.
- */
-function broadcast(message, locationId = null) {
-  if (!wss) return;
+/** Send a JSON message to the signed-in clients whose user `matches`. No-op if the service hasn't been initialized. */
+function sendWhere(matches, message) {
   const payload = JSON.stringify(message);
-  wss.clients.forEach((ws) => {
-    if (ws.readyState !== ws.OPEN) return;
-    if (locationId !== null && ws.user.location_id !== locationId && !everySite(ws.user)) return;
+  wss?.clients.forEach((ws) => {
+    if (ws.readyState !== ws.OPEN || !matches(ws.user)) return;
     try { ws.send(payload); } catch { /* ignore */ }
   });
 }
+
+/**
+ * To every client that may see it: with `locationId`, only people of that site and those who see every site; with
+ * `capability`, only who has it.
+ */
+const broadcast = (message, locationId = null, capability = null) => sendWhere((user) =>
+  (locationId === null || user.location_id === locationId || everySite(user)) && (!capability || can(user.role, capability)), message);
+
+/** To everything one person has open. */
+const sendTo = (userId, message) => sendWhere((user) => user.id === userId, message);
 
 const closeWhere = (matches) => wss?.clients.forEach((ws) => { if (matches(ws)) ws.close(SIGNED_OUT); });
 
@@ -103,4 +108,4 @@ const closeSessions = (ids) => closeWhere((ws) => ids.includes(ws.sessionId));
 /** Makes a person's sockets reconnect, because their role or site changed. */
 const closeUser = (userId) => closeWhere((ws) => ws.user.id === userId);
 
-module.exports = { init, broadcast, closeSessions, closeUser };
+module.exports = { init, broadcast, sendTo, closeSessions, closeUser };

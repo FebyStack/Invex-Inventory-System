@@ -17,8 +17,8 @@ const MAX_ROWS = 50;
 const MAX_ANSWER_CHARS = 500;
 
 const VIEWS = {
-  ask_v_stock: { about: 'stock on hand per product and site', columns: 'product, sku (the product code), category, location, on_hand, reorder_level, unit_of_measure' },
-  ask_v_products: { about: 'the product list', columns: 'product, sku, category, unit_of_measure, reorder_level, track_expiry (boolean)' },
+  ask_v_stock: { about: 'stock on hand per product and site', columns: 'product, sku (the product code), category, location, on_hand, low_level (low at or under it), fill_level (order up to it), unit_of_measure' },
+  ask_v_products: { about: 'the product list', columns: 'product, sku, category, unit_of_measure, track_expiry (boolean)' },
   ask_v_orders: { about: 'one row per order', columns: 'order_date (timestamp), order_type (IN = stock came in, OUT = sold or sent out, TRANSFER = moved between sites), reference_no, from_location, to_location, item_count, total_quantity' },
   ask_v_order_lines: { about: 'one row per product in an order', columns: 'order_date, order_type, reference_no, product, quantity, from_location, to_location' },
   ask_v_batches: { about: 'stock batches with expiry dates', columns: 'product, batch_no, location, quantity, expiry_date (date), days_until_expiry (negative = already expired)' },

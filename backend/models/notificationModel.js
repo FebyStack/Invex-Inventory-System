@@ -1,14 +1,14 @@
 const { query } = require('../src/config/db');
-const { rolesWith } = require('../src/utils/capabilities');
+const { can, rolesWith } = require('../src/utils/capabilities');
 
 /**
  * Upsert a notification on its dedup_key.
  * Returns { row, created } — `created: true` only when this insert produced
- * a brand-new row (not an existing-unread duplicate). The scanner uses
+ * a brand-new row (not a duplicate of one that is still true). The scanner uses
  * `created` to decide whether to email.
  */
-async function upsertNotification(n) {
-  const result = await query(
+async function upsertNotification(n, db = { query }) {
+  const result = await db.query(
     `
     INSERT INTO invex.notifications
       (type, severity, dedup_key, title, body, link, location_id)
@@ -29,60 +29,68 @@ async function upsertNotification(n) {
   return { row, created: row.inserted === true };
 }
 
+/** Puts an alert back in everybody's bell, as new. Returns what the bell shows. */
+async function remind(client, n) {
+  const { row: { id } } = await upsertNotification(n, client);
+  await client.query('DELETE FROM invex.notification_reads WHERE notification_id = $1', [id]);
+  return (await client.query(
+    `UPDATE invex.notifications SET created_at = CURRENT_TIMESTAMP WHERE id = $1
+     RETURNING id, type, severity, title, body, link, location_id, created_at`, [id])).rows[0];
+}
+
+/** Another number in an alert that is there, read or not. */
+const retitle = (key, title) => query('UPDATE invex.notifications SET title = $2 WHERE dedup_key = $1 AND title <> $2', [key, title]);
+
 /**
  * Close every alert whose problem is gone (`activeKeys` = the dedup keys the scan just found): it leaves the bell, the
- * row stays as history, and its dedup_key is freed so the same problem coming back is a new alert.
- * Returns the ids that were still unread.
+ * row stays as history, and its dedup_key is freed so the same problem coming back is a new alert. Returns their ids.
+ * A restock alert is not found by the scan: it stays as long as its site has something to order.
  */
 async function resolveMissing(activeKeys) {
   const result = await query(
-    `WITH gone AS (
-       SELECT id, is_read FROM invex.notifications
-        WHERE dedup_key <> ALL($1::text[]) AND dedup_key NOT LIKE 'resolved:%'
-          FOR UPDATE
-     )
-     UPDATE invex.notifications n
-        SET is_read = TRUE, dedup_key = 'resolved:' || n.id, updated_at = CURRENT_TIMESTAMP
-       FROM gone WHERE n.id = gone.id
-     RETURNING n.id, gone.is_read AS was_read`,
+    `UPDATE invex.notifications SET dedup_key = 'resolved:' || id, updated_at = CURRENT_TIMESTAMP
+      WHERE dedup_key <> ALL($1::text[]) AND dedup_key NOT LIKE 'resolved:%'
+        AND (type <> 'RESTOCK' OR NOT EXISTS (SELECT 1 FROM invex.fn_restock(location_id) r WHERE r.state <> 'ordered'))
+      RETURNING id`,
     [activeKeys]
   );
-  return result.rows.filter((r) => !r.was_read).map((r) => r.id);
+  return result.rows.map((r) => r.id);
 }
 
-// `locationId` keeps to one site's alerts; null means every site.
-const AT_SITE = '($1::int IS NULL OR location_id = $1)';
+// What `$1` (a person's id) has not read yet. `$2` keeps to one site's alerts, null means every site; the restock ones are
+// only for who gets them ($3).
+const UNREAD = `n.dedup_key NOT LIKE 'resolved:%' AND ($2::int IS NULL OR n.location_id = $2) AND (n.type <> 'RESTOCK' OR $3)
+     AND NOT EXISTS (SELECT 1 FROM invex.notification_reads r WHERE r.notification_id = n.id AND r.user_id = $1)`;
+const reader = (user, locationId) => [user.id, locationId, can(user.role, 'restock.alerts')];
 
-async function listActive(locationId, limit = 50) {
+async function listActive(user, locationId, limit = 50) {
   const result = await query(
-    `SELECT id, type, severity, dedup_key, title, body, link, location_id, is_read,
-            email_sent, email_sent_at, created_at, updated_at
-     FROM invex.notifications
-     WHERE is_read = FALSE AND ${AT_SITE}
+    `SELECT n.id, n.type, n.severity, n.dedup_key, n.title, n.body, n.link, n.location_id,
+            n.email_sent, n.email_sent_at, n.created_at, n.updated_at
+     FROM invex.notifications n
+     WHERE ${UNREAD}
      ORDER BY
-       CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,
-       created_at DESC
-     LIMIT $2`,
-    [locationId, limit]
+       CASE n.severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,
+       n.created_at DESC
+     LIMIT $4`,
+    [...reader(user, locationId), limit]
   );
   return result.rows;
 }
 
-/** Marks one alert read. Returns it, or undefined when there is none with that id at the site. */
-async function markRead(locationId, id) {
-  const result = await query(
-    `UPDATE invex.notifications SET is_read = TRUE, updated_at = CURRENT_TIMESTAMP
-     WHERE id = $2 AND ${AT_SITE} RETURNING id, location_id`,
-    [locationId, id]
-  );
-  return result.rows[0];
+/** Marks one alert read for this person. False when there is none with that id at the site. */
+async function markRead(user, locationId, id) {
+  const { rowCount } = await query(
+    'SELECT 1 FROM invex.notifications WHERE id = $1 AND ($2::int IS NULL OR location_id = $2)', [id, locationId]);
+  if (!rowCount) return false;
+  await query('INSERT INTO invex.notification_reads (notification_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [id, user.id]);
+  return true;
 }
 
-async function markAllRead(locationId) {
+async function markAllRead(user, locationId) {
   await query(
-    `UPDATE invex.notifications SET is_read = TRUE, updated_at = CURRENT_TIMESTAMP WHERE is_read = FALSE AND ${AT_SITE}`,
-    [locationId]
-  );
+    `INSERT INTO invex.notification_reads (notification_id, user_id) SELECT n.id, $1 FROM invex.notifications n WHERE ${UNREAD}
+     ON CONFLICT DO NOTHING`, reader(user, locationId));
 }
 
 async function markEmailSent(ids) {
@@ -106,6 +114,8 @@ async function getAdminEmails() {
 
 module.exports = {
   upsertNotification,
+  remind,
+  retitle,
   resolveMissing,
   listActive,
   markRead,

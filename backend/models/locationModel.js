@@ -1,11 +1,15 @@
 const { query } = require('../src/config/db');
 
+// open_time and close_time are Manila clock times: the restock notifications go out between them.
+const COLUMNS = `id, name, code, address_line, barangay, city, province, postal_code, type, color, created_at,
+     to_char(open_time, 'HH24:MI') AS open_time, to_char(close_time, 'HH24:MI') AS close_time`;
+
 /**
  * Get all active locations.
  */
 const getAllLocations = async () => {
   const result = await query(
-    `SELECT id, name, code, address_line, barangay, city, province, postal_code, type, color, created_at
+    `SELECT ${COLUMNS}
      FROM invex.locations
      WHERE is_deleted = FALSE
      ORDER BY created_at DESC`
@@ -18,7 +22,7 @@ const getAllLocations = async () => {
  */
 const getLocationById = async (id) => {
   const result = await query(
-    `SELECT id, name, code, address_line, barangay, city, province, postal_code, type, color, created_at
+    `SELECT ${COLUMNS}
      FROM invex.locations
      WHERE id = $1 AND is_deleted = FALSE`,
     [id]
@@ -39,15 +43,21 @@ const createLocation = async ({
   postal_code,
   type,
   color,
+  open_time,
+  close_time,
 }) => {
   const result = await query(
-    `INSERT INTO invex.locations (name, code, address_line, barangay, city, province, postal_code, type, color)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     RETURNING id, name, code, address_line, barangay, city, province, postal_code, type, color, created_at`,
-    [name, code, address_line, barangay, city, province, postal_code, type, color]
+    `INSERT INTO invex.locations (name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::time, '09:00'), COALESCE($11::time, '18:00'))
+     RETURNING ${COLUMNS}`,
+    [name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time]
   );
   return result.rows[0];
 };
+
+/** Are these the ids of active sites, every one? */
+const allActive = async (client, ids) => (await client.query(
+  'SELECT count(*)::int AS n FROM invex.active_locations WHERE id = ANY($1::int[])', [ids])).rows[0].n === new Set(ids).size;
 
 /**
  * Check whether a location code already exists.
@@ -68,7 +78,7 @@ const locationCodeExists = async (code) => {
  */
 const updateLocation = async (
   id,
-  { name, code, address_line, barangay, city, province, postal_code, type, color }
+  { name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time }
 ) => {
   const fields = [];
   const values = [];
@@ -84,6 +94,8 @@ const updateLocation = async (
     postal_code,
     type,
     color,
+    open_time,
+    close_time,
   };
 
   for (const [col, val] of Object.entries(columns)) {
@@ -100,7 +112,7 @@ const updateLocation = async (
   const result = await query(
     `UPDATE invex.locations SET ${fields.join(', ')}
      WHERE id = $${idx} AND is_deleted = FALSE
-     RETURNING id, name, code, address_line, barangay, city, province, postal_code, type, color, created_at`,
+     RETURNING ${COLUMNS}`,
     values
   );
   return result.rows[0] || null;
@@ -111,8 +123,8 @@ const updateLocation = async (
  * Returns: [{ id, name, code, color, city, region, type, units, skus, low, out, value }]
  *
  * The first row is the "all" aggregate. `units` sums quantity across every
- * location. `low` counts (qty>0 AND qty<=reorder_level), `out` counts qty=0
- * (per-location for warehouse rows; per-product for the global row).
+ * location. `low` counts what is on the restock list with some left, `out` what has nothing to use; the global row adds
+ * the sites up.
  * `skus` is the count of distinct products with at least one unit at that
  * location (or distinct active products for the global row).
  * `value` is sum of qty * unit_price.
@@ -124,16 +136,17 @@ const getLocationSummary = async (locationId) => {
               ps.product_id,
               ps.quantity,
               p.unit_price,
-              p.reorder_level
+              r.usable
        FROM invex.product_stock ps
        JOIN invex.products p ON p.id = ps.product_id AND p.is_deleted = FALSE
+       LEFT JOIN invex.fn_restock($1) r ON r.product_id = ps.product_id AND r.location_id = ps.location_id
      )
      SELECT l.id, l.name, l.code, l.color, l.type,
             l.address_line AS city, l.province AS region,
             COALESCE(SUM(s.quantity), 0)::bigint AS units,
             COUNT(DISTINCT CASE WHEN s.quantity > 0 THEN s.product_id END)::int AS skus,
-            COUNT(CASE WHEN s.quantity > 0 AND s.quantity <= s.reorder_level THEN 1 END)::int AS low,
-            COUNT(CASE WHEN s.quantity = 0 THEN 1 END)::int AS out_of_stock,
+            COUNT(CASE WHEN s.usable > 0 THEN 1 END)::int AS low,
+            COUNT(CASE WHEN s.quantity = 0 OR s.usable = 0 THEN 1 END)::int AS out_of_stock,
             COALESCE(SUM(s.quantity * s.unit_price), 0)::numeric AS value
      FROM invex.locations l
      LEFT JOIN stock s ON s.location_id = l.id
@@ -145,7 +158,7 @@ const getLocationSummary = async (locationId) => {
 
   const globalResult = await query(
     `WITH per_product AS (
-       SELECT p.id, p.unit_price, p.reorder_level,
+       SELECT p.id, p.unit_price,
               COALESCE(SUM(ps.quantity), 0)::bigint AS qty
        FROM invex.products p
        LEFT JOIN invex.product_stock ps ON ps.product_id = p.id
@@ -154,8 +167,6 @@ const getLocationSummary = async (locationId) => {
      )
      SELECT COALESCE(SUM(qty), 0)::bigint AS units,
             COUNT(*)::int AS skus,
-            COUNT(CASE WHEN qty > 0 AND qty <= reorder_level THEN 1 END)::int AS low,
-            COUNT(CASE WHEN qty = 0 THEN 1 END)::int AS out_of_stock,
             COALESCE(SUM(qty * unit_price), 0)::numeric AS value
      FROM per_product`,
     [locationId]
@@ -197,15 +208,17 @@ const getLocationSummary = async (locationId) => {
 
 /**
  * Get all products with their per-location stock (matrix) plus a total. `locationId` counts one site only.
- * Returns: [{ id, name, sku, category_name, reorder_level, unit_price,
- *             total, by_location: { [location_id]: quantity } }]
+ * Returns: [{ id, name, sku, category_name, unit_price, total, by_location: { [location_id]: quantity },
+ *             levels: { [location_id]: { low_level, fill_level } } }]
  */
 const getInventoryMatrix = async (locationId) => {
   const result = await query(
-    `SELECT p.id, invex.fn_product_label(p.name, p.strength) AS name, p.sku, p.reorder_level, p.unit_price,
+    `SELECT p.id, invex.fn_product_label(p.name, p.strength) AS name, p.sku, p.unit_price,
             c.name AS category_name,
             COALESCE(json_object_agg(ps.location_id, ps.quantity)
                      FILTER (WHERE ps.location_id IS NOT NULL), '{}') AS by_location,
+            COALESCE(json_object_agg(ps.location_id, json_build_object('low_level', ps.low_level, 'fill_level', ps.fill_level))
+                     FILTER (WHERE ps.location_id IS NOT NULL), '{}') AS levels,
             COALESCE(SUM(ps.quantity), 0)::bigint AS total
      FROM invex.products p
      LEFT JOIN invex.categories c ON p.category_id = c.id
@@ -220,10 +233,10 @@ const getInventoryMatrix = async (locationId) => {
     name: r.name,
     sku: r.sku,
     category_name: r.category_name,
-    reorder_level: r.reorder_level,
     unit_price: Number(r.unit_price),
     total: Number(r.total),
     by_location: r.by_location,
+    levels: r.levels,
   }));
 };
 
@@ -271,6 +284,7 @@ module.exports = {
   getLocationById,
   getNameById,
   createLocation,
+  allActive,
   locationCodeExists,
   updateLocation,
   softDeleteLocation,

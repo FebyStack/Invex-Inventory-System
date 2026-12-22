@@ -28,6 +28,20 @@ const incrementStock = async (client, productId, locationId, qty) => {
   );
 };
 
+/**
+ * Sets what is low and what to fill up to at some sites: [{ location_id, low_level, fill_level }]. A site that never had the
+ * product gets a stock row only when there is a level to keep.
+ */
+const setLevels = (client, productId, levels) => client.query(
+  `INSERT INTO invex.product_stock (product_id, location_id, quantity, low_level, fill_level)
+   SELECT $1::int, t.location_id, 0, t.low_level, t.fill_level
+     FROM json_to_recordset($2::json) AS t(location_id int, low_level int, fill_level int)
+    WHERE t.fill_level > 0 OR EXISTS (SELECT 1 FROM invex.product_stock ps WHERE ps.product_id = $1 AND ps.location_id = t.location_id)
+    ORDER BY t.location_id
+   ON CONFLICT (product_id, location_id) DO UPDATE SET low_level = EXCLUDED.low_level, fill_level = EXCLUDED.fill_level
+    WHERE (product_stock.low_level, product_stock.fill_level) IS DISTINCT FROM (EXCLUDED.low_level, EXCLUDED.fill_level)`,
+  [productId, JSON.stringify(levels)]);
+
 /** The site holding the most of a product, or null when it was never stocked anywhere. */
 const getPrimaryLocationId = async (productId, client = { query }) => {
   const result = await client.query(
@@ -97,6 +111,7 @@ module.exports = {
   syncBatches,
   getStockByProduct,
   incrementStock,
+  setLevels,
   getPrimaryLocationId,
   lockStock,
   requireBatch,

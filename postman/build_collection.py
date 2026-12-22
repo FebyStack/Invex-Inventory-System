@@ -55,6 +55,11 @@ JPEG = (
     '39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f/90ABAAB/9oADAMBAAIRAxEAPwDTZiDQrEmhlJNCqQakZ//Z')
 PHOTO = {'image': JPEG, 'thumb': JPEG}
 
+
+def levels(low, fill):
+    return [{'location_id': '{{locationId}}', 'low_level': low, 'fill_level': fill}]
+
+
 # ── Auth ──
 req('Auth', 'Login (super admin)', 'POST', '/auth/login', 200,
     {'username': '{{superAdminUsername}}', 'password': '{{superAdminPassword}}'}, token=None,
@@ -134,7 +139,7 @@ req('Products', 'Next free code', 'GET', '/products/next-sku', 200)
 req('Products', 'Create product (gets the next code)', 'POST', '/products', 201,
     {'name': f'Postman Product {RUN}', 'strength': '250 mg', 'form': 'capsule', 'maker': 'Postman Maker',
      'location_id': '{{locationId}}', 'category_id': '{{categoryId}}', 'supplier_id': '{{supplierId}}',
-     'unit_price': 25.5, 'reorder_level': 5, 'track_expiry': True, 'expiry_date': '2027-06-30', 'initial_quantity': 50,
+     'unit_price': 25.5, 'levels': levels(5, 10), 'track_expiry': True, 'expiry_date': '2027-06-30', 'initial_quantity': 50,
      'barcodes': [{'code': f'PM-{RUN}'}], 'photos': {'front': PHOTO, 'back': PHOTO}},
     save={'productId': f'{J}.data.id', 'barcodeId': f'{J}.data.barcodes[0].id'})
 req('Products', 'Create product – the same name and strength (409)', 'POST', '/products', 409,
@@ -163,7 +168,7 @@ req('Products', 'Change it – staff token (409)', 'PUT', '/products/{{productId
     {'pack_size': 12}, token='staffToken')
 req('Products', 'Get product stock', 'GET', '/products/{{productId}}/stock', 200)
 req('Products', 'Update product', 'PUT', '/products/{{productId}}', 200,
-    {'name': f'Postman Product {RUN} (edited)', 'unit_price': 27.75, 'reorder_level': 100000})  # forces a low-stock alert
+    {'name': f'Postman Product {RUN} (edited)', 'unit_price': 27.75, 'levels': levels(100000, 100000)})  # puts it on the restock list
 req('Products', 'Product history', 'GET', '/products/{{productId}}/history', 200)
 
 # ── Batches ──
@@ -253,6 +258,25 @@ req('Records', 'Undo a record of somebody else – staff token (403)', 'POST', '
     token='staffToken')
 req('Records', 'Undo a correction', 'POST', '/records/correction/{{adjustmentId}}/undo', 200, {})
 req('Records', 'Undo it again (409)', 'POST', '/records/correction/{{adjustmentId}}/undo', 409, {})
+
+# ── Restock and labels ──
+AT_A = {'product_id': '{{productId}}', 'location_id': '{{locationId}}'}
+ORDER = {**AT_A, 'quantity': 5, 'expected_date': '2099-12-31'}
+req('Restock and labels', 'Restock list', 'GET', '/restock', 200, token='staffToken')
+req('Restock and labels', 'Restock list as a PDF', 'GET', '/restock.pdf', 200, token='staffToken')
+req('Restock and labels', 'Mark as ordered – staff token (403)', 'POST', '/restock/ordered', 403, ORDER, token='staffToken')
+req('Restock and labels', 'Mark as ordered', 'POST', '/restock/ordered', 201, ORDER, save={'restockOrderId': f'{J}.data.id'})
+req('Restock and labels', 'Mark as ordered again (409)', 'POST', '/restock/ordered', 409, ORDER)
+req('Restock and labels', 'Cancel the order', 'POST', '/restock/orders/{{restockOrderId}}/cancel', 200, {})
+req('Restock and labels', 'Suggested levels', 'GET', '/restock/suggestions', 200)
+req('Restock and labels', 'Set the levels, low above full (400)', 'POST', '/restock/levels', 400, {**AT_A, 'low_level': 9, 'fill_level': 5})
+req('Restock and labels', 'Make two labels', 'POST', '/labels', 201,
+    {'product_id': '{{productId}}', 'count': 2, 'pieces': 30, 'lot': 'PM-LOT', 'expiry': '2099-12-31'}, save={'labelId': f'{J}.data[0].id'})
+req('Restock and labels', 'Labels of a product', 'GET', '/labels', 200, query={'product_id': '{{productId}}'})
+req('Restock and labels', 'Labels as a PDF', 'GET', '/labels.pdf', 200, query={'ids': '{{labelId}}'})
+req('Restock and labels', 'Void a label', 'POST', '/labels/{{labelId}}/void', 200, {})
+req('Restock and labels', 'Void it again (409)', 'POST', '/labels/{{labelId}}/void', 409, {})
+req('Restock and labels', 'Push key', 'GET', '/push/key', 200, token='staffToken')
 
 # ── Shared devices ── (making one would sign the admin out: its session becomes the device's)
 req('Shared devices', 'List shared devices', 'GET', '/devices', 200)

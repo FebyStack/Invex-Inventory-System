@@ -19,17 +19,18 @@ const getTotalProducts = async (locationId) => {
 };
 
 /**
- * Low-stock (0 < qty <= reorder_level) and out-of-stock counts, one per product and site, as the low-stock list has
- * them. Keeps to `locationId` when given.
+ * How many are low (on the restock list with some left) and out (nothing to use), one per product and site. An empty shelf
+ * is out even where the product has no levels. Keeps to `locationId` when given.
  */
 const getStockStatusCounts = async (locationId) => {
   const result = await query(`
     SELECT
-      COUNT(*) FILTER (WHERE ps.quantity <= p.reorder_level AND ps.quantity > 0)::int AS low_stock,
-      COUNT(*) FILTER (WHERE ps.quantity = 0)::int                                    AS out_of_stock
+      COUNT(*) FILTER (WHERE r.usable > 0)::int                      AS low_stock,
+      COUNT(*) FILTER (WHERE ps.quantity = 0 OR r.usable = 0)::int   AS out_of_stock
     FROM invex.active_products p
     JOIN invex.product_stock ps ON p.id = ps.product_id
     JOIN invex.active_locations l ON l.id = ps.location_id
+    LEFT JOIN invex.fn_restock($1) r ON r.product_id = ps.product_id AND r.location_id = ps.location_id
     WHERE ${AT_SITE('ps.location_id')}
   `, [locationId]);
   return result.rows[0];
@@ -238,34 +239,27 @@ const getMovementLog = async ({ limit = 100, offset = 0, location_id } = {}) => 
 };
 
 /**
- * Wide product export. Optionally scoped to a location (joins product_stock).
+ * Wide product export: every product, or those with a stock row at one site. The levels are the site's; for all sites only
+ * where they are the same everywhere, because an import gives every site the same ones (an empty cell changes nothing).
  */
 const exportProducts = async ({ location_id } = {}) => {
-  const values = [];
-  let whereClause = '';
-  let joinClause = '';
-
-  if (location_id) {
-    joinClause = 'JOIN invex.product_stock ps ON p.id = ps.product_id';
-    whereClause = 'WHERE ps.location_id = $1';
-    values.push(location_id);
-  }
-
   const result = await query(`
     SELECT
       p.id, p.name, p.strength, p.form, p.maker, p.sku,
       c.name as category_name,
       s.name as supplier_name,
-      p.unit_price, p.reorder_level,
+      p.unit_price, levels.low_level, levels.fill_level,
       p.track_expiry, p.unit_of_measure,
       p.created_at
     FROM invex.active_products p
     LEFT JOIN invex.categories c ON p.category_id = c.id
     LEFT JOIN invex.suppliers s ON p.supplier_id = s.id
-    ${joinClause}
-    ${whereClause}
+    LEFT JOIN (SELECT product_id, CASE WHEN MIN(low_level) = MAX(low_level) AND MIN(fill_level) = MAX(fill_level) THEN MIN(low_level) END AS low_level,
+                      CASE WHEN MIN(low_level) = MAX(low_level) AND MIN(fill_level) = MAX(fill_level) THEN MIN(fill_level) END AS fill_level
+                 FROM invex.product_stock WHERE ${AT_SITE('location_id')} GROUP BY product_id) levels ON levels.product_id = p.id
+    WHERE $1::int IS NULL OR levels.product_id IS NOT NULL
     ORDER BY p.id ASC
-  `, values);
+  `, [location_id || null]);
   return result.rows;
 };
 
@@ -273,29 +267,22 @@ const exportProducts = async ({ location_id } = {}) => {
  * Per-location stock report with status labels.
  */
 const exportStockReport = async ({ location_id } = {}) => {
-  const values = [];
-  let scope = '';
-
-  if (location_id) {
-    scope = `WHERE ps.location_id = $1`;
-    values.push(location_id);
-  }
-
   const result = await query(`
     SELECT
       p.sku,
       invex.fn_product_label(p.name, p.strength) as product_name,
       l.name as location_name,
       ps.quantity as current_stock,
-      p.reorder_level,
-      CASE WHEN ps.quantity < p.reorder_level THEN 'LOW STOCK' ELSE 'OK' END as status,
+      ps.low_level, ps.fill_level,
+      CASE WHEN r.product_id IS NOT NULL THEN 'LOW STOCK' ELSE 'OK' END as status,
       ps.last_updated
     FROM invex.product_stock ps
     JOIN invex.active_products p ON ps.product_id = p.id
     JOIN invex.active_locations l ON ps.location_id = l.id
-    ${scope}
+    LEFT JOIN invex.fn_restock($1) r ON r.product_id = ps.product_id AND r.location_id = ps.location_id
+    WHERE ${AT_SITE('ps.location_id')}
     ORDER BY l.name ASC, p.name ASC, p.strength ASC
-  `, values);
+  `, [location_id || null]);
   return result.rows;
 };
 

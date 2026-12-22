@@ -5,7 +5,7 @@ const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { can } = require('../src/utils/capabilities');
 const { requireId, wholeNumber } = require('../src/utils/input');
-const { SIDES, readFields, readPhotos, readBarcodes, packSize } = require('../src/utils/productInput');
+const { SIDES, readFields, readLevels, readPhotos, readBarcodes, packSize } = require('../src/utils/productInput');
 const { readPhoto } = require('../src/utils/jpeg');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { callProcedure } = require('../src/utils/callProcedure');
@@ -34,7 +34,7 @@ const productWriteError = (err) => {
     return new HttpError(400, `That ${/supplier/.test(err.constraint) ? 'supplier' : 'category'} does not exist. Choose another one.`);
   }
   if (err.code === '23502') return new HttpError(400, REQUIRED);
-  if (['22P02', '22003'].includes(err.code)) return new HttpError(400, 'The category, supplier, price or reorder level is not a valid number.');
+  if (['22P02', '22003'].includes(err.code)) return new HttpError(400, 'The category, supplier or price is not a valid number.');
   return err;
 };
 
@@ -100,6 +100,13 @@ const refuseSame = async (client, product, exceptId) => {
     { code: 'SAME_PRODUCT', product_id, name, strength });
 };
 
+/** Saves the levels of some sites; every one of them must be an active site. */
+const saveLevels = async (client, productId, levels) => {
+  if (!levels.length) return;
+  if (!await locationModel.allActive(client, levels.map((l) => l.location_id))) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
+  await stockModel.setLevels(client, productId, levels);
+};
+
 /**
  * POST /api/products/read-photos
  * Body: { front?, back? }, base64 JPEGs. What is printed on the box, for the form. Saves nothing but the count.
@@ -132,6 +139,7 @@ exports.createProduct = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Choose the site this first stock belongs to (location_id).' });
     }
     const barcodes = readBarcodes(req.body.barcodes) ?? [];
+    const levels = readLevels(req.body.levels);
     const photos = readPhotos(req.body.photos);
     if (!photos.front || !photos.back) throw photosRequired();
     if (locationId && !(await locationModel.getLocationById(locationId))) {
@@ -162,6 +170,7 @@ exports.createProduct = async (req, res, next) => {
         await stockModel.incrementStock(client, created.id, locationId, initQty);
         await stockModel.syncBatches(client, 'add', created.id, locationId, initQty);
       }
+      await saveLevels(client, created.id, levels);
 
       return created;
     });
@@ -193,6 +202,7 @@ exports.updateProduct = async (req, res, next) => {
     const code = req.body.sku === undefined ? undefined : String(req.body.sku ?? '').trim();
     if (code !== undefined && !validCode(code)) return res.status(400).json({ success: false, message: CODE_MESSAGE });
     const barcodes = readBarcodes(req.body.barcodes);
+    const levels = readLevels(req.body.levels);
     const photos = readPhotos(req.body.photos);
     const newExpiry = fields.track_expiry ? req.body.expiry_date : null;
 
@@ -209,6 +219,7 @@ exports.updateProduct = async (req, res, next) => {
       await productModel.updateProduct(client, id, { ...fields, sku: code });
       if (barcodes) await barcodeModel.replace(client, id, barcodes, req.user.id);
       await photoModel.save(client, id, photos, req.user.id);
+      await saveLevels(client, id, levels);
 
       // A new expiry date goes on the product's INIT batch; with none yet, one is made at the site holding the most.
       if (newExpiry && await productModel.findInitBatchByProduct(client, id)) {
@@ -224,7 +235,7 @@ exports.updateProduct = async (req, res, next) => {
 
     // Log activity (fire-and-forget)
     void logActivity(req.user.id, 'UPDATE_PRODUCT', 'products', id, {
-      updatedFields: [...Object.keys(fields), 'sku', 'barcodes', 'photos', 'expiry_date'].filter((field) => req.body[field] !== undefined),
+      updatedFields: [...Object.keys(fields), 'sku', 'barcodes', 'levels', 'photos', 'expiry_date'].filter((field) => req.body[field] !== undefined),
     });
 
     notificationService.requestScan();

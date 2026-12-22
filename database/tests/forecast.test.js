@@ -225,7 +225,7 @@ test('soft-deleted orders and order items are not demand', async () => {
 test('the Groq request is capped at 30 rows of allowed fields and the reply at 1,500 characters', async () => {
   const rows = Array.from({ length: 35 }, (_, i) => ({
     product_id: i, product_name: `P${i}`, sku: `S${i}`, unit_of_measure: 'pcs', location_id: 1,
-    location_name: 'Store A', on_hand: 10, reorder_level: 5, avg_daily_usage: 1, days_left: 35 - i,
+    location_name: 'Store A', on_hand: 10, low_level: 5, avg_daily_usage: 1, days_left: 35 - i,
     runs_out_on: '2026-12-31', suggested_reorder: 20, trend: null, unit_price: 99,
   }));
   const original = global.fetch;
@@ -281,7 +281,7 @@ test('Groq 429 is AI_BUSY; a 500 or a timeout is AI_UNAVAILABLE', async () => {
 test('the summary uses plain hyphens and quotes, and the default model is a current one', async () => {
   assert.notEqual(config.groq.forecastModel, 'llama-3.3-70b-versatile'); // retired by Groq; every call would fail
   const rows = [{ product_id: 1, product_name: 'Hotdog', sku: 'L1‑01‑005', unit_of_measure: 'pcs', location_id: 1,
-    location_name: 'Store A', on_hand: 1, reorder_level: 10, avg_daily_usage: 0.8, days_left: 1,
+    location_name: 'Store A', on_hand: 1, low_level: 10, avg_daily_usage: 0.8, days_left: 1,
     runs_out_on: '2026-12-05', suggested_reorder: 24, trend: null }];
   const original = global.fetch;
   config.groq.apiKey = 'stub';

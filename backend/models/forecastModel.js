@@ -3,7 +3,7 @@ const { query } = require('../src/config/db');
 async function list(locationId, horizon) {
   const { rows } = await query(`
     SELECT product_id, sku, product_name, unit_of_measure, location_id, location_name,
-           on_hand, reorder_level, avg_daily_usage::float8, days_left, to_char(runs_out_on, 'YYYY-MM-DD') AS runs_out_on,
+           on_hand, low_level, fill_level, avg_daily_usage::float8, days_left, to_char(runs_out_on, 'YYYY-MM-DD') AS runs_out_on,
            CASE WHEN avg_daily_usage IS NOT NULL THEN
              GREATEST(0, CEIL(avg_daily_usage * $2::integer) - on_hand)::integer
            END AS suggested_reorder,

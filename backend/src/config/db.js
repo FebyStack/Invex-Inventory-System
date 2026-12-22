@@ -18,11 +18,10 @@ const pool = new Pool({
   // With a pool of 3 on Supabase, a request waiting for a connection gives up after 10 s instead of hanging.
   connectionTimeoutMillis: 10_000,
   options: '-c search_path=invex',
-});
-
-// Poolers such as Supabase's may ignore startup options, so set the schema on every new connection too.
-pool.on('connect', (client) => {
-  client.query('SET search_path TO invex, public').catch((err) => console.error('❌ search_path:', err.message));
+  // Poolers such as Supabase's may ignore startup options, so set the schema on every new connection too. The pool
+  // waits for this before it hands the connection out, so no other query runs on it at the same time.
+  onConnect: (client) => client.query('SET search_path TO invex, public')
+    .catch((err) => console.error('❌ search_path:', err.message)),
 });
 
 // A remote database can drop idle connections; the pool discards that client, so log it instead of exiting.

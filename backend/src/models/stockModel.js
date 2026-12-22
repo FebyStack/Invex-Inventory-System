@@ -82,6 +82,14 @@ const lockStock = async (client, productIds, locationIds) => {
   return rows;
 };
 
+/** Refuses a chosen batch that is not this product's at this site. */
+const requireBatch = async (client, batchId, productId, locationId) => {
+  const { rowCount } = await client.query(
+    'SELECT 1 FROM invex.product_batches WHERE id = $1 AND product_id = $2 AND location_id = $3 AND is_deleted = FALSE',
+    [batchId, productId, locationId]);
+  if (!rowCount) throw new HttpError(400, 'That batch is not of this product at this site. Choose another one.');
+};
+
 /**
  * What each movement type does to stock, in order: [operation, which location].
  * Orders use IN / OUT / TRANSFER; stock adjustments use INCREASE / DECREASE / TRANSFER.
@@ -151,4 +159,5 @@ module.exports = {
   incrementStock,
   getPrimaryLocationId,
   lockStock,
+  requireBatch,
 };

@@ -60,6 +60,10 @@ body.light .auth-page{
   --orb-warm:rgba(0,0,0,0.04); --orb-cool:rgba(79,104,120,0.08); --orb-soft:rgba(0,0,0,0.03);
 }
 
+/* The dotted horizon is drawn light on black (components/ParticleWave.tsx). Inverted and multiplied it is dark dots on
+   the light page. */
+body.light .auth-page canvas { filter: invert(1); mix-blend-mode: multiply; }
+
 /* Auth floating fields (Google-style label shifts to border on focus/value) */
 .auth-field {
   position: relative;

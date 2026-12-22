@@ -11,6 +11,7 @@ const { withTransaction } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
+const { MAX_INT, MAX_PRICE } = require('../src/utils/input');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 
 // ── Import-template fields ─────────────────────────────────────────────
@@ -63,7 +64,10 @@ function normalizeRow(raw) {
 function validateRow(row) {
   const errors = [];
   if (!row.name) errors.push('name is required');
+  if (row.name.length > 100) errors.push('name can have at most 100 characters');
   if (!isValidUnit(row.unit_of_measure)) errors.push(UNIT_MESSAGE);
+  if (row.unit_price > MAX_PRICE) errors.push(`unit_price can be at most ${MAX_PRICE}`);
+  if (row.reorder_level > MAX_INT || row.initial_quantity > MAX_INT) errors.push('a quantity is too large');
   if (Number.isNaN(row.unit_price) || row.unit_price < 0) {
     errors.push('unit_price must be a non-negative number');
   }

@@ -16,21 +16,28 @@ const errorHandler = (err, req, res, next) => {
     return res.status(400).json({ success: false, code: 'INVALID_REQUEST', message: 'The request could not be read.' });
   }
 
-  const statusCode = err.statusCode || res.statusCode || 500;
-  const normalizedStatusCode = statusCode >= 400 ? statusCode : 500;
-  const isDevelopment = process.env.NODE_ENV === 'development';
-
+  const [status, message] = answerFor(err);
   console.error('❌ Error:', err.message);
-  if (isDevelopment) {
+  if (process.env.NODE_ENV === 'development') {
     console.error(err.stack);
   }
 
-  res.status(normalizedStatusCode).json({
-    success: false,
-    message: err.message || 'Internal Server Error',
-    ...(isDevelopment ? { stack: err.stack } : {}),
-  });
+  res.status(status).json({ success: false, message });
 };
+
+/** What the client is told about an error nobody answered on purpose. The database's own words stay in the log. */
+function answerFor(err) {
+  if (err.severity) { // PostgreSQL
+    if (err.code === '23505') return [409, 'That already exists.'];
+    if (err.code === '23503') return [409, 'That refers to something that does not exist, or is still in use.'];
+    if (/^(22|23|P0)/.test(err.code)) return [400, 'Some of what was sent is not valid. Check it and try again.'];
+  } else if (err.name === 'MulterError') {
+    return [400, err.message];
+  } else if (err.statusCode >= 400) { // set by our own code or the body parser, with a message to show
+    return [err.statusCode, err.message];
+  }
+  return [500, 'Something went wrong. Try again.'];
+}
 
 /**
  * Async handler wrapper to catch errors in async route handlers

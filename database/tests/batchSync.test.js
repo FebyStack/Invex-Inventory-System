@@ -143,12 +143,15 @@ test('TRANSFER adjustment follows the chosen batch and keeps the body batch_id',
   await noDrift();
 });
 
-test('a batch_id of another product is ignored as a hint', async () => {
-  const created = await ok('POST', '/adjustments', { product_id: ids.med, location_id: ids.storeA,
+test('a batch_id of another product is refused', async () => {
+  const r = await api('POST', '/adjustments', { product_id: ids.med, location_id: ids.storeA,
     batch_id: ids.batch, adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: ids.reason });
-  assert.equal(created.data.batch_id, ids.batch);
-  assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 1);
+  assert.equal(r.status, 400);
   await noDrift();
+  // Without a batch named, the earliest goes first.
+  const created = await ok('POST', '/adjustments', { product_id: ids.med, location_id: ids.storeA,
+    adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: ids.reason });
+  assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 1);
   await ok('DELETE', `/adjustments/${created.data.id}`);
   await noDrift();
 });
@@ -173,7 +176,7 @@ test('/api/transfers with and without batch_id, into a batch_no whose expiry dif
 
   const missing = await api('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB,
     product_id: ids.med, batch_id: 999999, quantity: 1 });
-  assert.equal(missing.status, 404);
+  assert.equal(missing.status, 400);
   const tooMany = await api('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB,
     product_id: ids.med, batch_id: lotE, quantity: 1 });
   assert.equal(tooMany.status, 400);

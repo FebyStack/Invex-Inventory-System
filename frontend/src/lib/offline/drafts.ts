@@ -1,14 +1,23 @@
 import { useCallback, useState } from 'react';
+import { getUser } from '@/lib/session';
 
 // Forms being filled in, in memory only: going to another page and back keeps them. Nothing here is a record yet.
 const drafts = new Map<string, unknown>();
+let owner: number | undefined;
+
+/** The drafts of whoever is signed in: another person's are thrown away. */
+function mine() {
+  const id = getUser()?.id;
+  if (id !== owner) { drafts.clear(); owner = id; }
+  return drafts;
+}
 
 /** Like useState for a form, kept under `key` while the app is open. Change to null to empty it. */
 export function useDraft<T>(key: string, empty: T) {
-  const [draft, setDraft] = useState<T>(() => (drafts.get(key) as T | undefined) ?? empty);
+  const [draft, setDraft] = useState<T>(() => (mine().get(key) as T | undefined) ?? empty);
   const change = useCallback((next: null | ((draft: T) => T)) => {
-    const value = next ? next((drafts.get(key) as T | undefined) ?? empty) : empty;
-    drafts.set(key, value);
+    const value = next ? next((mine().get(key) as T | undefined) ?? empty) : empty;
+    mine().set(key, value);
     setDraft(value);
   }, [key, empty]);
   return [draft, change] as const;

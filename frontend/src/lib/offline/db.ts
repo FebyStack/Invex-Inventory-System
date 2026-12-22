@@ -160,9 +160,9 @@ export const settle = (done: number[], notes: (Pick<Entry, 'seq'> & Partial<Entr
 });
 
 /** Takes a record off the device, only while it was never sent. False: it is (or was) on its way to the server. */
-export const removeUnsent = (seq: number) => tx('readwrite', async (store) => {
+export const removeUnsent = (seq: number, userId: number) => tx('readwrite', async (store) => {
   const entry = await ask<Entry | undefined>(store('outbox').get(seq));
-  if (!entry || entry.tries > 0) return false;
+  if (!entry || entry.tries > 0 || entry.user_id !== userId) return false;
   await ask(store('outbox').delete(seq));
   return true;
 });

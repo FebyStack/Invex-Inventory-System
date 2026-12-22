@@ -5,7 +5,7 @@ import { fullName } from '@/lib/format';
 import type { Barcode } from '@/lib/offline/db';
 import { useSync } from '@/lib/offline/sync';
 import { useOnline } from '@/lib/online';
-import { can } from '@/lib/session';
+import { can, isShared } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import ProductPhoto from '@/components/ProductPhoto';
@@ -27,12 +27,14 @@ export default function ProductPage() {
   const { id } = useParams();
   const online = useOnline();
   const { snapshot } = useSync();
-  const { data, error, reload } = useLoad(() => apiJson<{ data: ProductDetails }>(`/products/${encodeURIComponent(id!)}`).then((r) => r.data), [id, online]);
-  const product: Shown | undefined = data?.id === Number(id) ? data : online ? undefined : snapshot?.products.find((p) => p.id === Number(id));
+  const shared = isShared(); // shows what is on the device, with a connection too
+  const { data, error, reload } = useLoad(() => (shared ? Promise.resolve(null) : apiJson<{ data: ProductDetails }>(`/products/${encodeURIComponent(id!)}`).then((r) => r.data)), [id, online]);
+  const product: Shown | undefined = data?.id === Number(id) ? data : online && !shared ? undefined : snapshot?.products.find((p) => p.id === Number(id));
 
   if (!product) return (
     <section className="page-shell page-pad">
-      {error ? <ErrorText message={online ? error : 'This needs the internet: the product is not on this device.'} onRetry={reload} />
+      {shared ? <p className="list-empty">This product is not on this device.</p>
+        : error ? <ErrorText message={online ? error : 'This needs the internet: the product is not on this device.'} onRetry={reload} />
         : <div role="status"><span className="sr-only">Loading…</span><Skeleton width={240} height={24} style={{ marginBottom: 16 }} /><Skeleton height={320} radius={12} /></div>}
     </section>
   );
@@ -46,7 +48,7 @@ export default function ProductPage() {
       <header className="top-header">
         <div className="header-title"><h1>{fullName(product)}</h1><p>{[product.form, product.maker].filter(Boolean).join(', ') || product.sku}</p></div>
         <div className="header-actions">
-          <Link to={`/stock-history?product_id=${product.id}`} className="btn btn-secondary">History</Link>
+          {!shared && <Link to={`/stock-history?product_id=${product.id}`} className="btn btn-secondary">History</Link>}
           {can('products.edit') && <><Link to="/products/new" className="btn btn-secondary">New product</Link><Link to={`/products/${product.id}/edit`} className="btn btn-primary">Edit</Link></>}
         </div>
       </header>

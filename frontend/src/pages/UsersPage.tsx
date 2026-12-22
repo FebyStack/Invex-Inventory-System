@@ -2,12 +2,13 @@ import { useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { can, getUser } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
-import { roleLabel } from '@/lib/format';
+import { fmtTime, roleLabel } from '@/lib/format';
 import { fieldError } from '@/lib/formErrors';
 import { isWeakPassword, PASSWORD_RULE } from '@/lib/password';
 import DeviceList from '@/components/DeviceList';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import PasswordField from '@/components/PasswordField';
+import PinForm from '@/components/PinForm';
 import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import StatusBadge from '@/components/StatusBadge';
@@ -16,6 +17,7 @@ import { TableSkeletonRows } from '@/components/Skeleton';
 type User = {
   id: number; username: string; full_name: string; email: string | null; role: string;
   location_id: number | null; location_name: string | null; disabled_at: string | null;
+  has_pin: boolean; pin_locked_until: string | null;
 };
 type Site = { id: number; name: string };
 
@@ -34,6 +36,7 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<User | 'new' | null>(null);
   const [toggling, setToggling] = useState<User | null>(null);
   const [devicesOf, setDevicesOf] = useState<User | null>(null);
+  const [pinOf, setPinOf] = useState<User | null>(null);
   const users = data?.users;
   const waiting = users?.filter((u) => needsSite(u) && !u.disabled_at).length ?? 0;
 
@@ -73,6 +76,7 @@ export default function UsersPage() {
                     <td>
                       <div><div className="name">{u.full_name}</div><div className="sub">{u.username}</div></div>
                       {u.disabled_at && <StatusBadge tone="neutral">Disabled</StatusBadge>}
+                      {u.pin_locked_until && <StatusBadge tone="warn">PIN locked</StatusBadge>}
                     </td>
                     <td className="muted" data-label="Email" style={{ overflowWrap: 'anywhere' }}>{u.email || '—'}</td>
                     <td data-label="Role">{roleLabel(u.role)}</td>
@@ -82,6 +86,7 @@ export default function UsersPage() {
                         <button type="button" className="btn btn-sm btn-ghost" aria-label={`Edit ${u.full_name}`} onClick={() => setEditing(u)}>{needsSite(u) ? 'Give a site' : 'Edit'}</button>
                         {u.id !== me?.id && <>
                           <button type="button" className="btn btn-sm btn-ghost" aria-label={`Devices of ${u.full_name}`} onClick={() => setDevicesOf(u)}>Devices</button>
+                          <button type="button" className="btn btn-sm btn-ghost" aria-label={`PIN of ${u.full_name}`} onClick={() => setPinOf(u)}>PIN</button>
                           <button type="button" className="btn btn-sm btn-ghost" aria-label={`${u.disabled_at ? 'Enable' : 'Disable'} ${u.full_name}`} onClick={() => setToggling(u)}>{u.disabled_at ? 'Enable' : 'Disable'}</button>
                         </>}
                       </span>
@@ -101,12 +106,13 @@ export default function UsersPage() {
           <div className="modal-footer"><button type="button" className="btn btn-ghost" onClick={() => setDevicesOf(null)}>Close</button></div>
         </Modal>
       )}
+      {pinOf && <PinDialog user={pinOf} onClose={() => setPinOf(null)} onSaved={(text) => { setPinOf(null); toast(text); reload(); }} />}
       {toggling && (
         <ConfirmDialog
           title={`${toggling.disabled_at ? 'Enable' : 'Disable'} ${toggling.full_name}`}
           text={toggling.disabled_at
             ? 'They can sign in again with their old password.'
-            : 'They are signed out now and can’t sign in until you enable the account again. Their past orders and adjustments stay on record.'}
+            : 'They are signed out now and can’t sign in until you enable the account again. Their past records stay.'}
           confirmLabel={toggling.disabled_at ? 'Enable' : 'Disable'}
           danger={!toggling.disabled_at}
           onConfirm={() => toggle(toggling)}
@@ -114,6 +120,33 @@ export default function UsersPage() {
         />
       )}
     </>
+  );
+}
+
+/** The PIN this person uses on a shared iPad. Nobody can read it back: a forgotten one is replaced. */
+function PinDialog({ user, onClose, onSaved }: { user: User; onClose: () => void; onSaved: (text: string) => void }) {
+  const [error, setError] = useState('');
+  const path = `/users/${user.id}/pin`;
+  async function remove() {
+    setError('');
+    try { await apiJson(path, { method: 'PUT', body: JSON.stringify({ pin: null }) }); onSaved(`${user.full_name} has no PIN now`); }
+    catch (e: any) { setError(e.message); }
+  }
+  return (
+    <Modal title={`PIN of ${user.full_name}`} onClose={onClose} width={420}>
+      <div className="modal-body">
+        <ErrorText message={error} />
+        <p style={{ marginBottom: 16 }}>
+          {user.pin_locked_until ? `Locked until ${fmtTime(user.pin_locked_until)} after too many wrong tries. A new PIN unlocks it.`
+            : user.has_pin ? 'They have a PIN. A new one replaces it.' : 'They have no PIN, so their name is not on the shared iPads.'}
+        </p>
+        <PinForm path={path} onSaved={() => onSaved(`PIN of ${user.full_name} saved`)} />
+      </div>
+      <div className="modal-footer">
+        {user.has_pin && <button type="button" className="btn btn-danger" onClick={remove}>Remove PIN</button>}
+        <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+      </div>
+    </Modal>
   );
 }
 

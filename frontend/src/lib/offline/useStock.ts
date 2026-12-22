@@ -1,12 +1,12 @@
 import { useMemo } from 'react';
-import { can, getUser } from '@/lib/session';
+import { can, ownerId } from '@/lib/session';
 import { applyRecords } from './stock';
 import { useSync } from './sync';
 
 /** The stock of this device's site with this person's waiting records already counted, or null when none is kept here. */
 export function useStock() {
   const { snapshot, waiting } = useSync();
-  const me = getUser()?.id;
+  const me = ownerId();
   const approves = can('reviews.decide');
   return useMemo(() => snapshot && {
     ...snapshot,

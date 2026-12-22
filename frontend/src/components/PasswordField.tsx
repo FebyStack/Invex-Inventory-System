@@ -8,9 +8,9 @@ const EyeIcon = ({ off }: { off: boolean }) => (
   </svg>
 );
 
-/** Password input with a show/hide button. */
-export default function PasswordField({ id, label, value, onChange, autoComplete, hint, required = true }: {
-  id: string; label: string; value: string; onChange: (v: string) => void; autoComplete: string; hint?: string; required?: boolean;
+/** Password input with a show/hide button. `digits`: for a PIN of that many. */
+export default function PasswordField({ id, label, value, onChange, autoComplete, hint, required = true, digits }: {
+  id: string; label: string; value: string; onChange: (v: string) => void; autoComplete: string; hint?: string; required?: boolean; digits?: number;
 }) {
   const [show, setShow] = useState(false);
   return (
@@ -18,8 +18,9 @@ export default function PasswordField({ id, label, value, onChange, autoComplete
       <label htmlFor={id}>{label}</label>
       <div className="password-wrapper">
         <input id={id} type={show ? 'text' : 'password'} className="form-control" required={required} aria-describedby={hint && `${id}-hint`}
+          {...(digits && { inputMode: 'numeric', maxLength: digits, pattern: `\\d{${digits}}`, title: `${digits} digits` })}
           autoComplete={autoComplete} value={value} onChange={(e) => onChange(e.target.value)} />
-        <button type="button" className="password-toggle" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow((s) => !s)}>
+        <button type="button" className="password-toggle" aria-label={`${show ? 'Hide' : 'Show'} ${digits ? 'PIN' : 'password'}`} onClick={() => setShow((s) => !s)}>
           <EyeIcon off={show} />
         </button>
       </div>

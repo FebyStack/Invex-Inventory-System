@@ -1,12 +1,10 @@
-import { useState, type CSSProperties, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { apiJson, newSubmitKey } from '@/lib/api';
-import { fullName } from '@/lib/format';
+import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { can } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
-import Select from '@/components/Select';
 
 /** A table row that acts like a button: click, Enter or Space runs `fn`; Tab reaches it. */
 const rowAction = (fn: () => void, label: string) => ({
@@ -29,7 +27,6 @@ type MatrixRow = {
   id: number; name: string; sku: string; category_name: string | null; reorder_level: number | null;
   unit_price: number | string; total: number | string; by_location: Record<string, number>;
 };
-type Product = { id: number; name: string; strength: string | null; sku: string };
 type Status = { type: string; label: string; tone: string };
 
 const SWATCHES = ['#7C7CFF', '#5EEAD4', '#D4D4D8', '#F472B6', '#A78BFA', '#F87171', '#4ADE80', '#60A5FA'];
@@ -61,9 +58,6 @@ const CheckBlock = ({ title, sub }: { title: string; sub: string }) => (
     <div className="sub">{sub}</div>
   </div>
 );
-const subtitleStyle: CSSProperties = { fontSize: 12, color: 'var(--fg-4)', margin: '0 0 16px' };
-const labelStyle: CSSProperties = { display: 'block', marginBottom: 8, fontSize: 12, fontWeight: 500, color: 'var(--fg-3)', textTransform: 'uppercase', letterSpacing: '0.02em' };
-const rowStyle: CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center' };
 
 export default function LocationsPage() {
   const nav = useNavigate();
@@ -74,12 +68,10 @@ export default function LocationsPage() {
   const active: number | 'all' = Number(params.get('location_id')) || 'all';
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
-  const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<Loc | null>(null);
-  const [notice, setNotice] = useState('');
   const { data, error, reload } = useLoad(() => Promise.all([
-    apiJson<any>('/locations/summary'), apiJson<any>('/locations/inventory-matrix'), apiJson<any>('/products'),
-  ]).then(([s, m, p]) => ({ summary: s.data as Summary, matrix: (m.data || []) as MatrixRow[], products: (p.data || []) as Product[] })), []);
+    apiJson<any>('/locations/summary'), apiJson<any>('/locations/inventory-matrix'),
+  ]).then(([s, m]) => ({ summary: s.data as Summary, matrix: (m.data || []) as MatrixRow[] })), []);
 
   const summary = data?.summary;
   const idx = summary ? summary.locations.findIndex((l) => l.id === active) : -1;
@@ -87,10 +79,6 @@ export default function LocationsPage() {
   const loc: LocStat | undefined = isAll ? summary?.global : summary?.locations[idx];
 
   const select = (id: number | 'all') => { setParams(id === 'all' ? {} : { location_id: String(id) }); setSearch(''); };
-  const openImport = () => {
-    if (!data?.products.length) return setNotice('Add a product before importing stock.');
-    setNotice(''); setImporting(true);
-  };
 
   const q = search.trim().toLowerCase();
   const matches = (...texts: string[]) => !q || texts.some((t) => t.toLowerCase().includes(q));
@@ -262,17 +250,11 @@ export default function LocationsPage() {
             <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
             Export
           </button>
-          {can('stock.move') && (
-            <button className="btn btn-accent" onClick={openImport} disabled={!data}>
-              <PlusIcon />
-              <span>{isAll ? 'Import stock' : 'Receive stock'}</span>
-            </button>
-          )}
         </div>
       </header>
 
       <section className="loc-shell locations-page">
-        <ErrorText message={notice || (summary ? error : '')} />
+        <ErrorText message={summary ? error : ''} />
         <div className="loc-selector">
           {!summary ? (
             error ? <div style={{ padding: '16px 0' }}><ErrorText message={`Couldn't load the sites. ${error}`} onRetry={reload} /></div>
@@ -333,10 +315,6 @@ export default function LocationsPage() {
 
         {adding && summary && (
           <AddLocationDialog codes={summary.locations.map((l) => l.code)} onClose={() => { setAdding(false); reload(); }} onSaved={() => { setAdding(false); reload(); }} />
-        )}
-        {importing && data && (
-          <ImportStockDialog products={data.products} locations={data.summary.locations} active={isAll ? 'all' : active}
-            onClose={() => { setImporting(false); reload(); }} onDone={() => { setImporting(false); reload(); }} />
         )}
         {deleting && (
           <ConfirmDialog title="Delete site?" danger confirmLabel="Delete"
@@ -405,137 +383,6 @@ function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClo
           <div className="modal-footer">
             <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
             <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Add site'}</button>
-          </div>
-        </form>
-      )}
-    </Modal>
-  );
-}
-
-function ImportStockDialog({ products, locations, active, onClose, onDone }: {
-  products: Product[]; locations: Loc[]; active: number | 'all'; onClose: () => void; onDone: () => void;
-}) {
-  const [productId, setProductId] = useState(products[0].id);
-  const [mode, setMode] = useState<'single' | 'multi'>('single');
-  const [locId, setLocId] = useState(String(active === 'all' ? locations[0]?.id ?? '' : active));
-  const [qty, setQty] = useState('');
-  const [multi, setMulti] = useState<Record<number, string>>({}); // a key per ticked site
-  const [error, setError] = useState('');
-  const [submitKey] = useState(newSubmitKey);
-  const [saving, setSaving] = useState(false);
-  const [done, setDone] = useState<{ title: string; sub: string } | null>(null);
-  const { data: current } = useLoad(() => apiJson<any>(`/products/${productId}/stock`)
-    .then((r) => (r.data || []).reduce((sum: number, s: { quantity: unknown }) => sum + (Number(s.quantity) || 0), 0) as number)
-    .catch(() => 0), [productId]);
-
-  const positive = (v: string) => Math.max(0, Number(v) || 0);
-  const add = mode === 'single' ? positive(qty) : Object.values(multi).reduce((s, v) => s + positive(v), 0);
-  const stock = current ?? 0;
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const allocations = mode === 'single'
-      ? (Number(qty) > 0 ? [{ location_id: Number(locId), quantity: Number(qty) }] : [])
-      : Object.entries(multi).map(([id, v]) => ({ location_id: Number(id), quantity: Number(v) || 0 })).filter((a) => a.quantity > 0);
-    if (allocations.length === 0) return;
-    setSaving(true); setError('');
-    try {
-      await apiJson('/locations/import-stock', { method: 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify({ product_id: productId, allocations }) });
-      const product = products.find((p) => p.id === productId);
-      setDone({
-        title: `Imported ${fmt(add)} units`,
-        sub: `${product ? fullName(product) : ''} · ${allocations.length} site${allocations.length === 1 ? '' : 's'}`,
-      });
-      toast(`Imported ${fmt(add)} units${product ? ` of “${fullName(product)}”` : ''}`);
-      setTimeout(onDone, 800);
-    } catch (err: any) { setError(err.message || 'Could not add the stock. Try again.'); setSaving(false); }
-  }
-
-  return (
-    <Modal scope="locations-page" title={active === 'all' ? 'Import stock' : 'Receive stock'} onClose={onClose} width={560}>
-      {done ? <CheckBlock title={done.title} sub={done.sub} /> : (
-        <form onSubmit={submit}>
-          <p style={subtitleStyle}>Receive units into one site or several</p>
-          <ErrorText message={error} />
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            <div className="form-group" style={{ margin: 0 }}>
-              <label htmlFor="im-product">Product</label>
-              <Select id="im-product" required value={String(productId)} onChange={(v) => setProductId(Number(v))}
-                options={products.map((p) => ({ value: String(p.id), label: `${fullName(p)} · ${p.sku}` }))} />
-            </div>
-
-            <div>
-              <span style={labelStyle}>Distribute to</span>
-              <div className="toggle-bar">
-                {([['single', 'One site'], ['multi', 'Several sites']] as const).map(([m, label]) => (
-                  <button key={m} type="button" className={mode === m ? 'active' : ''} onClick={() => setMode(m)}>{label}</button>
-                ))}
-              </div>
-            </div>
-
-            {mode === 'single' ? (
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)', gap: 16 }}>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label htmlFor="im-loc">Site</label>
-                  <Select id="im-loc" value={locId} onChange={setLocId}
-                    options={locations.map((l) => ({ value: String(l.id), label: `${l.name} (${l.code})` }))} />
-                </div>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label htmlFor="im-qty">Quantity</label>
-                  <input type="number" id="im-qty" className="form-control" min="0" placeholder="0" value={qty} onChange={(e) => setQty(e.target.value)} />
-                </div>
-              </div>
-            ) : (
-              <div>
-                <span style={labelStyle}>Sites &amp; quantities</span>
-                <div className="multi-loc-list">
-                  {locations.map((l, i) => {
-                    const on = multi[l.id] !== undefined;
-                    return (
-                      <div key={l.id} className={`multi-loc-row${on ? ' enabled' : ''}`}>
-                        <input type="checkbox" checked={on} aria-label={`Include ${l.name}`} onChange={(e) => {
-                          const checked = e.target.checked;
-                          setMulti((m) => {
-                            const next = { ...m };
-                            if (checked) next[l.id] = ''; else delete next[l.id];
-                            return next;
-                          });
-                          if (checked) e.currentTarget.closest('.multi-loc-row')?.querySelector<HTMLInputElement>('input[type="number"]')?.focus();
-                        }} />
-                        <div className="name">
-                          <span className="dot" style={{ background: dotFor(l, i + 1) }} />
-                          <span>{l.name}</span>
-                          <span className="code">{l.code}</span>
-                        </div>
-                        {/* Focusing or typing a quantity ticks the row. */}
-                        <input type="number" min="0" placeholder="0" aria-label={`Quantity for ${l.name}`} value={multi[l.id] ?? ''}
-                          onFocus={() => setMulti((m) => (m[l.id] !== undefined ? m : { ...m, [l.id]: '' }))}
-                          onChange={(e) => { const v = e.target.value; setMulti((m) => ({ ...m, [l.id]: v })); }} />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="total-preview" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-              <div style={rowStyle}>
-                <span className="label">Current stock</span>
-                <span className="value" style={{ fontSize: 13, color: 'var(--fg-3)' }}>{fmt(stock)}</span>
-              </div>
-              <div style={rowStyle}>
-                <span className="label">Quantity to add</span>
-                <span className="value" style={{ fontSize: 13, color: 'var(--success)' }}>{add > 0 ? `+${fmt(add)}` : '+0'}</span>
-              </div>
-              <div style={{ ...rowStyle, borderTop: '1px solid var(--border)', paddingTop: 6 }}>
-                <span className="label" style={{ fontWeight: 600, color: 'var(--fg-2)' }}>New total</span>
-                <span className="value" style={{ fontWeight: 600, color: 'var(--fg-1)' }}>{fmt(stock + add)}</span>
-              </div>
-            </div>
-          </div>
-          <div className="modal-footer">
-            <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={add <= 0 || saving}>Import {fmt(add)} units</button>
           </div>
         </form>
       )}

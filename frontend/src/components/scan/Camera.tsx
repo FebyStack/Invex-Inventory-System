@@ -3,9 +3,12 @@ import { readCodes } from '@/lib/barcode';
 import { frameOf, pictureOf, pixelsOf } from '@/lib/photo';
 
 type Props = {
-  /** Shows the shutter: a picture taken with it, or a chosen file. */
-  onPicture?: (picture: HTMLCanvasElement) => void | Promise<void>;
-  /** Reads barcodes all the time the camera is on. Without `onPicture` a chosen file is read for them too. */
+  /** Shows the shutter: a picture taken with it (`live`), or a chosen file. */
+  onPicture?: (picture: HTMLCanvasElement, live: boolean) => void | Promise<void>;
+  /**
+   * Reads barcodes all the time the camera is on, and tells about every picture, also when it has none. Without
+   * `onPicture` a chosen file is read for them too.
+   */
   onCodes?: (codes: string[]) => void;
 };
 /** Without this, one stubborn frame after the other would keep the phone busy. */
@@ -78,7 +81,7 @@ export default function Camera({ onPicture, onCodes }: Props) {
         const frame = video.current && frameOf(video.current, LIVE_SIDE);
         try {
           const codes = frame ? await readCodes(pixelsOf(frame)) : [];
-          if (on && codes.length) tell.current?.(codes);
+          if (on && frame) tell.current?.(codes);
         } catch { if (on) setNote(READER_FAILED); return; }
         await new Promise((resolve) => { setTimeout(resolve, PAUSE_MS); });
       }
@@ -90,7 +93,7 @@ export default function Camera({ onPicture, onCodes }: Props) {
     const picture = video.current && frameOf(video.current);
     if (!picture) return;
     setBusy(true); setNote('');
-    await onPicture!(picture);
+    await onPicture!(picture, true);
     setBusy(false);
   }
 
@@ -99,7 +102,7 @@ export default function Camera({ onPicture, onCodes }: Props) {
     setBusy(true); setNote('');
     try {
       const picture = await pictureOf(file);
-      if (onPicture) await onPicture(picture);
+      if (onPicture) await onPicture(picture, false);
       else {
         const codes = await readCodes(pixelsOf(picture)).catch(() => { throw new Error(READER_FAILED); });
         if (codes.length) onCodes?.(codes);

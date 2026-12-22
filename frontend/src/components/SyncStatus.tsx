@@ -3,7 +3,7 @@ import { fmtDateTime, fmtRecent } from '@/lib/format';
 import { removeUnsent, type Entry } from '@/lib/offline/db';
 import { count, deviceChanged, syncNow, useSync } from '@/lib/offline/sync';
 import { useOnline } from '@/lib/online';
-import { getUser } from '@/lib/session';
+import { isShared, ownerId } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
 
@@ -23,7 +23,7 @@ export function SyncSheet({ onClose }: { onClose: () => void }) {
   const { waiting, syncedAt, syncing, error } = useSync();
   const online = useOnline();
   const [removing, setRemoving] = useState<Entry | null>(null);
-  const me = getUser()?.id ?? 0;
+  const me = ownerId();
   const mine = waiting.filter((e) => e.user_id === me);
   const others = waiting.length - mine.length;
   const [busy, setBusy] = useState(false);
@@ -56,7 +56,8 @@ export function SyncSheet({ onClose }: { onClose: () => void }) {
           <>
             <h3 className="waiting-head">{count(waiting.length)} waiting on this device</h3>
             <ul className="waiting-list">
-              {mine.map((e) => (
+              {/* On a shared device the next person sees only how many wait. */}
+              {!isShared() && mine.map((e) => (
                 <li key={e.seq}>
                   <div>
                     <div className="name">{e.label.title}</div>

@@ -1,4 +1,5 @@
 import { useId, useState, type KeyboardEvent } from 'react';
+import { productNumber } from '@/lib/barcode';
 import { fullName } from '@/lib/format';
 import type { StockProduct } from '@/lib/offline/db';
 import { findProducts } from '@/lib/offline/stock';
@@ -6,8 +7,8 @@ import ProductPhoto from '@/components/ProductPhoto';
 
 const MAX = 8;
 
-/** Finds a product on the device by name or code. A scanner that types the code and presses Enter works too. */
-export default function ItemSearch({ products, onPick }: { products: StockProduct[]; onPick: (product: StockProduct) => void }) {
+/** Finds a product on the device by name or code. Enter also takes the number under a barcode. */
+export default function ItemSearch({ products, onPick, onCode }: { products: StockProduct[]; onPick: (product: StockProduct) => void; /** A barcode number typed by hand. */ onCode: (raw: string) => void }) {
   const id = useId();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -19,7 +20,11 @@ export default function ItemSearch({ products, onPick }: { products: StockProduc
     setQuery(''); setActive(0);
   }
   function onKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Enter') { e.preventDefault(); if (shown[active]) pick(shown[active]); } // never submits the form around it
+    if (e.key === 'Enter') { // never submits the form around it
+      e.preventDefault();
+      if (shown[active]) pick(shown[active]);
+      else if (productNumber(query)) { onCode(query); setQuery(''); }
+    }
     else if (e.key === 'Escape') setQuery('');
     else if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(active + 1, shown.length - 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(active - 1, 0)); }
@@ -27,8 +32,8 @@ export default function ItemSearch({ products, onPick }: { products: StockProduc
 
   return (
     <div className="item-search form-group">
-      <label htmlFor="item-search">Add an item</label>
-      <input id="item-search" type="text" className="form-control" placeholder="Search by name or code" autoComplete="off" autoCapitalize="none" spellCheck={false} enterKeyHint="done"
+      <label htmlFor="item-search">Search by name</label>
+      <input id="item-search" type="text" className="form-control" placeholder="Name, Invex code or barcode number" autoComplete="off" autoCapitalize="none" spellCheck={false} enterKeyHint="done"
         role="combobox" aria-expanded={shown.length > 0} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={shown.length ? `${id}-${active}` : undefined}
         value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }} onKeyDown={onKeyDown} />
       <div id={`${id}-list`} role="listbox" aria-label="Products" className="item-search-list" hidden={!shown.length}>
@@ -41,7 +46,8 @@ export default function ItemSearch({ products, onPick }: { products: StockProduc
         ))}
       </div>
       <p className="field-hint" role="status">
-        {query.trim() && !found.length ? `Nothing here is called "${query.trim()}". Check the spelling, or ask an admin to add the product.`
+        {query.trim() && !found.length && productNumber(query) ? 'Press Enter to look up this barcode.'
+          : query.trim() && !found.length ? `Nothing here is called "${query.trim()}". Check the spelling, or ask an admin to add the product.`
           : found.length > MAX ? `${found.length} products match. Type more to narrow it down.` : ''}
       </p>
     </div>

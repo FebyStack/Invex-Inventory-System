@@ -1,13 +1,13 @@
 import { useCallback, useState } from 'react';
-import { getUser } from '@/lib/session';
+import { ownerId } from '@/lib/session';
 
 // Forms being filled in, in memory only: going to another page and back keeps them. Nothing here is a record yet.
 const drafts = new Map<string, unknown>();
-let owner: number | undefined;
+let owner = 0;
 
 /** The drafts of whoever is signed in: another person's are thrown away. */
 function mine() {
-  const id = getUser()?.id;
+  const id = ownerId();
   if (id !== owner) { drafts.clear(); owner = id; }
   return drafts;
 }

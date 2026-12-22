@@ -2,9 +2,10 @@ import { useSyncExternalStore } from 'react';
 import { toast } from '@/components/Toast';
 import { ApiError, apiFetch, apiJson, friendlyError, newSubmitKey, refreshSession } from '@/lib/api';
 import { isOnline } from '@/lib/online';
-import { can, getToken, getUser, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
+import { sealPin, type Pin } from '@/lib/pin';
+import { can, getToken, getUser, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
 import {
-  addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, readDevice, settle, takeBatch,
+  addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, readDevice, removeUnsent, settle, takeBatch,
   type Entry, type Kept, type OfflineRecord, type Snapshot,
 } from './db';
 import { fetchPhotos } from './photos';
@@ -37,7 +38,7 @@ type SyncState = {
   /** For the sign-in page: why this device is signed out. */
   notice: string;
   /** What became of the records sent since the app was opened, by id. */
-  sent: Record<string, Result['status'] | undefined>;
+  sent: Record<string, Result | undefined>;
 };
 let state: SyncState = { phase: 'opening', waiting: [], snapshot: null, siteId: null, syncedAt: null, syncing: false, error: '', notice: '', sent: {} };
 let lastContact: number | null = null;
@@ -83,8 +84,10 @@ const inTurn = <T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> => 
 type Lots = { lot: string | null; expiry: string | null; quantity: number }[];
 /** What the server saved, in the order it was sent. `short` is the part Invex did not have. */
 export type SavedItem = { product_id: number; name: string; quantity: number; short: number; on_hand: number; lots: Lots };
+/** What POST /records/:kind/:id/undo needs. */
+export type Undo = { kind: string; id: string | number };
 type Result =
-  | { id: string; status: 'saved' | 'review'; record: { items: SavedItem[] }; reviews: string[] }
+  | { id: string; status: 'saved' | 'review'; record: { items: SavedItem[]; undo: Undo | null }; reviews: string[] }
   | { id: string; status: 'held'; message: string }
   | { id: string; status: 'refused'; code: string; message: string; item?: number };
 export type Saved = Result | { id: string; status: 'waiting' };
@@ -99,7 +102,7 @@ async function post(path: string, body: object, signal = AbortSignal.timeout(SEN
 }
 
 /** Gives records to an admin to look at. They leave the device once the server has them. */
-async function handOver(entries: Entry[], whose: { from_user_id: number } | { more: boolean }) {
+async function handOver(entries: Entry[], whose: { from_user_id: number } | { from_device_id: number } | { more: boolean }) {
   const { results } = await post('/sync/handover', { ...whose, records: entries.map((e) => e.record) });
   const kept = entries.filter((e) => results.some((r: Result) => r.id === e.record.id && r.status !== 'refused'));
   await settle(kept.map((e) => e.seq));
@@ -108,13 +111,13 @@ async function handOver(entries: Entry[], whose: { from_user_id: number } | { mo
 }
 
 /** Records another person left on this device, never sent under the name of whoever is signed in now. */
-async function handOverOthers(userId: number) {
+async function handOverOthers() {
   for (;;) {
-    const others = (await readDevice()).entries.filter((e) => e.user_id !== userId);
+    const others = (await readDevice()).entries.filter((e) => e.user_id !== ownerId());
     if (!others.length) return;
-    const from_user_id = others[0].user_id;
-    const batch = others.filter((e) => e.user_id === from_user_id).slice(0, BATCH);
-    await handOver(batch, { from_user_id });
+    const from = others[0].user_id;
+    const batch = others.filter((e) => e.user_id === from).slice(0, BATCH);
+    await handOver(batch, from < 0 ? { from_device_id: -from } : { from_user_id: from });
     toast(`${count(batch.length)} left here by someone else ${batch.length === 1 ? 'was' : 'were'} sent to an admin`);
   }
 }
@@ -163,7 +166,7 @@ async function drain(userId: number, live?: Live) {
       done.push(entry.seq);
       if (result.status === 'saved' || result.status === 'review') applied.push(entry.record);
       if (mine) answer = result;
-      else sent[id] = result.status;
+      else sent[id] = result;
     }
     // The stock kept here follows at once: the numbers must not jump back until the new ones arrive.
     const approves = can('reviews.decide');
@@ -178,7 +181,7 @@ async function drain(userId: number, live?: Live) {
     set({ sent: { ...state.sent, ...sent } });
     await deviceChanged();
     if (answer) live!.tell(answer);
-    const toCheck = Object.values(sent).filter((s) => s === 'review' || s === 'held').length;
+    const toCheck = Object.values(sent).filter((r) => r?.status === 'review' || r?.status === 'held').length;
     if (toCheck) toast(`${count(toCheck)} sent. An admin will check ${toCheck === 1 ? 'it' : 'them'}.`);
   }
 }
@@ -191,7 +194,7 @@ async function fetchStock(siteId: number, etag: string | null): Promise<Snapshot
   if (res.status === 304) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.site) throw new ApiError(data?.message || friendlyError(res.status), res.status, data?.code);
-  return { site: data.site, products: data.products, sites: data.sites, etag: res.headers.get('ETag') };
+  return { site: data.site, products: data.products, sites: data.sites, people: data.people, pin_key: data.pin_key, etag: res.headers.get('ETag') };
 }
 
 async function keepStock(snapshot: Snapshot) {
@@ -214,8 +217,8 @@ async function run(live?: Live) {
     // Only once the server is known to answer: a record that was sent without an answer can no longer be taken back.
     if (!isOnline() || !getToken()) await apiFetch('/health', { signal: live?.signal ?? AbortSignal.timeout(SEND_MS) });
     let trouble: unknown;
-    if (!live) await handOverOthers(me.id).catch((e) => { trouble = e; });
-    await drain(me.id, live);
+    if (!live) await handOverOthers().catch((e) => { trouble = e; });
+    await drain(ownerId(me), live);
     const siteId = can('sites.all') ? state.siteId : me.location_id;
     if (siteId) {
       const fresh = await fetchStock(siteId, state.snapshot?.site.id === siteId ? state.snapshot.etag : null);
@@ -247,14 +250,15 @@ export function syncNow(): Promise<void> {
  * Saves one daily action. Resolves with the server's answer when it comes within a few seconds, else with `waiting`: it
  * is on the device and is sent by itself. `refused` was saved nowhere. Throws StorageError when the device could not
  * keep it; then nothing was saved either. `left`: the person went to another page, so nobody would see a refusal; the
- * record then stays and is sent like one made earlier.
+ * record then stays and is sent like one made earlier. `pin`: on a shared device, who made it.
  */
-export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal): Promise<Saved> {
+export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal, pin?: Pin): Promise<Saved> {
   void navigator.storage?.persist?.(); // so the browser does not clear records to free space
   const id = newSubmitKey();
+  const who = pin && await sealPin(state.snapshot?.pin_key, pin, id);
   const online = isOnline();
   const seq = await addEntry({
-    user_id: getUser()!.id, record: { id, kind, location_id, made_at: new Date().toISOString(), v: 1, data }, label,
+    user_id: ownerId(), record: { id, kind, location_id, made_at: new Date().toISOString(), v: 1, data, who }, label,
     tries: 0, message: null, live_until: online ? Date.now() + LIVE_MS : 0,
   });
   await deviceChanged();
@@ -276,6 +280,28 @@ export async function saveRecord(kind: string, location_id: number, data: object
       void syncNow();
     });
   });
+}
+
+/**
+ * Undo for a record made on this device a moment ago. Null: it was never sent, and is off the device now. Else what to
+ * undo in Invex, as soon as the server answered for it.
+ */
+export async function takeBack(id: string): Promise<Undo | null> {
+  const waiting = () => state.waiting.find((e) => e.record.id === id);
+  const entry = waiting();
+  // In turn: a sending that is under way finishes first.
+  if (entry && await inTurn(() => removeUnsent(entry.seq, ownerId()))) { await deviceChanged(); return null; }
+  if (waiting()) await syncNow();
+  const result = state.sent[id];
+  if (result && 'record' in result && result.record.undo) return result.record.undo;
+  throw new Error(waiting() ? 'Invex may have this record already. Undo it when there is a connection.' : 'An admin will look at this record. It cannot be undone here.');
+}
+
+/** `pin`: on a shared device, who undoes it. */
+export async function undoRecord({ kind, id }: Undo, { reason, pin }: { reason?: string; pin?: Pin }) {
+  const who = pin && await sealPin(state.snapshot?.pin_key, pin, `undo:${kind}:${id}`);
+  await apiJson(`/records/${kind}/${id}/undo`, { method: 'POST', body: JSON.stringify({ reason, who }) });
+  void syncNow();
 }
 
 /** An admin picks the site this device works for. The old one stays until the new one's stock is here. */
@@ -321,7 +347,7 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
   const kept = await readAgain();
   if (!kept) return;
   if (kept.user) signOutAllTabs();
-  const userId = kept.user?.id ?? kept.endedUserId;
+  const userId = kept.user ? ownerId(kept.user) : kept.endedUserId;
   const theirs = () => (ended ? state.waiting.filter((e) => e.user_id === userId) : []);
   const before = theirs().length;
   try {
@@ -335,7 +361,7 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
   const sent = before - left;
   await clearDevice([], left ? userId : null).catch(() => {});
   await deviceChanged();
-  if (ended) set({ notice: ['You were signed out on this device.',
+  if (ended) set({ notice: [userId !== null && userId < 0 ? 'This is no longer a shared device. Sign in with your own account.' : 'You were signed out on this device.',
     sent > 0 && `${count(sent, 'waiting record')} ${sent === 1 ? 'was' : 'were'} sent to an admin.`,
     left > 0 && `${count(left)} ${left === 1 ? 'is' : 'are'} still on this device and will be sent to an admin when there is a connection.`,
   ].filter(Boolean).join(' ') });

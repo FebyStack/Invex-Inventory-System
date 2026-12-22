@@ -198,8 +198,8 @@ export default function DashboardPage() {
       delta: s ? { text: `${s.outOfStock || 0} out`, cls: s.outOfStock > 0 ? 'down' : 'neutral', title: `${s.outOfStock || 0} more out of stock` } : null, spark: outSeries, color: 'var(--warning)',
     },
     {
-      tag: 'steel', label: 'Orders · 7d', value: s?.ordersThisWeek, hint: 'orders in the last 7 days',
-      delta: delta(s && (s.ordersLastWeek > 0 || s.ordersThisWeek > 0) ? s.ordersThisWeek - s.ordersLastWeek : null, 'vs last wk', `Last week: ${s?.ordersLastWeek ?? 0} orders`), spark: inSeries, color: 'var(--accent)',
+      tag: 'steel', label: 'Stock in and out · 7d', value: s?.ordersThisWeek, hint: 'records in the last 7 days',
+      delta: delta(s && (s.ordersLastWeek > 0 || s.ordersThisWeek > 0) ? s.ordersThisWeek - s.ordersLastWeek : null, 'vs last wk', `Last week: ${s?.ordersLastWeek ?? 0} records`), spark: inSeries, color: 'var(--accent)',
     },
     {
       tag: 'sage', label: 'Active sites', value: s?.activeLocations, hint: s?.activeLocations === 1 ? 'site' : 'sites',
@@ -222,7 +222,7 @@ export default function DashboardPage() {
           <p id="header-sub">What needs attention today</p>
         </div>
         <div className="header-actions">
-          {can('stock.move') && <><Link to="/stock/in" className="btn btn-secondary">Stock in</Link><Link to="/stock/out" className="btn btn-primary">Stock out</Link></>}
+          {can('stock.move') && <><Link to="/scan/in" className="btn btn-secondary">Stock in</Link><Link to="/scan/out" className="btn btn-primary">Stock out</Link></>}
         </div>
       </header>
 

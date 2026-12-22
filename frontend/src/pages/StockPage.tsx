@@ -19,7 +19,7 @@ export default function StockPage() {
       <header className="top-header">
         <div className="header-title"><h1>Stock</h1><p><AsOf /></p></div>
         <div className="header-actions">
-          {can('stock.move') && <><Link to="/stock/in" className="btn btn-secondary">Stock in</Link><Link to="/stock/out" className="btn btn-primary">Stock out</Link></>}
+          {can('stock.move') && <><Link to="/scan/in" className="btn btn-secondary">Stock in</Link><Link to="/scan/out" className="btn btn-primary">Stock out</Link></>}
         </div>
       </header>
       <section className="page-shell page-pad stock-list">

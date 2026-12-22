@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } 
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { getSync } from '@/lib/offline/sync';
-import { can, canAtSite } from '@/lib/session';
+import { can } from '@/lib/session';
 import { ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
@@ -94,7 +94,7 @@ export default function AdjustmentsPage() {
           <p>Manual count corrections, transfers, and write-offs</p>
         </div>
         <div className="header-actions">
-          {can('stock.move') && <button className="btn btn-accent" onClick={() => setCreating(true)} disabled={!lookups.data}>
+          {can('stock.correct') && <button className="btn btn-accent" onClick={() => setCreating(true)} disabled={!lookups.data}>
             <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
             New adjustment
           </button>}
@@ -143,7 +143,7 @@ export default function AdjustmentsPage() {
           {rows?.length === 0 && (
             <div className="list-empty">
               <div className="title">No adjustments yet</div>
-              {can('stock.move') && <div>Select New adjustment to record the first one.</div>}
+              {can('stock.correct') && <div>Select New adjustment to record the first one.</div>}
             </div>
           )}
           {rows?.map((a) => {
@@ -188,9 +188,8 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const mySites = locations.filter((l) => canAtSite(l.id)); // a transfer can go to any other site
   // The only site, or the one this device works for.
-  const [location, setLocation] = useState(() => String((mySites.length === 1 ? mySites[0] : mySites.find((l) => l.id === getSync().siteId))?.id ?? ''));
+  const [location, setLocation] = useState(() => String((locations.length === 1 ? locations[0] : locations.find((l) => l.id === getSync().siteId))?.id ?? ''));
   const [type, setType] = useState<AdjType>('INCREASE');
   const [toLocation, setToLocation] = useState('');
   const [quantity, setQuantity] = useState('');
@@ -342,7 +341,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
             <div className="form-group">
               <label htmlFor="location_id">{isTransfer ? 'From site' : 'Site'}</label>
               <Select id="location_id" required value={location} onChange={(v) => changeLocation(v)}
-                placeholder="Choose a site" options={mySites.map((l) => ({ value: String(l.id), label: l.name }))} />
+                placeholder="Choose a site" options={locations.map((l) => ({ value: String(l.id), label: l.name }))} />
             </div>
             <div className="form-group">
               <label htmlFor="adjustment_type">Type</label>

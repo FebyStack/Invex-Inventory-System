@@ -201,6 +201,7 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
     if (owner) setCode(code, { owner });
   }
   function scanned(found: string[]) {
+    if (!found.length) return;
     const code = found.find(productNumber) ?? found.find((c) => !/^https?:/i.test(c));
     if (!code) return setStepNote('This is a link to a website, not a product barcode. Look for the one with stripes.');
     if (codes.some((c) => codeKey(c.code) === codeKey(code))) toast(`${codeText(code)} is already in the list`);

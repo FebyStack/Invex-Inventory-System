@@ -1,7 +1,7 @@
 import { API_BASE } from './env';
 import { keepUser } from './offline/db';
 import { setOnline } from './online';
-import { getToken, getUser, setSession } from './session';
+import { getToken, getUser, ownerId, setSession } from './session';
 
 /** Fired when the server says the signed-in user has no site yet; AppLayout shows the blocking pop-up. */
 export const NO_LOCATION_EVENT = 'invex:no-location';
@@ -65,7 +65,7 @@ async function doRefresh(): Promise<RefreshOutcome> {
     const current = getUser();
     // Someone else signed in from another tab, or this person's role or site changed: start over, so nothing is saved
     // under the wrong name or site.
-    if (current && (current.id !== data.user.id || current.role !== data.user.role || current.location_id !== data.user.location_id)) { window.location.reload(); return 'unavailable'; }
+    if (current && (ownerId(current) !== ownerId(data.user) || current.role !== data.user.role || current.location_id !== data.user.location_id)) { window.location.reload(); return 'unavailable'; }
     setSession(data.token, data.user);
     await keepUser(data.user).catch(() => {}); // without storage the app still works online
     return 'ok';

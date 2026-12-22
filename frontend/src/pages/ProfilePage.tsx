@@ -2,9 +2,10 @@ import { useState, type CSSProperties, type FormEvent, type ReactNode } from 're
 import { apiJson } from '@/lib/api';
 import DeviceList from '@/components/DeviceList';
 import PasswordField from '@/components/PasswordField';
+import PinForm from '@/components/PinForm';
 import { roleLabel } from '@/lib/format';
 import { isWeakPassword, PASSWORD_RULE } from '@/lib/password';
-import { can, getUser } from '@/lib/session';
+import { can, getToken, getUser, setSession } from '@/lib/session';
 import { fieldError } from '@/lib/formErrors';
 import { toast } from '@/components/Toast';
 
@@ -29,6 +30,7 @@ export default function ProfilePage() {
   const [pw, setPw] = useState({ current: '', next: '', confirm: '' });
   const [msg, setMsg] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [hasPin, setHasPin] = useState(me.has_pin);
   const set = (k: keyof typeof pw) => (v: string) => setPw((p) => ({ ...p, [k]: v }));
 
   async function changePassword(e: FormEvent) {
@@ -72,7 +74,7 @@ export default function ProfilePage() {
           <div style={card}>
             <h2 style={cardTitle}>Your details</h2>
             <div style={avatar}>
-              {(me.full_name || me.username).split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase()}
+              {(me.full_name || me.username!).split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase()}
             </div>
             {info.map(([label, value], i) => (
               <div key={label} style={i === info.length - 1 ? { ...infoRow, borderBottom: 'none' } : infoRow}>
@@ -91,6 +93,16 @@ export default function ProfilePage() {
               {msg && <div role={msg.tone === 'error' ? 'alert' : 'status'} style={{ ...msgBox, ...msgTone[msg.tone] }}>{msg.text}</div>}
             </form>
           </div>
+
+          {can('stock.move') && (
+            <div style={card}>
+              <h2 style={cardTitle}>PIN for shared iPads</h2>
+              <p className="field-hint" style={{ marginBottom: 16 }}>
+                {hasPin ? 'You have a PIN. A new one replaces it.' : 'You have no PIN yet.'} On a shared iPad you tap your name and enter it, so that records are in your name.
+              </p>
+              <PinForm path="/auth/pin" onSaved={() => { setSession(getToken(), { ...me, has_pin: true }); setHasPin(true); toast('PIN saved'); }} />
+            </div>
+          )}
 
           <div style={card}>
             <h2 style={cardTitle}>Signed-in devices</h2>

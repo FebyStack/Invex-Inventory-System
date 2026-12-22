@@ -1,34 +1,75 @@
-import { Link } from 'react-router-dom';
-import { fmtDay } from '@/lib/format';
-import { useSync, type Saved } from '@/lib/offline/sync';
-import { Modal } from '@/components/Modal';
+import { useState } from 'react';
+import { fmtDay, fmtTime } from '@/lib/format';
+import { takeBack, undoRecord, useSync, type Saved } from '@/lib/offline/sync';
+import type { Pin } from '@/lib/pin';
+import { can, isShared } from '@/lib/session';
+import { ErrorText, Modal } from '@/components/Modal';
+import WhoAreYou from '@/components/scan/WhoAreYou';
+
+/** Staff can undo their own record this long. The server decides. */
+const UNDO_MS = 5 * 60_000;
 
 /** What Done saved, and where: on the device or in Invex. `lines` are the items in words, for a record not sent yet. */
-export default function SavedSheet({ saved, lines, onAnother }: { saved: Saved; lines: string[]; onAnother: () => void }) {
-  const later = useSync().sent[saved.id]; // sent while this sheet is open
-  const status = later ?? saved.status;
+export default function SavedSheet({ saved, lines, onAnother, onClose }: { saved: Saved; lines: string[]; onAnother: () => void; onClose: () => void }) {
+  const { sent, snapshot } = useSync();
+  const later = sent[saved.id]; // sent while this sheet is open
+  const status = later?.status ?? saved.status;
+  const [until] = useState(() => Date.now() + UNDO_MS);
+  const [undoing, setUndoing] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [undone, setUndone] = useState(false);
+  const [error, setError] = useState('');
+
+  /** Gives back what went wrong. */
+  async function undo(pin?: Pin): Promise<string | void> {
+    setUndoing(true); setError('');
+    try {
+      const inInvex = 'record' in saved ? saved.record.undo : await takeBack(saved.id);
+      if (inInvex && isShared() && !pin) return setAsking(true);
+      if (inInvex) await undoRecord(inInvex, { pin });
+      setAsking(false); setUndone(true);
+    } catch (e: any) {
+      if (pin && /^(PIN_|WHO_)/.test(e.code ?? '')) return e.message as string;
+      setAsking(false); setError(e.message);
+    } finally { setUndoing(false); }
+  }
+
+  const title = undone ? 'Undone' : saved.status === 'waiting' && !later ? 'Saved on this device' : status === 'held' ? 'Sent to an admin' : 'Saved';
+  if (asking) return <WhoAreYou people={snapshot?.people ?? []} onPin={undo} onClose={() => setAsking(false)} />; // instead of the sheet: Escape closes one of them
   return (
-    <Modal title={saved.status === 'waiting' ? 'Saved on this device' : status === 'held' ? 'Sent to an admin' : 'Saved'} onClose={onAnother} width={440}>
+    <Modal title={title} onClose={onClose} width={440}>
       <div className="modal-body saved-sheet">
         <p role="status">
-          {status === 'waiting' ? 'It will sync by itself.'
+          {undone ? 'The stock is as it was before.'
+            : status === 'waiting' ? 'It will sync by itself.'
             : status === 'held' ? 'Invex could not use this record as it is. An admin will look at it.'
             : status === 'review' ? `${later ? 'Synced. ' : ''}An admin will check this.`
             : later ? 'Synced.' : 'Invex has it.'}
         </p>
-        <ul>
-          {'record' in saved ? saved.record.items.map((item, i) => (
-            <li key={i}>
-              <span><b>{item.quantity}</b> × {item.name}</span>
-              {item.lots.filter((l) => l.lot).map((l) => <span className="sub" key={l.lot}>{l.quantity} from lot {l.lot}{l.expiry && `, expires ${fmtDay(l.expiry)}`}</span>)}
-              <span className="sub">{item.on_hand} on hand now</span>
-            </li>
-          )) : lines.map((line, i) => <li key={i}>{line}</li>)}
-        </ul>
+        <ErrorText message={error} />
+        {!undone && (
+          <>
+            <ul>
+              {'record' in saved ? saved.record.items.map((item, i) => (
+                <li key={i}>
+                  <span><b>{item.quantity}</b> × {item.name}</span>
+                  {item.lots.filter((l) => l.lot).map((l) => <span className="sub" key={l.lot}>{l.quantity} from lot {l.lot}{l.expiry && `, expires ${fmtDay(l.expiry)}`}</span>)}
+                  <span className="sub">{item.on_hand} on hand now</span>
+                </li>
+              )) : lines.map((line, i) => <li key={i}>{line}</li>)}
+            </ul>
+            {status !== 'held' && !('record' in saved && !saved.record.undo) && (
+              <div className="saved-undo">
+                <button type="button" className="btn btn-secondary btn-lg" onClick={() => undo()} disabled={undoing}>{undoing ? 'Undoing…' : 'Undo'}</button>
+                {!can('records.undo') && <span className="field-hint">You can undo this until {fmtTime(until)}.</span>}
+              </div>
+            )}
+          </>
+        )}
       </div>
       <div className="modal-footer">
-        <Link to="/stock" className="btn btn-ghost">Go to Stock</Link>
-        <button type="button" className="btn btn-primary" onClick={onAnother} autoFocus>Do another</button>
+        <button type="button" className="btn btn-ghost btn-lg" onClick={onClose}>Close</button>
+        <button type="button" className="btn btn-primary btn-lg" onClick={onAnother} autoFocus>Scan more</button>
       </div>
     </Modal>
   );

@@ -1,13 +1,15 @@
 // Free offline check of the Ask Invex phrase rules: no Groq, no database. Run: node scripts/ask-eval-rules.js
 // Runs every question in ask-eval-questions.json through matchRule, then readTime as askService does, and compares with `expect`.
-Object.assign(process.env, { DB_HOST: '/tmp', DB_NAME: 'invex_test', DB_SSL: 'false', NODE_ENV: 'test' });
+Object.assign(process.env, { DB_HOST: '/tmp', DB_NAME: 'invex_test', DB_SSL: 'false', NODE_ENV: 'test',
+  JWT_SECRET: require('crypto').randomBytes(32).toString('hex') });
+const { can } = require('../backend/src/utils/capabilities');
 const { matchRule } = require('../backend/services/askRules');
 const { readTime, manilaToday, daysBetween } = require('../backend/services/askTime');
 const { getTool } = require('../backend/services/askTools');
 const { editDistance, normalizeQuestion } = require('../backend/models/askModel');
 
-const LOCATIONS = ['Laboratory 1', 'Laboratory 2', 'Cafeteria', 'Laboratory 4'];
-const STAFF_LOCATION = 'Laboratory 1'; // staff and sub admins in the eval work at Laboratory 1
+const LOCATIONS = ['Laboratory 1', 'Laboratory 2', 'Cafeteria', 'Laboratory 4']; // the sites of the invex_ask copy
+const STAFF_LOCATION = 'Laboratory 1'; // staff in the eval work at Laboratory 1
 const today = manilaToday();
 
 // Mirrors applyTime in askService.js (not exported): the time words in the question replace days.
@@ -43,7 +45,7 @@ const problems = (item, picked) => {
   const { tool: wantTool, args: want = {} } = item.expect;
   if (wantTool === null) {
     // A rule pick naming another branch is refused by askService (forbidden_location) before anything runs.
-    const forbidden = item.role !== 'super_admin' && picked.args.location && picked.args.location !== STAFF_LOCATION;
+    const forbidden = !can(item.role, 'sites.all') && picked.args.location && picked.args.location !== STAFF_LOCATION;
     return forbidden ? [] : ['should not be answered by a rule'];
   }
   const vague = wantTool === 'which_product';

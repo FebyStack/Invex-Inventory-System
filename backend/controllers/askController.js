@@ -4,6 +4,7 @@ const { isConfigured } = require('../services/groqClient');
 const { normalizeQuestion, recentQuestions } = require('../models/askModel');
 const { HttpError } = require('../src/utils/transaction');
 const { logActivity } = require('../src/utils/logger');
+const { can } = require('../src/utils/capabilities');
 
 const RATE_LIMIT = 10;
 const RATE_WINDOW_MS = 5 * 60 * 1000;
@@ -118,8 +119,8 @@ const postAsk = async (req, res) => {
   logAsk(user, question, lang, result);
 
   const { answer, source, columns, rows, truncated, outcome, lang: replyLang, remembered, via, aiWritten, sql, choices } = result;
-  // The AI-written SQL is shown to super admins only (every role's SQL is in the log above).
-  const shownSql = sql && user.role === 'super_admin' ? { sql } : {};
+  // The AI-written SQL is shown only to people who may see the logs (everyone's SQL is in the log above).
+  const shownSql = sql && can(user.role, 'logs.view') ? { sql } : {};
   res.json({
     success: true,
     data: {

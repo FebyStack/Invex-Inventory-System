@@ -2,16 +2,18 @@ const express = require('express');
 const router = express.Router();
 const reportController = require('../controllers/reportController');
 const { authenticate } = require('../middleware/authMiddleware');
-const { authorize } = require('../middleware/roleMiddleware');
+const { requireCan } = require('../src/utils/capabilities');
 
 // Protect all routes
 router.use(authenticate);
 
 // Reports API
-router.get('/dashboard', reportController.getDashboardData);
-router.get('/low-stock', reportController.getLowStock);
-router.get('/expiring', reportController.getExpiringBatches);
-router.get('/stock-summary', reportController.getStockSummary);
-router.get('/movement-log', reportController.getMovementLog);
+// The Dashboard page: everyone, held to their own site without `sites.all`.
+router.get('/dashboard', requireCan('records.view'), reportController.getDashboardData);
+router.get('/low-stock', requireCan('records.view'), reportController.getLowStock);
+
+router.get('/expiring', requireCan('analytics.view'), reportController.getExpiringBatches);
+router.get('/stock-summary', requireCan('analytics.view'), reportController.getStockSummary);
+router.get('/movement-log', requireCan('analytics.view'), reportController.getMovementLog);
 
 module.exports = router;

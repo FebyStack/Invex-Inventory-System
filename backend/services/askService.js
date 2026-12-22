@@ -12,7 +12,8 @@ const { answerHelp } = require('./askHelp');
 const { matchRule, namedPage, asksAuditHistory, mentionedLocations, auditWords, asksRevenue, asksExpired } = require('./askRules');
 const { readTime, manilaToday, daysBetween } = require('./askTime');
 const { compose } = require('./askAnswer');
-const { resolveLocationScope, ROLES } = require('../middleware/roleMiddleware');
+const { resolveLocationScope } = require('../middleware/roleMiddleware');
+const { can } = require('../src/utils/capabilities');
 const { HttpError } = require('../src/utils/transaction');
 const { logActivity } = require('../src/utils/logger');
 
@@ -99,12 +100,15 @@ async function ask({ user, question, history, choice, retry, rejected }) {
   const lang = detectLang(question);
   const scope = resolveLocationScope({ user }, null);
   if (!scope.ok) {
-    throw new HttpError(403, 'Your account has no location assigned yet.', { code: 'NO_LOCATION_ASSIGNMENT' });
+    throw new HttpError(403, 'Your account has no site yet. Ask an admin to assign one.', { code: 'NO_LOCATION_ASSIGNMENT' });
   }
 
   const norm = askModel.normalizeQuestion(question);
   const past = sanitizeHistory(history);
   const allowed = toolsForRole(user.role);
+  const mayOpen = (page) => can(user.role, page.needs);
+  // A link under the answer only when the person may open that page.
+  const openable = (route) => (mayOpen(PAGES.find((p) => p.route === route.split(/[?#]/)[0])) ? route : null);
   const today = manilaToday();
   // Retry: the remembered pick was wrong. It comes from the server's memory, never from the browser.
   const wrong = retry ? await askModel.forget(user.id, norm) : null;
@@ -134,7 +138,7 @@ async function ask({ user, question, history, choice, retry, rejected }) {
     ...(ran.sql ? { sql: ran.sql } : {}),
     ...(ran.choices ? { choices: ran.choices } : {}),
   });
-  const refusalKey = { [ROLES.SUPER_ADMIN]: 'cant_answer_admin', [ROLES.SUB_ADMIN]: 'cant_answer_sub' }[user.role] ?? 'cant_answer';
+  const refusalKey = can(user.role, 'logs.view') ? 'cant_answer_admin' : 'cant_answer';
   // Invex has no sale prices: a sales, revenue, income or profit question gets that said plainly instead.
   const cantAnswer = () => reply('cant_answer', asksRevenue(question)
     ? line('no_revenue', lang)
@@ -168,7 +172,7 @@ async function ask({ user, question, history, choice, retry, rejected }) {
   };
 
   // The question's audit words win over the pick's, like locations: one table / one action named replaces the AI's.
-  // A super admin's activity pick that names a table and a change verb is an audit question.
+  // An activity pick that names a table and a change verb is an audit question.
   const { tables, actions } = auditWords(question);
   // Expired or expiring is read from the question, never taken from the AI or memory.
   const expired = asksExpired(question);
@@ -241,14 +245,15 @@ async function ask({ user, question, history, choice, retry, rejected }) {
     const tool = call && allowed.find((t) => t.name === call.name);
     const checked = tool ? validateArgs(tool, call.args) : { ok: false };
     if (!checked.ok) return null;
-    if (tool.name === 'open_page' && !PAGES.find((p) => p.key === checked.args.page)?.roles.includes(user.role)) return null;
+    if (tool.name === 'open_page' && !mayOpen(PAGES.find((p) => p.key === checked.args.page))) return null;
     return { tool, args: checked.args };
   };
 
   // Steps 2-3: choose a query: the user's choice, memory, a phrase rule, or the AI (call 1) checked by a review (call 2).
-  // Two details of the question outrank every pick, remembered or AI: audit history is super_admin only, and a page
+  // Two details of the question outrank every pick, remembered or AI: audit history needs `logs.view`, and a page
   // the question names that the role may not open is refused (an allowed one is picked by matchRule, before the AI).
-  if (!choice && (asksAuditHistory(question, user.role) || namedPage(question)?.roles.includes(user.role) === false)) {
+  const named = namedPage(question);
+  if (!choice && (asksAuditHistory(question, user.role) || (named && !mayOpen(named)))) {
     return cantAnswer();
   }
 
@@ -378,7 +383,7 @@ async function ask({ user, question, history, choice, retry, rejected }) {
   if (tool.needsProduct || args.product) {
     let matches = await askModel.findProducts(args.product, locationId);
     if (matches.length === 0) return reply('product_not_found', line('product_not_found', lang, { text: args.product }));
-    // Typing a product's exact name or SKU picks it even when longer names contain it ("Hotdog" and "Hotdog Jumbo").
+    // Typing a product's exact name or code picks it even when longer names contain it ("Hotdog" and "Hotdog Jumbo").
     const typed = String(args.product).trim().toLowerCase();
     const exact = matches.filter((p) => p.name.toLowerCase() === typed || p.sku.toLowerCase() === typed);
     if (exact.length === 1) matches = exact;
@@ -403,7 +408,7 @@ async function ask({ user, question, history, choice, retry, rejected }) {
   const rows = pickColumns(tool, found.slice(0, MAX_ROWS));
   const label = args.status === 'expired' ? 'Expired batches' : tool.label;
   const ran = {
-    source: { tool: tool.name, label, private: tool.private, params: args, link: tool.link(ctx) },
+    source: { tool: tool.name, label, private: tool.private, params: args, link: openable(tool.link(ctx)) },
     columns: tool.columns,
     rows,
     truncated: found.length > MAX_ROWS,

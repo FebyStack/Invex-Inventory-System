@@ -1,6 +1,6 @@
 # Invex
 
-Inventory for a business with several locations: products, stock per location, batches with expiry dates,
+Inventory for a business with several sites: products, stock per site, batches with expiry dates,
 stock-in / stock-out / transfer orders, stock corrections, alerts, reports, a stock forecast, and **Ask Invex**,
 a question box that answers from the data.
 
@@ -14,7 +14,7 @@ an audit trail, views and a read-only role.
 | Backend | Node.js + Express (`server.js`, `backend/`) |
 | Database | PostgreSQL, schema `invex` (`database/`). The team shares one database on Supabase. |
 | Frontend | React + Vite + TypeScript (`frontend/`). |
-| Sign-in | Supabase Auth when it is configured, otherwise the backend's own JWT |
+| Sign-in | Invex's own sessions. Supabase Auth checks the passwords when it is configured, otherwise the database does. |
 | AI | Groq, for Ask Invex and the forecast summaries. Optional: without a key those two features are off. |
 
 ## Run it
@@ -37,17 +37,32 @@ pnpm dev                                 # http://localhost:5173, proxies /api t
 
 Or build it once (`cd frontend && pnpm build`) and the backend serves it on port 3000.
 
-Never commit a `.env` file. `backend/.env.example` explains every setting.
+Never commit a `.env` file. `backend/.env.example` explains every setting. `JWT_SECRET` (32 characters or more) is
+always required. `TRUST_PROXY` is the number of proxies in front of the server: 1 unless set, 0 when nothing sits in
+front of it. `CORS_ORIGIN` stays empty unless another website may call the API.
+
+### First set-up
+
+There is no sign-up page. On a database that has every migration, a script creates the sites and the one super admin:
+
+```bash
+cp clinic.setup.example.json clinic.setup.json   # fill it in; git ignores it
+node scripts/setup-clinic.js                     # shows which database it would write to, changes nothing
+node scripts/setup-clinic.js --yes               # does it; asks for the password without showing it
+```
+
+It is safe to run again: it updates names and never makes a second super admin. The super admin then adds the admins,
+and admins add the staff, on the Accounts page (admins see it as Staff).
 
 ## Test the API with Swagger
 
-With the backend running, open [Swagger UI](http://localhost:3000/api-docs/). Expand
+With the backend running and `NODE_ENV=development`, open [Swagger UI](http://localhost:3000/api-docs/). Expand
 `GET /health` and select **Try it out** → **Execute** to check the connection.
 The OpenAPI server already includes the `/api` prefix.
 
 For protected endpoints, execute `POST /auth/login` with an Invex test account,
-copy the response's `token` into **Authorize**, and then execute the endpoint.
-Swagger uses the account's existing role and location permissions. Write requests
+copy the response's `token` into **Authorize**, and then execute the endpoint. The token
+lasts 15 minutes; `POST /auth/refresh` gives a new one. Swagger can do what the account's role and site allow. Write requests
 affect the database connected to the backend, so use a test database for them.
 
 The [OpenAPI JSON](http://localhost:3000/api-docs/openapi.json) can also be imported
@@ -60,7 +75,7 @@ after it, in name order.
 
 | Migration | Adds |
 |---|---|
-| 001 – 004b | Notifications, location SKUs, product notes, user roles, transfer adjustments |
+| 001 – 004b | Notifications, product notes, user roles, transfer adjustments |
 | 005 | `audit_logs` and the audit triggers on five tables |
 | 007 | The five stock procedures |
 | 009 | Reporting views: audit trail, low stock, expiring batches |
@@ -68,9 +83,16 @@ after it, in name order.
 | 011 – 013 | Ask Invex: `fn_top_movers`, question memory, the `ask_v_*` views, the read-only `invex_ask_reader` login |
 | 014 | Batch quantities catch up with stock; `vw_batch_drift` |
 | 015 | The procedures rewritten to match the app, batch rules as database functions, `fn_validate_stock_out` |
+| 016 | The four read functions behind stock, low stock, expiring batches and order totals |
+| 017 | The Ask Invex views become security barriers |
+| 018 | `submissions`: a form sent twice moves the stock once |
+| 019 | Roles `admin` and `staff`, `sessions`, `sign_in_tries`, disabled accounts, alerts per site, one code per product |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
+
+**019 goes live together with the code that uses it**: older code reads a column it removes. Codes that a product had
+only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
 
 ### Stored procedures
 
@@ -82,7 +104,7 @@ does, so a refusal undoes everything.
 | `sp_process_stock_in` | `POST /api/orders` with `order_type: IN` |
 | `sp_process_stock_out` | `POST /api/orders` with `order_type: OUT` |
 | `sp_transfer_stock` | `POST /api/transfers` |
-| `sp_adjust_stock` | `POST /api/adjustments`, the quick stock edits on the Products page, stock import on the Locations page |
+| `sp_adjust_stock` | `POST /api/adjustments`, the quick stock edits on the Products page, stock import on the Sites page |
 | `sp_soft_delete_product` | `DELETE /api/products/:id` |
 
 Undoing an order or an adjustment, a TRANSFER order and the CSV product import still move stock in JavaScript
@@ -103,29 +125,33 @@ pnpm test
 Needs a local PostgreSQL (`psql`, `createdb`, `dropdb` on the path). Every run rebuilds a throwaway database called
 `invex_test` from `database/database.sql` and the migrations. It never touches Supabase.
 
-Other checks, against a running server: `scripts/smoke-test.sh` and `node scripts/run-postman.js` (see `.env.example`).
+Other checks, against a running server on a test database: `scripts/smoke-test.sh` (as an admin) and
+`node scripts/run-postman.js` (as the super admin). See `.env.example`.
 
 ## Layout
 
 ```
 server.js               starts the HTTP server and the alert checks
 backend/routes          every request the API accepts, and who may make it
-backend/middleware      sign-in, role and location checks, uploads, errors
+backend/middleware      sign-in, role and site checks, uploads, errors
 backend/controllers     one handler per request
 backend/models          SQL for each kind of record
 backend/services        alerts, Ask Invex, forecast, Groq, Supabase Auth
 backend/src             app setup, config, shared helpers (transactions, procedures, stock rules)
 database/               schema, migrations, tests
 frontend/src            the React app
-scripts/                checks, evaluation runs and one-off setup scripts
+scripts/                clinic set-up, checks and evaluation runs
 ```
 
 ## Roles
 
 | Role | Can |
 |---|---|
-| `super_admin` | Everything, every location; sees prices and the audit trail |
-| `sub_admin` | Full inventory work at their own location |
-| `staff` | Read and day-to-day stock work at their own location |
+| `super_admin` | Adds and disables admins and staff, manages sites and reason codes, sees every site, the reports and the logs, undoes a record. Moves no stock. |
+| `admin` | All inventory work at every site: products, stock, undo, reports, logs. Adds and disables staff. |
+| `staff` | Day-to-day stock work and records at their own site |
 
-A new account can do nothing until a super admin gives it a location. That assignment is the approval step.
+`backend/src/utils/capabilities.js` is the only place that says what a role may do.
+
+Accounts are disabled, never deleted: the person is signed out everywhere at once, and their records keep their name.
+After 5 wrong passwords in 15 minutes an account waits 15 minutes on that network; after 30, the whole network does.

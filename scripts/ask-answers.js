@@ -1,6 +1,6 @@
 // LOCAL-ONLY developer check, not part of the test suite: it needs the local database copy invex_ask (unix socket
-// /tmp), a user named askstaff at Laboratory 1, and a real GROQ_API_KEY. It INSERTS one product batch (SKU
-// L1-01-012) and DELETES it again when it finishes, and it DELETES askstaff's remembered rows for its own five
+// /tmp), a user named askstaff at Laboratory 1, and a real GROQ_API_KEY. It INSERTS one product batch
+// and DELETES it again when it finishes, and it DELETES askstaff's remembered rows for its own five
 // questions. It refuses any other database.
 // Prints five real Ask Invex answers in Bisaya: askService.ask against the LOCAL copy invex_ask, as the staff user
 // askstaff (Laboratory 1). Only GROQ_API_KEY comes from backend/.env: the database settings are set here before
@@ -36,7 +36,7 @@ async function main() {
   const [{ id: batchId }] = (await query(
     `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
      SELECT ps.product_id, ps.location_id, 'ASK-CHECK-1', 3, CURRENT_DATE + 12
-       FROM invex.product_stock ps WHERE ps.location_id = $1 AND ps.location_sku = 'L1-01-012'
+       FROM invex.product_stock ps WHERE ps.location_id = $1 ORDER BY ps.product_id LIMIT 1
      RETURNING id`, [user.location_id])).rows;
   try {
     // Forget earlier runs, so each question goes to Groq instead of reusing a saved answer.

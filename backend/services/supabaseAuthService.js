@@ -1,7 +1,8 @@
 const { createClient } = require('@supabase/supabase-js');
 const config = require('../src/config/env');
 
-// Supabase Auth holds the passwords; invex.users holds role and location. Each Supabase account is linked to its
+// Supabase Auth, when configured, checks passwords and nothing else: after that Invex's own session is used
+// (controllers/authController.js). invex.users holds role and location. Each Supabase account is linked to its
 // invex.users row by app_metadata.invex_user_id, set only here with the secret key, at creation. Emails are not unique
 // in invex.users, so the link is never made by email.
 
@@ -21,7 +22,7 @@ const auth = () => {
   return adminClient.auth;
 };
 
-// Sign-in and refresh create a session, so each gets its own client: no user session lives in a shared one.
+// Checking a password creates a Supabase session, so each check gets its own client: no user session lives in a shared one.
 const userAuth = () => {
   auth(); // configuration check
   return createClient(config.supabase.url, config.supabase.publishableKey || config.supabase.secretKey, clientOptions).auth;
@@ -29,7 +30,7 @@ const userAuth = () => {
 
 /**
  * Supabase down, slow or rate limiting (no HTTP status, 5xx, 429) becomes a 503, which callers never treat as a bad
- * password or an expired session, so an outage signs nobody out. Other errors keep `statusCode` (default: Supabase's).
+ * password. Other errors keep `statusCode` (default: Supabase's).
  */
 const fail = (error, statusCode) => {
   if (!error.status || error.status >= 500 || error.status === 429) {
@@ -42,21 +43,6 @@ async function signInWithPassword(email, password) {
   const { data, error } = await userAuth().signInWithPassword({ email, password });
   if (error) throw fail(error, 401);
   return data; // { user, session }
-}
-
-async function refreshSession(refreshToken) {
-  const { data, error } = await userAuth().refreshSession({ refresh_token: refreshToken });
-  if (error) throw fail(error, 401);
-  if (!data.session) throw Object.assign(new Error('Session expired. Please sign in again.'), { statusCode: 401 });
-  return data.session;
-}
-
-/** Returns the Supabase user for a valid access token; throws 401 for a bad token, 503 if Supabase is unavailable. */
-async function getUser(accessToken) {
-  const { data, error } = await auth().getUser(accessToken);
-  if (error) throw fail(error, 401);
-  if (!data.user) throw Object.assign(new Error('Invalid token.'), { statusCode: 401 });
-  return data.user;
 }
 
 /** Ends this one session (other devices stay signed in). Never throws. */
@@ -110,8 +96,6 @@ async function findByInvexId(invexId) {
 module.exports = {
   isSupabaseAuthConfigured,
   signInWithPassword,
-  refreshSession,
-  getUser,
   signOut,
   invexUserId,
   createLinkedUser,

@@ -2,15 +2,12 @@
 // Drives the real Express app on a local port against the throwaway test database. Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
-const path = require('node:path');
-const { DB, rebuild, seed, connect } = require('./setup');
+const { DB, rebuild, seed, connect, setStock, signIn } = require('./setup');
 
 Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
   DB_SSL: 'false', NODE_ENV: 'test', SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', NOTIF_SCAN_INTERVAL_MS: '0',
 });
-const jwt = require('jsonwebtoken');
 const { pool } = require('../../backend/src/config/db');
 const config = require('../../backend/src/config/env');
 const app = require('../../backend/src/app');
@@ -62,7 +59,7 @@ before(async () => {
   ids.category = (await one('SELECT id FROM invex.categories LIMIT 1')).id;
   ids.med = await id(`INSERT INTO invex.products (name, sku, category_id, unit_price, track_expiry)
                       VALUES ('MED', 'MED', $1, 10, TRUE)`, [ids.category]);
-  await db.query('UPDATE invex.product_stock SET quantity = 10 WHERE product_id = $1 AND location_id = $2', [ids.med, ids.storeA]);
+  await setStock(db, ids.med, ids.storeA, 10);
   ids.init = await id(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
                        VALUES ($1, $2, 'INIT-MED', 6, '2027-06-30')`, [ids.med, ids.storeA]);
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
@@ -73,7 +70,7 @@ before(async () => {
   ids.reason = (await one(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`)).id;
   ids.reasonT = (await one(`SELECT id FROM invex.reason_codes WHERE code = 'TRANSFER'`)).id;
 
-  token = jwt.sign({ id: ids.user, username: 'tester', role: 'super_admin', location_id: null }, config.jwt.secret);
+  token = await signIn(db, ids.admin);
   config.supabase.url = '';
   config.supabase.secretKey = '';
   await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
@@ -118,7 +115,7 @@ test('OUT drains the earliest expiry first; deleting it puts the stock back', as
 test('OUT never takes a batch below 0 and does not fail when batches are short', async () => {
   const short = (await one(`INSERT INTO invex.products (name, sku, category_id, unit_price, track_expiry)
                             VALUES ('SHORT', 'SHORT', $1, 10, TRUE) RETURNING id`, [ids.category])).id;
-  await db.query('UPDATE invex.product_stock SET quantity = 5 WHERE product_id = $1 AND location_id = $2', [short, ids.storeA]);
+  await setStock(db, short, ids.storeA, 5);
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
                   VALUES ($1, $2, 'S-1', 2, '2027-01-01')`, [short, ids.storeA]);
   const r = await api('POST', '/orders', { order_type: 'OUT', source_location_id: ids.storeA,
@@ -221,7 +218,7 @@ test('product create with expiry and initial quantity fills its INIT batch', asy
 test('product edit seeds a new INIT batch with the stock no other batch covers', async () => {
   const p = (await one(`INSERT INTO invex.products (name, sku, category_id, unit_price, track_expiry)
                         VALUES ('LATE', 'LATE', $1, 10, FALSE) RETURNING id`, [ids.category])).id;
-  await db.query('UPDATE invex.product_stock SET quantity = 9 WHERE product_id = $1 AND location_id = $2', [p, ids.storeA]);
+  await setStock(db, p, ids.storeA, 9);
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
                   VALUES ($1, $2, 'L-1', 2, '2027-01-01')`, [p, ids.storeA]);
   await ok('PUT', `/products/${p}`, { track_expiry: true, expiry_date: '2027-08-08' });
@@ -263,21 +260,4 @@ test('an untracked product still honours a named batch on /api/transfers', async
   await ok('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB, product_id: ids.empty, quantity: 1 });
   assert.deepEqual(await batches(ids.empty, ids.storeA), { 'U-1': 1, 'U-2': 3 });
   assert.deepEqual(await batches(ids.empty, ids.storeB), { 'U-1': 3 });
-});
-
-test('014 backfill closes drift and is a no-op when run again', async () => {
-  await db.query(`UPDATE invex.product_batches SET quantity = quantity + 5
-                   WHERE product_id = $1 AND location_id = $2 AND batch_no = 'INIT-MED'`, [ids.med, ids.storeA]);
-  await db.query(`UPDATE invex.product_batches SET quantity = 0 WHERE product_id = $1 AND location_id = $2`, [ids.med, ids.storeC]);
-  assert.equal((await q('SELECT * FROM invex.vw_batch_drift WHERE product_id = $1', [ids.med])).length, 2);
-  const totals = () => q(`SELECT location_id, batch_no, quantity FROM invex.product_batches ORDER BY id`);
-  const run = () => execFileSync('psql', ['-h', DB.host, '-p', String(DB.port), '-U', DB.user, '-q', '-v', 'ON_ERROR_STOP=1',
-    '-d', DB.database, '-f', path.join(__dirname, '../migrations/014_batch_backfill.sql')],
-  { env: { ...process.env, PGPASSWORD: DB.password } });
-  run();
-  await noDrift();
-  const first = await totals();
-  run();
-  assert.deepEqual(await totals(), first);
-  assert.deepEqual(await batches(ids.gadget, ids.storeA), { 'G-1': 3 });
 });

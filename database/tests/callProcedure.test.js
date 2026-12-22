@@ -46,7 +46,7 @@ test('callProcedure turns a refusal into a 400 with the database message and rol
   const startA = await stockAt(ids.widget, ids.storeA);
 
   await assert.rejects(callProcedure('sp_transfer_stock', transfer(999)), {
-    name: 'HttpError', statusCode: 400, message: `Insufficient stock at source location. Available: ${startA}, requested: 999.`,
+    name: 'HttpError', statusCode: 400, message: `Insufficient stock at source site. Available: ${startA}, requested: 999.`,
   });
   assert.equal(await stockAt(ids.widget, ids.storeA), startA);
 });

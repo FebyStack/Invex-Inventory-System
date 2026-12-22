@@ -18,7 +18,7 @@ function forecastScope(req, res, params = req.query) {
   }
   if (requested !== undefined && requested !== '' &&
       (typeof requested !== 'string' || !/^[1-9]\d*$/.test(requested) || Number(requested) > 2147483647)) {
-    throw new HttpError(400, 'Choose a valid location.', { code: 'INVALID_LOCATION' });
+    throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_LOCATION' });
   }
   const scope = scopeLocation(req, res, requested);
   return scope && { locationId: scope.locationId, horizon: Number(horizon) };
@@ -52,7 +52,7 @@ async function generateSummary(req, res) {
   if (previous?.cooling_down) throw coolingDown(previous);
 
   const rows = await model.list(locationId, horizon);
-  const locationName = locationId ? await locationModel.getNameById(locationId) : 'All locations';
+  const locationName = locationId ? await locationModel.getNameById(locationId) : 'All sites';
   const today = await model.today();
   const { summary, model: modelName } = await ai.generate(rows, horizon, locationName, today);
   const entry = await withTransaction(async client => {

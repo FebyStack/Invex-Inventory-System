@@ -1,18 +1,19 @@
 const express = require('express');
 const router = express.Router();
 const { authenticate } = require('../middleware/authMiddleware');
-const { authorize } = require('../middleware/roleMiddleware');
+const { requireCan } = require('../src/utils/capabilities');
 const productController = require('../controllers/productController');
 const adjustmentController = require('../controllers/adjustmentController');
 const { asyncHandler } = require('../middleware/errorMiddleware');
 
 // All product routes require authentication
 router.use(authenticate);
+router.use(requireCan('records.view'));
 
 // GET    /api/products              (with optional ?search, ?category_id, ?supplier_id)
 router.get('/', asyncHandler(productController.getAllProducts));
 
-// GET    /api/products/next-sku     (generated SKU for a location)
+// GET    /api/products/next-sku     (the next free code)
 router.get('/next-sku', asyncHandler(productController.getNextSku));
 
 // GET    /api/products/:id
@@ -24,25 +25,21 @@ router.get('/:id/stock', asyncHandler(productController.getProductStock));
 // GET    /api/products/:id/history  (full movement ledger from stock_movements view)
 router.get('/:id/history', asyncHandler(adjustmentController.getProductHistory));
 
-// POST   /api/products              (admin only)
-router.post('/', authorize('super_admin', 'sub_admin'), asyncHandler(productController.createProduct));
+// POST   /api/products
+router.post('/', requireCan('products.edit'), asyncHandler(productController.createProduct));
 
-// PUT    /api/products/:id        (admin only)
-// super_admin only: these handlers do not check the record's location yet (see PROJECT.md).
-router.put('/:id', authorize('super_admin'), asyncHandler(productController.updateProduct));
+// PUT    /api/products/:id
+router.put('/:id', requireCan('products.edit'), asyncHandler(productController.updateProduct));
 
-// POST   /api/products/:id/set-stock   — staff may set their own location's
-// total. Translates a target total quantity into an INCREASE/DECREASE
-// adjustment. The controller forces a non-super-admin's location_id to
-// their assigned one before writing, so staff can't touch other locations.
-router.post('/:id/set-stock', authorize('super_admin', 'sub_admin', 'staff'), asyncHandler(productController.setStock));
+// POST   /api/products/:id/set-stock
+// Turns a target quantity into an INCREASE/DECREASE adjustment. The controller holds staff to their own site.
+router.post('/:id/set-stock', requireCan('stock.move'), asyncHandler(productController.setStock));
 
-// POST   /api/products/:id/adjust-stock   — staff may edit per-location
-// totals at their assigned location only. Each row in the batched payload
-// runs through scopeLocation(), so any out-of-scope row 403s the request.
-router.post('/:id/adjust-stock', authorize('super_admin', 'sub_admin', 'staff'), asyncHandler(productController.adjustStock));
+// POST   /api/products/:id/adjust-stock
+// Totals for several sites at once. Every row runs through scopeLocation(), so one row outside the scope refuses all.
+router.post('/:id/adjust-stock', requireCan('stock.move'), asyncHandler(productController.adjustStock));
 
-// DELETE /api/products/:id          (admin only)
-router.delete('/:id', authorize('super_admin'), asyncHandler(productController.deleteProduct));
+// DELETE /api/products/:id
+router.delete('/:id', requireCan('products.edit'), asyncHandler(productController.deleteProduct));
 
 module.exports = router;

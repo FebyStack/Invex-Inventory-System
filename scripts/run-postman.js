@@ -3,13 +3,14 @@
  * Run postman/Invex_Collection.json from the terminal, with no extra packages, and report every check.
  *
  *   INVEX_URL=http://localhost:3100/api INVEX_USER=<super admin> INVEX_PASS=<password> \
- *   INVEX_STAFF_PASS=<pw> INVEX_STAFF_PASS_NEW=<pw> INVEX_USER_PASS=<pw> node scripts/run-postman.js
+ *   INVEX_ADMIN_PASS=<pw> INVEX_STAFF_PASS=<pw> INVEX_STAFF_PASS_NEW=<pw> node scripts/run-postman.js
  * The last three are passwords for the throwaway accounts the collection creates; pick any that meet the policy.
  *
  * Optional: --json <file> writes the results (no credentials) for the test sheet or the proposal.
  * Supports the parts of Postman the collection uses: {{variables}}, bearer auth, raw JSON and file uploads,
  * and test scripts using pm.test, pm.expect(...).to.be.oneOf / .to.eql / .to.be.ok, pm.response and pm.environment.
- * Run it against a test copy of the database: the collection creates and then soft-deletes its own data.
+ * Run it against a test copy of the database: the collection creates and then soft-deletes its own data,
+ * and disables the two accounts it made.
  */
 const fs = require('fs');
 const path = require('path');
@@ -19,13 +20,13 @@ const collection = JSON.parse(fs.readFileSync(path.join(root, 'postman/Invex_Col
 const envFile = JSON.parse(fs.readFileSync(path.join(root, 'postman/Invex_Environment.json'), 'utf8'));
 const env = Object.fromEntries(envFile.values.map((v) => [v.key, v.value]));
 if (process.env.INVEX_URL) env.baseUrl = process.env.INVEX_URL;
-env.adminUsername = process.env.INVEX_USER || env.adminUsername;
-env.adminPassword = process.env.INVEX_PASS || env.adminPassword;
-if (!env.adminUsername || !env.adminPassword) {
+env.superAdminUsername = process.env.INVEX_USER || env.superAdminUsername;
+env.superAdminPassword = process.env.INVEX_PASS || env.superAdminPassword;
+if (!env.superAdminUsername || !env.superAdminPassword) {
   console.error('Set INVEX_USER and INVEX_PASS (a super admin account).');
   process.exit(2);
 }
-const testPasswords = { staffPassword: 'INVEX_STAFF_PASS', staffPasswordNew: 'INVEX_STAFF_PASS_NEW', userPassword: 'INVEX_USER_PASS' };
+const testPasswords = { adminPassword: 'INVEX_ADMIN_PASS', staffPassword: 'INVEX_STAFF_PASS', staffPasswordNew: 'INVEX_STAFF_PASS_NEW' };
 for (const [key, name] of Object.entries(testPasswords)) env[key] = process.env[name] || env[key];
 const missing = Object.entries(testPasswords).filter(([key]) => !env[key]).map(([, name]) => name);
 if (missing.length) {

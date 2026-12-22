@@ -2,53 +2,39 @@
 // Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { DB, rebuild, seed, connect } = require('./setup');
-
-Object.assign(process.env, {
-  DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
-  DB_SSL: 'false', NODE_ENV: 'test', SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', NOTIF_SCAN_INTERVAL_MS: '0',
-  SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '',
-});
-const { pool } = require('../../backend/src/config/db');
+const { addUser, setStock, signIn } = require('./setup');
+const { start } = require('./api');
 const model = require('../../backend/models/notificationModel');
 const { runScan } = require('../../backend/services/notificationService');
 
-if (pool.options.host !== DB.host || pool.options.database !== DB.database) {
-  throw new Error(`Backend pool points at ${pool.options.host}/${pool.options.database}, not the test database.`);
-}
-
+let t;
 let db;
 let ids;
-const setStock = (quantity) => db.query(
-  'UPDATE invex.product_stock SET quantity = $1 WHERE product_id = $2 AND location_id = $3', [quantity, ids.gadget, ids.storeA]);
+const stockA = (quantity) => setStock(db, ids.gadget, ids.storeA, quantity);
 const scan = () => runScan({ silent: true });
 const isLow = (n) => n.title === 'Low stock — GADGET';
-const unreadLow = async () => (await model.listActive(100)).filter(isLow);
+const unreadLow = async () => (await model.listActive(null, 100)).filter(isLow);
 
 before(async () => {
-  rebuild();
-  db = await connect();
-  ids = await seed(db);
+  t = await start();
+  ({ db, ids } = t);
   await db.query('UPDATE invex.products SET reorder_level = 5 WHERE id = $1', [ids.gadget]);
 });
-after(async () => {
-  await db?.end();
-  await pool.end();
-});
+after(() => t.stop());
 
 test('a read low-stock alert stays read while the item is still low', async () => {
-  await setStock(3);
+  await stockA(3);
   assert.equal((await scan()).newlyCreated.filter(isLow).length, 1);
-  await model.markRead((await unreadLow())[0].id);
+  await model.markRead(null, (await unreadLow())[0].id);
 
   assert.equal((await scan()).newlyCreated.filter(isLow).length, 0);
   assert.equal((await unreadLow()).length, 0);
 });
 
 test('after restocking, running low again raises a new alert', async () => {
-  await setStock(50);
+  await stockA(50);
   await scan();
-  await setStock(2);
+  await stockA(2);
 
   assert.equal((await scan()).newlyCreated.filter(isLow).length, 1);
   assert.equal((await unreadLow()).length, 1);
@@ -56,7 +42,7 @@ test('after restocking, running low again raises a new alert', async () => {
 
 test('restocking clears an unread alert from the bell and keeps it in the records', async () => {
   const [{ id }] = await unreadLow();
-  await setStock(50);
+  await stockA(50);
   await scan();
 
   assert.equal((await unreadLow()).length, 0);
@@ -69,10 +55,44 @@ test('an expiry alert comes back when the batch is refilled', async () => {
   const isExpiring = (n) => n.type === 'EXPIRING_BATCH';
   await setBatch(4);
   assert.equal((await scan()).newlyCreated.filter(isExpiring).length, 1);
-  await model.markAllRead();
+  await model.markAllRead(null);
   await setBatch(0);
   await scan();
   await setBatch(4);
 
   assert.equal((await scan()).newlyCreated.filter(isExpiring).length, 1);
+});
+
+test('each site has its own alert, and staff only get their own site\'s: list, live push and read marks', async () => {
+  await model.markAllRead(null);
+  const people = { a: await addUser(db, 'staff-a', 'staff', ids.storeA), b: await addUser(db, 'staff-b', 'staff', ids.storeB), admin: ids.admin, boss: ids.user };
+  const token = {};
+  const socket = {};
+  for (const [who, id] of Object.entries(people)) {
+    token[who] = await signIn(db, id);
+    socket[who] = await t.openSocket(token[who]);
+  }
+  await stockA(2);
+  await setStock(db, ids.gadget, ids.storeB, 0);
+  await runScan({ silent: false });
+
+  const seen = async (who) => (await t.call(token[who], 'GET', '/notifications')).body.data.map((n) => `${n.type} ${n.location_id}`).sort();
+  const [A, B] = [`LOW_STOCK ${ids.storeA}`, `OUT_OF_STOCK ${ids.storeB}`];
+  assert.deepEqual(await seen('a'), [A]);
+  assert.deepEqual(await seen('b'), [B]);
+  assert.deepEqual(await seen('admin'), [A, B]);
+  assert.deepEqual(await seen('boss'), [A, B]);
+
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  const pushed = (who) => socket[who].messages.filter((m) => m.type === 'notification:new').flatMap((m) => m.data.map((n) => `${n.type} ${n.location_id}`)).sort();
+  assert.deepEqual(pushed('a'), [A]);
+  assert.deepEqual(pushed('b'), [B]);
+  assert.deepEqual(pushed('admin'), [A, B]);
+
+  // Marking another site's alert as read, one or all, does not touch it.
+  const { id } = (await t.call(token.b, 'GET', '/notifications')).body.data[0];
+  assert.equal((await t.call(token.a, 'POST', `/notifications/${id}/read`)).status, 404);
+  assert.equal((await t.call(token.a, 'POST', '/notifications/read-all')).status, 200);
+  assert.deepEqual(await seen('a'), []);
+  assert.deepEqual(await seen('b'), [B]);
 });

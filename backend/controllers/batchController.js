@@ -1,5 +1,6 @@
 const batchModel = require('../models/batchModel');
 const productModel = require('../models/productModel');
+const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { logActivity } = require('../src/utils/logger');
 
 /**
@@ -7,7 +8,9 @@ const { logActivity } = require('../src/utils/logger');
  */
 exports.getAllBatches = async (req, res, next) => {
   try {
-    const batches = await batchModel.getAllBatches();
+    const scope = scopeLocation(req, res, req.query.location_id);
+    if (!scope) return;
+    const batches = await batchModel.getAllBatches(scope.locationId);
     return res.json({ success: true, data: batches });
   } catch (error) {
     return next(error);
@@ -20,8 +23,10 @@ exports.getAllBatches = async (req, res, next) => {
  */
 exports.getExpiringBatches = async (req, res, next) => {
   try {
+    const scope = scopeLocation(req, res, req.query.location_id);
+    if (!scope) return;
     const days = parseInt(req.query.days, 10) || 30;
-    const expiring = await batchModel.getExpiringBatches(days);
+    const expiring = await batchModel.getExpiringBatches(days, scope.locationId);
     return res.json({ success: true, data: expiring });
   } catch (error) {
     return next(error);
@@ -34,7 +39,7 @@ exports.getExpiringBatches = async (req, res, next) => {
 exports.getBatchById = async (req, res, next) => {
   try {
     const batch = await batchModel.getBatchById(req.params.id);
-    if (!batch) {
+    if (!batch || !seesSite(req.user, batch.location_id)) {
       return res.status(404).json({ success: false, message: 'Batch not found.' });
     }
     return res.json({ success: true, data: batch });
@@ -70,7 +75,7 @@ exports.createBatch = async (req, res, next) => {
   } catch (error) {
     // Unique constraint violation check
     if (error.code === '23505') {
-      return res.status(400).json({ success: false, message: 'Batch already exists for this product and location.' });
+      return res.status(400).json({ success: false, message: 'Batch already exists for this product and site.' });
     }
     return next(error);
   }

@@ -2,7 +2,7 @@
 // with Groq stubbed at fetch. Run: pnpm test
 const { test, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { DB, ASK_DB, rebuild, seed, connect } = require('./setup');
+const { DB, ASK_DB, rebuild, seed, signIn, connect } = require('./setup');
 const { arrange } = require('./askFixture');
 
 // Point the backend's pool at invex_test and use the backend's own JWTs. Values already in process.env win over backend/.env.
@@ -10,7 +10,6 @@ Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
   DB_SSL: 'false', NODE_ENV: 'test', ASK_DB_USER: ASK_DB.user, ASK_DB_PASSWORD: ASK_DB.password, SUPABASE_URL: '', SUPABASE_SECRET_KEY: '',
 });
-const jwt = require('jsonwebtoken');
 const { pool } = require('../../backend/src/config/db');
 const config = require('../../backend/src/config/env');
 const app = require('../../backend/src/app');
@@ -28,11 +27,18 @@ let ids;
 let server;
 let base;
 let savedKey;
+let tokens;
 
 before(async () => {
   rebuild();
   db = await connect();
   ids = await arrange(db, await seed(db));
+  tokens = {
+    staff: await signIn(db, ids.staffa),
+    admin: await signIn(db, ids.admin),
+    boss: await signIn(db, ids.user),
+    none: await signIn(db, ids.nolocation),
+  };
   savedKey = config.groq.apiKey;
   config.groq.apiKey = 'test-key';
   config.supabase.url = '';
@@ -70,17 +76,10 @@ beforeEach(async () => {
 });
 afterEach(() => mock.restoreAll());
 
-const people = () => ({
-  staff: { id: ids.staffa, username: 'staffa', role: 'staff', location_id: ids.storeA },
-  sub: { id: ids.suba, username: 'suba', role: 'sub_admin', location_id: ids.storeA },
-  boss: { id: ids.user, username: 'tester', role: 'super_admin', location_id: null },
-  none: { id: ids.nolocation, username: 'nolocation', role: 'staff', location_id: null },
-});
-const tokenOf = (who) => jwt.sign(people()[who], config.jwt.secret);
 const api = async (method, who, body) => {
   const res = await realFetch(`${base}/api/ask`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(who ? { Authorization: `Bearer ${tokenOf(who)}` } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(who ? { Authorization: `Bearer ${tokens[who]}` } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, body: await res.json() };
@@ -105,7 +104,7 @@ test('GET /api/ask returns my five newest questions and nobody else\'s', async (
   const save = (userId, question) => model.remember(userId, {
     norm: model.normalizeQuestion(question), question, tool: 'low_stock', params: {}, rowsHash: 'h', answer: null });
   for (let i = 1; i <= 6; i += 1) await save(ids.staffa, `staff question ${i}`);
-  await save(ids.suba, 'someone else asked this');
+  await save(ids.admin, 'someone else asked this');
   const { status, body } = await api('GET', 'staff');
   assert.equal(status, 200);
   assert.deepEqual(Object.keys(body.data).sort(), ['ai_configured', 'recent']);
@@ -213,7 +212,7 @@ test('the eleventh question in 5 minutes is 429, with a Bisaya message for a Bis
   assert.equal(english.status, 429);
   assert.equal(english.body.message, line('rate_limited', 'en', { s: english.body.retry_after_seconds }));
   noRoute();
-  assert.equal((await post('sub', { question: 'what is low?' })).status, 200);
+  assert.equal((await post('admin', { question: 'what is low?' })).status, 200);
 });
 
 test('bad questions are not counted against the limit', async () => {

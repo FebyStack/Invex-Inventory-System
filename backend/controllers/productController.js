@@ -1,26 +1,38 @@
 const productModel = require('../models/productModel');
 const stockModel = require('../src/models/stockModel');
-const adjustmentModel = require('../models/adjustmentModel');
+const locationModel = require('../models/locationModel');
 const reasonCodeModel = require('../models/reasonCodeModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
+const { can } = require('../src/utils/capabilities');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { callProcedure, call } = require('../src/utils/callProcedure');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 const notificationService = require('../services/notificationService');
 
-// Reason code recorded when stock is edited from the Products page. Created on first use so a
-// fresh install doesn't fail.
-const MANUAL_EDIT_REASON = {
-  code: 'MANUAL_EDIT',
-  description: 'Stock total edited from the Products page',
-  adjustment_type: 'BOTH',
+const CODE_MESSAGE = 'The code must have 1 to 50 characters.';
+const validCode = (sku) => typeof sku === 'string' && sku.length >= 1 && sku.length <= 50;
+
+/** Database refusals of a product write, as 4xx answers. */
+const productWriteError = (err) => {
+  if (err.code === '23505') {
+    return new HttpError(409, 'Another product already uses this code. Choose another one.', { code: 'CODE_TAKEN' });
+  }
+  if (err.message && err.message.includes('soft-deleted record')) {
+    return new HttpError(400, 'That category or supplier was deleted. Choose another one.');
+  }
+  if (err.code === '23503') {
+    return new HttpError(400, `That ${/supplier/.test(err.constraint) ? 'supplier' : 'category'} does not exist. Choose another one.`);
+  }
+  if (err.code === '23502') return new HttpError(400, 'name, category_id, and unit_price are required.');
+  if (['22P02', '22003'].includes(err.code)) return new HttpError(400, 'The category, supplier, price or reorder level is not a valid number.');
+  return err;
 };
 
 /**
  * GET /api/products
  * Returns all active products. Supports query filters:
- *   ?search=keyword   — matches name or SKU
+ *   ?search=keyword   — matches name or code
  *   ?category_id=N    — filter by category
  *   ?supplier_id=N    — filter by supplier
  *   ?location_id=N    — returns stock for one location
@@ -28,8 +40,6 @@ const MANUAL_EDIT_REASON = {
 exports.getAllProducts = async (req, res, next) => {
   try {
     const { search, category_id, supplier_id } = req.query;
-    // sub_admin / staff are clamped to their own location; super_admin sees
-    // all locations when no filter is passed.
     const scope = scopeLocation(req, res, req.query.location_id);
     if (!scope) return;
     const products = await productModel.getAllProducts({
@@ -50,7 +60,7 @@ exports.getAllProducts = async (req, res, next) => {
  */
 exports.getProductById = async (req, res, next) => {
   try {
-    const product = await productModel.getProductById(req.params.id);
+    const product = await productModel.getProductById(req.params.id, scopeLocation(req, res).locationId);
 
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found.' });
@@ -63,36 +73,17 @@ exports.getProductById = async (req, res, next) => {
 };
 
 /**
- * GET /api/products/next-sku?location_id=N
- * Returns the next generated SKU for a selected location.
+ * GET /api/products/next-sku
+ * The next free code, to show in the form. The saved product gets its own on save (someone else may be faster).
  */
-exports.getNextSku = async (req, res, next) => {
-  try {
-    const { location_id } = req.query;
-    const locationId = parseInt(location_id, 10);
-
-    if (!location_id || !Number.isInteger(locationId)) {
-      return res.status(400).json({ success: false, message: 'location_id is required.' });
-    }
-
-    // sub_admin can only ask for their own location's SKU.
-    const scope = scopeLocation(req, res, locationId);
-    if (!scope) return;
-
-    const sku = await productModel.getNextSkuForLocation(locationId);
-    if (!sku) {
-      return res.status(404).json({ success: false, message: 'Location not found.' });
-    }
-
-    return res.json({ success: true, data: { sku } });
-  } catch (err) {
-    return next(err);
-  }
+exports.getNextSku = async (req, res) => {
+  res.json({ success: true, data: { sku: await productModel.getNextCode() } });
 };
 
 /**
  * POST /api/products
- * Creates a new product. Requires admin role.
+ * Creates a new product. Without `sku` it gets the next free code. `location_id` says where the first stock or
+ * expiry date belongs, so it is only needed with one of those.
  */
 exports.createProduct = async (req, res, next) => {
   try {
@@ -109,36 +100,34 @@ exports.createProduct = async (req, res, next) => {
       expiry_date, // Added optional expiry date for the initial batch
       initial_quantity, // Optional initial stock quantity
     } = req.body;
-    const locationId = parseInt(location_id, 10);
+    const sku = String(req.body.sku ?? '').trim();
+    const locationId = parseInt(location_id, 10) || null;
+    const initQty = Number(initial_quantity || 0);
+    const firstExpiry = track_expiry ? expiry_date : null;
 
     // Validate required fields (supplier_id is now optional)
-    if (!name || !location_id || !Number.isInteger(locationId) || !category_id || unit_price === undefined) {
-      return res.status(400).json({
-        success: false,
-        message: 'name, location_id, category_id, and unit_price are required.',
-      });
+    if (!name || !category_id || unit_price === undefined) {
+      return res.status(400).json({ success: false, message: 'name, category_id, and unit_price are required.' });
     }
+    if (sku && !validCode(sku)) return res.status(400).json({ success: false, message: CODE_MESSAGE });
     if (!isValidUnit(unit_of_measure)) return res.status(400).json({ success: false, message: UNIT_MESSAGE });
-
-    // Non-super-admins can only create products at their own location.
-    const scope = scopeLocation(req, res, locationId);
-    if (!scope) return;
-
-    const initQty = parseInt(initial_quantity, 10) || 0;
+    if (!Number.isInteger(initQty) || initQty < 0) {
+      return res.status(400).json({ success: false, message: 'initial_quantity must be a whole number, 0 or more.' });
+    }
+    if (!locationId && (initQty > 0 || firstExpiry)) {
+      return res.status(400).json({ success: false, message: 'Choose the site this first stock belongs to (location_id).' });
+    }
+    if (locationId && !(await locationModel.getLocationById(locationId))) {
+      return res.status(404).json({ success: false, message: 'Site not found.' });
+    }
 
     const product = await withTransaction(async (client) => {
-      // One SKU generator per location at a time.
-      await client.query('SELECT pg_advisory_xact_lock($1)', [locationId]);
-
-      const sku = await productModel.getNextSkuForLocation(locationId, client);
-      if (!sku) {
-        throw new HttpError(404, 'Location not found.');
-      }
+      const nextCode = await productModel.getNextCode(client);
 
       const trimmedNotes = typeof notes === 'string' ? notes.trim() : notes;
       const created = await productModel.createProduct({
         name,
-        sku,
+        sku: sku || nextCode,
         category_id,
         supplier_id: supplier_id || null,
         unit_price,
@@ -148,25 +137,19 @@ exports.createProduct = async (req, res, next) => {
         notes: trimmedNotes ? trimmedNotes : null,
       }, client);
 
-      // If an expiry date was provided, create an initial batch (with 0 quantity)
-      // to "auto-track" that specific expiry date for this product at this location.
-      if (track_expiry && expiry_date) {
-        await productModel.insertInitialBatch(client, {
-          product_id: created.id,
-          location_id: locationId,
-          sku,
-          expiry_date,
-        });
-      }
-
-      // Seed initial stock quantity at the selected location
-      if (initQty > 0) {
-        await productModel.upsertInitialStock(client, {
-          product_id: created.id,
-          location_id: locationId,
-          quantity: initQty,
-          location_sku: created.sku,
-        });
+      if (locationId) {
+        // If an expiry date was provided, create an initial batch (with 0 quantity)
+        // to "auto-track" that specific expiry date for this product at this location.
+        if (firstExpiry) {
+          await productModel.insertInitialBatch(client, {
+            product_id: created.id,
+            location_id: locationId,
+            sku: created.sku,
+            expiry_date: firstExpiry,
+          });
+        }
+        // Also at 0: the product then shows at this site, as out of stock.
+        await stockModel.incrementStock(client, created.id, locationId, initQty);
         await stockModel.syncBatches(client, 'add', created.id, locationId, initQty);
       }
 
@@ -182,21 +165,7 @@ exports.createProduct = async (req, res, next) => {
 
     return res.status(201).json({ success: true, data: product });
   } catch (err) {
-    // Handle unique constraint violation (duplicate SKU)
-    if (err.code === '23505') {
-      return res.status(409).json({
-        success: false,
-        message: 'A product with this SKU already exists.',
-      });
-    }
-    // Handle soft-deleted reference (category or supplier is deleted)
-    if (err.message && err.message.includes('soft-deleted record')) {
-      return res.status(400).json({
-        success: false,
-        message: 'Cannot reference a deleted category or supplier.',
-      });
-    }
-    return next(err);
+    return next(productWriteError(err));
   }
 };
 
@@ -229,11 +198,24 @@ exports.updateProduct = async (req, res, next) => {
       const trimmed = String(notes).trim();
       notesNormalized = trimmed === '' ? null : trimmed;
     }
+    const code = sku === undefined ? undefined : String(sku ?? '').trim();
+    if (code !== undefined && !validCode(code)) return res.status(400).json({ success: false, message: CODE_MESSAGE });
     if (!isValidUnit(unit_of_measure)) return res.status(400).json({ success: false, message: UNIT_MESSAGE });
+
+    // A new expiry date goes on the product's INIT batch; with none yet, one is made at the site holding the most.
+    const newExpiry = track_expiry ? req.body.expiry_date : null;
+    const initBatch = newExpiry && await productModel.findInitBatchByProduct(req.params.id);
+    const batchLocationId = newExpiry && !initBatch ? await stockModel.getPrimaryLocationId(req.params.id) : null;
+    if (newExpiry && !initBatch && !batchLocationId) {
+      return res.status(400).json({
+        success: false,
+        message: 'This product is not at any site yet, so it has no expiry date. Receive stock first, with its expiry date.',
+      });
+    }
 
     const updated = await productModel.updateProduct(req.params.id, {
       name,
-      sku,
+      sku: code,
       category_id,
       supplier_id,
       unit_price,
@@ -247,22 +229,8 @@ exports.updateProduct = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
 
-    if (track_expiry && req.body.expiry_date) {
-      // Check if an INIT- batch already exists for this product
-      const existingBatch = await productModel.findInitBatchByProduct(req.params.id);
-
-      if (existingBatch) {
-        // Update the existing initial batch
-        await productModel.updateInitBatchExpiry(req.params.id, req.body.expiry_date);
-      } else {
-        // No INIT- batch exists yet — create one using the product's primary location
-        const locationId = await productModel.findPrimaryLocationId(req.params.id);
-
-        if (locationId) {
-          await productModel.insertInitialBatchFromProductSku(req.params.id, locationId, req.body.expiry_date);
-        }
-      }
-    }
+    if (initBatch) await productModel.updateInitBatchExpiry(req.params.id, newExpiry);
+    else if (batchLocationId) await productModel.insertInitialBatchFromProductSku(req.params.id, batchLocationId, newExpiry);
 
     // Log activity (fire-and-forget)
     void logActivity(req.user.id, 'UPDATE_PRODUCT', 'products', updated.id, {
@@ -271,25 +239,13 @@ exports.updateProduct = async (req, res, next) => {
 
     return res.json({ success: true, data: updated });
   } catch (err) {
-    if (err.code === '23505') {
-      return res.status(409).json({
-        success: false,
-        message: 'A product with this SKU already exists.',
-      });
-    }
-    if (err.message && err.message.includes('soft-deleted record')) {
-      return res.status(400).json({
-        success: false,
-        message: 'Cannot reference a deleted category or supplier.',
-      });
-    }
-    return next(err);
+    return next(productWriteError(err));
   }
 };
 
 /**
  * DELETE /api/products/:id
- * Soft-deletes a product. Requires admin role.
+ * Soft-deletes a product.
  */
 exports.deleteProduct = async (req, res, next) => {
   try {
@@ -309,16 +265,13 @@ exports.deleteProduct = async (req, res, next) => {
  * POST /api/products/:id/set-stock
  * Body: { target_quantity: number, location_id?: number }
  *
- * Sets the product's total on-hand quantity to `target_quantity`. The delta
- * is applied as a single stock adjustment at the chosen location (or the
- * product's primary location — the one currently holding the most stock —
- * if none was supplied). The adjustment is recorded under an auto-created
- * MANUAL_EDIT reason code so the audit trail stays intact.
+ * Sets the product's total on-hand quantity to `target_quantity` (without `sites.all`: the quantity at the person's
+ * own site). The delta is applied as a single stock adjustment at the chosen site, or at the one currently holding
+ * the most stock if none was supplied. The adjustment is recorded under an auto-created MANUAL_EDIT reason code so
+ * the audit trail stays intact.
  *
- * Returns 409 if a single-location adjustment can't satisfy the delta
- * (e.g. user asks to drop total to 0 but the primary location only holds
- * part of the stock). In that case the user has to redistribute via the
- * Adjustments page.
+ * Returns 409 if one site can't absorb the delta (e.g. the total must drop to 0 but the chosen site only holds part
+ * of the stock). In that case the user has to redistribute via the Adjustments page.
  */
 exports.setStock = async (req, res, next) => {
   try {
@@ -327,74 +280,51 @@ exports.setStock = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Invalid product id.' });
     }
 
-    const targetRaw = req.body && req.body.target_quantity;
+    const { target_quantity: targetRaw, location_id: requestedLocation } = req.body || {};
     const targetQuantity = Number(targetRaw);
-    if (!Number.isFinite(targetQuantity) || !Number.isInteger(targetQuantity) || targetQuantity < 0) {
+    if (!Number.isInteger(targetQuantity) || targetQuantity < 0) {
       return res.status(400).json({
         success: false,
         message: 'target_quantity must be a non-negative integer.',
       });
     }
 
-    const product = await productModel.getProductById(productId);
+    // Permission checks happen here, before the transaction opens.
+    const scope = scopeLocation(req, res, requestedLocation);
+    if (!scope) return;
+
+    const product = await productModel.getProductById(productId, can(req.user.role, 'sites.all') ? null : scope.locationId);
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
 
-    const currentTotal = Number(product.total_stock || 0);
+    const currentTotal = Number(product.total_stock);
     const delta = targetQuantity - currentTotal;
     if (delta === 0) {
       return res.json({ success: true, message: 'No change.', data: { delta: 0 } });
     }
 
-    // Pick the location to apply the change to. Caller can specify;
-    // otherwise we use the location currently holding the most stock,
-    // falling back to the first known location for this product.
-    // Permission checks happen here, before the transaction opens.
-    let locationId = parseInt(req.body && req.body.location_id, 10);
-    if (Number.isInteger(locationId)) {
-      const scope = scopeLocation(req, res, locationId);
-      if (!scope) return;
-    } else if (req.user.role !== 'super_admin') {
-      // Non-super-admins can't say "use my primary location" — they're
-      // pinned to their assigned one.
-      if (req.user.location_id == null) {
-        return res.status(403).json({ success: false, code: 'NO_LOCATION_ASSIGNMENT', message: 'Your account has no location assigned yet.' });
-      }
-      locationId = req.user.location_id;
+    const locationId = scope.locationId ?? await stockModel.getPrimaryLocationId(productId);
+    if (!locationId) {
+      return res.status(409).json({ success: false, message: 'This product is not at any site yet. Choose a site for its first stock.' });
     }
 
-    const reason = await reasonCodeModel.ensure(MANUAL_EDIT_REASON);
+    const reason = await reasonCodeModel.ensure('MANUAL_EDIT');
     const adjustmentType = delta > 0 ? 'INCREASE' : 'DECREASE';
     const quantityChange = Math.abs(delta);
 
-    const adjustment = await withTransaction(async (client) => {
-      if (!Number.isInteger(locationId)) {
-        const primary = await stockModel.getPrimaryLocationStock(productId, client);
-        if (!primary) {
-          throw new HttpError(409, 'This product has no location assigned yet. Use the Adjustments page to seed stock.');
-        }
-        locationId = primary.location_id;
-      }
-
-      // For decreases, make sure the chosen location can absorb the full
-      // delta without going negative. If not, surface a 409 so the user
-      // knows they need the multi-location Adjustments flow.
-      if (delta < 0) {
-        const available = await stockModel.getQuantityAt(productId, locationId, client);
-        if (available < quantityChange) {
-          throw new HttpError(409, `The chosen location only holds ${available} units. Use the Adjustments page to redistribute stock across locations.`);
-        }
+    const adjustmentId = await withTransaction(async (client) => {
+      const [{ quantity: available }] = await stockModel.lockStock(client, [productId], [locationId]);
+      if (available + delta < 0) {
+        throw new HttpError(409, `The chosen site only holds ${available} units. Use the Adjustments page to change stock at more than one site.`);
       }
 
       // sp_adjust_stock saves the adjustment, moves the stock and keeps the batches in step.
-      await stockModel.ensureLocationSku(productId, locationId, client);
       const { p_adjustment_id } = await call(client, 'sp_adjust_stock', [
         productId, locationId, adjustmentType, quantityChange, reason.id, req.user.id,
         `Total stock set to ${targetQuantity} from Products page (was ${currentTotal}).`, null, null, null,
       ]);
-
-      return adjustmentModel.getCreatedAdjustment(client, p_adjustment_id);
+      return p_adjustment_id;
     });
 
     void logActivity(req.user.id, `STOCK_${adjustmentType}`, 'products', productId, {
@@ -413,13 +343,10 @@ exports.setStock = async (req, res, next) => {
         location_id: locationId,
         delta,
         target_quantity: targetQuantity,
-        adjustment_id: adjustment.id,
+        adjustment_id: adjustmentId,
       },
     });
   } catch (err) {
-    if (err.message && err.message.includes('Insufficient stock')) {
-      return res.status(409).json({ success: false, message: err.message });
-    }
     return next(err);
   }
 };
@@ -475,27 +402,23 @@ exports.adjustStock = async (req, res, next) => {
     }
 
     // Adjustments are categorized as MANUAL_EDIT without forcing the operator to pick a reason.
-    const reason = await reasonCodeModel.ensure(MANUAL_EDIT_REASON);
+    const reason = await reasonCodeModel.ensure('MANUAL_EDIT');
 
     const applied = await withTransaction(async (client) => {
       const done = [];
+      // Read the current quantities under row locks so concurrent edits don't race each other.
+      const rows = await stockModel.lockStock(client, [productId], normalized.map((c) => c.location_id));
+      const current = new Map(rows.map((r) => [r.location_id, r.quantity]));
       for (const change of normalized) {
-        // Read current qty under a row lock so concurrent edits don't race
-        // each other into negative stock. New locations have no row yet —
-        // treated as quantity 0.
-        const currentQty = await stockModel.lockQuantityAt(client, productId, change.location_id);
+        const currentQty = current.get(change.location_id);
         const delta = change.target_quantity - currentQty;
-
         if (delta === 0) continue;
-        if (delta < 0 && currentQty + delta < 0) {
-          throw new HttpError(409, `Cannot reduce location ${change.location_id} below 0 (currently ${currentQty}).`);
-        }
+        current.set(change.location_id, change.target_quantity);
 
         const adjustmentType = delta > 0 ? 'INCREASE' : 'DECREASE';
         const quantityChange = Math.abs(delta);
 
         // sp_adjust_stock saves the adjustment, moves the stock and keeps the batches in step.
-        await stockModel.ensureLocationSku(productId, change.location_id, client);
         const { p_adjustment_id } = await call(client, 'sp_adjust_stock', [
           productId, change.location_id, adjustmentType, quantityChange, reason.id, req.user.id,
           `Set to ${change.target_quantity} from Products page (was ${currentQty}).`, null, null, null,
@@ -521,9 +444,6 @@ exports.adjustStock = async (req, res, next) => {
 
     return res.json({ success: true, data: { product_id: productId, applied } });
   } catch (err) {
-    if (err.message && err.message.includes('Insufficient stock')) {
-      return res.status(409).json({ success: false, message: err.message });
-    }
     return next(err);
   }
 };
@@ -534,13 +454,14 @@ exports.adjustStock = async (req, res, next) => {
  */
 exports.getProductStock = async (req, res, next) => {
   try {
-    const product = await productModel.getProductById(req.params.id);
+    const { locationId } = scopeLocation(req, res);
+    const product = await productModel.getProductById(req.params.id, locationId);
 
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
 
-    const stock = await stockModel.getStockByProduct(req.params.id);
+    const stock = await stockModel.getStockByProduct(req.params.id, locationId);
     return res.json({ success: true, data: stock });
   } catch (err) {
     return next(err);

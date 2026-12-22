@@ -36,7 +36,7 @@ fs.mkdirSync(OUT, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const items = require('./ask-eval-questions.json');
-const USERNAME = { super_admin: 'askadmin', sub_admin: 'asksub', staff: 'askstaff' };
+const USERNAME = { super_admin: 'askadmin', admin: 'asksub', staff: 'askstaff' };
 
 // Count Groq calls and remember the first pick (call 1) so a refusal after the pick can still be graded.
 let calls = 0;

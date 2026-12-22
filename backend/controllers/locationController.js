@@ -3,6 +3,7 @@ const adjustmentModel = require('../models/adjustmentModel');
 const reasonCodeModel = require('../models/reasonCodeModel');
 const stockModel = require('../src/models/stockModel');
 const { logActivity } = require('../src/utils/logger');
+const { scopeLocation } = require('../src/utils/locationScope');
 const { withTransaction } = require('../src/utils/transaction');
 const { call } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
@@ -47,7 +48,7 @@ exports.getLocationById = async (req, res, next) => {
     const location = await locationModel.getLocationById(req.params.id);
 
     if (!location) {
-      return res.status(404).json({ success: false, message: 'Location not found.' });
+      return res.status(404).json({ success: false, message: 'Site not found.' });
     }
 
     return res.json({ success: true, data: location });
@@ -59,13 +60,10 @@ exports.getLocationById = async (req, res, next) => {
 exports.createLocation = async (req, res, next) => {
   try {
     const { name, code, address_line, barangay, city, province, postal_code, type, color } = req.body;
-    const normalizedType = normalizeLocationType(type);
+    const normalizedType = normalizeLocationType(type) || 'storeroom';
 
-    if (!name || !normalizedType) {
-      return res.status(400).json({
-        success: false,
-        message: 'name and type are required.',
-      });
+    if (!name) {
+      return res.status(400).json({ success: false, message: 'name is required.' });
     }
 
     if (!['warehouse', 'store', 'storeroom'].includes(normalizedType)) {
@@ -102,7 +100,7 @@ exports.createLocation = async (req, res, next) => {
     if (err.code === '23505') {
       return res.status(409).json({
         success: false,
-        message: 'A location with this code already exists.',
+        message: 'A site with this code already exists.',
       });
     }
     return next(err);
@@ -134,7 +132,7 @@ exports.updateLocation = async (req, res, next) => {
     });
 
     if (!updated) {
-      return res.status(404).json({ success: false, message: 'Location not found.' });
+      return res.status(404).json({ success: false, message: 'Site not found.' });
     }
 
     void logActivity(req.user.id, 'UPDATE_LOCATION', 'locations', updated.id, {
@@ -146,7 +144,7 @@ exports.updateLocation = async (req, res, next) => {
     if (err.code === '23505') {
       return res.status(409).json({
         success: false,
-        message: 'A location with this code already exists.',
+        message: 'A site with this code already exists.',
       });
     }
     return next(err);
@@ -155,7 +153,7 @@ exports.updateLocation = async (req, res, next) => {
 
 exports.getSummary = async (req, res, next) => {
   try {
-    const summary = await locationModel.getLocationSummary();
+    const summary = await locationModel.getLocationSummary(scopeLocation(req, res).locationId);
     return res.json({ success: true, data: summary });
   } catch (err) {
     return next(err);
@@ -164,7 +162,7 @@ exports.getSummary = async (req, res, next) => {
 
 exports.getInventoryMatrix = async (req, res, next) => {
   try {
-    const matrix = await locationModel.getInventoryMatrix();
+    const matrix = await locationModel.getInventoryMatrix(scopeLocation(req, res).locationId);
     return res.json({ success: true, data: matrix });
   } catch (err) {
     return next(err);
@@ -199,22 +197,19 @@ exports.importStock = async (req, res, next) => {
         message: 'At least one allocation must have a positive quantity.',
       });
     }
+    for (const a of valid) if (!scopeLocation(req, res, a.location_id)) return;
 
     // Find or create RECEIVE reason code so audit trail is intact.
-    const receive = await reasonCodeModel.ensure({
-      code: 'RECEIVE',
-      description: 'Stock received into a location',
-      adjustment_type: 'INCREASE',
-    });
+    const receive = await reasonCodeModel.ensure('RECEIVE');
 
     const results = await withTransaction(async (client) => {
+      await stockModel.lockStock(client, [product_id], valid.map((a) => a.location_id));
       const adjustments = [];
       for (const a of valid) {
         // sp_adjust_stock saves the adjustment, adds the stock and keeps the batches in step.
-        await stockModel.ensureLocationSku(product_id, a.location_id, client);
         const { p_adjustment_id } = await call(client, 'sp_adjust_stock', [
           product_id, a.location_id, 'INCREASE', a.quantity, receive.id, req.user.id,
-          notes || 'Imported via Locations page', null, null, null,
+          notes || 'Received from the Sites page', null, null, null,
         ]);
         adjustments.push(await adjustmentModel.getCreatedAdjustment(client, p_adjustment_id));
       }
@@ -248,19 +243,19 @@ exports.deleteLocation = async (req, res, next) => {
     if (productsHere > 0) {
       return res.status(409).json({
         success: false,
-        message: `Cannot delete: ${productsHere} product${productsHere === 1 ? '' : 's'} still hold stock at this location. Transfer or adjust the stock to zero first.`,
+        message: `Cannot delete: ${productsHere} product${productsHere === 1 ? '' : 's'} still hold stock at this site. Transfer or adjust the stock to zero first.`,
       });
     }
 
     const deleted = await locationModel.softDeleteLocation(req.params.id);
 
     if (!deleted) {
-      return res.status(404).json({ success: false, message: 'Location not found.' });
+      return res.status(404).json({ success: false, message: 'Site not found.' });
     }
 
     void logActivity(req.user.id, 'DELETE_LOCATION', 'locations', deleted.id, null, deleted.id);
 
-    return res.json({ success: true, message: 'Location deleted successfully.' });
+    return res.json({ success: true, message: 'Site deleted successfully.' });
   } catch (err) {
     return next(err);
   }

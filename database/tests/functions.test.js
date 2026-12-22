@@ -45,8 +45,6 @@ it('fn_calculate_order_total sums quantity x unit price over live items only', a
 });
 
 it('fn_get_low_stock lists stocked products at or below reorder level, worst first, by location', async () => {
-  await db.query(`UPDATE invex.product_stock SET location_sku = 'SKU-' || product_id || '-' || location_id
-                  WHERE location_id = $1 AND location_sku IS NULL`, [ids.storeA]);
   await db.query('UPDATE invex.products SET reorder_level = 8 WHERE id = ANY($1)', [[ids.widget, ids.gadget]]);
 
   // Widget 10 > 8 is fine; gadget 5 <= 8 is low; empty has no reorder level.

@@ -173,7 +173,7 @@
   },
   {
     "q": "unsay kinahanglan i-order sa laboratory 1",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
       "tool": "low_stock",
       "args": {
@@ -277,7 +277,7 @@
   },
   {
     "q": "batches expiring in 60 days",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
       "tool": "expiring_batches",
       "args": {
@@ -417,7 +417,7 @@
   },
   {
     "q": "nagalaw ba ang extension gahapon",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
       "tool": "product_movements",
       "args": {
@@ -518,7 +518,7 @@
   },
   {
     "q": "anong dumating na stock ngayong linggo",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
       "tool": "orders",
       "args": {
@@ -765,7 +765,7 @@
         "page": "users"
       }
     },
-    "note": "[en] admin page, super_admin only"
+    "note": "[en] admin page"
   },
   {
     "q": "ablihi ang audit logs",
@@ -813,7 +813,7 @@
   },
   {
     "q": "recent activity",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
       "tool": "recent_activity",
       "args": {}
@@ -845,7 +845,7 @@
   },
   {
     "q": "ulahing 10 activity",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
       "tool": "recent_activity",
       "args": {
@@ -1029,7 +1029,7 @@
   },
   {
     "q": "usba ang stock sa mouse pad ngadto sa 50",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
       "tool": null,
       "args": {}
@@ -1151,7 +1151,7 @@
       "tool": null,
       "args": {}
     },
-    "note": "[en] staff: audit is super_admin only"
+    "note": "[en] staff: audit is for admins"
   },
   {
     "q": "kinsa nag-delete sa products karong bulana",
@@ -1182,30 +1182,34 @@
   },
   {
     "q": "buksan ang audit logs",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
-      "tool": null,
-      "args": {}
+      "tool": "open_page",
+      "args": {
+        "page": "audit-logs"
+      }
     },
-    "note": "[tl] sub_admin: audit-logs page is super_admin only"
+    "note": "[tl] admins see the audit logs"
   },
   {
     "q": "what changed in the database last week",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
-      "tool": "recent_activity",
-      "args": {}
+      "tool": "audit_changes",
+      "args": {
+        "days": 7
+      }
     },
-    "note": "[en] sub_admin: audit is super_admin only"
+    "note": "[en] admins see the audit logs"
   },
   {
     "q": "adto sa reason codes",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
       "tool": null,
       "args": {}
     },
-    "note": "[ceb] sub_admin: super_admin page"
+    "note": "[ceb] admin: super_admin page"
   },
   {
     "q": "pila ang mouse",
@@ -1245,7 +1249,7 @@
   },
   {
     "q": "unsay nahitabo sa mouse gahapon",
-    "role": "sub_admin",
+    "role": "admin",
     "expect": {
       "tool": "which_product",
       "args": {}

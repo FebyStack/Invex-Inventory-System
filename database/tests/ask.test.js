@@ -2,7 +2,7 @@
 // Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { rebuild, seed, connect } = require('./setup');
+const { rebuild, seed, connect, setStock } = require('./setup');
 
 let db;
 let ids;
@@ -25,8 +25,6 @@ const it = (name, fn) => test(name, async () => {
 });
 
 const rows = async (sql, params) => (await db.query(sql, params)).rows;
-const stocked = (product, location, sku) => db.query(
-  'UPDATE invex.product_stock SET location_sku = $3 WHERE product_id = $1 AND location_id = $2', [product, location, sku]);
 // One order with one line; daysAgo sets order_date.
 const order = async (type, product, location, quantity, daysAgo = 5, deleted = false) => {
   const [{ id }] = await rows(
@@ -39,10 +37,8 @@ const order = async (type, product, location, quantity, daysAgo = 5, deleted = f
 const movers = (loc, days, limit, slowest) => rows(
   'SELECT * FROM invex.fn_top_movers($1,$2,$3,$4)', [loc, days, limit, slowest]);
 const arrange = async () => {
-  await stocked(ids.widget, ids.storeA, 'W-A');
-  await stocked(ids.gadget, ids.storeA, 'G-A');
-  await stocked(ids.empty, ids.storeA, 'E-A');
-  await stocked(ids.widget, ids.storeB, 'W-B');
+  await setStock(db, ids.empty, ids.storeA, 0);
+  await setStock(db, ids.widget, ids.storeB, 0);
 };
 const names = (r) => r.map((x) => x.product_name);
 
@@ -70,12 +66,11 @@ it('only orders inside the window count', async () => {
   assert.equal((await movers(ids.storeA, 60, 10, false))[0].units_out, '130');
 });
 
-it('each row carries the SKU of its own stock row', async () => {
+it('each row carries the product code, the same at every site', async () => {
   await arrange();
   const r = await movers(null, 30, 10, false);
-  const skuAt = (product, loc) => r.find((x) => x.product_name === product && x.location_name === loc).sku;
-  assert.equal(skuAt('WIDGET', 'Store A'), 'W-A');
-  assert.equal(skuAt('WIDGET', 'Store B'), 'W-B');
+  assert.deepEqual(r.filter((x) => x.product_name === 'WIDGET').map((x) => [x.location_name, x.sku]).sort(),
+    [['Store A', 'WIDGET'], ['Store B', 'WIDGET']]);
 });
 
 it('a null location means every location', async () => {
@@ -110,7 +105,7 @@ it('deleted order items do not count', async () => {
   assert.equal(r.find((x) => x.product_name === 'WIDGET').units_out, '7');
 });
 
-it('rows with no location SKU are skipped', async () => {
+it('a site that never stocked the product is skipped', async () => {
   await arrange();
   const r = await movers(null, 30, 10, false);
   assert.ok(!r.some((x) => x.product_name === 'GADGET' && x.location_name === 'Store B'));

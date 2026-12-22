@@ -7,7 +7,7 @@
 #
 # Usage:
 #   INVEX_URL=http://localhost:3000 \
-#   INVEX_USER=admin \
+#   INVEX_USER=<an admin, not the super admin: the checks move stock> \
 #   INVEX_PASS=<admin password> \
 #   ./scripts/smoke-test.sh
 #
@@ -110,7 +110,7 @@ else
 fi
 
 last "$(api GET /api/auth/me)" '.user.role'
-if [[ "$VAL" == "super_admin" ]]; then ok "GET /api/auth/me (role=super_admin)"; else fail "GET /api/auth/me" "role=$VAL"; fi
+if [[ "$VAL" == "admin" ]]; then ok "GET /api/auth/me (role=admin)"; else fail "GET /api/auth/me" "role=$VAL"; fi
 
 # Password policy: weak password should be rejected on change-password
 last "$(api PUT /api/auth/change-password "$(jq -n --arg c "$(rand_pw 20)" --arg n "$(rand_pw 4)" '{current_password:$c,new_password:$n}')")"
@@ -129,9 +129,9 @@ else
 fi
 TOKEN="$SAVED_TOKEN"
 
-# Public register may NOT escalate to admin
-last "$(api POST /api/auth/register "$(jq -n --arg p "$(rand_pw 20)" '{username:"never-created",password:$p,full_name:"x",email:"x@x.x",role:"admin"}')")"
-expect_status "POST /api/auth/register role=admin (→ 403)" "403"
+# An admin may not add another admin
+last "$(api POST /api/users "$(jq -n --arg p "$(rand_pw 20)" '{username:"never-created",password:$p,full_name:"x",email:"x@x.x",role:"admin"}')")"
+expect_status "POST /api/users role=admin (→ 403)" "403"
 
 # ── 3. Read endpoints reach the DB ──────────────────────────────────────
 section "Read endpoints"
@@ -168,8 +168,8 @@ done
 last "$(api GET '/api/reason-codes?type=INCREASE')"
 expect_ok "GET /api/reason-codes?type=INCREASE"
 
-# ── 4. Verify the location-SKU model ────────────────────────────────────
-section "Location-SKU model"
+# ── 4. One code per product ─────────────────────────────────────────────
+section "Product code"
 
 # Pick the first product that currently has stock at any location.
 last "$(api GET /api/products)"
@@ -182,13 +182,8 @@ else
   ok "Found product to inspect: $PRODUCT_NAME (id=$PRODUCT_ID)"
 
   last "$(api GET "/api/products/$PRODUCT_ID")"
-  CUR_SKU="$(printf '%s' "$BODY" | jq -r '.data.current_sku // empty')"
-  BASE_SKU="$(printf '%s' "$BODY" | jq -r '.data.sku // empty')"
-  if [[ -n "$CUR_SKU" ]]; then
-    ok "GET /api/products/:id exposes current_sku ($CUR_SKU; base=$BASE_SKU)"
-  else
-    fail "GET /api/products/:id current_sku" "missing field"
-  fi
+  CODE="$(printf '%s' "$BODY" | jq -r '.data.sku // empty')"
+  if [[ -n "$CODE" ]]; then ok "GET /api/products/:id has a code ($CODE)"; else fail "GET /api/products/:id sku" "missing field"; fi
 
   last "$(api GET "/api/products/$PRODUCT_ID/stock")"
   expect_ok "GET /api/products/:id/stock"

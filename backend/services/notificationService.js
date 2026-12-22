@@ -58,44 +58,28 @@ async function sendEmail({ subject, html, text }) {
 // ── Scanners ────────────────────────────────────────────────────────────
 
 async function scanLowStock() {
-  // Per-product stock totals across locations vs reorder_level. The SKU
-  // exposed to the notification body is the SKU of wherever the product
-  // currently holds the most stock (or base if nowhere) so the user
-  // recognizes the alert.
+  // Each site on its own: a full shelf at one site does not help the other.
   const { rows } = await query(`
-    SELECT
-      p.id,
-      COALESCE(
-        (SELECT ps2.location_sku
-           FROM invex.product_stock ps2
-          WHERE ps2.product_id = p.id
-            AND ps2.quantity > 0
-            AND ps2.location_sku IS NOT NULL
-          ORDER BY ps2.quantity DESC, ps2.location_id ASC
-          LIMIT 1),
-        p.sku
-      ) AS sku,
-      p.name, p.reorder_level,
-      COALESCE(SUM(ps.quantity), 0)::int AS current_stock
+    SELECT p.id, p.sku, p.name, p.reorder_level, ps.quantity, l.id AS location_id, l.name AS location_name
     FROM invex.active_products p
-    LEFT JOIN invex.product_stock ps ON p.id = ps.product_id
-    GROUP BY p.id, p.sku, p.name, p.reorder_level
-    HAVING COALESCE(SUM(ps.quantity), 0) <= p.reorder_level
+    JOIN invex.product_stock ps ON ps.product_id = p.id
+    JOIN invex.active_locations l ON l.id = ps.location_id
+    WHERE ps.quantity <= p.reorder_level
   `);
 
   return rows.map((r) => {
-    const isOut = r.current_stock === 0;
+    const isOut = r.quantity === 0;
+    const type = isOut ? 'OUT_OF_STOCK' : 'LOW_STOCK';
     return {
-      type: isOut ? 'OUT_OF_STOCK' : 'LOW_STOCK',
+      type,
       severity: isOut ? 'critical' : 'warning',
-      dedup_key: `${isOut ? 'OUT_OF_STOCK' : 'LOW_STOCK'}:${r.id}`,
-      title: isOut
-        ? `Out of stock — ${r.name}`
-        : `Low stock — ${r.name}`,
+      dedup_key: `${type}:${r.id}:${r.location_id}`,
+      location_id: r.location_id,
+      title: `${isOut ? 'Out of stock' : 'Low stock'} — ${r.name}`,
       body: isOut
-        ? `${r.name} (${r.sku}) is out of stock. Reorder level is ${r.reorder_level}.`
-        : `${r.name} (${r.sku}) is at ${r.current_stock} units (reorder level ${r.reorder_level}).`,
-      link: `/reports.html#low-stock`,
+        ? `${r.name} (${r.sku}) is out of stock at ${r.location_name}. Reorder level is ${r.reorder_level}.`
+        : `${r.name} (${r.sku}) is at ${r.quantity} units at ${r.location_name} (reorder level ${r.reorder_level}).`,
+      link: '/reports#low-stock',
     };
   });
 }
@@ -111,17 +95,12 @@ async function scanExpiring(daysAhead = 7) {
       pb.quantity,
       pb.expiry_date,
       (pb.expiry_date - CURRENT_DATE)::int AS days_until_expiry,
-      p.id            AS product_id,
-      COALESCE(ps.location_sku, p.sku) AS sku,
       p.name          AS product_name,
       l.id            AS location_id,
       l.name          AS location_name
     FROM invex.product_batches pb
     JOIN invex.active_products p  ON pb.product_id = p.id
     JOIN invex.active_locations l ON pb.location_id = l.id
-    LEFT JOIN invex.product_stock ps
-      ON ps.product_id = pb.product_id
-     AND ps.location_id = pb.location_id
     WHERE pb.is_deleted = FALSE
       AND pb.quantity > 0
       AND pb.expiry_date <= CURRENT_DATE + ($1 || ' days')::interval
@@ -147,7 +126,8 @@ async function scanExpiring(daysAhead = 7) {
       dedup_key: `${expired ? 'EXPIRED' : 'EXPIRING'}:batch:${r.batch_id}`,
       title: `${expired ? 'Expired' : 'Expiring'} — ${r.product_name}`,
       body: `Batch ${r.batch_no} (${r.quantity} units) at ${r.location_name} ${dayLabel} (${exp}).`,
-      link: `/locations.html?location_id=${r.location_id}`,
+      location_id: r.location_id,
+      link: '/batches',
     };
   });
 }
@@ -214,21 +194,10 @@ async function scan({ silent = false } = {}) {
   const cleared = await notificationModel.resolveMissing(findings.map((n) => n.dedup_key));
   if (cleared.length > 0) realtimeService.broadcast({ type: 'notification:read', data: { ids: cleared } });
 
-  // Push new notifications to every connected bell so it lights up
-  // immediately instead of waiting for the next poll.
-  if (newlyCreated.length > 0) {
-    realtimeService.broadcast({
-      type: 'notification:new',
-      data: newlyCreated.map((n) => ({
-        id: n.id,
-        type: n.type,
-        severity: n.severity,
-        title: n.title,
-        body: n.body,
-        link: n.link,
-        created_at: n.created_at,
-      })),
-    });
+  // Push new alerts to the connected bells of that site at once instead of waiting for the next poll.
+  for (const { id, type, severity, title, body, link, location_id, created_at } of newlyCreated) {
+    realtimeService.broadcast(
+      { type: 'notification:new', data: [{ id, type, severity, title, body, link, location_id, created_at }] }, location_id);
   }
 
   let emailResult = { sent: false, reason: 'no-new-notifications' };

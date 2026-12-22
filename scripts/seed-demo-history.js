@@ -24,18 +24,17 @@ async function clearDemo(client) {
 async function seedDemo(client, { days = 90 } = {}) {
   if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error('Choose 1 to 90 days.');
   const { rows: [admin] } = await client.query(`
-    SELECT id FROM invex.users WHERE role = 'super_admin' AND NOT is_deleted ORDER BY id LIMIT 1
+    SELECT id FROM invex.users WHERE role = 'admin' AND NOT is_deleted ORDER BY id LIMIT 1
   `);
-  if (!admin) throw new Error('The demo needs an active super admin.');
+  if (!admin) throw new Error('The demo needs an active admin.');
   const { rows: stock } = await client.query(`
     SELECT ps.location_id, ps.product_id
     FROM invex.product_stock ps
     JOIN invex.active_products p ON p.id = ps.product_id
     JOIN invex.locations l ON l.id = ps.location_id AND NOT l.is_deleted
-    WHERE ps.location_sku IS NOT NULL
     ORDER BY ps.location_id, ps.product_id LIMIT 6
   `);
-  if (!stock.length) throw new Error('The demo needs products with location SKUs.');
+  if (!stock.length) throw new Error('The demo needs products that have been stocked.');
 
   const { rows } = await client.query(`
     WITH stock AS (

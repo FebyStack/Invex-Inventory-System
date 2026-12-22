@@ -1,23 +1,23 @@
 // Shared Ask Invex test data, committed on top of setup.js's seed(). Used by the askModel, askTools and askService tests.
-// arrange(db, ids) returns ids plus: widgetPro, staffa, suba, nolocation, batchEmpty, batchSoon.
+// arrange(db, ids) returns ids plus: widgetPro, staffa, nolocation, batchEmpty, batchSoon.
+
+const { setStock } = require('./setup');
 
 async function arrange(db, ids) {
   const one = async (sql, params) => (await db.query(`${sql} RETURNING id`, params)).rows[0].id;
-  const { storeA, storeB, widget, gadget, empty, user } = ids;
+  const { storeA, storeB, widget, gadget, empty, user, admin } = ids;
 
   const [{ id: category }] = (await db.query('SELECT id FROM invex.categories LIMIT 1')).rows;
   const widgetPro = await one(`INSERT INTO invex.products (name, sku, category_id, unit_price) VALUES ('WIDGET PRO', 'WIDGET PRO', $1, 10)`, [category]);
   await db.query('UPDATE invex.products SET unit_price = 9.99 WHERE id = $1', [widget]);
   await db.query('UPDATE invex.products SET reorder_level = 8 WHERE id = $1', [gadget]);
 
-  const stock = (product, location, sku, quantity) => db.query(
-    'UPDATE invex.product_stock SET location_sku = $3, quantity = $4 WHERE product_id = $1 AND location_id = $2',
-    [product, location, sku, quantity]);
-  await stock(widget, storeA, 'W-A', 10);
-  await stock(widget, storeB, 'W-B', 100);
-  await stock(gadget, storeA, 'G-A', 5);
-  await stock(empty, storeA, 'E-A', 0);
-  await stock(widgetPro, storeB, 'WP-B', 7);
+  // Codes that differ from the names, so a test can tell which one matched.
+  await db.query(`UPDATE invex.products SET sku = CASE name
+    WHEN 'WIDGET' THEN 'W-1' WHEN 'GADGET' THEN 'G-1' WHEN 'EMPTY' THEN 'E-1' ELSE 'WP-1' END`);
+  await setStock(db, widget, storeB, 100);
+  await setStock(db, empty, storeA, 0);
+  await setStock(db, widgetPro, storeB, 7);
 
   const batch = (product, location, no, quantity) => one(
     `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
@@ -45,7 +45,6 @@ async function arrange(db, ids) {
     `INSERT INTO invex.users (username, password, full_name, role, location_id) VALUES ($1, 'x', $2, $3, $4)`,
     [username, fullName, role, location]);
   const staffa = await person('staffa', 'Stacy Staffer', 'staff', storeA);
-  const suba = await person('suba', 'Sub Admin A', 'sub_admin', storeA);
   const nolocation = await person('nolocation', 'No Location', 'staff', null);
 
   const activity = (who, action, location, daysAgo) => db.query(
@@ -54,7 +53,7 @@ async function arrange(db, ids) {
   await activity(staffa, 'STOCK_OUT', storeA, 1);
   await activity(staffa, 'STOCK_OUT', storeA, 2);
   await activity(staffa, 'STOCK_OUT', storeA, 40);
-  await activity(suba, 'STOCK_IN', storeA, 1);
+  await activity(admin, 'STOCK_IN', storeA, 1);
   await activity(user, 'STOCK_IN', storeB, 1);
 
   // The triggers above wrote audit rows for the setup itself; keep exactly the two the tests describe.
@@ -64,7 +63,7 @@ async function arrange(db, ids) {
        ('products', $1, 'UPDATE', '{"unit_price":"10.00"}', '{"unit_price":"9.99"}', $2),
        ('orders',   1,  'INSERT', NULL, '{"order_type":"OUT"}', $2)`, [widget, user]);
 
-  return { ...ids, widgetPro, staffa, suba, nolocation, batchEmpty, batchSoon };
+  return { ...ids, widgetPro, staffa, nolocation, batchEmpty, batchSoon };
 }
 
 module.exports = { arrange };

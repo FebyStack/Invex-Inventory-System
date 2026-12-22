@@ -2,12 +2,12 @@
 /**
  * Behaviour snapshot of every endpoint that changes stock inside a transaction (adjustments, orders, transfers,
  * set-stock / adjust-stock, import-stock, product create). For each call it records the HTTP status, message,
- * stock change at two locations, and how many connections were left inside an open transaction.
+ * stock change at two sites, and how many connections were left inside an open transaction.
  *
  * Use it to prove a refactor changed nothing: run it before and after, then diff the two files.
  * Run it ONLY against a local copy of the database (see "Safe test run" in PROJECT.md); it reads stock with psql.
  *
- *   INVEX_URL=http://localhost:3100 INVEX_DB=invex_smoke INVEX_ADMIN=<super admin> INVEX_SUB=<sub admin with a location> \
+ *   INVEX_URL=http://localhost:3100 INVEX_DB=invex_smoke INVEX_ADMIN=<admin> INVEX_STAFF=<staff account at a site> \
  *   INVEX_PASS=<password of both> node scripts/stock-behaviour-check.js > before.json
  */
 const { execSync } = require('child_process');
@@ -15,9 +15,9 @@ const BASE = process.env.INVEX_URL || 'http://localhost:3100';
 const PW = process.env.INVEX_PASS;
 const DB = process.env.INVEX_DB;
 const ADMIN = process.env.INVEX_ADMIN;
-const SUB = process.env.INVEX_SUB;
-if (!PW || !DB || !ADMIN || !SUB || !/^\w+$/.test(DB)) {
-  console.error('Set INVEX_DB (local test database), INVEX_ADMIN, INVEX_SUB and INVEX_PASS.');
+const STAFF = process.env.INVEX_STAFF;
+if (!PW || !DB || !ADMIN || !STAFF || !/^\w+$/.test(DB)) {
+  console.error('Set INVEX_DB (local test database), INVEX_ADMIN, INVEX_STAFF and INVEX_PASS.');
   process.exit(2);
 }
 const out = [];
@@ -43,12 +43,12 @@ async function login(username) {
 
 (async () => {
   const admin = await login(ADMIN);
-  const sub = await login(SUB);
-  const subLoc = Number(sql(`select location_id from users where username='${SUB.replace(/[^\w.-]/g, '')}'`));
+  const staff = await login(STAFF);
+  const staffLoc = Number(sql(`select location_id from users where username='${STAFF.replace(/[^\w.-]/g, '')}'`));
 
-  // Product with stock at the sub admin's location (A) and any other location (B).
-  const P = Number(sql(`select product_id from product_stock ps join active_products p on p.id=ps.product_id where location_id=${subLoc} and quantity>=20 order by product_id limit 1`));
-  const A = subLoc;
+  // Product with stock at the staff account's site (A) and any other location (B).
+  const P = Number(sql(`select product_id from product_stock ps join active_products p on p.id=ps.product_id where location_id=${staffLoc} and quantity>=20 order by product_id limit 1`));
+  const A = staffLoc;
   const B = Number(sql(`select id from active_locations where id<>${A} order by id limit 1`));
   const reason = Number(sql("select id from reason_codes where adjustment_type='BOTH' and is_deleted=false order by id limit 1"));
   const reasonT = Number(sql("select id from reason_codes where code='TRANSFER' and is_deleted=false limit 1")) || reason;
@@ -89,8 +89,8 @@ async function login(username) {
   await step('adj same location transfer', admin, 'POST', '/api/adjustments', adj('TRANSFER', 1, { to_location_id: A }));
   await step('adj bad reason', admin, 'POST', '/api/adjustments', { ...adj('INCREASE', 1), reason_code_id: 99999999 });
   await step('adj fractional qty', admin, 'POST', '/api/adjustments', adj('INCREASE', 1.5));
-  await step('adj sub other location', sub, 'POST', '/api/adjustments', { ...adj('INCREASE', 1), location_id: B });
-  await step('adj sub own location', sub, 'POST', '/api/adjustments', adj('INCREASE', 1));
+  await step('adj staff other location', staff, 'POST', '/api/adjustments', { ...adj('INCREASE', 1), location_id: B });
+  await step('adj staff own location', staff, 'POST', '/api/adjustments', adj('INCREASE', 1));
   await step('adj delete INCREASE', admin, 'DELETE', `/api/adjustments/${a1 && a1.id}`);
   await step('adj delete DECREASE', admin, 'DELETE', `/api/adjustments/${a2 && a2.id}`);
   await step('adj delete TRANSFER', admin, 'DELETE', `/api/adjustments/${a3 && a3.id}`);
@@ -105,8 +105,8 @@ async function login(username) {
   await step('order bad type', admin, 'POST', '/api/orders', { order_type: 'FOO', source_location_id: A, destination_location_id: B, items: item(1) });
   await step('order no items', admin, 'POST', '/api/orders', { order_type: 'IN', destination_location_id: A, items: [] });
   await step('order IN no destination', admin, 'POST', '/api/orders', { order_type: 'IN', items: item(1) });
-  await step('order sub other location', sub, 'POST', '/api/orders', { order_type: 'IN', destination_location_id: B, items: item(1) });
-  await step('order sub own location', sub, 'POST', '/api/orders', { order_type: 'IN', destination_location_id: A, items: item(1) });
+  await step('order staff other location', staff, 'POST', '/api/orders', { order_type: 'IN', destination_location_id: B, items: item(1) });
+  await step('order staff own location', staff, 'POST', '/api/orders', { order_type: 'IN', destination_location_id: A, items: item(1) });
   out.push({ name: 'order ref generated', ok: !!(o1 && /^IN-/.test(o1.reference_no)) && !!(o3 && /^TRF-/.test(o3.reference_no)) });
   await step('order delete IN', admin, 'DELETE', `/api/orders/${o1 && o1.id}`);
   await step('order delete OUT', admin, 'DELETE', `/api/orders/${o2 && o2.id}`);
@@ -127,16 +127,16 @@ async function login(username) {
   await step('adjust-stock back', admin, 'POST', `/api/products/${P}/adjust-stock`, { changes: [{ location_id: A, target_quantity: curA }] });
   await step('adjust-stock negative', admin, 'POST', `/api/products/${P}/adjust-stock`, { changes: [{ location_id: A, target_quantity: -1 }] });
   await step('adjust-stock empty', admin, 'POST', `/api/products/${P}/adjust-stock`, { changes: [] });
-  await step('adjust-stock sub other location', sub, 'POST', `/api/products/${P}/adjust-stock`, { changes: [{ location_id: B, target_quantity: curB + 1 }] });
+  await step('adjust-stock staff other location', staff, 'POST', `/api/products/${P}/adjust-stock`, { changes: [{ location_id: B, target_quantity: curB + 1 }] });
   const total = Number(sql(`select coalesce(sum(quantity),0) from product_stock where product_id=${P}`));
   await step('set-stock +2 at A', admin, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total + 2, location_id: A });
   await step('set-stock back', admin, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total, location_id: A });
   await step('set-stock no change', admin, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total });
   await step('set-stock bad target', admin, 'POST', `/api/products/${P}/set-stock`, { target_quantity: -3 });
   await step('set-stock drop too far at A', admin, 'POST', `/api/products/${P}/set-stock`, { target_quantity: 0, location_id: B });
-  await step('set-stock sub other location', sub, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total + 1, location_id: B });
-  await step('set-stock sub default location', sub, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total + 1 });
-  await step('set-stock sub back', sub, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total });
+  await step('set-stock staff other location', staff, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total + 1, location_id: B });
+  await step('set-stock staff default location', staff, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total + 1 });
+  await step('set-stock staff back', staff, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total });
   await step('set-stock missing product', admin, 'POST', '/api/products/99999999/set-stock', { target_quantity: 1 });
 
   // --- locations import-stock ---
@@ -151,7 +151,7 @@ async function login(username) {
   await step('product create bad location', admin, 'POST', '/api/products', { name: 'FSM bad loc', location_id: 99999999, category_id: cat, unit_price: 1 });
   await step('product create missing fields', admin, 'POST', '/api/products', { name: 'x' });
   await step('product create bad category', admin, 'POST', '/api/products', { name: `FSM bad cat ${Date.now()}`, location_id: A, category_id: 99999999, unit_price: 1 });
-  await step('product create sub other location', sub, 'POST', '/api/products', { name: 'FSM sub', location_id: B, category_id: cat, unit_price: 1 });
+  await step('product create staff other location', staff, 'POST', '/api/products', { name: 'FSM sub', location_id: B, category_id: cat, unit_price: 1 });
   if (np) await step('product delete', admin, 'DELETE', `/api/products/${np.id}`);
 
   // --- notifications scan (single-flight must still return the same shape) ---

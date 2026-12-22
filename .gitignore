@@ -11,6 +11,8 @@ backend/.env
 !backend/.env.example
 !frontend/.env.example
 !backend/.env.supabase.example
+# The clinic's real site names and super admin (copy clinic.setup.example.json)
+clinic.setup.json
 *.pem
 *.key
 *.p12

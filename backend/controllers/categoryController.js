@@ -1,4 +1,5 @@
 const categoryModel = require('../models/categoryModel');
+const { scopeLocation } = require('../src/utils/locationScope');
 const { logActivity } = require('../src/utils/logger');
 
 // Accept either #RGB, #RRGGBB, or #RRGGBBAA hex values.
@@ -17,7 +18,7 @@ const normalizeColor = (raw) => {
  */
 exports.getAll = async (req, res, next) => {
   try {
-    const categories = await categoryModel.getAll();
+    const categories = await categoryModel.getAll(scopeLocation(req, res).locationId);
 
     return res.json({
       success: true,
@@ -37,7 +38,7 @@ exports.getAll = async (req, res, next) => {
 exports.getById = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const category = await categoryModel.getById(id);
+    const category = await categoryModel.getById(id, scopeLocation(req, res).locationId);
 
     if (!category) {
       return res.status(404).json({

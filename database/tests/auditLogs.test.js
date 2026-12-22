@@ -76,7 +76,7 @@ test('API end_date includes the whole day', async () => {
   // The database's own date: its time zone decides which day changed_at falls on, not the test machine's.
   const today = (await rows('SELECT CURRENT_DATE::text AS d'))[0].d;
   const { body } = await callApi({ table_name: 'users', start_date: today, end_date: today });
-  assert.equal(body.count, 1);
+  assert.equal(body.count, 2); // the seed's two accounts
 });
 
 test('API answers 503 when the audit view is missing', async () => {
@@ -129,7 +129,7 @@ for (const [name, query, message] of [
   });
 }
 
-test('GET /api/audit-logs is refused for staff and sub_admin and allowed for super_admin', async () => {
+test('GET /api/audit-logs is refused for staff and allowed for admins and the super admin', async () => {
   let role;
   const app = express();
   app.use((req, res, next) => { req.user = { id: ids.user, role, location_id: ids.storeA }; next(); }); // stands in for authenticate
@@ -138,7 +138,7 @@ test('GET /api/audit-logs is refused for staff and sub_admin and allowed for sup
   try {
     const statusFor = async (r) => { role = r; return (await fetch(`http://127.0.0.1:${server.address().port}/api/audit-logs?limit=1`)).status; };
     assert.equal(await statusFor('staff'), 403);
-    assert.equal(await statusFor('sub_admin'), 403);
+    assert.equal(await statusFor('admin'), 200);
     assert.equal(await statusFor('super_admin'), 200);
   } finally {
     server.close();

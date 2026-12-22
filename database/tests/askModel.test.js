@@ -71,12 +71,12 @@ test('listLocationNames gives one name or all sorted', async () => {
 
 test('findProducts is limited to the location', async () => {
   const rows = await model.findProducts('widget', ids.storeA);
-  assert.deepEqual(rows.map((r) => [r.name, r.sku]), [['WIDGET', 'W-A']]);
+  assert.deepEqual(rows.map((r) => [r.name, r.sku]), [['WIDGET', 'W-1']]);
 });
 
 test('findProducts for all locations sees every product', async () => {
   assert.deepEqual((await model.findProducts('widget', null)).map((r) => r.name), ['WIDGET', 'WIDGET PRO']);
-  assert.deepEqual((await model.findProducts('wp-b', null)).map((r) => r.name), ['WIDGET PRO']);
+  assert.deepEqual((await model.findProducts('wp-1', null)).map((r) => r.name), ['WIDGET PRO']);
 });
 
 test('findProducts treats wildcards as text', async () => {
@@ -124,14 +124,14 @@ test('expiringBatches: expiring is upcoming only (any quantity), expired is past
   const soon = rows.find((r) => r.batch_no === 'LOT-SOON');
   assert.equal(soon.days_until_expiry, 5);
   assert.match(soon.expiry_date, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(soon.sku, 'G-A'); // the branch's SKU, not the product's global one
+  assert.equal(soon.sku, 'G-1');
 });
 
 test('productMovements is scoped and windowed', async () => {
   const rows = await model.productMovements({ productId: ids.widget, days: 30, locationId: ids.storeA });
   assert.ok(rows.some((r) => r.quantity_change === -28));
   assert.ok(rows.every((r) => r.location_name === 'Store A'));
-  assert.ok(rows.every((r) => r.sku === 'W-A'));
+  assert.ok(rows.every((r) => r.sku === 'W-1'));
   const recent = await model.productMovements({ productId: ids.widget, days: 5, locationId: ids.storeA });
   assert.ok(!recent.some((r) => r.quantity_change === -28));
 });
@@ -215,7 +215,7 @@ test('remember then getRemembered round-trips', async () => {
 
 test('history is per user', async () => {
   await model.remember(ids.staffa, entry('private question'));
-  assert.equal(await model.getRemembered(ids.suba, 'private question'), null);
+  assert.equal(await model.getRemembered(ids.admin, 'private question'), null);
 });
 
 test('history keeps the 50 newest', async () => {
@@ -226,8 +226,8 @@ test('history keeps the 50 newest', async () => {
 });
 
 test('recentQuestions returns the newest five', async () => {
-  for (let n = 1; n <= 7; n++) await model.remember(ids.suba, entry(`recent ${n}`));
-  assert.deepEqual(await model.recentQuestions(ids.suba), ['Q recent 7', 'Q recent 6', 'Q recent 5', 'Q recent 4', 'Q recent 3']);
+  for (let n = 1; n <= 7; n++) await model.remember(ids.admin, entry(`recent ${n}`));
+  assert.deepEqual(await model.recentQuestions(ids.admin), ['Q recent 7', 'Q recent 6', 'Q recent 5', 'Q recent 4', 'Q recent 3']);
 });
 
 test('no function returns more than 51 rows', async () => {
@@ -254,7 +254,7 @@ test('topMovers keeps the best seller first', async () => {
 // ---- accuracy: typo-tolerant products, location shorthands, exact date ranges, retry ----
 
 test('findProducts falls back to near spellings, inside the scope only', async () => {
-  assert.deepEqual((await model.findProducts('gadgt', ids.storeA)).map((r) => [r.name, r.sku]), [['GADGET', 'G-A']]);
+  assert.deepEqual((await model.findProducts('gadgt', ids.storeA)).map((r) => [r.name, r.sku]), [['GADGET', 'G-1']]);
   assert.deepEqual((await model.findProducts('wdget', ids.storeA)).map((r) => r.name), ['WIDGET']);
   assert.deepEqual((await model.findProducts('W-C', ids.storeB)).map((r) => r.name), ['WIDGET']);
   assert.deepEqual((await model.findProducts('widgte pro', null)).map((r) => r.name), ['WIDGET PRO']);

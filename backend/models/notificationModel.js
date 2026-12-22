@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const { rolesWith } = require('../src/utils/capabilities');
 
 /**
  * Upsert a notification on its dedup_key.
@@ -10,17 +11,19 @@ async function upsertNotification(n) {
   const result = await query(
     `
     INSERT INTO invex.notifications
-      (type, severity, dedup_key, title, body, link)
-    VALUES ($1, $2, $3, $4, $5, $6)
+      (type, severity, dedup_key, title, body, link, location_id)
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
     ON CONFLICT (dedup_key) DO UPDATE
       SET title = EXCLUDED.title,
           body = EXCLUDED.body,
           severity = EXCLUDED.severity,
+          link = EXCLUDED.link,
+          location_id = EXCLUDED.location_id,
           updated_at = CURRENT_TIMESTAMP
     RETURNING *,
       (xmax = 0) AS inserted
     `,
-    [n.type, n.severity || 'warning', n.dedup_key, n.title, n.body, n.link || null]
+    [n.type, n.severity || 'warning', n.dedup_key, n.title, n.body, n.link, n.location_id]
   );
   const row = result.rows[0];
   return { row, created: row.inserted === true };
@@ -47,31 +50,38 @@ async function resolveMissing(activeKeys) {
   return result.rows.filter((r) => !r.was_read).map((r) => r.id);
 }
 
-async function listActive(limit = 50) {
+// `locationId` keeps to one site's alerts; null means every site.
+const AT_SITE = '($1::int IS NULL OR location_id = $1)';
+
+async function listActive(locationId, limit = 50) {
   const result = await query(
-    `SELECT id, type, severity, dedup_key, title, body, link, is_read,
+    `SELECT id, type, severity, dedup_key, title, body, link, location_id, is_read,
             email_sent, email_sent_at, created_at, updated_at
      FROM invex.notifications
-     WHERE is_read = FALSE
+     WHERE is_read = FALSE AND ${AT_SITE}
      ORDER BY
        CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,
        created_at DESC
-     LIMIT $1`,
-    [limit]
+     LIMIT $2`,
+    [locationId, limit]
   );
   return result.rows;
 }
 
-async function markRead(id) {
-  await query(
-    `UPDATE invex.notifications SET is_read = TRUE, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
-    [id]
+/** Marks one alert read. Returns it, or undefined when there is none with that id at the site. */
+async function markRead(locationId, id) {
+  const result = await query(
+    `UPDATE invex.notifications SET is_read = TRUE, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND ${AT_SITE} RETURNING id, location_id`,
+    [locationId, id]
   );
+  return result.rows[0];
 }
 
-async function markAllRead() {
+async function markAllRead(locationId) {
   await query(
-    `UPDATE invex.notifications SET is_read = TRUE, updated_at = CURRENT_TIMESTAMP WHERE is_read = FALSE`
+    `UPDATE invex.notifications SET is_read = TRUE, updated_at = CURRENT_TIMESTAMP WHERE is_read = FALSE AND ${AT_SITE}`,
+    [locationId]
   );
 }
 
@@ -88,7 +98,8 @@ async function markEmailSent(ids) {
 async function getAdminEmails() {
   const result = await query(
     `SELECT email, full_name FROM invex.users
-     WHERE role IN ('super_admin', 'sub_admin') AND is_deleted = FALSE AND email IS NOT NULL AND email <> ''`
+     WHERE role = ANY($1) AND is_deleted = FALSE AND disabled_at IS NULL AND email IS NOT NULL AND email <> ''`,
+    [rolesWith('sites.all')]
   );
   return result.rows;
 }

@@ -1,15 +1,15 @@
 const { query } = require('../src/config/db');
-const { getNextSkuForLocation } = require('../src/models/locationSkuModel');
 
 /**
  * Get all active products with optional filters.
  * Joins category and supplier names for display.
+ * With location_id: only products ever stocked at that site, with its quantity (location_stock) and earliest expiry.
  * @param {object} filters - { search, category_id, supplier_id, location_id }
  */
 const getAllProducts = async ({ search, category_id, supplier_id, location_id } = {}) => {
   const conditions = ['p.is_deleted = FALSE'];
-  const values = [];
-  let idx = 1;
+  const values = [location_id || null];
+  let idx = 2;
 
   if (search) {
     conditions.push(`(p.name ILIKE $${idx} OR p.sku ILIKE $${idx})`);
@@ -24,67 +24,30 @@ const getAllProducts = async ({ search, category_id, supplier_id, location_id } 
     conditions.push(`p.supplier_id = $${idx++}`);
     values.push(supplier_id);
   }
-  if (location_id) {
-    // Only return products that are "at" this location (have stock or a location SKU)
-    conditions.push(`EXISTS (
-      SELECT 1 FROM invex.product_stock ps_filter
-      WHERE ps_filter.product_id = p.id 
-        AND ps_filter.location_id = $${idx++}
-        AND (ps_filter.quantity > 0 OR ps_filter.location_sku IS NOT NULL)
-    )`);
-    values.push(location_id);
-  }
-
-  let stockSelect = `COALESCE((
-              SELECT SUM(ps.quantity)
-              FROM invex.product_stock ps
-              WHERE ps.product_id = p.id
-            ), 0) AS total_stock,
-            NULL::VARCHAR AS location_sku`;
-
-  if (location_id) {
-    stockSelect = `COALESCE((
-              SELECT ps.quantity
-              FROM invex.product_stock ps
-              WHERE ps.product_id = p.id AND ps.location_id = $${idx++}
-            ), 0) AS location_stock,
-            (
-              SELECT ps.location_sku
-              FROM invex.product_stock ps
-              WHERE ps.product_id = p.id AND ps.location_id = $${idx - 1}
-            ) AS location_sku`;
-    values.push(location_id);
-  }
-
-  const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  if (location_id) conditions.push('stock.quantity IS NOT NULL');
 
   const result = await query(
     `SELECT p.id, p.name, p.sku, p.unit_of_measure, p.unit_price,
             p.reorder_level, p.track_expiry, p.notes,
             p.category_id, c.name AS category_name,
             p.supplier_id, s.name AS supplier_name,
-            ${stockSelect},
-            COALESCE(
-              (SELECT ps2.location_sku
-                 FROM invex.product_stock ps2
-                WHERE ps2.product_id = p.id
-                  AND ps2.quantity > 0
-                  AND ps2.location_sku IS NOT NULL
-                ORDER BY ps2.quantity DESC, ps2.location_id ASC
-                LIMIT 1),
-              p.sku
-            ) AS current_sku,
+            COALESCE(stock.quantity, 0) AS ${location_id ? 'location_stock' : 'total_stock'},
             (SELECT pb.expiry_date
                FROM invex.product_batches pb
               WHERE pb.product_id = p.id
                 AND pb.is_deleted = FALSE
+                AND ($1::int IS NULL OR pb.location_id = $1)
               ORDER BY (pb.quantity > 0) DESC, pb.expiry_date ASC
               LIMIT 1) AS earliest_expiry,
             p.created_at
      FROM invex.products p
      LEFT JOIN invex.categories c ON p.category_id = c.id
      LEFT JOIN invex.suppliers  s ON p.supplier_id = s.id
-     ${whereClause}
+     LEFT JOIN (SELECT product_id, SUM(quantity)::bigint AS quantity
+                  FROM invex.product_stock
+                 WHERE $1::int IS NULL OR location_id = $1
+                 GROUP BY product_id) stock ON stock.product_id = p.id
+     WHERE ${conditions.join(' AND ')}
      ORDER BY p.created_at DESC`,
     values
   );
@@ -93,31 +56,21 @@ const getAllProducts = async ({ search, category_id, supplier_id, location_id } 
 
 /**
  * Get a single active product by ID with category and supplier names.
- * Returns `current_sku` — the location_sku of wherever the product currently
- * holds the most stock — so detail pages can show the SKU users will see in
- * the field, not the immutable base SKU set at creation.
+ * total_stock and the first expiry date count every site, or only `locationId`.
  */
-const getProductById = async (id) => {
+const getProductById = async (id, locationId = null) => {
   const result = await query(
     `SELECT p.id, p.name, p.sku, p.unit_of_measure, p.unit_price,
             p.reorder_level, p.track_expiry, p.notes,
             p.category_id, c.name AS category_name,
             p.supplier_id, s.name AS supplier_name,
-            COALESCE((SELECT SUM(ps.quantity) FROM invex.product_stock ps WHERE ps.product_id = p.id), 0) AS total_stock,
-            COALESCE(
-              (SELECT ps2.location_sku
-                 FROM invex.product_stock ps2
-                WHERE ps2.product_id = p.id
-                  AND ps2.quantity > 0
-                  AND ps2.location_sku IS NOT NULL
-                ORDER BY ps2.quantity DESC, ps2.location_id ASC
-                LIMIT 1),
-              p.sku
-            ) AS current_sku,
+            COALESCE((SELECT SUM(ps.quantity) FROM invex.product_stock ps
+                       WHERE ps.product_id = p.id AND ($2::int IS NULL OR ps.location_id = $2)), 0) AS total_stock,
             (SELECT pb.expiry_date::text
                FROM invex.product_batches pb
               WHERE pb.product_id = p.id
                 AND pb.batch_no LIKE 'INIT-%'
+                AND ($2::int IS NULL OR pb.location_id = $2)
               ORDER BY pb.created_at ASC
               LIMIT 1) AS initial_expiry_date,
             p.created_at
@@ -125,9 +78,20 @@ const getProductById = async (id) => {
      LEFT JOIN invex.categories c ON p.category_id = c.id
      LEFT JOIN invex.suppliers  s ON p.supplier_id = s.id
      WHERE p.id = $1 AND p.is_deleted = FALSE`,
-    [id]
+    [id, locationId]
   );
   return result.rows[0] || null;
+};
+
+/**
+ * The next free code: P-00001, P-00002, … (deleted products keep theirs).
+ * Give the client of a create's transaction: the lock then holds until it commits, so creates take turns.
+ */
+const getNextCode = async (client) => {
+  if (client) await client.query("SELECT pg_advisory_xact_lock(hashtext('invex.products.sku'))");
+  const { rows } = await (client || { query }).query(
+    `SELECT COALESCE(MAX(substring(sku FROM '^P-([0-9]{1,9})$')::int), 0) + 1 AS n FROM invex.products`);
+  return `P-${String(rows[0].n).padStart(5, '0')}`;
 };
 
 /**
@@ -209,18 +173,11 @@ const updateProduct = async (
   return result.rows[0] || null;
 };
 
-/**
- * Get just a product's name. Used in lightweight contexts (e.g. activity logs)
- * where loading the full row would be wasteful.
- */
-const getProductName = async (id, dbClient) => {
-  const executeQuery = dbClient ? dbClient.query.bind(dbClient) : query;
-  const result = await executeQuery(
-    `SELECT name FROM invex.products WHERE id = $1`,
-    [id]
-  );
-  return result.rows[0]?.name || null;
-};
+/** Just a product's name or code, where loading the full row would be wasteful (activity log, order reference). */
+const getProductName = async (id, client) =>
+  (await client.query('SELECT name FROM invex.products WHERE id = $1', [id])).rows[0]?.name;
+const getProductCode = async (id, client) =>
+  (await client.query('SELECT sku FROM invex.products WHERE id = $1', [id])).rows[0]?.sku;
 
 /**
  * Find an active product by case-insensitive name match. Used by the
@@ -273,22 +230,6 @@ const insertProductMinimal = async (client, { name, sku, category_id, supplier_i
 };
 
 /**
- * Insert (or merge) initial stock for a product at a location. Increments the
- * existing row instead of overwriting so repeated imports compose cleanly.
- */
-const upsertInitialStock = async (client, { product_id, location_id, quantity, location_sku }) => {
-  await client.query(
-    `INSERT INTO invex.product_stock (product_id, location_id, quantity, location_sku)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT (product_id, location_id)
-     DO UPDATE SET quantity = invex.product_stock.quantity + EXCLUDED.quantity,
-                   location_sku = COALESCE(invex.product_stock.location_sku, EXCLUDED.location_sku),
-                   last_updated = CURRENT_TIMESTAMP`,
-    [product_id, location_id, quantity, location_sku]
-  );
-};
-
-/**
  * Insert a product_batches row for an initial expiry tracker. Used by
  * product creation/import when track_expiry is on.
  */
@@ -326,27 +267,6 @@ const updateInitBatchExpiry = async (product_id, expiry_date) => {
 };
 
 /**
- * Pick the location currently holding the most stock for a product, falling
- * back to the first known location if no row has any quantity. Used when a
- * caller needs *some* location_id to attach a new INIT batch to.
- */
-const findPrimaryLocationId = async (product_id) => {
-  const withStock = await query(
-    `SELECT location_id FROM invex.product_stock
-     WHERE product_id = $1 AND quantity > 0
-     ORDER BY quantity DESC LIMIT 1`,
-    [product_id]
-  );
-  if (withStock.rows.length > 0) return withStock.rows[0].location_id;
-
-  const fallback = await query(
-    `SELECT location_id FROM invex.product_stock WHERE product_id = $1 ORDER BY location_id ASC LIMIT 1`,
-    [product_id]
-  );
-  return fallback.rows[0]?.location_id || null;
-};
-
-/**
  * Insert an INIT batch using a SKU pulled from the products row inline —
  * used by updateProduct when no INIT batch yet exists. It holds the stock there that no other batch covers.
  */
@@ -380,41 +300,20 @@ const getActiveImportReferenceIds = async () => {
   };
 };
 
-/**
- * Get stock levels per location for a specific product.
- * Stub: returns current data from product_stock table.
- */
-const getProductStock = async (productId) => {
-  const result = await query(
-    `SELECT ps.location_id, l.name AS location_name, l.code AS location_code,
-            ps.location_sku, COALESCE(ps.location_sku, p.sku) AS sku,
-            ps.quantity, ps.last_updated
-     FROM invex.product_stock ps
-     JOIN invex.locations l ON ps.location_id = l.id
-     JOIN invex.products p ON p.id = ps.product_id
-     WHERE ps.product_id = $1 AND l.is_deleted = FALSE
-     ORDER BY l.name`,
-    [productId]
-  );
-  return result.rows;
-};
-
 module.exports = {
   getAllProducts,
   getProductById,
-  getNextSkuForLocation,
+  getNextCode,
   createProduct,
   updateProduct,
   getProductName,
+  getProductCode,
   findActiveByName,
   applyImportUpdate,
   insertProductMinimal,
-  upsertInitialStock,
   insertInitialBatch,
   findInitBatchByProduct,
   updateInitBatchExpiry,
-  findPrimaryLocationId,
   insertInitialBatchFromProductSku,
   getActiveImportReferenceIds,
-  getProductStock,
 };

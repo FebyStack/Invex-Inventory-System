@@ -7,8 +7,14 @@
       "enabled": true
     },
     {
-      "key": "adminUsername",
+      "key": "superAdminUsername",
       "value": "",
+      "enabled": true
+    },
+    {
+      "key": "superAdminPassword",
+      "value": "",
+      "type": "secret",
       "enabled": true
     },
     {
@@ -30,9 +36,8 @@
       "enabled": true
     },
     {
-      "key": "userPassword",
+      "key": "superAdminToken",
       "value": "",
-      "type": "secret",
       "enabled": true
     },
     {

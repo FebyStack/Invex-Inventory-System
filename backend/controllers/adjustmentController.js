@@ -2,7 +2,7 @@ const adjustmentModel = require('../models/adjustmentModel');
 const productModel = require('../models/productModel');
 const reasonCodeModel = require('../models/reasonCodeModel');
 const stockModel = require('../src/models/stockModel');
-const { scopeLocation } = require('../src/utils/locationScope');
+const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction } = require('../src/utils/transaction');
 const { callProcedure } = require('../src/utils/callProcedure');
@@ -33,7 +33,7 @@ exports.getAllAdjustments = async (req, res, next) => {
 exports.getAdjustmentById = async (req, res, next) => {
   try {
     const adjustment = await adjustmentModel.getAdjustmentById(req.params.id);
-    if (!adjustment) {
+    if (!adjustment || !seesSite(req.user, adjustment.location_id, adjustment.to_location_id)) {
       return res.status(404).json({ success: false, message: 'Adjustment not found.' });
     }
     return res.json({ success: true, data: adjustment });
@@ -76,25 +76,13 @@ exports.createAdjustment = async (req, res, next) => {
     if (adjustment_type === 'TRANSFER' && String(location_id) === String(to_location_id)) {
       return res.status(400).json({
         success: false,
-        message: 'Source and destination locations must be different.',
+        message: 'Source and destination sites must be different.',
       });
     }
 
-    // Lock non-super-admins to their assigned location. A TRANSFER moves stock out of location_id, so that side must
-    // be theirs; the destination may be any location.
-    if (req.user.role !== 'super_admin') {
-      const ownLoc = req.user.location_id;
-      if (ownLoc == null) {
-        return res.status(403).json({ success: false, code: 'NO_LOCATION_ASSIGNMENT', message: 'Your account has no location assigned yet.' });
-      }
-      if (parseInt(location_id, 10) !== ownLoc) {
-        return res.status(403).json({
-          success: false,
-          code: 'LOCATION_FORBIDDEN',
-          message: 'You can only adjust stock for your assigned location.',
-        });
-      }
-    }
+    // Without `sites.all` people adjust their own site. A TRANSFER moves stock out of location_id, so that side must
+    // be theirs; the destination may be any site.
+    if (!scopeLocation(req, res, location_id)) return;
 
     const qty = Number(quantity_change);
     if (!Number.isInteger(qty) || qty <= 0) {
@@ -122,19 +110,16 @@ exports.createAdjustment = async (req, res, next) => {
     }
 
     // sp_adjust_stock saves the adjustment, moves the stock and keeps the batches in step, in one transaction.
-    // The location SKUs are made first; the saved row and the product name (for the log) are read after.
+    // The saved row and the product name (for the log) are read after.
     const toLocation = adjustment_type === 'TRANSFER' ? to_location_id : null;
     const { adjustment, productName } = await callProcedure(
       'sp_adjust_stock',
       [product_id, location_id, adjustment_type, qty, reason_code_id, req.user.id, notes || null, batch_id || null, toLocation, null],
       {
-        before: async (client) => {
-          await stockModel.ensureLocationSku(product_id, location_id, client);
-          if (toLocation) await stockModel.ensureLocationSku(product_id, toLocation, client);
-        },
+        before: (client) => stockModel.lockStock(client, [product_id], [location_id, toLocation].filter(Boolean)),
         after: async (client, { p_adjustment_id }) => ({
           adjustment: await adjustmentModel.getCreatedAdjustment(client, p_adjustment_id),
-          productName: (await productModel.getProductName(product_id, client)) || `Product #${product_id}`,
+          productName: await productModel.getProductName(product_id, client),
         }),
       }
     );
@@ -176,6 +161,7 @@ exports.deleteAdjustment = async (req, res, next) => {
     }
 
     const deleted = await withTransaction(async (client) => {
+      await stockModel.lockStock(client, [existing.product_id], [existing.location_id, existing.to_location_id].filter(Boolean));
       // 1. Soft-delete
       const row = await adjustmentModel.softDeleteAdjustment(id, client);
 

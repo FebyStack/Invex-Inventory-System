@@ -1,4 +1,5 @@
 const batchModel = require('../models/batchModel');
+const { scopeLocation } = require('../src/utils/locationScope');
 
 /**
  * GET /api/dashboard/urgent-batches
@@ -7,10 +8,11 @@ const batchModel = require('../models/batchModel');
 exports.getUrgentBatches = async (req, res, next) => {
   try {
     const days = parseInt(req.query.days, 10) || 30;
+    const { locationId } = scopeLocation(req, res);
 
     const [expiringCount, urgentItems] = await Promise.all([
-      batchModel.countExpiringWithStock(days),
-      batchModel.getMostUrgentBatches(10),
+      batchModel.countExpiringWithStock(days, locationId),
+      batchModel.getMostUrgentBatches(10, locationId),
     ]);
 
     return res.json({

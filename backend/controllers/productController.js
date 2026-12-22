@@ -6,6 +6,7 @@ const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { can } = require('../src/utils/capabilities');
 const { siteId } = require('../src/utils/ids');
+const { requireId, optionalId, wholeNumber, price, checkText, empty } = require('../src/utils/input');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { callProcedure, call } = require('../src/utils/callProcedure');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
@@ -14,11 +15,23 @@ const notificationService = require('../services/notificationService');
 const CODE_MESSAGE = 'The code must have 1 to 50 characters.';
 const validCode = (sku) => typeof sku === 'string' && sku.length >= 1 && sku.length <= 50;
 
+const codeTaken = () => new HttpError(409, 'Another product already uses this code. Choose another one.', { code: 'CODE_TAKEN' });
+
+/** The product fields of a request body that were sent, checked; an undefined one was not sent. */
+const productFields = (body) => {
+  checkText(body, { name: 100 });
+  const sent = (value, read) => (value === undefined ? undefined : read(value));
+  return {
+    category_id: sent(body.category_id, (v) => (v === null ? null : requireId(v, 'category'))), // null: "required"
+    supplier_id: sent(body.supplier_id, (v) => optionalId(v, 'supplier')),
+    unit_price: sent(body.unit_price, price),
+    reorder_level: empty(body.reorder_level) ? undefined : wholeNumber(body.reorder_level, 'The reorder level'),
+  };
+};
+
 /** Database refusals of a product write, as 4xx answers. */
 const productWriteError = (err) => {
-  if (err.code === '23505') {
-    return new HttpError(409, 'Another product already uses this code. Choose another one.', { code: 'CODE_TAKEN' });
-  }
+  if (err.code === '23505') return codeTaken();
   if (err.message && err.message.includes('soft-deleted record')) {
     return new HttpError(400, 'That category or supplier was deleted. Choose another one.');
   }
@@ -90,10 +103,6 @@ exports.createProduct = async (req, res, next) => {
   try {
     const {
       name,
-      category_id,
-      supplier_id,
-      unit_price,
-      reorder_level,
       track_expiry,
       unit_of_measure,
       notes,
@@ -104,18 +113,16 @@ exports.createProduct = async (req, res, next) => {
     const scope = scopeLocation(req, res, req.body.location_id);
     if (!scope) return;
     const { locationId } = scope;
-    const initQty = Number(initial_quantity || 0);
+    const initQty = wholeNumber(initial_quantity || 0, 'The first stock');
     const firstExpiry = track_expiry ? expiry_date : null;
 
     // Validate required fields (supplier_id is now optional)
-    if (!name || !category_id || unit_price === undefined) {
+    if (!name || !req.body.category_id || req.body.unit_price === undefined) {
       return res.status(400).json({ success: false, message: 'name, category_id, and unit_price are required.' });
     }
     if (sku && !validCode(sku)) return res.status(400).json({ success: false, message: CODE_MESSAGE });
     if (!isValidUnit(unit_of_measure)) return res.status(400).json({ success: false, message: UNIT_MESSAGE });
-    if (!Number.isInteger(initQty) || initQty < 0) {
-      return res.status(400).json({ success: false, message: 'initial_quantity must be a whole number, 0 or more.' });
-    }
+    const { category_id, supplier_id, unit_price, reorder_level } = productFields(req.body);
     if (!locationId && (initQty > 0 || firstExpiry)) {
       return res.status(400).json({ success: false, message: 'Choose the site this first stock belongs to (location_id).' });
     }
@@ -124,7 +131,9 @@ exports.createProduct = async (req, res, next) => {
     }
 
     const product = await withTransaction(async (client) => {
+      // getNextCode takes the lock that makes creates take turns, so the code check below cannot be raced.
       const nextCode = await productModel.getNextCode(client);
+      if (sku && await productModel.codeTaken(sku, null, client)) throw codeTaken();
 
       const trimmedNotes = typeof notes === 'string' ? notes.trim() : notes;
       const created = await productModel.createProduct({
@@ -178,17 +187,8 @@ exports.createProduct = async (req, res, next) => {
  */
 exports.updateProduct = async (req, res, next) => {
   try {
-    const {
-      name,
-      sku,
-      category_id,
-      supplier_id,
-      unit_price,
-      reorder_level,
-      track_expiry,
-      unit_of_measure,
-      notes,
-    } = req.body;
+    const { name, sku, track_expiry, unit_of_measure, notes } = req.body;
+    const { category_id, supplier_id, unit_price, reorder_level } = productFields(req.body);
 
     // Treat an empty/whitespace notes string as an explicit clear (null) so
     // the user can wipe a previous note. `undefined` means "don't touch".
@@ -204,6 +204,8 @@ exports.updateProduct = async (req, res, next) => {
     const code = sku === undefined ? undefined : String(sku ?? '').trim();
     if (code !== undefined && !validCode(code)) return res.status(400).json({ success: false, message: CODE_MESSAGE });
     if (!isValidUnit(unit_of_measure)) return res.status(400).json({ success: false, message: UNIT_MESSAGE });
+
+    if (code !== undefined && await productModel.codeTaken(code, req.params.id)) throw codeTaken();
 
     // A new expiry date goes on the product's INIT batch; with none yet, one is made at the site holding the most.
     const newExpiry = track_expiry ? req.body.expiry_date : null;
@@ -280,19 +282,9 @@ exports.deleteProduct = async (req, res, next) => {
  */
 exports.setStock = async (req, res, next) => {
   try {
-    const productId = parseInt(req.params.id, 10);
-    if (!Number.isInteger(productId)) {
-      return res.status(400).json({ success: false, message: 'Invalid product id.' });
-    }
-
+    const productId = requireId(req.params.id, 'product');
     const { target_quantity: targetRaw, location_id: requestedLocation } = req.body || {};
-    const targetQuantity = Number(targetRaw);
-    if (!Number.isInteger(targetQuantity) || targetQuantity < 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'target_quantity must be a non-negative integer.',
-      });
-    }
+    const targetQuantity = wholeNumber(targetRaw, 'The total');
 
     // Permission checks happen here, before the transaction opens.
     const scope = scopeLocation(req, res, requestedLocation);
@@ -373,11 +365,7 @@ exports.setStock = async (req, res, next) => {
  */
 exports.adjustStock = async (req, res, next) => {
   try {
-    const productId = parseInt(req.params.id, 10);
-    if (!Number.isInteger(productId)) {
-      return res.status(400).json({ success: false, message: 'Invalid product id.' });
-    }
-
+    const productId = requireId(req.params.id, 'product');
     const changes = Array.isArray(req.body && req.body.changes) ? req.body.changes : [];
     if (changes.length === 0) {
       return res.status(400).json({ success: false, message: 'No changes supplied.' });
@@ -388,13 +376,10 @@ exports.adjustStock = async (req, res, next) => {
     const normalized = [];
     for (const c of changes) {
       const locationId = siteId(c && c.location_id);
-      const target = Number(c && c.target_quantity);
       if (!locationId) {
         return res.status(400).json({ success: false, message: 'Each change needs a valid location_id.' });
       }
-      if (!Number.isFinite(target) || !Number.isInteger(target) || target < 0) {
-        return res.status(400).json({ success: false, message: 'target_quantity must be a non-negative integer.' });
-      }
+      const target = wholeNumber(c.target_quantity, 'The total');
       // Every row's location must be in scope for the caller.
       const rowScope = scopeLocation(req, res, locationId);
       if (!rowScope) return;

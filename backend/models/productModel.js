@@ -90,9 +90,20 @@ const getProductById = async (id, locationId = null) => {
 const getNextCode = async (client) => {
   if (client) await client.query("SELECT pg_advisory_xact_lock(hashtext('invex.products.sku'))");
   const { rows } = await (client || { query }).query(
-    `SELECT COALESCE(MAX(substring(sku FROM '^P-([0-9]{1,9})$')::int), 0) + 1 AS n FROM invex.products`);
+    `SELECT COALESCE(MAX(substring(UPPER(sku) FROM '^P-([0-9]{1,9})$')::int), 0) + 1 AS n FROM invex.products`);
   return `P-${String(rows[0].n).padStart(5, '0')}`;
 };
+
+/**
+ * True when another product (deleted ones keep theirs) has this code, whatever the capitals. A product that already has
+ * it keeps it: older data may hold two codes that differ only in capitals. Checked here because an index could not be
+ * added to such data.
+ */
+const codeTaken = async (sku, exceptId = null, client = { query }) => (await client.query(
+  `SELECT 1 FROM invex.products
+    WHERE LOWER(sku) = LOWER($1) AND id IS DISTINCT FROM $2
+      AND NOT EXISTS (SELECT 1 FROM invex.products own WHERE own.id = $2 AND LOWER(own.sku) = LOWER($1))`,
+  [sku, exceptId])).rows.length > 0;
 
 /**
  * Create a new product.
@@ -304,6 +315,7 @@ module.exports = {
   getAllProducts,
   getProductById,
   getNextCode,
+  codeTaken,
   createProduct,
   updateProduct,
   getProductName,

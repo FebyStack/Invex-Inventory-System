@@ -165,7 +165,7 @@ export default function ProductsPage() {
                   </div>
                 </td>
                 <td data-label="Category" style={{ color: 'var(--fg-3)' }}>{p.category_name || '—'}</td>
-                <td data-label="Price" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-2)' }}>₱{Number.parseFloat(p.unit_price).toFixed(2)}</td>
+                <td data-label="Price" className="num" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-2)' }}>₱{Number.parseFloat(p.unit_price).toFixed(2)}</td>
                 <td data-label="Stock">{stockBadge(p)}</td>
                 <td data-label="Expiry">{expiry(p.earliest_expiry)}</td>
                 <td data-label="Actions" style={{ textAlign: 'right' }}>

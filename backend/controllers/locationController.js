@@ -5,9 +5,12 @@ const stockModel = require('../src/models/stockModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
+const { requireId, wholeNumber, checkText, empty } = require('../src/utils/input');
 const { withTransaction } = require('../src/utils/transaction');
 const { call } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
+
+const LIMITS = { name: 100, code: 20, address_line: 255, barangay: 100, city: 100, province: 100, postal_code: 10, color: 7 };
 
 const normalizeLocationType = (type) => {
   if (type === undefined || type === null) return type;
@@ -62,6 +65,7 @@ exports.createLocation = async (req, res, next) => {
   try {
     const { name, code, address_line, barangay, city, province, postal_code, type, color } = req.body;
     const normalizedType = normalizeLocationType(type) || 'storeroom';
+    checkText(req.body, LIMITS);
 
     if (!name) {
       return res.status(400).json({ success: false, message: 'name is required.' });
@@ -112,6 +116,7 @@ exports.updateLocation = async (req, res, next) => {
   try {
     const { name, code, address_line, barangay, city, province, postal_code, type, color } = req.body;
     const normalizedType = normalizeLocationType(type);
+    checkText(req.body, LIMITS);
 
     if (normalizedType && !['warehouse', 'store', 'storeroom'].includes(normalizedType)) {
       return res.status(400).json({
@@ -179,9 +184,9 @@ exports.getInventoryMatrix = async (req, res, next) => {
  */
 exports.importStock = async (req, res, next) => {
   try {
-    const { product_id, allocations, notes } = req.body;
+    const { product_id: rawProduct, allocations, notes } = req.body;
 
-    if (!product_id || !Array.isArray(allocations) || allocations.length === 0) {
+    if (!rawProduct || !Array.isArray(allocations) || allocations.length === 0) {
       return res.status(400).json({
         success: false,
         message: 'product_id and a non-empty allocations array are required.',
@@ -189,7 +194,10 @@ exports.importStock = async (req, res, next) => {
     }
 
     const valid = allocations
-      .map((a) => ({ location_id: siteId(a.location_id), quantity: Number(a.quantity) }))
+      .map((a) => ({
+        location_id: siteId(a?.location_id),
+        quantity: empty(a?.quantity) ? 0 : wholeNumber(a.quantity, 'The quantity'),
+      }))
       .filter((a) => a.location_id && a.quantity > 0);
 
     if (valid.length === 0) {
@@ -198,6 +206,7 @@ exports.importStock = async (req, res, next) => {
         message: 'At least one allocation must have a positive quantity.',
       });
     }
+    const product_id = requireId(rawProduct, 'product');
     for (const a of valid) if (!scopeLocation(req, res, a.location_id)) return;
 
     // Find or create RECEIVE reason code so audit trail is intact.

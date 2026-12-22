@@ -124,6 +124,9 @@ body {
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   letter-spacing: -0.005em;
+  /* What people type (names, codes, notes) may hold one very long word: wrap it rather than widen the page.
+     Dialogs and toasts are children of body, so this covers them too. */
+  overflow-wrap: anywhere;
   /* Faint ledger grid — graph-paper warehouse feel, GPU-cheap */
   background-image:
     linear-gradient(var(--ledger-line) 1px, transparent 1px),
@@ -574,6 +577,10 @@ td[data-type="qty"], th[data-type="qty"] {
   text-transform: uppercase;
   line-height: 1.4;
 }
+
+/* Numbers, badges, column names and buttons are short and ours: a narrow table column must not split them (body wraps
+   anywhere). */
+th, td.num, .btn, .pill, .status-badge, .stock-badge, .order-type-badge { overflow-wrap: normal; }
 
 /* Inventory state colors */
 .status-in-stock, .stock-in, .type-in { color: var(--success); }

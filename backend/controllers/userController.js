@@ -1,6 +1,6 @@
 const userModel = require('../models/userModel');
 const sessionModel = require('../models/sessionModel');
-const { createAccount, friendly } = require('../services/accountService');
+const { createAccount, friendly, usernameUsed } = require('../services/accountService');
 const supabaseAuth = require('../services/supabaseAuthService');
 const realtimeService = require('../services/realtimeService');
 const { can, canManage } = require('../src/utils/capabilities');
@@ -120,6 +120,9 @@ exports.updateUser = async (req, res) => {
     location_id: siteFor(role, req.body.location_id === undefined ? user.location_id : req.body.location_id),
     disabled_at: disabled === undefined ? undefined : (disabled ? user.disabled_at || new Date() : null),
   };
+  // A new name is checked; new capitals on their own name are not (older data may hold such a pair).
+  if (changes.username && changes.username.toLowerCase() !== user.username.toLowerCase()
+      && await userModel.usernameTaken(changes.username, user.id)) throw usernameUsed();
 
   const ended = await withTransaction(async (client) => {
     await userModel.updateUser(client, user.id, changes);

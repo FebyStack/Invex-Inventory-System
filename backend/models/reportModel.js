@@ -19,22 +19,18 @@ const getTotalProducts = async (locationId) => {
 };
 
 /**
- * Unique product counts for low-stock (qty > 0 but <= reorder_level) and
- * out-of-stock (qty = 0), summed across the sites counted.
+ * Low-stock (0 < qty <= reorder_level) and out-of-stock counts, one per product and site, as the low-stock list has
+ * them. Keeps to `locationId` when given.
  */
 const getStockStatusCounts = async (locationId) => {
   const result = await query(`
-    WITH totals AS (
-      SELECT p.id, p.reorder_level, COALESCE(SUM(ps.quantity), 0) as total_qty
-      FROM invex.active_products p
-      LEFT JOIN invex.product_stock ps ON p.id = ps.product_id
-      WHERE ${AT_SITE('ps.location_id')}
-      GROUP BY p.id, p.reorder_level
-    )
     SELECT
-      COUNT(*) FILTER (WHERE total_qty <= reorder_level AND total_qty > 0)::int AS low_stock,
-      COUNT(*) FILTER (WHERE total_qty = 0)::int                               AS out_of_stock
-    FROM totals
+      COUNT(*) FILTER (WHERE ps.quantity <= p.reorder_level AND ps.quantity > 0)::int AS low_stock,
+      COUNT(*) FILTER (WHERE ps.quantity = 0)::int                                    AS out_of_stock
+    FROM invex.active_products p
+    JOIN invex.product_stock ps ON p.id = ps.product_id
+    JOIN invex.active_locations l ON l.id = ps.location_id
+    WHERE ${AT_SITE('ps.location_id')}
   `, [locationId]);
   return result.rows[0];
 };

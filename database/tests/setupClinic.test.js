@@ -58,6 +58,7 @@ test('a missing or weak password, a broken file or an unknown option changes not
 test('it creates the sites, the reason codes and the super admin', async () => {
   const { status, out } = run();
   assert.equal(status, 0, out);
+  assert.doesNotMatch(out, /DeprecationWarning/);
   assert.deepEqual(await sites(), example.sites);
   const [owner, ...others] = await owners();
   assert.deepEqual([owner.username, owner.full_name, owner.email, owner.location_id, others.length], ['owner', 'Full Name', 'owner@example.com', null, 0]);

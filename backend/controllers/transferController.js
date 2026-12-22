@@ -6,6 +6,7 @@ const { callProcedure } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
+const { requireId, optionalId, wholeNumber } = require('../src/utils/input');
 
 /**
  * GET /api/transfers
@@ -50,12 +51,11 @@ exports.getTransferById = async (req, res, next) => {
  */
 exports.createTransfer = async (req, res, next) => {
   try {
-    const { product_id, batch_id, quantity, notes } = req.body;
+    const { product_id: rawProduct, batch_id: rawBatch, quantity, notes } = req.body;
     const from_location_id = siteId(req.body.from_location_id);
     const to_location_id = siteId(req.body.to_location_id);
-    const transferQuantity = Number(quantity);
 
-    if (!from_location_id || !to_location_id || !product_id || quantity === undefined || quantity === null) {
+    if (!from_location_id || !to_location_id || !rawProduct || quantity === undefined || quantity === null) {
       return res.status(400).json({
         success: false,
         message: 'from_location_id, to_location_id, product_id, and quantity are required.',
@@ -69,12 +69,9 @@ exports.createTransfer = async (req, res, next) => {
       });
     }
 
-    if (Number.isNaN(transferQuantity) || transferQuantity <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'quantity must be greater than 0.',
-      });
-    }
+    const product_id = requireId(rawProduct, 'product');
+    const batch_id = optionalId(rawBatch, 'batch');
+    const transferQuantity = wholeNumber(quantity, 'The quantity', 1);
 
     // Without `sites.all` people send stock out of their own site (to any site). Pulling from another one takes
     // someone there, or an admin.
@@ -84,9 +81,12 @@ exports.createTransfer = async (req, res, next) => {
     // transfer log. The activity row follows in the same transaction.
     const transfer = await callProcedure(
       'sp_transfer_stock',
-      [product_id, from_location_id, to_location_id, transferQuantity, batch_id || null, req.user.id, notes || null, null],
+      [product_id, from_location_id, to_location_id, transferQuantity, batch_id, req.user.id, notes || null, null],
       {
-        before: (client) => stockModel.lockStock(client, [product_id], [from_location_id, to_location_id]),
+        before: async (client) => {
+          await stockModel.lockStock(client, [product_id], [from_location_id, to_location_id]);
+          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, from_location_id);
+        },
         after: async (client, { p_transfer_id }) => {
           const created = await transferModel.getTransferLog(client, p_transfer_id);
           await activityLogModel.insertLog(client, {

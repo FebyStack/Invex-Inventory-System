@@ -4,6 +4,7 @@ const reasonCodeModel = require('../models/reasonCodeModel');
 const stockModel = require('../src/models/stockModel');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
+const { requireId, optionalId, wholeNumber } = require('../src/utils/input');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction } = require('../src/utils/transaction');
 const { callProcedure } = require('../src/utils/callProcedure');
@@ -49,12 +50,12 @@ exports.getAdjustmentById = async (req, res, next) => {
  */
 exports.createAdjustment = async (req, res, next) => {
   try {
-    const { product_id, batch_id, adjustment_type, quantity_change, reason_code_id, notes } = req.body;
+    const { product_id: rawProduct, batch_id: rawBatch, adjustment_type, quantity_change, reason_code_id: rawReason, notes } = req.body;
     const location_id = siteId(req.body.location_id);
     const to_location_id = siteId(req.body.to_location_id);
 
     // --- Validation ---
-    if (!product_id || !location_id || !adjustment_type || !quantity_change || !reason_code_id) {
+    if (!rawProduct || !location_id || !adjustment_type || !quantity_change || !rawReason) {
       return res.status(400).json({
         success: false,
         message: 'product_id, location_id, adjustment_type, quantity_change, and reason_code_id are required.',
@@ -86,13 +87,10 @@ exports.createAdjustment = async (req, res, next) => {
     // be theirs; the destination may be any site.
     if (!scopeLocation(req, res, location_id)) return;
 
-    const qty = Number(quantity_change);
-    if (!Number.isInteger(qty) || qty <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'quantity_change must be a positive integer.',
-      });
-    }
+    const product_id = requireId(rawProduct, 'product');
+    const reason_code_id = requireId(rawReason, 'reason');
+    const batch_id = optionalId(rawBatch, 'batch');
+    const qty = wholeNumber(quantity_change, 'The quantity', 1);
 
     // Validate reason code exists and is not soft-deleted
     const reasonCode = await reasonCodeModel.getById(reason_code_id);
@@ -116,9 +114,12 @@ exports.createAdjustment = async (req, res, next) => {
     const toLocation = adjustment_type === 'TRANSFER' ? to_location_id : null;
     const { adjustment, productName } = await callProcedure(
       'sp_adjust_stock',
-      [product_id, location_id, adjustment_type, qty, reason_code_id, req.user.id, notes || null, batch_id || null, toLocation, null],
+      [product_id, location_id, adjustment_type, qty, reason_code_id, req.user.id, notes || null, batch_id, toLocation, null],
       {
-        before: (client) => stockModel.lockStock(client, [product_id], [location_id, toLocation].filter(Boolean)),
+        before: async (client) => {
+          await stockModel.lockStock(client, [product_id], [location_id, toLocation].filter(Boolean));
+          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, location_id);
+        },
         after: async (client, { p_adjustment_id }) => ({
           adjustment: await adjustmentModel.getCreatedAdjustment(client, p_adjustment_id),
           productName: await productModel.getProductName(product_id, client),

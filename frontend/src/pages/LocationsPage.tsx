@@ -226,7 +226,7 @@ export default function LocationsPage() {
                   <td data-label="Category" style={{ color: 'var(--fg-3)' }}>{cat}</td>
                   <td data-label="Qty" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontWeight: 500, color: qtyColor(status.tone) }}>{fmt(qty)}</td>
                   <td data-label="Min" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-4)' }}>{fmt(p.reorder_level || 0)}</td>
-                  <td data-label="Price" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>₱{Number(p.unit_price).toFixed(2)}</td>
+                  <td data-label="Price" className="num" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>₱{Number(p.unit_price).toFixed(2)}</td>
                   <td data-label="Total" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{fmtMoney(qty * Number(p.unit_price || 0))}</td>
                   <td data-label="Status"><StatusBadge tone={stockTone(qty, p.reorder_level || 0)}>{status.label}</StatusBadge></td>
                 </tr>

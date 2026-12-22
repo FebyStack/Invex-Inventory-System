@@ -4,6 +4,7 @@ const transferModel = require('../models/transferModel');
 const stockModel = require('../src/models/stockModel');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
+const { requireId, optionalId, wholeNumber, price, checkText } = require('../src/utils/input');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction } = require('../src/utils/transaction');
 const { callProcedure } = require('../src/utils/callProcedure');
@@ -94,11 +95,10 @@ exports.createOrder = async (req, res, next) => {
   try {
     const {
       order_type,
-      supplier_id,
       reference_no,
       notes,
-      items, // Array of { product_id, quantity, unit_price, batch_no, expiry_date }
     } = req.body;
+    let { items } = req.body; // Array of { product_id, quantity, unit_price, batch_no, expiry_date }
     const source_location_id = siteId(req.body.source_location_id);
     const destination_location_id = siteId(req.body.destination_location_id);
 
@@ -122,6 +122,18 @@ exports.createOrder = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'source_location_id and destination_location_id are required for transfers.' });
     }
 
+    checkText(req.body, { reference_no: 50 });
+    const supplier_id = optionalId(req.body.supplier_id, 'supplier');
+    items = items.map((item) => {
+      checkText({ ...item }, { batch_no: 50 });
+      return {
+        ...item,
+        product_id: requireId(item?.product_id, 'product'),
+        quantity: wholeNumber(item?.quantity, 'The quantity', 1),
+        unit_price: price(item?.unit_price),
+      };
+    });
+
     // Without `sites.all`: stock in lands at the person's own site, stock out and transfers leave from it (a transfer
     // may go to any site). Only the side the stock moves at is checked: an OUT order naming their site as destination
     // would otherwise empty another site's source.
@@ -130,7 +142,7 @@ exports.createOrder = async (req, res, next) => {
 
     // IN and OUT run as one stored procedure. A TRANSFER order has no procedure: each line moves with
     // stockModel.applyMovement (the same database batch rules) and is logged as a transfer.
-    const order = order_type !== 'TRANSFER' ? await createStockOrder(req.user, scope.locationId, req.body) : await withTransaction(async (client) => {
+    const order = order_type !== 'TRANSFER' ? await createStockOrder(req.user, scope.locationId, { ...req.body, supplier_id, items }) : await withTransaction(async (client) => {
       await lockOrderStock(client, items, [source_location_id, destination_location_id]);
       const created = await orderModel.createOrder(client, {
         order_type,
@@ -199,6 +211,7 @@ exports.createOrder = async (req, res, next) => {
 exports.updateOrder = async (req, res, next) => {
   try {
     const { reference_no, notes } = req.body;
+    checkText(req.body, { reference_no: 50 });
     const updated = await orderModel.updateOrder(req.params.id, { reference_no, notes });
     if (!updated) {
       return res.status(404).json({ success: false, message: 'Order not found.' });

@@ -122,10 +122,12 @@ Stock in and stock out are saved on the device first and sent with `POST /api/sy
 - **Once.** Every record has an id made by the device. The server keeps the first answer in `submissions` and gives it
   again when the record comes back, so sending again is always safe.
 - **Never lost.** A record the person can still change (`live`) is refused with a reason. One made earlier is saved as far
-  as the stock goes, and an admin gets a review (`stock_reviews`) of what did not match. What cannot be saved at all is
-  held, whole, in a review too.
+  as it can be, and an admin gets a review (`stock_reviews`) of what did not match. Items that cannot be saved are held in a
+  review that names them: the admin applies them later, fills in a missing expiry date, or refuses them.
 - **The server decides** who made it and at which site, from the session, and corrects the time with the device's clock.
 - **Damaged and expired** pieces stay in stock until an admin approves the write-off.
+- **iPhone and iPad.** Safari deletes what a site keeps, so there records wait only in Invex on the Home Screen
+  (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection. iOS 16.4 or newer.
 
 `GET /api/sync/snapshot` is all a device may keep: the products and lots of one site, no prices or suppliers. A new kind
 of record is a file in `backend/services/records` with `capability`, `validate` and `apply`, registered in its `index.js`.

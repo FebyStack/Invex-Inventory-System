@@ -19,6 +19,8 @@ export type ProductDetails = {
   category_id: number; category_name?: string | null; supplier_id: number | null; unit_price: string;
   unit_of_measure: string | null; notes: string | null; track_expiry: boolean; is_controlled: boolean;
   has_photos: boolean; photo_version: string | null; barcodes: Barcode[];
+  /** Other products with one of these barcodes. */
+  shared_barcodes: { code: string; id: number; name: string; strength: string | null }[];
   /** Every site this person sees. */
   levels: (Levels & { location_id: number; location_name: string })[];
 };
@@ -48,6 +50,8 @@ export default function ProductPage() {
     ['Counted in', product.unit_of_measure], ['Lot and expiry', product.track_expiry ? 'Tracked' : 'Not tracked'],
     ['Controlled', product.is_controlled ? 'Yes: always scan the barcode' : 'No'], ['Notes', product.notes],
   ];
+  const alsoOn = (code: string) => product.shared_barcodes?.filter((o) => o.code === code)
+    ?? snapshot!.products.filter((p) => p.id !== product.id && p.barcodes.some((b) => b.code === code));
   return (
     <>
       <header className="top-header">
@@ -74,7 +78,9 @@ export default function ProductPage() {
           <h2>Barcodes</h2>
           {product.barcodes?.length ? (
             <ul className="barcode-list">
-              {product.barcodes.map((b) => <li key={b.id}><span className="mono">{codeText(b.code)}</span><span>{b.pack_size ? `${b.pack_size} inside` : 'Asked at the first scan'}</span></li>)}
+              {product.barcodes.map((b) => <li key={b.id}><span className="mono">{codeText(b.code)}</span><span>{b.pack_size ? `${b.pack_size} inside` : 'Asked at the first scan'}</span>
+                {alsoOn(b.code).length > 0 && <p className="also-on">Also on {alsoOn(b.code).map((o, i) => <span key={o.id}>{i > 0 && ', '}<Link to={`/products/${o.id}`}>{fullName(o)}</Link></span>)}. A scan asks which one it is.</p>}
+              </li>)}
             </ul>
           ) : <p className="field-hint">None yet.</p>}
           {can('products.edit') && !shared && <ProductLabels product={product} />}

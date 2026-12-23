@@ -12,6 +12,7 @@ const { toId } = require('../src/utils/ids');
 const { logActivity } = require('../src/utils/logger');
 const stockModel = require('../src/models/stockModel');
 const labelModel = require('../models/labelModel');
+const barcodeModel = require('../models/productBarcodeModel');
 const reviewModel = require('../models/reviewModel');
 const notificationService = require('./notificationService');
 const { confirm } = require('./pinService');
@@ -93,12 +94,14 @@ async function apply(client, { user, who, raw, key, live, now, made_at, clock, u
   const waiting = new Set();
   const odd = [...(unconfirmed ? [{ kind: 'person', details: unconfirmed }] : []), ...(clock ? [{ kind: 'clock', ...clock }] : [])];
   for (const review of [...done.reviews, ...odd]) {
+    const aboutBarcode = review.kind === 'pack_size'; // the record itself is right
+    if (aboutBarcode && can(user.role, 'products.edit')) continue;
     const row = await reviewModel.insert(client, {
       note: record.data.note, ...review, order_id: done.order?.id, submission_id: key, location_id: record.location_id,
       user_id: user.id, device_id: user.device?.id, made_at,
     });
     if (approver && review.kind === 'write_off') await writeOff(client, row, approver);
-    else waiting.add(review.kind);
+    else if (!aboutBarcode) waiting.add(review.kind);
   }
   return {
     status: waiting.size ? 'review' : 'saved',
@@ -277,8 +280,8 @@ const holdAll = async (user, values, device_time, why) =>
   }))
     .map(({ id, status, duplicate }) => ({ id, status, ...(duplicate && { duplicate }) }));
 
-/** An admin decides a review. Returns what an applied record did, or undefined. */
-async function decide(id, action, note, user) {
+/** An admin decides a review; `pack_size` corrects the number of a `pack_size` review. Returns what an applied record did, or undefined. */
+async function decide(id, { action, note, pack_size }, user) {
   const result = await withTransaction(async (client) => {
     const review = await reviewModel.lock(client, id);
     if (!review || !seesSite(user, review.location_id)) throw new HttpError(404, 'Review not found.');
@@ -287,6 +290,12 @@ async function decide(id, action, note, user) {
     if (review.status !== 'waiting') throw new HttpError(409, 'Someone already decided this one.', { code: 'ALREADY_DECIDED' });
     if (review.kind === 'held' && action === 'refuse' && !note) {
       throw new HttpError(400, 'Say why this record is not saved.', { code: 'NOTE_REQUIRED' });
+    }
+    if (pack_size !== undefined) {
+      if (review.kind !== 'pack_size') throw new HttpError(400, 'This one has no number to correct.', { code: 'INVALID_ACTION' });
+      const barcode = await barcodeModel.lock(client, review.details.barcode_id, review.product_id);
+      if (!barcode) throw new HttpError(409, 'This barcode is no longer on the product. Mark it as checked.', { code: 'BARCODE_GONE' });
+      if (barcode.pack_size !== pack_size) await barcodeModel.setPackSize(client, barcode.id, pack_size);
     }
     if (action === 'approve') return void await writeOff(client, review, user.id, note);
     let applied;
@@ -301,7 +310,7 @@ async function decide(id, action, note, user) {
     await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id });
     return applied;
   });
-  void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action });
+  void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size });
   if (['approve', 'apply'].includes(action)) notificationService.requestScan();
   if (!result) return undefined;
   const { after, record, reviews, maker } = result;

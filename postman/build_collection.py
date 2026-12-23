@@ -146,6 +146,12 @@ req('Products', 'Create product – the same name and strength (409)', 'POST', '
     {'name': f'POSTMAN PRODUCT {RUN}', 'strength': '250MG', 'form': 'Capsule', 'maker': 'Postman Maker',
      'category_id': '{{categoryId}}', 'photos': {'front': PHOTO, 'back': PHOTO}},
     script="pm.test('SAME_PRODUCT', () => pm.expect(pm.response.json().code).to.eql('SAME_PRODUCT'));")
+TWIN = {'name': f'Postman Product {RUN}', 'strength': '500 mg', 'category_id': '{{categoryId}}', 'photos': {'front': PHOTO, 'back': PHOTO}}
+req('Products', 'Create product – with a barcode of another product (409)', 'POST', '/products', 409, {**TWIN, 'barcodes': [{'code': f'PM-{RUN}'}]},
+    script="pm.test('BARCODE_TAKEN', () => pm.expect(pm.response.json().code).to.eql('BARCODE_TAKEN'));")
+req('Products', 'Create product – both have this barcode', 'POST', '/products', 201, {**TWIN, 'barcodes': [{'code': f'PM-{RUN}', 'shared': True}]},
+    save={'twinId': f'{J}.data.id'})
+req('Products', 'Delete the second product', 'DELETE', '/products/{{twinId}}', 200)
 req('Products', 'Create product – super admin token (403)', 'POST', '/products', 403,
     {'name': 'Should not exist', 'category_id': '{{categoryId}}', 'unit_price': 1}, token=BOSS)
 req('Products', 'Create product – staff token (403)', 'POST', '/products', 403,
@@ -220,6 +226,9 @@ req('Scan', 'A photo (503 without a Groq key)', 'POST', '/scan/photo', [200, 503
 req('Reviews', 'How many wait', 'GET', '/reviews/count', 200)
 req('Reviews', 'List waiting write-offs', 'GET', '/reviews', 200, query={'status': 'waiting', 'kind': 'write_off'},
     save={'reviewId': f'{J}.data[0].id'})
+req('Reviews', 'List what staff said about how many are inside', 'GET', '/reviews', 200, query={'status': 'waiting', 'kind': 'pack_size'},
+    save={'packReviewId': f'{J}.data[0].id'})
+req('Reviews', 'Correct how many are inside', 'POST', '/reviews/{{packReviewId}}/decide', 200, {'action': 'checked', 'pack_size': 12})
 req('Reviews', 'Decide – staff token (403)', 'POST', '/reviews/{{reviewId}}/decide', 403, {'action': 'approve'}, token='staffToken')
 req('Reviews', 'Approve the write-off', 'POST', '/reviews/{{reviewId}}/decide', 200, {'action': 'approve'})
 req('Reviews', 'Approve again (409)', 'POST', '/reviews/{{reviewId}}/decide', 409, {'action': 'approve'})
@@ -272,6 +281,8 @@ req('Restock and labels', 'Suggested levels', 'GET', '/restock/suggestions', 200
 req('Restock and labels', 'Set the levels, low above full (400)', 'POST', '/restock/levels', 400, {**AT_A, 'low_level': 9, 'fill_level': 5})
 req('Restock and labels', 'Make two labels', 'POST', '/labels', 201,
     {'product_id': '{{productId}}', 'count': 2, 'pieces': 30, 'lot': 'PM-LOT', 'expiry': '2099-12-31'}, save={'labelId': f'{J}.data[0].id'})
+req('Restock and labels', 'Label boxes in stock without saying which lot (400)', 'POST', '/labels', 400,
+    {'product_id': '{{productId}}', 'count': 1, 'pieces': 30, 'in_stock': {'location_id': '{{locationId}}', 'batch_id': None}})
 req('Restock and labels', 'Labels of a product', 'GET', '/labels', 200, query={'product_id': '{{productId}}'})
 req('Restock and labels', 'Labels as a PDF', 'GET', '/labels.pdf', 200, query={'ids': '{{labelId}}'})
 req('Restock and labels', 'Void a label', 'POST', '/labels/{{labelId}}/void', 200, {})

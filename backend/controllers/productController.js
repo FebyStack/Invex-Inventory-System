@@ -11,7 +11,9 @@ const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { callProcedure } = require('../src/utils/callProcedure');
 const photoModel = require('../models/productPhotoModel');
 const barcodeModel = require('../models/productBarcodeModel');
+const reviewModel = require('../models/reviewModel');
 const { readBox } = require('../services/photoReadService');
+const { packSizeReview } = require('../services/records/stock');
 const notificationService = require('../services/notificationService');
 
 const CODE_MESSAGE = 'The code must have 1 to 50 characters.';
@@ -23,9 +25,6 @@ const codeTaken = () => new HttpError(409, 'Another product already uses this co
 
 /** Database refusals of a product write, as 4xx answers. */
 const productWriteError = (err) => {
-  if (err.constraint === 'product_barcodes_code_key') {
-    return new HttpError(409, 'Another product just got one of these barcodes. Try again.', { code: 'BARCODE_TAKEN' });
-  }
   if (err.code === '23505') return codeTaken();
   if (err.message && err.message.includes('soft-deleted record')) {
     return new HttpError(400, 'That category or supplier was deleted. Choose another one.');
@@ -261,7 +260,8 @@ exports.getPhoto = async (req, res) => {
 
 /**
  * PUT /api/products/:id/barcodes/:barcodeId/pack-size
- * How many are inside a pack, asked at its first scan. Once answered, only people who edit products change it.
+ * How many are inside a pack, asked at its first scan. Once answered, only people who edit products change it. They get to
+ * see what others answered (a review).
  */
 exports.setPackSize = async (req, res) => {
   const productId = requireId(req.params.id, 'product');
@@ -274,6 +274,9 @@ exports.setPackSize = async (req, res) => {
     if (current.pack_size !== null && !can(req.user.role, 'products.edit')) {
       throw new HttpError(409, `Someone already set this pack to ${current.pack_size}. Ask an admin to change it.`,
         { code: 'PACK_SIZE_SET', pack_size: current.pack_size });
+    }
+    if (!can(req.user.role, 'products.edit')) {
+      await reviewModel.insert(client, { ...packSizeReview(productId, current, size), location_id: req.user.location_id, user_id: req.user.id, device_id: req.user.device?.id });
     }
     return { changed: true, barcode: await barcodeModel.setPackSize(client, barcodeId, size) };
   });

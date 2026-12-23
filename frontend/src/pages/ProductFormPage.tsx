@@ -22,8 +22,8 @@ type Option = { id: number; name: string };
 type Refs = { categories: Option[]; suppliers: Option[]; sites: Site[] };
 type Side = 'front' | 'back';
 type Named = { id: number; name: string; strength: string | null };
-/** `pack` is text, as typed; `savedPack` what Invex has. `read`: taken from the photo. `owner`: another product has this code. */
-type Code = { code: string; pack: string; savedPack?: string; read?: boolean; owner?: Named; error?: string };
+/** `pack` is text, as typed; `savedPack` what Invex has. `read`: taken from the photo. `owners`: other products have this code too; `shared`: that is right. */
+type Code = { code: string; pack: string; savedPack?: string; read?: boolean; owners?: Named[]; shared?: boolean; error?: string };
 /** The restock levels of one site, as typed. */
 type SiteLevels = { site: Site; low: string; fill: string };
 const READ_FIELDS = ['name', 'strength', 'form', 'maker'] as const;
@@ -93,7 +93,11 @@ const startForm = (product: ProductDetails | null, refs: Refs): Form => ({
     notes: product?.notes ?? '',
   },
   track: product?.track_expiry ?? true, controlled: product?.is_controlled ?? false,
-  codes: (product?.barcodes ?? []).map((b) => { const pack = String(b.pack_size ?? ''); return { code: b.code, pack, savedPack: pack }; }),
+  codes: (product?.barcodes ?? []).map((b) => {
+    const pack = String(b.pack_size ?? '');
+    const owners = product!.shared_barcodes.filter((o) => o.code === b.code);
+    return { code: b.code, pack, savedPack: pack, owners, shared: owners.length > 0 };
+  }),
   levels: product ? product.levels.map((l) => ({ site: { id: l.location_id, name: l.location_name }, low: String(l.low_level), fill: String(l.fill_level) }))
     : refs.sites.map((site) => ({ site, low: '', fill: '' })),
   photos: {}, texts: {}, read: [], strengthChecked: false,
@@ -197,14 +201,13 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
   function addCode(code: string, isRead = false, ifNone = false) {
     setForm((f) => (f.codes.some((c) => codeKey(c.code) === codeKey(code)) || (ifNone && f.codes.length) ? f
       : { ...f, codes: [...f.codes, { code, pack: '', read: isRead }] }));
-    void findOwner(code);
+    void findOwners(code);
   }
-  async function findOwner(code: string) {
+  async function findOwners(code: string) {
     const number = productNumber(code);
     if (!number) return; // the server looks at any other code when it saves
     const found = await apiJson<{ data: Named[] }>(`/products?search=${number}`).catch(() => null);
-    const owner = found?.data.find((p) => p.id !== product?.id);
-    if (owner) setCode(code, { owner });
+    if (found) setCode(code, { owners: found.data.filter((p) => p.id !== product?.id) });
   }
   function scanned(found: string[]) {
     if (!found.length) return;
@@ -251,7 +254,7 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
         levels: form.levels.filter((l) => !start.levels.includes(l)).map((l) => ({ location_id: l.site.id, low_level: Number(l.low), fill_level: Number(l.fill) })),
         track_expiry: form.track, is_controlled: form.controlled, photos: images,
         ...(photos.front && { front_text: form.texts.front ?? null }), ...(photos.back && { back_text: form.texts.back ?? null }),
-        ...(all !== start.codes && { barcodes: all.map(({ code, pack, savedPack }) => ({ code, ...(pack !== savedPack && { pack_size: Number(pack) || null }) })) }),
+        ...(all !== start.codes && { barcodes: all.map(({ code, pack, savedPack, shared }) => ({ code, shared, ...(pack !== savedPack && { pack_size: Number(pack) || null }) })) }),
       });
       // One form adds one product, also when an answer got lost and something was changed since. Each edit is its own save.
       if (!sent.current.key || (product && sent.current.body !== body)) sent.current = { body, key: newSubmitKey() };
@@ -275,7 +278,7 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
     if (err.status === 0) setError({ message: 'This needs the internet. Everything you entered is still here: press Save again when the connection is back.' });
     else if (code === 'SAME_PRODUCT') setError({ message, same: other });
     else if (row) {
-      setCode(row.code, code === 'BARCODE_TAKEN' ? { owner: other } : { error: message });
+      setCode(row.code, code === 'BARCODE_TAKEN' ? { owners: data.products, shared: false } : { error: message });
       setError({ message: 'Not saved. Check the barcode marked above.' });
       document.getElementById(`code-${codeKey(row.code)}`)?.scrollIntoView({ block: 'center' });
     } else {
@@ -353,14 +356,18 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
                   <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove barcode ${codeText(c.code)}`} onClick={() => setForm((f) => ({ ...f, codes: f.codes.filter((x) => x !== c) }))}>Remove</button>
                   <label htmlFor={`pack-${c.code}`}>How many inside?</label>
                   <input id={`pack-${c.code}`} type="number" inputMode="numeric" className="form-control" min={1} max={100000} step={1} aria-describedby="pack-hint" value={c.pack} onChange={(e) => setCode(c.code, { pack: e.target.value, error: undefined })} />
-                  {c.read && !c.owner && <p className="field-hint read">Read from the photo. Check it.</p>}
+                  {c.read && (!c.owners?.length || c.shared) && <p className="field-hint read">Read from the photo. Check it.</p>}
                   {/^\d{8,}$/.test(c.code) && !productNumber(c.code) && <p className="field-hint warn">This is not a complete product number. Compare it with the box.</p>}
-                  {c.owner && (
-                    <p className="field-error" role="alert"><span>
-                      This barcode belongs to {fullName(c.owner)} in Invex. {differs(fullName(c.owner), seenName) && `The photo says ${seenName}. Check that you have the right box. `}
-                      <Link to={`/products/${c.owner.id}`}>Open {fullName(c.owner)}</Link>
-                    </span></p>
-                  )}
+                  {!!c.owners?.length && (c.shared ? <p className="field-hint">Also on {c.owners.map(fullName).join(' and ')}. A scan asks which one it is.</p> : (
+                    <>
+                      <p className="field-error" role="alert"><span>
+                        This barcode belongs to {c.owners.map(fullName).join(' and ')} in Invex. {c.owners.every((o) => differs(fullName(o), seenName)) && `The photo says ${seenName}. `}
+                        Check that you have the right box. Some makers print the same code on two strengths.
+                        {c.owners.map((o) => <Link key={o.id} to={`/products/${o.id}`}>Open {fullName(o)}</Link>)}
+                      </span></p>
+                      <button type="button" className="btn btn-secondary btn-lg both-have" onClick={() => { setCode(c.code, { shared: true }); document.getElementById(`pack-${c.code}`)?.focus(); }}>Yes, {c.owners.length > 1 ? 'all' : 'both'} have this code</button>
+                    </>
+                  ))}
                   {c.error && <p className="field-error" role="alert">{c.error}</p>}
                 </li>
               ))}

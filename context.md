@@ -101,7 +101,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 | `categories`, `suppliers`, `reason_codes` | lists that products, orders and adjustments point at |
 | `products` | `name`, `strength`, `form`, `maker` (together unique), `sku` (unique; the app calls it Code), `unit_price`, `track_expiry`, `is_controlled` (scan the barcode to take it out), `front_text` and `back_text` (what was read from the photos) |
 | `product_photos` | front and back, each as a JPEG with a small copy. The only place a photo is kept |
-| `product_barcodes` | `code` (unique; 14 digits for a product number), `pack_size` (NULL: not asked yet) |
+| `product_barcodes` | `code` (14 digits for a product number; once per product, on several when an admin said so), `pack_size` (NULL: not asked yet) |
 | `photo_reads` | one row per photo reading, for the daily limit: who, when, how it ended. Nothing of the photo |
 | `product_stock` | quantity of one product at one site, never below 0, with that site's `low_level` and `fill_level`. No row: never stocked there |
 | `restock_orders`, `restock_receipts` | what an admin marked as ordered, and which stock in brought how much of it |
@@ -129,6 +129,12 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Strengths are never mixed up.** `backend/src/utils/strength.js` is the only judge of "the same strength"; unsure means no.
   Wherever only a name is shown it is `invex.fn_product_label(name, strength)`.
 - **Barcodes** go through `parseCode` (`backend/src/utils/barcode.js`), when saved and when looked up. Deleting a product frees its codes.
+  Never look for "the" product of a code: there can be several, and then a person chooses. A controlled product counts as scanned only
+  when somebody `chosen` it. A record with a code that is only on another product now is saved, with a review (`other_product`).
+- **How many are inside** a barcode is saved at once when staff answer it, with a review (`pack_size`) that does not touch the status of
+  the record and stays when the record is undone. Deciding it with another `pack_size` corrects the barcode, not the stock.
+- **Expiry dates at stock in.** A code without a date never takes the date of the line on the list by itself: the app asks once for each
+  date. A date read from a photo says so on the line until somebody changes it.
 - **What the AI reads is a suggestion.** `readBox` (`backend/services/photoReadService.js`) checks every field, saves nothing
   but the count, and answers within 8 seconds or says why not. It never stops anyone.
 - **What a photo matches** is decided by `matchService`: one product only when name and strength are certainly the same and no
@@ -153,8 +159,10 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   `restock_sends` sends it, so two servers send once, and a server that stops half way does not repeat it.
 - **Push** (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address
   or a key. A message has a number and a link, never a product.
-- **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. Its row is locked after the stock rows. Taking pieces
-  without scanning the box leaves `pieces_left` as it was. A label counts as the barcode of a controlled product.
+- **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. A label for a box that is in stock already
+  (`in_stock` when it is made) adds nothing, and is refused for more pieces than its lot has without a label. Its row is locked after
+  the stock rows. Taking pieces without scanning the box leaves `pieces_left` as it was. A label counts as the barcode of a
+  controlled product.
 - **Alerts.** A scan runs every 15 minutes and after each stock write: what is low, and batches that expire within 7 days. Staff get
   the alerts of their own site. Reading one hides it for that person only.
 

@@ -176,7 +176,10 @@ const productOptions = {
   form: upTo(60, 'capsule'), maker: upTo(100), track_expiry: { ...boolean, default: true },
   is_controlled: { ...boolean, default: false, description: 'Staff must scan the barcode when they take this out.' },
   photos: object({ front: photo, back: photo }),
-  barcodes: { type: 'array', maxItems: 20, items: object({ code: { ...text, description: 'Exactly as scanned.' }, pack_size: packSize }, ['code']) },
+  barcodes: { type: 'array', maxItems: 20, items: object({
+    code: { ...text, description: 'Exactly as scanned.' }, pack_size: packSize,
+    shared: { ...boolean, description: 'true: other products have this barcode too, and that is right. Without it 409 BARCODE_TAKEN names them in `products`.' },
+  }, ['code']) },
   front_text: upTo(2000), back_text: upTo(2000), notes: upTo(2000),
 };
 resource('Products', '/products', 'product', {
@@ -199,7 +202,7 @@ add('Products', '/products/{id}/photos/{side}', 'get', 'Get a photo of a product
 });
 add('Products', '/products/{id}/barcodes/{barcodeId}/pack-size', 'put', 'Say how many are inside a pack', {
   needs: 'stock.move',
-  description: 'Without products.edit only while nobody has said it yet: after that 409 PACK_SIZE_SET.',
+  description: 'Without products.edit only while nobody has said it yet, and an admin gets a review (pack_size): after that 409 PACK_SIZE_SET.',
   requestBody: body(object({ pack_size: { ...packSize, nullable: false }, who }, ['pack_size'])), failures: [400, 404, 409],
 });
 add('Products', '/products/{id}/stock', 'get', 'Get stock for a product');
@@ -224,7 +227,8 @@ const stockItem = object({
   batch_id: { ...id, description: 'Stock out: the lot, by its id in the snapshot.' },
   expiry: { ...date, description: 'Stock in: needed for a product that tracks expiry.' },
   code: { ...text, maxLength: 500, description: 'The barcode as scanned. A controlled product cannot be taken out without it.' },
-  pack_size: { ...packSize, nullable: false, description: 'With code: how many are inside, kept when nobody has said it yet.' },
+  pack_size: { ...packSize, nullable: false, description: 'With code: how many are inside, kept when nobody has said it yet. An admin gets a review (pack_size) of what staff say.' },
+  chosen: { ...boolean, description: 'With code: several products have this barcode, and somebody chose this one. Needed when it is a controlled product.' },
   label_code: { ...text, example: 'IVX-ABCDEFGHIKMNPQRS', description: 'The box label. Stock in: the whole box, so quantity, lot and expiry come from the label. Stock out: at most what is left in that box.' },
 }, ['product_id']);
 const deviceRecord = object({
@@ -255,7 +259,7 @@ add('Records from devices', '/sync/handover', 'post', 'Hand over records that ca
 });
 
 add('Scan', '/scan/code', 'post', 'Find the product of a scanned barcode, with its stock at one site', {
-  needs: 'stock.move', description: 'Saves nothing. Also takes the code of a box label, and then answers `label`: how many pieces that box has left. 404 UNKNOWN_CODE when no product has it, 409 LABEL_OTHER_SITE for a box at another site.',
+  needs: 'stock.move', description: 'Saves nothing. `products` has every product with this barcode, `product` and `barcode` are the first. Also takes the code of a box label, and then answers `label`: how many pieces that box has left. 404 UNKNOWN_CODE when no product has it, 409 LABEL_OTHER_SITE for a box at another site.',
   requestBody: body(object({ code: { ...text, maxLength: 500 }, location_id: id }, ['code'])), failures: [400, 404, 409],
 });
 add('Scan', '/scan/photo', 'post', 'Find the product on a photo', {
@@ -288,13 +292,13 @@ add('Shared devices', '/devices/{id}', 'delete', 'Remove a shared device', { ...
 add('Reviews', '/reviews', 'get', 'List things an admin has to look at', {
   description: 'Staff get only those of their own records.',
   parameters: [location, query('status', choice('waiting', 'approved', 'refused', 'checked', 'undone')),
-    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'label_used', 'write_off', 'held')), ...pagination],
+    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'other_product', 'pack_size', 'label_used', 'write_off', 'held')), ...pagination],
 });
 add('Reviews', '/reviews/count', 'get', 'Count what waits');
 add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
   needs: 'reviews.decide',
-  description: 'write_off: approve or refuse. held: apply or refuse (with a note). Every other kind: checked.',
-  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'checked'), note: { ...text, maxLength: 500 }, who }, ['action'])),
+  description: 'write_off: approve or refuse. held: apply or refuse (with a note). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product.',
+  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'checked'), note: { ...text, maxLength: 500 }, pack_size: { ...packSize, nullable: false, description: 'Only for the kind pack_size: how many are inside this barcode.' }, who }, ['action'])),
   failures: [400, 404, 409],
 });
 
@@ -408,10 +412,11 @@ add('Restock', '/restock/levels', 'post', 'Set the levels of one product at one 
 });
 
 add('Box labels', '/labels', 'post', 'Make labels for boxes, each with its own code', {
-  needs: 'products.edit', status: 201, failures: [400, 404],
-  description: 'Nothing is in stock until a box is scanned at stock in. Records from devices name a box with label_code.',
+  needs: 'products.edit', status: 201, failures: [400, 404, 409],
+  description: 'Nothing is in stock until a box is scanned at stock in. With in_stock the boxes are there already: they get the lot and date of that lot, the stock stays as it is, and 409 NOT_ENOUGH says how many of its pieces have no label yet (left). Records from devices name a box with label_code.',
   requestBody: body(object({
     product_id: id, count: { ...id, maximum: 100 }, pieces: { ...id, maximum: 100000, description: 'In each box.' }, lot: upTo(50), expiry: { ...date, nullable: true },
+    in_stock: object({ location_id: id, batch_id: { ...id, nullable: true, description: 'The lot. Only a product that does not track expiry can be in none.' } }, ['location_id']),
   }, ['product_id', 'count', 'pieces'])),
 });
 add('Box labels', '/labels', 'get', 'List the newest 500 labels of a product', { needs: 'products.edit', parameters: [query('product_id', id, true)], failures: [400] });

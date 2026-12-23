@@ -13,12 +13,13 @@ const LABEL = `SELECT b.id, b.code, b.product_id, b.pieces, b.pieces_left, COALE
          b.status, b.location_id, s.name AS location_name, b.received_at, b.created_at`;
 const FROM = `FROM invex.box_labels b LEFT JOIN invex.product_batches l ON l.id = b.batch_id LEFT JOIN invex.locations s ON s.id = b.location_id`;
 
-/** Makes `count` labels and returns them. */
-const create = async (client, { product_id, count, pieces, lot, expiry, userId }) => {
+/** Makes `count` labels and returns them. `here` { location_id, batch_id }: the boxes are in stock there already. */
+const create = async (client, { product_id, count, pieces, lot, expiry, here, userId }) => {
   const { rows } = await client.query(
     `INSERT INTO invex.box_labels (code, product_id, pieces, pieces_left, lot, expiry, created_by)
      SELECT code, $2, $3, $3, $4, $5, $6 FROM unnest($1::text[]) AS code RETURNING id`,
     [Array.from({ length: count }, newCode), product_id, pieces, lot, expiry, userId]);
+  if (here) await receive(client, rows.map(({ id }) => ({ id, batch_id: here.batch_id })), here.location_id, new Date());
   return (await client.query(`${LABEL} ${FROM} WHERE b.id = ANY($1::int[]) ORDER BY b.id`, [rows.map((r) => r.id)])).rows;
 };
 
@@ -46,6 +47,11 @@ async function lock(client, codes) {
 const receive = (client, boxes, locationId, madeAt) => client.query(
   `UPDATE invex.box_labels b SET status = 'in_stock', location_id = $2, received_at = $3, batch_id = x.batch_id
      FROM jsonb_to_recordset($1::jsonb) AS x(id int, batch_id int) WHERE b.id = x.id`, [JSON.stringify(boxes), locationId, madeAt]);
+
+/** How many pieces of a lot (null: in no lot) at a site are in boxes with a label. */
+const labelled = async (client, productId, locationId, batchId) => (await client.query(
+  `SELECT COALESCE(sum(pieces_left), 0)::int AS pieces FROM invex.box_labels
+    WHERE product_id = $1 AND location_id = $2 AND batch_id IS NOT DISTINCT FROM $3 AND status = 'in_stock'`, [productId, locationId, batchId])).rows[0].pieces;
 
 /** Takes pieces out of a box. False when it has not that many. */
 const take = async (client, id, quantity) => (await client.query(
@@ -85,4 +91,4 @@ async function cancel(client, id) {
   return (await client.query(`${LABEL} ${FROM} WHERE b.id = $1`, [id])).rows[0];
 }
 
-module.exports = { readCode, create, list, find, forPrint, lock, receive, take, left, reported, putBack, sendBack, cancel };
+module.exports = { readCode, create, list, find, forPrint, lock, receive, labelled, take, left, reported, putBack, sendBack, cancel };

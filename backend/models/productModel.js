@@ -87,6 +87,10 @@ const getProductById = async (id, locationId = null) => {
               ORDER BY pb.created_at ASC
               LIMIT 1) AS initial_expiry_date,
             ${barcodeModel.LIST} AS barcodes,
+            (SELECT COALESCE(json_agg(json_build_object('code', b.code, 'id', o.id, 'name', o.name, 'strength', o.strength) ORDER BY b.id, x.id), '[]')
+               FROM invex.product_barcodes b JOIN invex.product_barcodes x ON x.code = b.code AND x.product_id <> b.product_id
+               JOIN invex.active_products o ON o.id = x.product_id
+              WHERE b.product_id = p.id) AS shared_barcodes,
             (SELECT COALESCE(json_agg(json_build_object('location_id', l.id, 'location_name', l.name, 'low_level', COALESCE(ps.low_level, 0),
                                                         'fill_level', COALESCE(ps.fill_level, 0)) ORDER BY l.name, l.id), '[]')
                FROM invex.active_locations l LEFT JOIN invex.product_stock ps ON ps.location_id = l.id AND ps.product_id = p.id

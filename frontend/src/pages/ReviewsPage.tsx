@@ -77,6 +77,7 @@ function transferHint(r: Review, applies: boolean) {
   const kind = r.kind === 'held' && r.status === 'waiting' && r.details?.kind;
   if (kind === 'transfer_send') return applies && !r.details.partly ? 'If the parcel did leave, apply it. It is then a transfer of its own, without the request.' : '';
   if (kind !== 'transfer_receive') return '';
+  if (r.reason === 'transfer_not_found') return 'Its sending is not in Invex yet. Wait until the other device sent it, then apply this.';
   if (r.details.partly) return 'These pieces count as missing. If they did come, open the transfer and say that they were found. Then refuse this.';
   return applies ? '' : 'The transfer was counted already. Compare the two counts, then refuse this one.';
 }
@@ -140,6 +141,7 @@ export default function ReviewsPage() {
           {data?.data.map((r) => {
             const applies = r.kind !== 'held' || canApply(r, failed?.id === r.id ? failed : null);
             const hint = transferHint(r, applies);
+            const about: number[] = r.transfer_id ? [r.transfer_id] : (r.details?.transfers ?? []).map((t: { id: number }) => t.id);
             const samePerson = r.reason === 'same_person' || (failed?.id === r.id && failed.code === 'SAME_PERSON');
             return (
             <li key={r.id}>
@@ -174,7 +176,7 @@ export default function ReviewsPage() {
               {applies && r.comes_back && <p>If you apply this, {r.comes_back.join(' and ')} {r.comes_back.length === 1 ? 'is back in Products, because there are pieces of it' : 'are back in Products, because there are pieces of them'}.</p>}
               {r.details?.back && <p>{backText(r.details.back)}</p>}
               <p className="sub">{[r.location_name, r.device, r.sku, r.label_code && `Label ${r.label_code}`, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>
-              {r.transfer_id && <p><Link to={`/transfers/${r.transfer_id}`} className="link">See the transfer</Link></p>}
+              {about.map((id) => <p key={id}><Link to={`/transfers/${id}`} className="link">See transfer {id}</Link></p>)}
               {r.status !== 'waiting' && <p className="sub">{humanize(r.status)} by {r.decided_by_name ?? 'someone'} on {fmtDateTime(r.decided_at)}{r.decision_note && `: ${r.decision_note}`}</p>}
               {failed?.id === r.id && <ErrorText message={failed.text} />}
               {r.status === 'waiting' && can('reviews.decide') && (
@@ -193,14 +195,14 @@ export default function ReviewsPage() {
         </ul>
         <Pager page={page} total={data?.total ?? 0} size={PAGE} onPage={setPage} />
       </section>
-      {overriding && <OverrideDialog review={overriding} onApply={(override_reason) => decide(overriding, 'apply', { override_reason })} onClose={() => setOverriding(null)} />}
+      {overriding && <OverrideDialog onApply={(override_reason) => decide(overriding, 'apply', { override_reason })} onClose={() => setOverriding(null)} />}
       {refusing && <RefuseDialog review={refusing} onRefuse={(note, upTo) => (upTo ? refuseAll(refusing, upTo, note) : decide(refusing, 'refuse', { note }))} onClose={() => setRefusing(null)} />}
     </>
   );
 }
 
 /** One person sent and received it, or nobody knows who did: an admin allows it and says why. */
-function OverrideDialog({ review, onApply, onClose }: { review: Review; onApply: (reason: string) => Promise<void>; onClose: () => void }) {
+function OverrideDialog({ onApply, onClose }: { onApply: (reason: string) => Promise<void>; onClose: () => void }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -214,7 +216,7 @@ function OverrideDialog({ review, onApply, onClose }: { review: Review; onApply:
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error} />
-          <p style={{ marginBottom: 12 }}>{review.details?.message} If you apply it, this count goes into the stock, and your reason stays with the transfer.</p>
+          <p style={{ marginBottom: 12 }}>If you apply it, this count goes into the stock. Your reason stays with the transfer.</p>
           <div className="form-group">
             <label htmlFor="override-reason">Reason</label>
             <textarea id="override-reason" className="form-control" rows={3} maxLength={500} required autoFocus value={reason} onChange={(e) => setReason(e.target.value)} />

@@ -42,7 +42,7 @@ export default function OnItsWay({ arrivals, nameOf, reason: before, stays, onRe
   return (
     <Modal title="Receive the transfer?" onClose={onClose} width={440}>
       <div className="modal-body">
-        {arrivals.length === 1 ? <p><b>{t.product_ids.map(nameOf).join(', ')}</b> is on its way here {sent(t)}.</p> : (
+        {arrivals.length === 1 ? <p>On its way here {sent(t)}: <b>{t.product_ids.map(nameOf).join(', ')}</b></p> : (
           <div className="form-group">
             <label htmlFor="which-transfer">These are on their way here. Which one is it?</label>
             <Select id="which-transfer" value={picked} onChange={setPicked} options={arrivals.map((a) => ({ value: a.key, label: `${a.product_ids.map(nameOf).join(', ')} ${sent(a)}` }))} />

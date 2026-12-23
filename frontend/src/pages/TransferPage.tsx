@@ -95,7 +95,7 @@ export default function TransferPage() {
                     <b>{WHAT[s.what]}{s.product_name && `: ${s.product_name}`}</b>
                     <span>{s.by ?? 'Person not confirmed'}{s.device && ` on ${s.device}`}</span>
                     <time dateTime={s.at}>{fmtDateTime(s.at)}</time>
-                    {s.reason && <span className="why">{s.what === 'received' && !t.reversal_of ? `One person sent and received it: ${s.reason}` : s.reason}</span>}
+                    {s.reason && <span className="why">{s.what === 'received' && !t.reversal_of ? `Allowed by an admin: ${s.reason}` : s.reason}</span>}
                   </li>
                 ))}
               </ol>

@@ -408,10 +408,11 @@ add('Restock', '/restock/levels', 'post', 'Set the levels of one product at one 
 });
 
 add('Box labels', '/labels', 'post', 'Make labels for boxes, each with its own code', {
-  needs: 'products.edit', status: 201, failures: [400, 404],
-  description: 'Nothing is in stock until a box is scanned at stock in. Records from devices name a box with label_code.',
+  needs: 'products.edit', status: 201, failures: [400, 404, 409],
+  description: 'Nothing is in stock until a box is scanned at stock in. With in_stock the boxes are there already: they get the lot and date of that lot, the stock stays as it is, and 409 NOT_ENOUGH says how many of its pieces have no label yet (left). Records from devices name a box with label_code.',
   requestBody: body(object({
     product_id: id, count: { ...id, maximum: 100 }, pieces: { ...id, maximum: 100000, description: 'In each box.' }, lot: upTo(50), expiry: { ...date, nullable: true },
+    in_stock: object({ location_id: id, batch_id: { ...id, nullable: true, description: 'The lot. Only a product that does not track expiry can be in none.' } }, ['location_id']),
   }, ['product_id', 'count', 'pieces'])),
 });
 add('Box labels', '/labels', 'get', 'List the newest 500 labels of a product', { needs: 'products.edit', parameters: [query('product_id', id, true)], failures: [400] });

@@ -65,7 +65,8 @@ async function openBoxes(client, locationId, items, { live, moves }) {
     if (!live) continue;
     const { status, location_id, location_name, usable, product_name, lot } = line.label;
     if (status === 'void') throw labelError(line, 'LABEL_VOID', 'This label was cancelled.');
-    if (status === 'printed') throw labelError(line, 'LABEL_NOT_RECEIVED', 'This box is not in stock yet. Record it as stock in first.');
+    if (status === 'printed') throw labelError(line, 'LABEL_NOT_RECEIVED',
+      'This box is not in stock yet. Record it as stock in first. If it was here already, ask an admin to print a label for it with “Already in stock”.');
     if (location_id !== locationId) throw labelError(line, 'LABEL_OTHER_SITE', `This box is at ${location_name}.`, { location_name });
     if (status === 'empty') throw labelError(line, 'LABEL_EMPTY', `This box of ${product_name} is empty.`);
     const asked = items.reduce((sum, other) => sum + (other.label === line.label ? other.quantity : 0), 0);

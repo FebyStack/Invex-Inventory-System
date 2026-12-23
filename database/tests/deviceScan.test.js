@@ -145,7 +145,7 @@ test('a label says why its box cannot be used', () => {
   const trouble = (over, out) => app.labelTrouble(L(over), out);
   assert.equal(trouble({}, true), '');
   assert.equal(trouble({ status: 'printed' }, false), '');
-  assert.match(trouble({ status: 'printed' }, true), /not received yet/);
+  assert.match(trouble({ status: 'printed' }, true), /not received yet.*ask an admin/);
   assert.match(trouble({}, false), /already received/);
   assert.match(trouble({ status: 'empty', pieces_left: 0 }, true), /nothing left/);
   assert.match(trouble({ pieces_left: 0 }, true), /nothing left/); // used up by a record that waits

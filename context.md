@@ -153,8 +153,10 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   `restock_sends` sends it, so two servers send once, and a server that stops half way does not repeat it.
 - **Push** (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address
   or a key. A message has a number and a link, never a product.
-- **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. Its row is locked after the stock rows. Taking pieces
-  without scanning the box leaves `pieces_left` as it was. A label counts as the barcode of a controlled product.
+- **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. A label for a box that is in stock already
+  (`in_stock` when it is made) adds nothing, and is refused for more pieces than its lot has without a label. Its row is locked after
+  the stock rows. Taking pieces without scanning the box leaves `pieces_left` as it was. A label counts as the barcode of a
+  controlled product.
 - **Alerts.** A scan runs every 15 minutes and after each stock write: what is low, and batches that expire within 7 days. Staff get
   the alerts of their own site. Reading one hides it for that person only.
 

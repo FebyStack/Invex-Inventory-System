@@ -272,6 +272,8 @@ req('Restock and labels', 'Suggested levels', 'GET', '/restock/suggestions', 200
 req('Restock and labels', 'Set the levels, low above full (400)', 'POST', '/restock/levels', 400, {**AT_A, 'low_level': 9, 'fill_level': 5})
 req('Restock and labels', 'Make two labels', 'POST', '/labels', 201,
     {'product_id': '{{productId}}', 'count': 2, 'pieces': 30, 'lot': 'PM-LOT', 'expiry': '2099-12-31'}, save={'labelId': f'{J}.data[0].id'})
+req('Restock and labels', 'Label boxes in stock without saying which lot (400)', 'POST', '/labels', 400,
+    {'product_id': '{{productId}}', 'count': 1, 'pieces': 30, 'in_stock': {'location_id': '{{locationId}}', 'batch_id': None}})
 req('Restock and labels', 'Labels of a product', 'GET', '/labels', 200, query={'product_id': '{{productId}}'})
 req('Restock and labels', 'Labels as a PDF', 'GET', '/labels.pdf', 200, query={'ids': '{{labelId}}'})
 req('Restock and labels', 'Void a label', 'POST', '/labels/{{labelId}}/void', 200, {})

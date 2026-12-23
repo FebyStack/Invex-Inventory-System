@@ -100,7 +100,7 @@ export function makeLook() {
 export function labelTrouble({ status, pieces_left }: Pick<StockLabel, 'status' | 'pieces_left'>, out: boolean): string {
   if (status === 'void') return 'This label was cancelled. Print a new one for this box, or search for the product by name.';
   if (!out) return status === 'printed' ? '' : 'This box was already received. If it is another box, it needs its own label.';
-  if (status === 'printed') return 'This box was not received yet. Record it as stock in first.';
+  if (status === 'printed') return 'This box was not received yet. Record it as stock in first. If it was here already, ask an admin to print a label for it with “Already in stock”.';
   return pieces_left > 0 ? '' : 'Invex has nothing left in this box. If there is more in it, search for the product by name.';
 }
 

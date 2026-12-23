@@ -65,7 +65,7 @@ const SCREENSHOT = [
   low('Hotdog', 'Cafeteria', 6, 10), low('Phone', 'Laboratory 1', 2, 5), low('Samsung', 'Laboratory 4', 14, 15),
 ];
 
-test('low stock: Febriel\'s screenshot, 9 rows across 4 locations', () => both(
+test('low stock: 9 rows across 4 locations', () => both(
   { tool: 'low_stock', args: {}, rows: SCREENSHOT },
   '9 ka produkto ubos na sa low level sa 4 ka site. Pinakaubos ang Acer Laptop sa Cafeteria ug Mouse Pad sa Cafeteria, wala nay nabilin. Order na bay.',
   '9 products are below low level across 4 sites. Lowest: Acer Laptop at Cafeteria and Mouse Pad at Cafeteria, with none left. Order na bay.'));

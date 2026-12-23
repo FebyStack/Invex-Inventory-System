@@ -194,7 +194,7 @@ async function fetchStock(siteId: number, etag: string | null): Promise<Snapshot
   });
   if (res.status === 304) return null;
   const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.site) throw new ApiError(data?.message || friendlyError(res.status), res.status, data?.code);
+  if (!res.ok || !data?.site) throw new ApiError(data?.message || friendlyError(res.status), res.status, data?.code, data);
   const { site, products, restock_orders, labels, sites, people, pin_key } = data;
   return { site, products, restock_orders, labels, sites, people, pin_key, etag: res.headers.get('ETag') };
 }
@@ -233,7 +233,10 @@ async function run(live?: Live) {
     // Moved to another site while this device was away: the new site comes with a new sign-in token (refreshSession
     // starts the app again when the site changed).
     if (e instanceof ApiError && /^(LOCATION_FORBIDDEN|NO_LOCATION_ASSIGNMENT)$/.test(e.code ?? '')) await refreshSession();
-    set({ error: e instanceof ApiError ? (e.status ? e.message : '') : 'This device does not let Invex save on it. Free some space, or leave private browsing, then try again.' });
+    // Asked too often: nothing was read or saved, and it goes on by itself as soon as the server lets it.
+    const wait = e instanceof ApiError && e.status === 429 && Number(e.data?.retry_after_seconds);
+    if (wait) setTimeout(() => { void syncNow(); }, wait * 1000);
+    set({ error: e instanceof ApiError ? (e.status && !wait ? e.message : '') : 'This device does not let Invex save on it. Free some space, or leave private browsing, then try again.' });
   } finally {
     set({ syncing: false });
   }

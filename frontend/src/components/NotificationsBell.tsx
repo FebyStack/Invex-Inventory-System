@@ -62,7 +62,7 @@ export default function NotificationsBell() {
       const token = getToken();
       if (stopped || !token) return;
       try {
-        ws = new WebSocket(`${WS_BASE}?token=${encodeURIComponent(token)}`);
+        ws = new WebSocket(WS_BASE, ['invex', token]); // not in the address: those end up in logs
       } catch {
         reconnect();
         return;

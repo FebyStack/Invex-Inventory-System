@@ -24,6 +24,7 @@ before(async () => {
 });
 after(() => t.stop());
 beforeEach(async () => { await t.db.query("UPDATE invex.products SET is_deleted = TRUE WHERE NOT is_deleted AND name NOT IN ('WIDGET', 'GADGET', 'EMPTY')"); });
+beforeEach(async () => { tokens.admin = await signIn(t.db, await addUser(t.db, `admin-${n += 1}`, 'admin', null)); }); // one person may import 30 times a minute
 
 const post = (body, headers, token = tokens.admin) => t.call(token, 'POST', '/products', { name: `Dermavex ${n += 1}`, category_id, photos: photos(), ...body }, headers);
 const put = (id, body, token = tokens.admin) => t.call(token, 'PUT', `/products/${id}`, body);

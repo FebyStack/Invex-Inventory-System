@@ -5,8 +5,8 @@ const { HttpError } = require('./transaction');
 const TOO_LARGE = 'This Excel file is too large to read. Copy the rows to import into a new file, without anything else, and upload that.';
 
 /** Reads the first sheet of an Excel file, as parseCSV does. Its thread may end for lack of memory or time; the server goes on. */
-const parseExcel = (filePath) => new Promise((resolve, reject) => {
-  const reader = new Worker(require.resolve('./excelReader'), { workerData: filePath, resourceLimits: { maxOldGenerationSizeMb: 512 } });
+const parseExcel = (file) => new Promise((resolve, reject) => {
+  const reader = new Worker(require.resolve('./excelReader'), { workerData: file, resourceLimits: { maxOldGenerationSizeMb: 512 } });
   const timer = setTimeout(() => reader.terminate(), 20_000);
   reader.once('message', resolve);
   reader.once('error', (err) => reject(/OUT_OF_MEMORY|BUFFER_TOO_LARGE/.test(err.code) ? new HttpError(400, TOO_LARGE) : err));

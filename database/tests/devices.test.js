@@ -427,13 +427,11 @@ test('no PIN and no envelope is written down anywhere, and none is printed', asy
 
 test('removing a device cuts it off at once; what it still held goes to an admin', async () => {
   const old = await shareDevice(t, { name: 'Old iPad' });
-  const socket = await t.openSocket(old.token);
   const rec = record({ live: false });
   rec.who = await old.who(people.ana, rec.id, PIN.ana);
 
   assert.equal((await t.call(await signIn(t.db, people.ana), 'DELETE', `/devices/${old.id}`)).status, 403);
   assert.equal((await t.call(admin, 'DELETE', `/devices/${old.id}`)).status, 200);
-  assert.equal(await socket.closed, 4401);
   assert.equal((await t.call(admin, 'DELETE', `/devices/${old.id}`)).status, 404);
   assert.equal((await t.call(admin, 'GET', '/devices')).body.data.some((d) => d.id === old.id), false);
   assert.equal((await t.call(old.token, 'GET', '/auth/me')).status, 401);

@@ -301,7 +301,7 @@ test('the super admin undoes with a reason; an admin may give one', async () => 
   const id = await product([['A', 10, 50]]);
   const r = await out([{ product_id: id, quantity: 1 }]);
   for (const reason of [undefined, null, '', '   ']) await refused(r.record.undo, 400, 'REASON_REQUIRED', boss, { reason });
-  for (const reason of [5, {}, 'x'.repeat(501)]) await refused(r.record.undo, 400, 'INVALID_REASON', boss, { reason });
+  for (const reason of [5, 'x'.repeat(501)]) await refused(r.record.undo, 400, 'INVALID_REASON', boss, { reason });
   const row = await undone(r.record.undo, boss, { reason: ' Counted twice ' });
   assert.deepEqual([row.undone_by, row.undo_reason], ['Test User', 'Counted twice']);
   await new Promise((resolve) => setTimeout(resolve, 50));

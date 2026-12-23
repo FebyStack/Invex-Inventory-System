@@ -4,6 +4,7 @@ const { authenticate } = require('../middleware/authMiddleware');
 const { requireAssignedLocation } = require('../middleware/roleMiddleware');
 const { submitOnce } = require('../middleware/submitOnce');
 const { asPerson } = require('../middleware/asPerson');
+const { readJson } = require('../middleware/readInput');
 const { requireCan } = require('../src/utils/capabilities');
 const productController = require('../controllers/productController');
 const adjustmentController = require('../controllers/adjustmentController');
@@ -13,7 +14,7 @@ router.use(authenticate, requireAssignedLocation, requireCan('records.view'));
 
 // app.js mounts these routes before its own body parser, so nothing is read before the person is known to be allowed.
 // Two photos with their small copies fit in 6 MB.
-const readPhotos = express.json({ limit: '6mb' });
+const readPhotos = readJson('6mb');
 
 // GET    /api/products              (with optional ?search, ?category_id, ?supplier_id)
 router.get('/', asyncHandler(productController.getAllProducts));
@@ -43,7 +44,7 @@ router.post('/', requireCan('products.edit'), readPhotos, submitOnce, asyncHandl
 router.put('/:id', requireCan('products.edit'), readPhotos, asyncHandler(productController.updateProduct));
 
 // PUT    /api/products/:id/barcodes/:barcodeId/pack-size  (how many are inside; staff only while nobody has said)
-router.put('/:id/barcodes/:barcodeId/pack-size', express.json(), asPerson((req) => `pack:${req.params.barcodeId}`), requireCan('stock.move'), asyncHandler(productController.setPackSize));
+router.put('/:id/barcodes/:barcodeId/pack-size', readJson(), asPerson((req) => `pack:${req.params.barcodeId}`), requireCan('stock.move'), asyncHandler(productController.setPackSize));
 
 // DELETE /api/products/:id
 router.delete('/:id', requireCan('products.edit'), asyncHandler(productController.deleteProduct));

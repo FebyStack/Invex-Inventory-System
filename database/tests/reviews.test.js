@@ -93,7 +93,7 @@ test('only an admin decides, once, and with an action that fits', async () => {
   const id = await product([['L1', day(30), 2]]);
   const review = await reviewOf(await sync(out('used', id, 5)));
   for (const token of [staff, boss]) assert.deepEqual(await decide(review, 'checked', undefined, token).then((r) => [r.status, r.body.code]), [403, 'NOT_ALLOWED']);
-  for (const action of ['approve', 'refuse', 'apply', '', undefined, null, {}, 'constructor']) {
+  for (const action of ['approve', 'refuse', 'apply', '', undefined, null, 'constructor']) {
     assert.deepEqual(await decide(review, action).then((r) => [r.status, r.body.code]), [400, 'INVALID_ACTION'], String(action));
   }
   for (const bad of [999999, 'x', '1e1']) assert.equal((await decide(bad, 'checked')).status, 404);

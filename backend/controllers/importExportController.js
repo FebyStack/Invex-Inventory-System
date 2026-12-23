@@ -1,6 +1,5 @@
 const path = require('path');
 const { createHash } = require('crypto');
-const fs = require('fs');
 const csvHelper = require('../src/utils/csvHelper');
 const excelHelper = require('../src/utils/excelHelper');
 const productModel = require('../models/productModel');
@@ -12,7 +11,7 @@ const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
-const { isDate, printable, MAX_INT, MAX_PRICE } = require('../src/utils/input');
+const { isDate, cleanText, MAX_INT, MAX_PRICE } = require('../src/utils/input');
 const { normaliseStrength } = require('../src/utils/strength');
 const { MAX_QUANTITY } = require('../services/records/stock');
 const { MAX_ROWS, isEmpty } = require('../src/utils/importLimits');
@@ -142,17 +141,16 @@ const importProducts = async (req, res, next) => {
     return res.status(400).json({ success: false, message: 'Please upload a CSV or Excel file' });
   }
 
-  const filePath = req.file.path;
   const fileExtension = path.extname(req.file.originalname).toLowerCase();
   let parsed;
   let file;
 
   try {
-    file = createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+    file = createHash('sha256').update(req.file.buffer).digest('hex');
     if (fileExtension === '.csv') {
-      parsed = csvHelper.parseCSV(filePath);
+      parsed = csvHelper.parseCSV(req.file.buffer);
     } else if (fileExtension === '.xlsx') {
-      parsed = await excelHelper.parseExcel(filePath);
+      parsed = await excelHelper.parseExcel(req.file.buffer);
     } else {
       return res.status(400).json({ success: false, message: 'Unsupported file format' });
     }
@@ -160,8 +158,6 @@ const importProducts = async (req, res, next) => {
     return res
       .status(400)
       .json({ success: false, message: parseError instanceof HttpError ? parseError.message : 'Error parsing file', error: parseError.message });
-  } finally {
-    try { fs.unlinkSync(filePath); } catch { /* ignore */ }
   }
 
   if (parsed.count === 0) {
@@ -325,7 +321,7 @@ const commitImportedProducts = async (req, res, next) => {
 
 // Helper for exporting
 const sendExportFile = async (res, rows, format, filenameBase) => {
-  const data = rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, v]) => [key, typeof v === 'string' ? printable(v) : v])));
+  const data = rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, v]) => [key, typeof v === 'string' ? cleanText(v) : v])));
   if (format === 'xlsx') {
     const buffer = await excelHelper.toExcel(data);
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.xlsx"`);

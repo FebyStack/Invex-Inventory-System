@@ -1,5 +1,4 @@
 // Reads an Excel file for parseExcel (excelHelper.js), in a thread of its own: { headers, rows: [{ row, cells }], count } of the first sheet.
-const fs = require('node:fs');
 const { inflateRawSync } = require('node:zlib');
 const { parentPort, workerData } = require('node:worker_threads');
 const ExcelJS = require('exceljs');
@@ -44,7 +43,7 @@ const cellValue = (cell) => {
 };
 
 (async () => {
-  const file = fs.readFileSync(workerData);
+  const file = Buffer.from(workerData);
   checkSize(file);
   const workbook = new ExcelJS.Workbook();
   // Rules for typing: exceljs writes them out for every cell they are for, up to a whole sheet.

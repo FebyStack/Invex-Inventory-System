@@ -78,7 +78,7 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       proxy: {
         '/api': { target: backendOrigin, changeOrigin: true },
-        '/ws': { target: backendOrigin, ws: true, changeOrigin: true },
+        '/ws': { target: backendOrigin, ws: true }, // with its own Host: the server compares it with the page
         '/uploads': { target: backendOrigin, changeOrigin: true },
       },
     },

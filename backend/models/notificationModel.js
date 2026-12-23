@@ -43,7 +43,7 @@ const retitle = (key, title) => query('UPDATE invex.notifications SET title = $2
 
 /**
  * Close every alert whose problem is gone (`activeKeys` = the dedup keys the scan just found): it leaves the bell, the
- * row stays as history, and its dedup_key is freed so the same problem coming back is a new alert. Returns their ids.
+ * row stays as history, and its dedup_key is freed so the same problem coming back is a new alert. Returns their ids and sites.
  * A restock alert is not found by the scan: it stays as long as its site has something to order.
  */
 async function resolveMissing(activeKeys) {
@@ -51,10 +51,10 @@ async function resolveMissing(activeKeys) {
     `UPDATE invex.notifications SET dedup_key = 'resolved:' || id, updated_at = CURRENT_TIMESTAMP
       WHERE dedup_key <> ALL($1::text[]) AND dedup_key NOT LIKE 'resolved:%'
         AND (type <> 'RESTOCK' OR NOT EXISTS (SELECT 1 FROM invex.fn_restock(location_id) r WHERE r.state <> 'ordered'))
-      RETURNING id`,
+      RETURNING id, location_id`,
     [activeKeys]
   );
-  return result.rows.map((r) => r.id);
+  return result.rows;
 }
 
 // What `$1` (a person's id) has not read yet. `$2` keeps to one site's alerts, null means every site; the restock ones are

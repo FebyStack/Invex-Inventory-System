@@ -35,7 +35,7 @@ test('the app refuses an unusual site number before any route, signed in or not'
     assert.deepEqual(await call('POST', '/adjustments', { [key]: '1_0' }), [400, 'INVALID_SITE'], key);
     assert.deepEqual(await call('GET', `/transfers?${key}=1_0`), [400, 'INVALID_SITE'], key);
   }
-  assert.deepEqual(await call('GET', '/transfers?location_id=1&location_id=10'), [400, 'INVALID_SITE']);
+  assert.deepEqual(await call('GET', '/transfers?location_id=1&location_id=10'), [400, 'INVALID_REQUEST']);
   assert.equal((await call('GET', '/transfers?location_id=1'))[0], 401); // a plain number goes on to the sign-in check
 });
 

@@ -21,9 +21,9 @@ did what.
 | API | Express 4, JSON, mounted under `/api` |
 | Database | PostgreSQL, schema `invex`, driver `pg` with a connection pool |
 | Sign-in | Sessions in `invex.sessions`; passwords checked by Supabase Auth or against the bcrypt hash |
-| Realtime | WebSocket at `/ws` (`ws` package), access token passed as `?token=` |
+| Realtime | WebSocket at `/ws` (`ws` package), from the app's own page only. The access token goes as the second subprotocol (`invex`, token), so no log of addresses keeps it; `?token=` still works for an app that was not updated yet. Not for shared devices |
 | Frontend | React, Vite and TypeScript in `frontend/`, built to `frontend/dist` |
-| Files | Multer uploads; CSV and Excel import/export with Papaparse and ExcelJS |
+| Files | Multer uploads, kept in memory and never on disk; CSV and Excel import/export with Papaparse and ExcelJS |
 | Email | Nodemailer, optional. Without SMTP settings the alerts stay in the app |
 | Push | `web-push`, optional: without VAPID keys only the bell |
 | PDFs, QR codes | `pdfkit` with IBM Plex Sans (`backend/assets/fonts`), `zxing-wasm` |
@@ -35,6 +35,9 @@ did what.
    `GET /api/health` through without an access token. Everything else is 401.
 2. `authenticate` reads the session, the person, their role and their site from the database on every request, so a
    change works at once. `req.user` has `id, username, role, location_id, capabilities`.
+   Then `backend/middleware/limits.js`: how often one person or shared device may ask for what costs much, and how many
+   reports and files are made at the same time. 429 `TOO_MANY_REQUESTS` with `retry_after_seconds`; the app sends waiting
+   records again by itself. One person also gets at most half of the database connections (`takeShare` in `db.js`).
 3. `requireCan('<capability>')` on the route: 403 `NOT_ALLOWED`.
 4. The controller validates, then `scopeLocation(req, res, id)` holds staff to their own site: 403
    `LOCATION_FORBIDDEN`. A single record of another site is 404 (`seesSite`).
@@ -42,7 +45,14 @@ did what.
    says BEGIN and COMMIT.
 6. Bodies are at most 100 KB. `/api/sync`, `/api/products` and `/api/scan` are mounted before the shared parser and sign the
    person in first: 500 KB for records, 6 MB for the three product routes that take photos, 3 MB for the photo of a scan.
-7. The answer is `{ success, data }` or `{ success: false, message, code? }`. Throw `HttpError(status, message)` for an
+   `backend/middleware/readInput.js` looks at every query and body once, before the route: one value where one belongs, days
+   that exist, no control characters. A new field that is a list or an object is named in its `COMPOUND`. Records from
+   devices are cleaned instead (`syncService`), never refused for this.
+7. Every answer carries the headers of `backend/middleware/securityHeaders.js`. Its content policy lists all that the app
+   may load; the fonts are the app's own files (`frontend/public/fonts`). Something from another address needs a line there.
+8. A query without an answer is given up after 35 seconds and its connection thrown away (`backend/src/config/db.js`); the
+   database stops one itself after 30. A job that needs longer says so for that query.
+9. The answer is `{ success, data }` or `{ success: false, message, code? }`. Throw `HttpError(status, message)` for an
    expected failure.
 
 ## 4. Roles
@@ -89,11 +99,12 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 - Wrong passwords are counted in `invex.sign_in_tries`: 5 in 15 minutes for one account from one address, 30 for all
   accounts from one address. Then 429 `TOO_MANY_TRIES` for 15 minutes. A new password ends the wait of that account, not that of
   the address. The address is right only when `TRUST_PROXY`
-  matches the number of proxies in front of the server.
+  is exactly the number of proxies in front of the server: too high and anyone can make up their address, too low and all
+  people share one.
 - There is no sign-up. Accounts are disabled (`users.disabled_at`), never deleted.
 - **Shared devices.** `POST /api/devices` ends the admin's session in that browser and starts one of the device (`sessions.device_id`,
   no person). `req.user` then has `id: null`, `device`, one site and what staff may do, and only the routes listed in
-  `authMiddleware.js` answer. Ask `everySite(user)`, never `can(role, 'sites.all')`: a device never sees another site.
+  `authMiddleware.js` answer; no live alerts and no push. Ask `everySite(user)`, never `can(role, 'sites.all')`: a device never sees another site.
 - **Who did it** comes as `who`: a person and their PIN in an envelope that fits one request (`pinBox.js`). `pinService.check`
   opens it, counts wrong tries on `users` outside the transaction of the save (a refused save keeps the count) and gives back the
   person; `asPerson` does this for the routes, `syncService` for records. A PIN is never returned, logged or saved in clear.
@@ -182,7 +193,7 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   date cells. What looks wrong (`warnings`) is saved only when the person ticked it. The levels go to the site of the row.
 - **The hourly message** (`backend/services/restockService.js`, looked at every minute): whoever inserts the row of a site and hour in
   `restock_sends` sends it, so two servers send once, and a server that stops half way does not repeat it.
-- **Push** (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address
+- **Push** names no site: the message is read on a locked screen. It (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address
   or a key. A message has a number and a link, never a product.
 - **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. A label for a box that is in stock already
   (`in_stock` when it is made) adds nothing, and is refused for more pieces than its lot has without a label. Its row is locked after
@@ -198,7 +209,7 @@ with `NODE_ENV=development`. `database/tests/access.test.js` checks every route 
 
 ## 9. Conventions
 
-- Branch, then a pull request into `main`; Febriel reviews.
+- Branch, then a pull request into `main`; the project owner reviews.
 - SQL objects are always written with the schema: `invex.products`. New names use `fn_`, `sp_`, `trg_`, `vw_`.
 - Never edit an applied migration; add the next one. Each can run twice without error, but after 019 no older one may
   run again. Apply with `psql -v ON_ERROR_STOP=1 -d <database> -f database/migrations/<file>.sql`.

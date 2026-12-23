@@ -1,4 +1,3 @@
-const fs = require('fs');
 const Papa = require('papaparse');
 const { rowKeeper, header, checkColumns } = require('./importLimits');
 
@@ -6,8 +5,8 @@ const { rowKeeper, header, checkColumns } = require('./importLimits');
  * Reads a CSV file: { headers, rows: [{ row, cells: { header: text } }], count } (rowKeeper). `row` is its number in the
  * file. Every cell stays the text it is: 00123 is no number here. Cells beyond the last column are together in `__parsed_extra`.
  */
-const parseCSV = (filePath) => {
-  const text = fs.readFileSync(filePath, 'utf8');
+const parseCSV = (file) => {
+  const text = file.toString('utf8');
   const { data: [first = []], meta: { delimiter } } = Papa.parse(text, { preview: 1 });
   checkColumns(first.length);
   const { kept, add } = rowKeeper();

@@ -1,5 +1,5 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
-const { pool, actor, setActor } = require('../config/db');
+const { pool, isStuck, actor, setActor, takeShare } = require('../config/db');
 
 /**
  * An expected failure with a ready HTTP answer, e.g. `throw new HttpError(404, 'Batch not found.')`.
@@ -47,13 +47,23 @@ const claimSubmission = async (client, { userId, deviceId, key, hash }) => {
  *    outside the transaction and takes a second connection (the pool is small on the shared database).
  */
 const withTransaction = async (work) => {
+  // Whoever sent the request becomes the author of every audit row this transaction writes.
+  const who = actor.getStore();
+  const giveBack = await takeShare(who);
+  try {
+    // What `work` asks outside of the transaction must not wait for a place that this transaction has.
+    return await (who ? actor.run({ ...who, holds: true }, run, work, who) : run(work));
+  } finally {
+    giveBack();
+  }
+};
+
+const run = async (work, who) => {
   const client = await pool.connect();
   const sent = submission.getStore();
   let rollbackError;
   try {
     await client.query('BEGIN');
-    // Whoever sent the request becomes the author of every audit row this transaction writes.
-    const who = actor.getStore();
     if (who) await setActor(client, who);
     if (sent && !sent.saved) await claimSubmission(client, sent);
     const result = await work(client);
@@ -61,10 +71,13 @@ const withTransaction = async (work) => {
     if (sent) sent.saved = true;
     return result;
   } catch (err) {
-    try {
-      await client.query('ROLLBACK');
-    } catch (e) {
-      rollbackError = e;
+    if (isStuck(err)) rollbackError = err;
+    else {
+      try {
+        await client.query('ROLLBACK');
+      } catch (e) {
+        rollbackError = e;
+      }
     }
     // trg_site_open (migration 024): something was on its way to a site that was deleted meanwhile.
     if (err.code === 'SITE1') throw new HttpError(400, 'That site was deleted, so nothing can be added there. Choose another site.', { code: 'INVALID_SITE' });

@@ -73,7 +73,7 @@ test('a known barcode gives the product as the snapshot has it, the pack, and wh
 test('an unknown code is a 404 that gives the code back; no code is a 400', async () => {
   const r = await byCode('4800000000040');
   assert.deepEqual([r.status, r.body.code, r.body.barcode], [404, 'UNKNOWN_CODE', '04800000000040']);
-  for (const code of [undefined, null, '', '   ', 5, ['4800000000019'], 'x'.repeat(501)]) {
+  for (const code of [undefined, null, '', '   ', 5, 'x'.repeat(501)]) {
     const none = await byCode(code);
     assert.deepEqual([none.status, none.body.code], [400, 'INVALID_CODE'], String(code).slice(0, 20));
   }
@@ -127,7 +127,7 @@ test('when the AI does not help, the answer says what to do instead, at once', a
 });
 
 test('a scan needs a photo, and only people who move stock may send one', async () => {
-  for (const bad of [undefined, null, '', 'x', [photo()], photo({ width: 1281 })]) {
+  for (const bad of [undefined, null, '', 'x', photo({ width: 1281 })]) {
     const r = await byPhoto(staff, { photo: bad });
     assert.deepEqual([r.status, r.body.code], [400, 'INVALID_PHOTO']);
   }

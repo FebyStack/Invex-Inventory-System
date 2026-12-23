@@ -269,3 +269,66 @@ test('an edit of a supplier, a category, a site or a product changes what was se
     if (path !== '/locations' && path !== '/products') await refused(token, 'PUT', url, { name: ' ' });
   }
 });
+
+test('a list or an object where one value belongs, and a day that does not exist, are refused everywhere', async () => {
+  const one = async (method, url, body) => assert.match((await refused(admin, method, url, body)).body.message, /must be one value|only once|Choose a real/, `${method} ${url} ${JSON.stringify(body)}`);
+  for (const url of ['/products?search=1&search=2', '/products?search[toString]=1', '/records?kind[]=stock_in', '/reports/dashboard?days=1&days=2', '/users?x=1&x=2', '/labels.pdf?ids=1&ids=2']) await one('GET', url);
+  for (const url of ['/orders?date_from=2026-02-30', '/audit-logs?start_date=0000-00-00', '/activity-logs?end_date=2026-13-01', '/transfers?date_to=soon', '/records?from=2027-02-29']) await one('GET', url);
+  for (const odd of [{ toString: 1 }, { a: 1 }, ['a'], [[]], {}]) {
+    await one('POST', '/categories', { name: 'Odd', color: odd });
+    await one('POST', '/users', { username: 'odd', full_name: 'Odd', password: PASSWORD, role: odd });
+    await one('POST', '/products', { ...bodies()['/products'], sku: odd });
+    await one('POST', '/import/products/commit', { rows: [{ name: odd }] });
+    await one('DELETE', '/push/subscribe', { endpoint: odd });
+    await one('POST', '/scan/code', { code: odd, location_id: t.ids.storeA });
+  }
+  await one('POST', '/restock/ordered', { product_id: t.ids.widget, location_id: t.ids.storeA, quantity: 1, expected_date: '2027-02-30' });
+  assert.equal((await t.call(null, 'POST', '/auth/login', { username: { toString: 1 }, password: 'x' })).status, 400);
+  assert.equal((await t.call(admin, 'GET', '/activity-logs?offset=99999999999999999999')).status, 200);
+  let deep = 'x';
+  for (let i = 0; i < 5000; i += 1) deep = { who: deep };
+  await one('POST', '/categories', { name: 'Deep', who: deep });
+});
+
+test('characters no text needs are taken out of what is saved; line breaks stay', async () => {
+  const dirt = '\u0000\u000b\u001d\ufffe\uffff\ud800';
+  const { body } = await t.call(admin, 'POST', '/categories', { name: `Cl${dirt}ean`, description: `one\r\ntwo\t3 ñ 👩‍⚕️${dirt}` });
+  assert.deepEqual([body.data.name, body.data.description], ['Clean', 'one\r\ntwo\t3 ñ 👩‍⚕️']);
+  assert.equal((await t.call(admin, 'GET', `/products?search=WID%00${encodeURIComponent('\ufffe')}GET`)).body.data[0].name, 'WIDGET');
+
+  const id = `dirty-${'x'.repeat(16)}`;
+  const record = { id, kind: 'stock_out', location_id: t.ids.storeA, made_at: new Date().toISOString(), live: true, v: 1,
+    data: { reason: 'other', note: `half${dirt}\nbox`, items: [{ product_id: t.ids.widget, quantity: 1 }], [`o${dirt}dd`]: { toString: 1 } } };
+  const sent = await t.call(staff, 'POST', '/sync', { device_time: new Date().toISOString(), waiting: 0, records: [record] });
+  assert.ok(['saved', 'review'].includes(sent.body.results[0].status), sent.text);
+  const { rows: [row] } = await t.db.query('SELECT notes FROM invex.orders ORDER BY id DESC LIMIT 1');
+  assert.match(row.notes, /half\nbox/);
+});
+
+test('a small body that unpacks to something huge is refused at the limit of its route', async () => {
+  const { gzipSync } = require('node:zlib');
+  const huge = gzipSync(Buffer.alloc(200 * 1024 * 1024, 32));
+  const routes = [['POST', '/auth/login'], ['POST', '/categories'], ['POST', '/sync'], ['POST', '/sync/handover'], ['POST', '/products'], ['PUT', `/products/${t.ids.widget}`],
+    ['POST', '/products/read-photos'], ['PUT', `/products/${t.ids.widget}/barcodes/1/pack-size`], ['POST', '/scan/code'], ['POST', '/scan/photo'], ['POST', '/import/products/commit'], ['POST', '/ask']];
+  const start = process.memoryUsage().rss;
+  for (const [method, url] of routes) {
+    for (const type of ['application/json', 'application/x-www-form-urlencoded']) {
+      const r = await t.call(admin, method, url, huge, { 'Content-Type': type, 'Content-Encoding': 'gzip' });
+      assert.ok(type === 'application/json' ? r.status === 413 : r.status < 500, `${method} ${url} ${type} -> ${r.status}`);
+    }
+  }
+  assert.ok(process.memoryUsage().rss - start < 150 * 1024 * 1024);
+
+  const ExcelJS = require('exceljs');
+  const upload = async (text) => {
+    const book = new ExcelJS.Workbook();
+    book.addWorksheet('Data').addRows([['name', 'unit_of_measure', 'unit_price'], [text, 'pcs', 1]]);
+    const body = new FormData();
+    body.append('file', new Blob([await book.xlsx.writeBuffer()]), 'p.xlsx');
+    const r = await t.page('/api/import/products', { method: 'POST', headers: { Authorization: `Bearer ${admin}` }, body });
+    return [r.status, (await r.json()).message];
+  };
+  assert.deepEqual(await upload('Gauze'), [200, 'Parsed 1 row.']);
+  const [status, message] = await upload('a'.repeat(30_000_000));
+  assert.deepEqual([status, /too large to read/.test(message)], [400, true]);
+});

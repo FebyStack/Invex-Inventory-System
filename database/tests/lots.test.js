@@ -295,6 +295,16 @@ test('pieces an admin takes off by hand come from the lot the admin says, and no
   assert.deepEqual(await lots(id), { OLD: [day(10), 3], NEW: [day(200), 16] });
 });
 
+test('a long lot name is not cut in the middle of a character', async () => {
+  const long = `${'x'.repeat(36)}\u{1F600}yz`;
+  const id = await product([[long, 300, 1]]);
+  assert.equal((await send('stock_in', { items: [{ product_id: id, quantity: 2, lot: long, expiry: day(40) }] }, { live: false })).status, 'review');
+  const cut = `${'x'.repeat(36)}\u{1F600} (${day(40)})`;
+  assert.deepEqual(await lots(id), { [long]: [day(300), 1], [cut]: [day(40), 2] });
+  // The database cuts it the same way: it is one lot.
+  assert.equal((await one('SELECT invex.fn_lot_for($1, $2, $3, $4) AS lot', [id, ids.storeA, long, day(40)])).lot, await lotId(id, cut));
+});
+
 // ---- switching tracking on ----
 
 test('switching tracking on puts the pieces of each site in a lot without a date, and that can be finished', async () => {

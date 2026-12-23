@@ -24,7 +24,7 @@ function usedLabel(line, live) {
 }
 
 /** What a lot is called when its name is taken by one with another date (invex.fn_lot_for in migration 024 does the same). */
-const datedName = (name, expiry) => `${name.slice(0, 37).toWellFormed()} (${expiry})`;
+const datedName = (name, expiry) => `${[...name].slice(0, 37).join('')} (${expiry})`;
 
 /**
  * The lot of this name and date, else an empty one of that name, which takes the date, else one with another date.

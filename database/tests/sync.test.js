@@ -569,6 +569,25 @@ test('a lot that was deleted comes back with only the new pieces', async () => {
   assert.deepEqual(await lots(id), { LX1: 2 });
 });
 
+test('a lot without pieces takes the date of what comes in, live and later', async () => {
+  const id = await product([['LX1', day(100), 1], ['LX2', day(300), 0]]);
+  const right = await save(received([{ product_id: id, quantity: 4, lot: 'lx2', expiry: day(200) }]));
+  assert.deepEqual([right.status, right.record.items[0].lots], ['saved', [{ lot: 'LX2', expiry: day(200), quantity: 4 }]]);
+  assert.equal((await one(`SELECT expiry_date::text AS d FROM invex.product_batches WHERE product_id = $1 AND batch_no = 'LX2'`, [id])).d, day(200));
+
+  await save(used([{ product_id: id, quantity: 1, lot: 'LX1' }]));
+  const r = await save(received([{ product_id: id, quantity: 2, lot: 'LX1', expiry: day(50) }], later));
+  assert.deepEqual([r.status, r.record.items[0].lots], ['saved', [{ lot: 'LX1', expiry: day(50), quantity: 2 }]]);
+  assert.deepEqual(await lots(id), { LX1: 2, LX2: 4 });
+
+  // Pieces that come in with the same record count too: the second date is another lot.
+  await save(used([{ product_id: id, quantity: 2, lot: 'LX1' }]));
+  const both = [{ product_id: id, quantity: 1, lot: 'LX1', expiry: day(60) }, { product_id: id, quantity: 1, lot: 'LX1', expiry: day(70) }];
+  await refused(received(both), 'LOT_DATE_DIFFERS');
+  await save(received(both, later));
+  assert.deepEqual(await lots(id), { LX1: 1, [`LX1 (${day(70)})`]: 1, LX2: 4 });
+});
+
 test('two deliveries of a new lot at the same moment make one lot', async () => {
   const id = await product([]);
   await Promise.all(Array.from({ length: 6 }, () => save(received([{ product_id: id, quantity: 2, lot: 'LX1', expiry: day(100) }]))));

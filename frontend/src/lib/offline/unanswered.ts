@@ -1,32 +1,42 @@
+import { isLeaving } from '@/lib/session';
 import { read, write, type Note } from './waiting';
 
 // In a browser on an iPhone or iPad a list is sent at once and never waits (lib/homeScreen.ts). When no answer comes,
-// nobody knows whether Invex has it. Its number is kept here, also when the page is loaded again, until Invex was asked
-// what became of it (sync.ts, settleLists).
+// nobody knows whether Invex has it. So its number is kept here from before it is sent until somebody was told what
+// became of it: whatever happens to the page meanwhile, Invex is asked (sync.ts, settleLists) and it is said once.
 
-/** `list`: the kind of record and the site, as the key of its draft. `who`: the person who entered their PIN, on a shared device. */
-export type SentList = { id: string; owner: number; list: string; who: { id: number; name: string } | null; made_at: string; title: string; lines: string[] };
+/** `who`: the person who entered their PIN, on a shared device. */
+export type SentList = { id: string; owner: number; kind: string; site: number; who: { id: number; name: string } | null; made_at: string; title: string; lines: string[] };
+/** On a list on the screen that was given to Invex. True: it is on its way. Else no answer came, and `data` is what was sent, whatever is on the list now. */
+export type Sent = true | (SentList & { data: string });
 
 const KEY = 'invex_unanswered';
-const all = () => read<SentList[]>(KEY) ?? [];
-const keep = (lists: SentList[]) => write(KEY, lists.length && lists);
+let unkept: SentList[] = []; // the browser did not take these: known as long as Invex is open
+const kept = () => read<SentList[]>(KEY) ?? [];
+const all = () => [...kept(), ...unkept];
 
 export const unansweredOf = (owner: number) => all().filter((l) => l.owner === owner);
-export const keepList = (list: SentList) => keep([...all(), list]);
-/** True for whoever is first: another tab may have asked at the same moment. */
+export const isKept = (id: string) => all().some((l) => l.id === id);
+export const keepList = (list: SentList) => { if (!write(KEY, [...kept(), list])) unkept.push(list); };
+/** Somebody was told. Not when the app is about to start again: nobody sees what is on the screen then. */
 export function forget(id: string) {
-  const lists = all();
-  keep(lists.filter((l) => l.id !== id));
-  return lists.some((l) => l.id === id);
+  if (isLeaving() || !isKept(id)) return;
+  const rest = kept().filter((l) => l.id !== id);
+  write(KEY, rest.length && rest);
+  unkept = unkept.filter((l) => l.id !== id);
 }
 
-/** What to say about a list that is no longer on the screen as it was sent. */
-export const outcomeNote = (sent: SentList, saved: boolean, when: string): Omit<Note, 'id'> => ({
-  owner: sent.owner, lines: sent.lines, ...(saved && { saved: sent }),
-  title: `${sent.who ? `The list of ${sent.who.name}` : 'Your list'} ${saved ? 'is saved' : 'was not saved'}`,
-  text: `${sent.title}, ${when}. ${saved ? 'Invex did not answer in time, but it has this list. Enter only what is not in it.' : 'It did not reach Invex. Enter it again, unless you did that already.'}`,
-});
+/** What to say about a list that is no longer on the screen as it was sent. `here`: they can still enter something for its site. */
+export function outcomeNote({ owner, title, lines, ...list }: SentList, { status, message }: { status: string; message?: string }, when: string, here: boolean): Omit<Note, 'id'> {
+  const saved = status !== 'refused';
+  const next = !here ? 'It was for another site, so ask an admin to record what is missing.' : saved ? 'Enter only what is not in it.' : 'Enter it again, unless you did that already.';
+  return {
+    owner, lines, saved, list: { id: list.id, kind: list.kind, site: list.site, who: list.who, made_at: list.made_at },
+    title: `${list.who ? `The list of ${list.who.name}` : 'Your list'} ${saved ? 'is saved' : 'was not saved'}`,
+    text: `${title}, ${when}. ${saved ? 'Invex has this list.' : message ? `Invex did not take it: ${message}` : 'Invex does not have it.'} ${next}`,
+  };
+}
 
-/** The message that this person's list before the one on the screen is saved, when they began this one without knowing that: it may be the same. */
-export const maybeSame = (notes: Note[], list: string, started: number, who?: number) =>
-  notes.find((n) => n.saved && n.id > started && n.saved.list === list && n.saved.who?.id === who) ?? null;
+/** The unread message that a list of this person, of this kind and for this site, is saved: the one on the screen may be the same. */
+export const maybeSame = (notes: Note[], kind: string, site: number, who?: number) =>
+  notes.find(({ saved, list }) => saved && list?.kind === kind && list.site === site && list.who?.id === who) ?? null;

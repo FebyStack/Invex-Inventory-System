@@ -186,8 +186,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   When the database is busy the device gets `TRY_LATER` for that record, or 503 when it is gone, and sends it again.
 - **On the device** (`frontend/src/lib/offline/sync.ts`) a record that may have been sent is never called undone or removed; it is
   undone in Invex at the next connection. On an iPhone or iPad records wait only in Invex on the Home Screen, not in the browser.
-  There a list that got no answer keeps its id (`unanswered.ts`), and nothing else is saved before `POST /api/sync/settle` said
-  whether Invex has it. If it has not, that id is closed for good.
+  There a list is kept with its id (`unanswered.ts`) from before it is sent until somebody was told what became of it, and
+  nothing else is saved before `POST /api/sync/settle` said whether Invex has it. If it has not, that id is closed for good.
+  Every page that saves a list does it through `useSaveList.ts`.
 - **Write-offs.** Pieces reported damaged or expired stay in stock until an admin approves; then a stock adjustment takes
   them out. An admin's own are approved at once.
 - **Transfers** happen two ways: `POST /api/transfers` and an adjustment of type TRANSFER.

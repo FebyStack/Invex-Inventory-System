@@ -5,6 +5,7 @@ const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 
 const SRC = pathToFileURL(path.join(__dirname, '../../frontend/src/')).href;
+const frontend = (name) => require(require.resolve(name, { paths: [path.join(__dirname, '../../frontend')] }));
 const STAND_INS = {
   '@/components/Toast': 'export const toast = (text) => globalThis.toasts.push(text);',
   './env': "export const API_BASE = 'http://app.test/api';",
@@ -99,13 +100,15 @@ const DEVICES = {
 /**
  * A browser on `device` (see DEVICES) that is signed in with `cookie`, talking to the server on `port`:
  * - `net.lose` / `net.never`: how many of the next POSTs to /sync are saved without an answer / never arrive. `net.down`: nothing gets through. `net.asked`: every request.
- * - `load()`: opens the page, again too. Gives the app's modules: { sync, waiting, session }, and `draft(key, value)`: what stands on the scan page.
+ * - `net.meanwhile`: called once, while the next POST to /sync is on its way.
+ * - `load()`: opens the page, again too. Gives the app's modules: { sync, waiting, session, drafts, saveList }.
+ * - `show(component)`: draws a component that has only hooks, with React itself. Gives what takes it off the screen.
  * - `clear({ all })`: the browser throws away IndexedDB, or all it kept but the cookie.
  */
 function openBrowser(device, port, cookie) {
   const kept = new Map();
   const indexedDB = fakeIndexedDB();
-  const net = { lose: 0, never: 0, down: false, asked: [] };
+  const net = { lose: 0, never: 0, down: false, meanwhile: null, asked: [] };
   const define = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   const realFetch = globalThis.fetch.real ?? globalThis.fetch;
   const lost = () => { throw new TypeError('Failed to fetch'); };
@@ -115,6 +118,7 @@ function openBrowser(device, port, cookie) {
     net.asked.push(`${init.method ?? 'GET'} ${pathname.slice(4)}`);
     if (net.down) lost();
     const isSave = pathname === '/api/sync' && init.method === 'POST';
+    if (isSave && net.meanwhile) { const { meanwhile } = net; net.meanwhile = null; await meanwhile(); }
     if (isSave && net.never) { net.never -= 1; lost(); }
     const res = await realFetch(`http://127.0.0.1:${port}${pathname}${search}`, { ...init, cache: undefined, headers: { ...Object.fromEntries(new Headers(init.headers)), cookie } });
     if (isSave && net.lose) { net.lose -= 1; await res.arrayBuffer(); lost(); }
@@ -125,28 +129,28 @@ function openBrowser(device, port, cookie) {
   define('navigator', { onLine: true, ...DEVICES[device] });
   define('matchMedia', () => ({ matches: Boolean(DEVICES[device].standalone) }));
   define('BroadcastChannel', class { postMessage() {} });
-  define('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+  define('document', Object.assign(new EventTarget(), { visibilityState: 'visible', querySelectorAll: () => [] }));
   define('toasts', []);
 
   const load = async () => {
-    define('window', Object.assign(new EventTarget(), { location: { replace() {}, reload() {} } }));
+    define('window', Object.assign(new EventTarget(), { location: { replace() {}, reload() {} }, HTMLIFrameElement: class {} }));
     const page = `?page=${load.pages = (load.pages ?? openBrowser.pages ?? 0) + 1}`;
     openBrowser.pages = load.pages;
     const get = (file) => import(`${SRC}lib/${file}.ts${page}`);
-    const [sync, waiting, session, drafts] = await Promise.all([get('offline/sync'), get('offline/waiting'), get('session'), get('offline/drafts')]);
+    const [sync, waiting, session, drafts, saveList] = await Promise.all(['offline/sync', 'offline/waiting', 'session', 'offline/drafts', 'offline/useSaveList'].map(get));
     await sync.openDevice();
     await sync.syncNow();
-    /** What useDraft keeps, without drawing a page. */
-    const draft = async (name, value) => {
-      const react = await import(require.resolve('react', { paths: [path.join(__dirname, '../../frontend')] }));
-      const { renderToString } = (await import(require.resolve('react-dom/server', { paths: [path.join(__dirname, '../../frontend')] }))).default;
-      let change;
-      renderToString(react.default.createElement(() => { [, change] = drafts.useDraft(name, {}); return null; }));
-      change(() => value);
-    };
-    return { sync, waiting, session, draft };
+    return { sync, waiting, session, drafts, saveList };
   };
-  return { net, load, kept, clear: ({ all = false } = {}) => { indexedDB.clear(); if (all) kept.clear(); } };
+  const show = (component) => {
+    const { createElement } = frontend('react');
+    const { createRoot } = frontend('react-dom/client');
+    const { flushSync } = frontend('react-dom');
+    const root = createRoot(Object.assign(new EventTarget(), { nodeType: 1, nodeName: 'DIV', tagName: 'DIV', ownerDocument: document }));
+    flushSync(() => root.render(createElement(component)));
+    return () => flushSync(() => root.unmount());
+  };
+  return { net, load, show, kept, clear: ({ all = false } = {}) => { indexedDB.clear(); if (all) kept.clear(); } };
 }
 
 module.exports = { openBrowser, SRC };

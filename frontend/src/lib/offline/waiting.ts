@@ -13,14 +13,15 @@ export const isResting = ({ retry_at = 0 }: Pick<Entry, 'retry_at'>, now = Date.
 
 // Only words for a person, in the other storage of the browser. Without it the app still works.
 export const read = <T>(key: string): T | null => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
-export const write = (key: string, value: unknown) => { try { if (value) localStorage.setItem(key, JSON.stringify(value)); else localStorage.removeItem(key); } catch { /* full or blocked */ } };
+/** False: the browser did not take it. */
+export const write = (key: string, value: unknown) => { try { if (value) localStorage.setItem(key, JSON.stringify(value)); else localStorage.removeItem(key); return true; } catch { return false; /* full or blocked */ } };
 
 // ---- Messages ----
 
 const NOTES = 'invex_notes';
 const KEEP_MS = 14 * 24 * 60 * 60_000;
-/** `id` is when it was added. `saved`: it says that this list is in Invex (unanswered.ts). */
-export type Note = { id: number; owner: number; title: string; lines: string[]; text: string; saved?: SentList };
+/** `id` is when it was added. `list`: it says whether this one is saved (unanswered.ts). */
+export type Note = { id: number; owner: number; title: string; lines: string[]; text: string; saved?: boolean; list?: Pick<SentList, 'id' | 'kind' | 'site' | 'who' | 'made_at'> };
 let notes: Note[] | null = null;
 let shown: { from: Note[]; owner: number; notes: Note[] } | null = null;
 const listeners = new Set<() => void>();

@@ -41,7 +41,7 @@ exports.getExpiringBatches = async (req, res, next) => {
  */
 exports.getBatchById = async (req, res, next) => {
   try {
-    const batch = await batchModel.getBatchById(req.params.id);
+    const batch = await batchModel.getBatchById(requireId(req.params.id, 'lot'));
     if (!batch || !seesSite(req.user, batch.location_id)) {
       return res.status(404).json({ success: false, message: 'Batch not found.' });
     }

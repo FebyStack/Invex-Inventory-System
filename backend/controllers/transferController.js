@@ -41,7 +41,7 @@ exports.getAllTransfers = async (req, res, next) => {
  */
 exports.getTransferById = async (req, res, next) => {
   try {
-    const transfer = await transferModel.getTransferById(req.params.id);
+    const transfer = await transferModel.getTransferById(requireId(req.params.id, 'transfer'));
     if (!transfer || !seesSite(req.user, transfer.from_location_id, transfer.to_location_id)) {
       return res.status(404).json({ success: false, message: 'Transfer not found.' });
     }

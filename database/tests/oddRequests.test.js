@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { Client } = require('pg');
 const { signIn, DB } = require('./setup');
-const { start } = require('./api');
+const { start, routes } = require('./api');
 
 let t; let admin;
 before(async () => { t = await start(); admin = await signIn(t.db, t.ids.admin); });
@@ -29,6 +29,20 @@ test('a field name of 90,000 characters costs nothing', async () => {
   const r = await t.call(admin, 'POST', '/categories', { [`${'['.repeat(90_000)}\n`]: [1] });
   assert.deepEqual([r.status, r.body.message], [400, 'The value must be one value, not a list.']);
   assert.ok(process.cpuUsage(started).user < 500_000, `${process.cpuUsage(started).user} µs`);
+});
+
+test('a number in an address is only a number: what PostgreSQL would also read as 1 reaches no route', async () => {
+  const { rows: [before] } = await t.db.query('SELECT count(*) FILTER (WHERE is_deleted)::int AS deleted, min(id)::int AS first FROM invex.products');
+  assert.equal(before.first, 1);
+  for (const route of routes().filter((r) => /:id\b/.test(r))) {
+    const [method, path] = route.split(' ');
+    for (const id of ['0_1', '0x1', '+1', '%201']) {
+      const r = await t.call(admin, method, path.replace('/api', '').replace(':id', id).replace(/:\w+/g, '1'), method === 'GET' || method === 'DELETE' ? undefined : {});
+      assert.ok(r.status >= 400 && r.status < 500, `${route} ${id}: ${r.status} ${r.text}`);
+    }
+  }
+  const { rows: [after] } = await t.db.query('SELECT count(*) FILTER (WHERE is_deleted)::int AS deleted, min(id)::int AS first FROM invex.products');
+  assert.deepEqual(after, before);
 });
 
 test('a request that offers another protocol gets its ordinary answer', async () => {

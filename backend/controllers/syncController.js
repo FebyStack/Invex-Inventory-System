@@ -1,6 +1,7 @@
 const { createHash } = require('node:crypto');
 const syncService = require('../services/syncService');
 const snapshotModel = require('../models/snapshotModel');
+const reviewModel = require('../models/reviewModel');
 const sessionModel = require('../models/sessionModel');
 const userModel = require('../models/userModel');
 const deviceModel = require('../models/deviceModel');
@@ -84,6 +85,10 @@ async function handOverLeft(req, res) {
   const device = person ? null : toId(req.body.from_device_id);
   if (!(person ? await userModel.getUserById(person) : device && await deviceModel.exists(device))) {
     throw new HttpError(400, 'This person or device is not in Invex.', { code: 'INVALID_PERSON' });
+  }
+  // One request may name anybody, so there is a limit here as well. What does not fit stays on the device.
+  if (await reviewModel.leftBy(req.user) + records.length > sessionModel.HANDOVER.records) {
+    throw new HttpError(429, 'Too many records of others wait for an admin. An admin decides them on To review first, then the rest is sent.', { code: 'TOO_MANY_HELD' });
   }
   const from = person ? { id: person } : { id: null, device: { id: device } };
   return answer(res, await syncService.holdAll(from, records, req.body.device_time,

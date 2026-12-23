@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { toast } from '@/components/Toast';
-import { ApiError, apiFetch, apiJson, friendlyError, newSubmitKey, refreshSession } from '@/lib/api';
+import { ApiError, apiFetch, apiJson, friendlyError, MOVED_EVENT, newSubmitKey, refreshSession } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 import { needsHomeScreen } from '@/lib/homeScreen';
 import { isOnline } from '@/lib/online';
@@ -13,6 +13,7 @@ import {
 } from './db';
 import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
+import { openDrafts } from './drafts';
 import { answered, isUnanswered, sameRecord } from './unanswered';
 import { addNote, compareWaiting, isResting, notesOf, restUntil, type Note } from './waiting';
 
@@ -292,8 +293,9 @@ async function run(live?: Live) {
       const fresh = await fetchStock(siteId, state.snapshot?.site.id === siteId ? state.snapshot.etag : null);
       if (fresh) await keepStock(fresh);
     }
+    // Refused, for example because too much of others waits already: this device was in contact all the same.
+    if (!trouble || (trouble instanceof ApiError && trouble.status)) await markSynced();
     if (trouble) throw trouble;
-    await markSynced();
     void fetchPhotos();
   } catch (e) {
     // Moved to another site while this device was away: the new site comes with a new sign-in token (refreshSession
@@ -523,6 +525,21 @@ export async function signOut(deleting: Entry[] = []) {
   });
 }
 
+/** The lists on the screen are for the site this person belonged to until now, and are gone when the app starts again. */
+function tellListsGone() {
+  const { site, products } = state.snapshot ?? {};
+  for (const [key, draft] of openDrafts()) {
+    const { rows = [], expired = [] } = draft as { rows?: { product_id: number; quantity: string }[]; expired?: { product_id: number; quantity: string }[] };
+    if (!site || !rows.length && !expired.length) continue;
+    addNote({
+      owner: ownerId(),
+      title: `Your ${key.startsWith('stock_in') ? 'stock in' : 'stock out'} list was not saved`,
+      lines: [...rows, ...expired].map((r) => `${products!.find((p) => p.id === r.product_id)?.name ?? 'A product'}: ${r.quantity}`),
+      text: `You belong to another site now, and this list was for ${site.name}. If these pieces really moved there, ask an admin to record it.`,
+    });
+  }
+}
+
 function tick() {
   if (state.phase === 'opening') return;
   if (state.phase !== 'ready' || (!getUser() && endedUserId !== null)) void openDevice();
@@ -534,6 +551,7 @@ export const tryAgain = () => { set({ phase: 'opening' }); void openDevice(); };
 export function startOffline() {
   void openDevice();
   window.addEventListener('online', tick);
+  window.addEventListener(MOVED_EVENT, tellListsGone);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
   setInterval(tick, EVERY_MS);
 }

@@ -70,4 +70,10 @@ const refuseHeld = async (client, filter, { upTo, user_id, note }) => (await cli
     WHERE id IN (SELECT r.id FROM invex.stock_reviews r WHERE ${FILTER} AND r.id <= $6 ORDER BY r.id FOR UPDATE)`,
   [...filled({ ...filter, status: 'waiting', kind: 'held' }), upTo, user_id, note])).rowCount;
 
-module.exports = { statusAfter, insert, lock, decide, get, count, list, refuseHeld };
+/** How many records of others that `user` (a person or a shared device) handed over still wait for an admin. */
+const leftBy = async ({ id, device }) => (await query(
+  `SELECT count(*)::int AS n FROM invex.stock_reviews
+    WHERE status = 'waiting' AND kind = 'held' AND details->>'sent_by' IS NOT DISTINCT FROM $1::text AND ($1::text IS NOT NULL OR details->>'sent_by_name' = $2)`,
+  [id == null ? null : String(id), device?.name ?? null])).rows[0].n;
+
+module.exports = { statusAfter, insert, lock, decide, get, count, list, refuseHeld, leftBy };

@@ -36,7 +36,7 @@ exports.getAllAdjustments = async (req, res, next) => {
  */
 exports.getAdjustmentById = async (req, res, next) => {
   try {
-    const adjustment = await adjustmentModel.getAdjustmentById(req.params.id);
+    const adjustment = await adjustmentModel.getAdjustmentById(requireId(req.params.id, 'adjustment'));
     if (!adjustment || !seesSite(req.user, adjustment.location_id, adjustment.to_location_id)) {
       return res.status(404).json({ success: false, message: 'Adjustment not found.' });
     }
@@ -177,7 +177,7 @@ exports.getProductHistory = async (req, res, next) => {
   try {
     const scope = scopeLocation(req, res, req.query.location_id);
     if (!scope) return;
-    const history = await adjustmentModel.getProductHistory(req.params.id, scope.locationId);
+    const history = await adjustmentModel.getProductHistory(requireId(req.params.id, 'product'), scope.locationId);
     return res.json({ success: true, count: history.length, data: history });
   } catch (error) {
     return next(error);

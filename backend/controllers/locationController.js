@@ -182,7 +182,7 @@ exports.getInventoryMatrix = async (req, res, next) => {
 
 // What keeps a site from being deleted, as locationModel.countInUse names it: the words for one and for more, and what to do.
 const IN_USE = {
-  accounts: ['account', 'accounts', 'Move or disable the accounts on the Accounts page.'],
+  accounts: ['account', 'accounts', 'Move or disable the accounts under Staff (Accounts for a super admin).'],
   devices: ['shared iPad', 'shared iPads', 'Remove the shared iPads on the Shared iPads page.'],
   products: ['product in stock', 'products in stock', 'Ask an admin to transfer the stock or adjust it to 0.'],
   orders: ['open order', 'open orders', 'Ask an admin to cancel the open orders on the Restock page.'],

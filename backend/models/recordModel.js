@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const { tookAll } = require('./countModel');
 
 // Everything that changed the stock, as one list. Each row comes from one place (`source`, `row_id`):
 //   orders                   stock in, stock out, older transfers
@@ -47,11 +48,14 @@ const RECORDS = `
          min(r.decision_note) FILTER (WHERE r.status = 'undone')
     FROM invex.stock_reviews r WHERE r.kind = 'write_off' GROUP BY r.submission_id`;
 
+const SOURCE = `CASE r.source WHEN 'orders' THEN 'ORDER' WHEN 'transfers' THEN 'TRANSFER' WHEN 'stock_adjustments' THEN 'ADJUSTMENT' ELSE 'WRITE_OFF' END`;
+// `too_many`: see countModel.tookAll.
+const TOO_MANY = (product) => tookAll(product, 'r.location_id', SOURCE, `CASE r.source WHEN 'stock_reviews' THEN r.id ELSE r.row_id::text END`);
 // What was in record `r`. A correction shows what it added or took away; a write-off how far each lot is; a transfer what was
 // sent, by lot, and what of it arrived.
 const ITEMS = `
   SELECT COALESCE(jsonb_agg(jsonb_build_object('product_id', i.product_id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
-                    'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date, 'label_code', x.code)
+                    'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date, 'label_code', x.code, 'too_many', ${TOO_MANY('i.product_id')})
                   || CASE WHEN i.status IS NULL THEN '{}' ELSE jsonb_build_object('status', i.status) END
                   || CASE WHEN r.source = 'transfers' THEN jsonb_build_object('received', i.received) ELSE '{}' END ORDER BY i.id), '[]') AS items
     FROM (SELECT id, product_id, batch_id, label_id, quantity, short_quantity AS short, NULL AS status, NULL::int AS received FROM invex.order_items
@@ -85,14 +89,14 @@ const REST = `
              AND ((r.source = 'orders' AND h.details ->> 'rest_of' = r.row_id::text) OR (r.source = 'stock_reviews' AND h.submission_id = r.id)
                OR (r.source = 'transfers' AND h.transfer_id = r.row_id AND h.details ? 'partly' AND h.details ->> 'kind' = 'transfer_send'))) AS not_saved,
          (SELECT COALESCE(jsonb_agg(jsonb_build_object('kind', r.kind, 'id', o.id::text, 'reference_no', o.reference_no, 'items',
-                    (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', invex.fn_product_label(p.name, p.strength), 'quantity', i.quantity) ORDER BY i.id), '[]')
+                    (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', invex.fn_product_label(p.name, p.strength), 'quantity', i.quantity, 'too_many', ${tookAll('p.id', 'r.location_id', "'ORDER'", 'o.id')}) ORDER BY i.id), '[]')
                        FROM invex.order_items i JOIN invex.products p ON p.id = i.product_id WHERE i.order_id = o.id AND i.quantity > 0)) ORDER BY o.id), '[]')
             FROM invex.stock_reviews h JOIN invex.orders o ON o.id = h.order_id AND NOT o.is_deleted
            WHERE r.source = 'orders' AND h.kind = 'held' AND h.status = 'approved' AND h.details ->> 'rest_of' = r.row_id::text) AS saved_later`;
 
 /**
- * The records that match `where`, with names and items. `source`, `row_id` and `uncounted` (sent, and not received) are for the server
- * only. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
+ * The records that match `where`, with names and items. `source`, `row_id`, `uncounted` (sent, and not received) and `too_many` of an item
+ * are for the server only. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
  * it over for them.
  */
 const rowsOf = (where, page = '') => `

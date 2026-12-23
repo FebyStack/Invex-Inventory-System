@@ -397,7 +397,7 @@ async function ask({ user, question, history, choice, retry, rejected }) {
   }
 
   // Step 7: run the query; at most 50 rows, listed columns only.
-  const ctx = { args, locationId, product };
+  const ctx = { args, locationId, product, hide: closed.size > 0 };
   let found;
   try {
     found = await tool.run(ctx);

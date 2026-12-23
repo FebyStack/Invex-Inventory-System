@@ -4,7 +4,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { DB, rebuild, seed, connect, signIn } = require('./setup');
+const { correct, DB, rebuild, seed, connect, signIn } = require('./setup');
 
 Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
@@ -42,7 +42,6 @@ before(async () => {
   rebuild();
   db = await connect();
   ids = await seed(db);
-  ids.recount = (await one("SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'")).id;
   auditStart = (await one('SELECT COALESCE(MAX(id), 0)::int AS id FROM invex.audit_logs')).id;
 
   token = await signIn(db, ids.admin);
@@ -57,35 +56,17 @@ after(async () => {
   await pool.end();
 });
 
-test('POST /adjustments runs sp_adjust_stock and answers with the saved adjustment', async () => {
-  const body = { product_id: ids.widget, location_id: ids.storeA, reason_code_id: ids.recount };
-  const short = await api('POST', '/adjustments', { ...body, adjustment_type: 'DECREASE', quantity_change: 999 });
-  assert.equal(short.status, 400);
-  assert.equal(short.body.message, 'Insufficient stock at site. Available: 10, requested: 999.');
-
-  const done = await api('POST', '/adjustments', { ...body, adjustment_type: 'INCREASE', quantity_change: 3, notes: 'count' });
-  assert.equal(done.status, 201, JSON.stringify(done.body));
-  assert.deepEqual(
-    { type: done.body.data.adjustment_type, qty: done.body.data.quantity_change, user: done.body.data.user_id, notes: done.body.data.notes },
-    { type: 'INCREASE', qty: 3, user: ids.admin, notes: 'count' });
-  assert.ok(done.body.data.adjustment_date);
-  assert.equal(await stockAt(ids.widget, ids.storeA), 13);
-});
-
 test('undoing an adjustment answers 409, not 500, when the stock it added is already gone', async () => {
-  const added = await api('POST', '/adjustments', {
-    product_id: ids.empty, location_id: ids.storeA, reason_code_id: ids.recount, adjustment_type: 'INCREASE', quantity_change: 2,
-  });
-  assert.equal(added.status, 201, JSON.stringify(added.body));
+  const id = await correct(db, { product_id: ids.empty, location_id: ids.storeA, quantity_change: 2, user_id: ids.admin });
   const { body: { results: [used] } } = await api('POST', '/sync', { device_time: new Date().toISOString(), records: [{
     id: randomUUID(), kind: 'stock_out', location_id: ids.storeA, made_at: new Date().toISOString(), live: true,
     data: { reason: 'used', items: [{ product_id: ids.empty, quantity: 2 }] } }] });
   assert.equal(used.status, 'saved', JSON.stringify(used));
 
-  const r = await api('POST', `/records/correction/${added.body.data.id}/undo`, {});
+  const r = await api('POST', `/records/correction/${id}/undo`, {});
 
   assert.deepEqual([r.status, r.body.code], [409, 'ALREADY_USED']);
-  assert.equal((await one('SELECT is_deleted FROM invex.stock_adjustments WHERE id = $1', [added.body.data.id])).is_deleted, false);
+  assert.equal((await one('SELECT is_deleted FROM invex.stock_adjustments WHERE id = $1', [id])).is_deleted, false);
 });
 
 test('DELETE /products/:id runs sp_soft_delete_product', async () => {

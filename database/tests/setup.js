@@ -114,4 +114,14 @@ async function connect() {
   return db;
 }
 
-module.exports = { DB, ASK_DB, rebuild, seed, setStock, setLevels, signIn, addUser, connect, applyMigration };
+/**
+ * A correction as admins made them by hand before there were counts: those stay readable and can be undone. In the lot `batch_id`, or
+ * the one of `lot` and `expiry_date`. Returns its id.
+ */
+async function correct(db, { product_id, location_id, adjustment_type = 'INCREASE', quantity_change, user_id, notes = null, batch_id = null, lot, expiry_date }) {
+  const batch = expiry_date ? (await db.query('SELECT invex.fn_lot_for($1, $2, $3, $4) AS id', [product_id, location_id, lot ?? `EXP ${expiry_date}`, expiry_date])).rows[0].id : batch_id;
+  const { id: reason } = (await db.query("SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'")).rows[0];
+  return (await db.query('CALL invex.sp_adjust_stock($1, $2, $3, $4, $5, $6, $7, $8, NULL)', [product_id, location_id, adjustment_type, quantity_change, reason, user_id, notes, batch])).rows[0].p_adjustment_id;
+}
+
+module.exports = { correct, DB, ASK_DB, rebuild, seed, setStock, setLevels, signIn, addUser, connect, applyMigration };

@@ -3,7 +3,7 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { Client } = require('pg');
-const { addUser, signIn, setStock } = require('./setup');
+const { correct, addUser, signIn, setStock } = require('./setup');
 const { start } = require('./api');
 const { jpeg, side, photos } = require('./photos');
 
@@ -254,7 +254,7 @@ test('only an admin may send photos, and nothing large is read for anyone else',
   refused(await post({ notes: 'x'.repeat(6_300_000) }), 413, 'TOO_LARGE');
   // Every other route keeps its small limit.
   const wide = { note: 'x'.repeat(150_000) };
-  for (const [method, url] of [['POST', '/adjustments'], ['POST', '/scan/code'], ['PUT', `/products/${p.id}/barcodes/1/pack-size`], ['POST', '/categories']]) {
+  for (const [method, url] of [['POST', '/transfers/request'], ['POST', '/scan/code'], ['PUT', `/products/${p.id}/barcodes/1/pack-size`], ['POST', '/categories']]) {
     refused(await t.call(tokens.admin, method, url, wide), 413, 'TOO_LARGE');
   }
 });
@@ -355,8 +355,7 @@ test('where only a name is shown, two strengths can be told apart', async () => 
     made_at: new Date().toISOString(), live: true, data: { items: [{ product_id: p.id, quantity: 5, lot: 'L1', expiry: soon }] } }] })).body;
   assert.equal(record.items[0].name, label);
   await ok('POST', '/transfers/request', { from_location_id: storeA, to_location_id: storeB, items: [{ product_id: p.id, quantity: 2 }] });
-  const { id: reason } = (await t.db.query(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`)).rows[0];
-  await ok('POST', '/adjustments', { product_id: p.id, location_id: storeA, adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: reason });
+  await correct(t.db, { product_id: p.id, location_id: storeA, adjustment_type: 'DECREASE', quantity_change: 1, user_id: t.ids.admin });
   await t.db.query(`INSERT INTO invex.stock_reviews (kind, location_id, product_id, user_id) VALUES ('write_off', $1, $2, $3)`, [storeA, p.id, t.ids.admin]);
   assert.equal((await t.call(tokens.super_admin, 'POST', '/notifications/scan')).status, 200);
   for (const url of ['/orders', '/adjustments', '/transfers', '/batches', '/batches/expiring', '/reviews', '/reports/low-stock', '/reports/expiring',

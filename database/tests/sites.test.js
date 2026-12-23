@@ -3,7 +3,7 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { addUser, signIn, setStock, applyMigration } = require('./setup');
+const { correct, addUser, signIn, setStock, applyMigration } = require('./setup');
 const { start } = require('./api');
 const { shareDevice } = require('./pins');
 
@@ -55,7 +55,7 @@ test('a site in use is not deleted, and the answer says what is there and what t
   const r = await remove();
   assert.deepEqual([r.status, r.body.code], [409, 'SITE_IN_USE']);
   assert.equal(r.body.message, 'This site is still in use: 2 accounts, 1 shared iPad, 1 product in stock, 1 open order, 1 record to review. '
-    + 'Move or disable the accounts under Staff (Accounts for a super admin). Remove the shared iPads on the Shared iPads page. Ask an admin to transfer the stock or adjust it to 0. '
+    + 'Move or disable the accounts under Staff (Accounts for a super admin). Remove the shared iPads on the Shared iPads page. Transfer the stock, or count it: 0 when nothing is there. '
     + 'Ask an admin to cancel the open orders on the Restock page. Ask an admin to decide the records on the To review page.');
   assert.equal(await gone(), false);
 });
@@ -96,11 +96,9 @@ test('nothing comes in at a site that is being deleted, whichever way it comes',
   await setStock(t.db, t.ids.gadget, site, 0); // the product was here before, and is low
   await t.db.query('UPDATE invex.product_stock SET low_level = 5, fill_level = 10 WHERE location_id = $1', [site]);
   const person = await addUser(t.db, `stays${n}`, 'staff', t.ids.storeA);
-  const reason = (await one("INSERT INTO invex.reason_codes (code, description, adjustment_type) VALUES ($1, 'Found', 'BOTH') RETURNING id", [`FOUND${n}`])).id;
   const own = await signIn(t.db, t.ids.admin); // setting up a device ends it
   const live = { v: 1, id: randomUUID(), kind: 'stock_in', live: true, data: { items: [{ product_id: t.ids.gadget, quantity: 5 }] } };
   const ways = {
-    'an adjustment': () => t.call(admin, 'POST', '/adjustments', { product_id: t.ids.gadget, location_id: site, adjustment_type: 'INCREASE', quantity_change: 5, reason_code_id: reason }),
     'a transfer': () => t.call(admin, 'POST', '/transfers/request', { from_location_id: t.ids.storeA, to_location_id: site, items: [{ product_id: t.ids.gadget, quantity: 5 }] }),
     'a new person': () => t.call(admin, 'POST', '/users', { username: `new${n}`, full_name: 'New', password: 'Correct-Horse-1', location_id: site }),
     'a person who moves': () => t.call(admin, 'PUT', `/users/${person}`, { location_id: site }),
@@ -113,6 +111,10 @@ test('nothing comes in at a site that is being deleted, whichever way it comes',
   }
   const sent = await t.during(DELETED[0], DELETED[1](), () => t.call(admin, 'POST', '/sync', { records: [{ ...live, location_id: site }] }));
   assert.deepEqual([sent.status, sent.body.results[0].status, sent.body.results[0].code], [200, 'refused', 'INVALID_SITE']);
+  await t.db.query('UPDATE invex.locations SET is_deleted = FALSE WHERE id = $1', [site]);
+  const count = { ...live, id: randomUUID(), kind: 'count', location_id: site, data: { items: [{ product_id: t.ids.gadget, counted: 5 }] } };
+  const counted = await t.during(DELETED[0], DELETED[1](), () => t.call(admin, 'POST', '/sync', { records: [count] }));
+  assert.deepEqual([counted.status, counted.body.results[0].status, counted.body.results[0].code], [200, 'refused', 'INVALID_SITE'], counted.text);
   // Made earlier, without a connection: not saved, not lost.
   await t.db.query('UPDATE invex.locations SET is_deleted = FALSE WHERE id = $1', [site]);
   const late = { ...live, id: randomUUID(), live: undefined, made_at: new Date().toISOString(), location_id: site };
@@ -130,8 +132,7 @@ test('a person whose site was deleted comes back only at another site; pieces le
   refused(await t.call(admin, 'PUT', `/users/${id}`, { disabled: false }));
   assert.equal((await t.call(admin, 'PUT', `/users/${id}`, { full_name: 'Same Person' })).status, 200);
   assert.equal((await t.call(admin, 'PUT', `/users/${id}`, { disabled: false, location_id: t.ids.storeB })).status, 200);
-  const { id: reason_code_id } = await one("INSERT INTO invex.reason_codes (code, description, adjustment_type) VALUES ($1, 'Moved out', 'BOTH') RETURNING id", [`OUT${n}`]);
-  assert.equal((await t.call(admin, 'POST', '/adjustments', { product_id: t.ids.widget, location_id: site, adjustment_type: 'DECREASE', quantity_change: 5, reason_code_id })).status, 201);
+  await correct(t.db, { product_id: t.ids.widget, location_id: site, adjustment_type: 'DECREASE', quantity_change: 5, user_id: t.ids.admin });
 });
 
 test('the last two migrations can run again, in order, on a database in use', async () => {
@@ -139,6 +140,6 @@ test('the last two migrations can run again, in order, on a database in use', as
     (SELECT json_agg(tgname ORDER BY tgname) FROM pg_trigger WHERE NOT tgisinternal) AS triggers,
     (SELECT json_agg(p.f::regprocedure::text || md5(p.prosrc) ORDER BY p.f::regprocedure::text) FROM (SELECT oid AS f, prosrc FROM pg_proc WHERE pronamespace = 'invex'::regnamespace) p) AS functions`)).rows[0];
   const before = await state();
-  for (const file of ['024_what_if_fixes.sql', '025_transfers.sql']) for (let i = 0; i < 2; i += 1) applyMigration(file);
+  for (const file of ['025_transfers.sql', '026_counts.sql']) for (let i = 0; i < 2; i += 1) applyMigration(file);
   assert.deepEqual(await state(), before);
 });

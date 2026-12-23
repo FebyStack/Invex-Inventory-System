@@ -73,7 +73,7 @@ const TOOLS = [
     required: ['product'], needsProduct: true,
     columns: [col('movement_date', 'Date'), ...stockColumns, col('quantity_change', 'Change'), col('source_type', 'Type')],
     link: ({ product }) => `/stock-history?product_id=${product.id}`,
-    run: ({ args, product, locationId }) => askModel.productMovements({ productId: product.id, days: args.days, from: args.from, to: args.to, locationId }),
+    run: ({ args, product, locationId, hide }) => askModel.productMovements({ productId: product.id, days: args.days, from: args.from, to: args.to, locationId, hide }),
   }),
   tool({
     name: 'orders', label: 'Orders',
@@ -81,7 +81,7 @@ const TOOLS = [
     parameters: { type: { type: 'string', enum: ['IN', 'OUT', 'TRANSFER'] }, days: int('Look-back in days.', 1, 365, 30), location },
     columns: [col('order_date', 'Date'), col('order_type', 'Type'), col('reference_no', 'Reference'), col('source_location_name', 'From'), col('destination_location_name', 'To'), col('item_count', 'Items'), col('total_quantity', 'Total quantity')],
     link: () => '/records',
-    run: ({ args, locationId }) => askModel.orders({ type: args.type, days: args.days, from: args.from, to: args.to, locationId }),
+    run: ({ args, locationId, hide }) => askModel.orders({ type: args.type, days: args.days, from: args.from, to: args.to, locationId, hide }),
   }),
   tool({
     name: 'top_movers', label: 'Fast or slow movers',
@@ -89,7 +89,7 @@ const TOOLS = [
     parameters: { direction: { type: 'string', enum: ['fast', 'slow'] }, days: int('Look-back in days.', 7, 365, 30), location, limit: int('How many rows.', 1, 20, 10) },
     required: ['direction'], migration: '011_ask.sql',
     columns: [...stockColumns, col('units_out', 'Units out'), col('on_hand', 'Can be used')],
-    stock: ['on_hand'],
+    stock: ['units_out', 'on_hand'], // what went out can be all there was
     link: () => '/reports#movement-log',
     run: ({ args, locationId }) => askModel.topMovers({ direction: args.direction, days: args.days, locationId, limit: args.limit }),
   }),

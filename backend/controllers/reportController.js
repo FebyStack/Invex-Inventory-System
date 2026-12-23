@@ -30,9 +30,9 @@ const getDashboardData = async (req, res, next) => {
       reportModel.getTotalInventoryValue(locationId, hide),
       reportModel.getActiveLocationsCount(locationId),
       reportModel.getOrdersWeekComparison(locationId),
-      reportModel.getRecentActivity(locationId, 8),
+      reportModel.getRecentActivity(locationId, 8, hide),
       reportModel.getStockByCategory(locationId, hide),
-      reportModel.getStockMovementSeries(locationId, days),
+      reportModel.getStockMovementSeries(locationId, days, hide),
     ]);
 
     const stockMovementSeries = seriesRows.map((r) => ({

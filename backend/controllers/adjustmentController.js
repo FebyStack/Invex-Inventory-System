@@ -1,6 +1,7 @@
 const adjustmentModel = require('../models/adjustmentModel');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { requireId } = require('../src/utils/input');
+const { everySite } = require('../src/utils/capabilities');
 
 /**
  * GET /api/adjustments
@@ -44,7 +45,7 @@ exports.getProductHistory = async (req, res, next) => {
   try {
     const scope = scopeLocation(req, res, req.query.location_id);
     if (!scope) return;
-    const history = await adjustmentModel.getProductHistory(requireId(req.params.id, 'product'), scope.locationId);
+    const history = await adjustmentModel.getProductHistory(requireId(req.params.id, 'product'), scope.locationId, !everySite(req.user));
     return res.json({ success: true, count: history.length, data: history });
   } catch (error) {
     return next(error);

@@ -4,10 +4,12 @@
 --      expected and the difference follow from that. A correction is a stock_adjustments row (reason COUNT) or, for pieces
 --      that were used, an order; `boxes` is what it took off the labels of boxes. One count per product and site can wait.
 --   2. count_tasks: what each site counts on a day (Manila), chosen once; locations.daily_counts says how many.
---      open_counts are today's that nobody has counted yet: people who count may not see how many there should be.
+--      open_counts are today's that nobody has counted yet: people who count may not see how many there should be. open_shorts
+--      are the records that would tell them.
 --   3. stock_reviews: the kinds count_difference and count_changed.
 --   4. stock_adjustments.user_id may be empty, as in orders: a shared device did not know who counted.
---   5. ask_v_stock and ask_v_batches give no number of a product in open_counts to people who may count it.
+--   5. ask_v_stock and ask_v_batches give no number of a product in open_counts to people who may count it; ask_v_orders and
+--      ask_v_order_lines none of a record in open_shorts.
 --   6. fn_lot_for speaks of the Lots page.
 -- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
 -- Run it before deploying the code that uses it; the older code works with it.
@@ -79,6 +81,16 @@ CREATE OR REPLACE VIEW invex.open_counts AS
 SELECT location_id, product_id FROM invex.count_tasks
  WHERE day = (now() AT TIME ZONE 'Asia/Manila')::date AND count_id IS NULL;
 
+-- The records that took all there was of such a product, because more was asked for: what they took says how many there were.
+-- `source` as in stock_movements (TRANSFER for both ends), or WRITE_OFF with the number of the record.
+CREATE OR REPLACE VIEW invex.open_shorts AS
+SELECT DISTINCT r.location_id, r.product_id, x.source, x.id
+  FROM invex.open_counts o
+  JOIN invex.stock_reviews r ON r.kind = 'short' AND r.product_id = o.product_id AND r.location_id = o.location_id
+  LEFT JOIN invex.stock_reviews w ON w.kind = 'write_off' AND w.submission_id = r.submission_id AND w.product_id = r.product_id
+ CROSS JOIN LATERAL (VALUES ('ORDER', r.order_id::text), ('TRANSFER', r.transfer_id::text), ('ADJUSTMENT', w.adjustment_id::text), ('WRITE_OFF', w.submission_id::text)) x(source, id)
+ WHERE x.id IS NOT NULL;
+
 -- ---------------------------------------------------------------- Ask
 
 -- As in 024.
@@ -106,6 +118,67 @@ SELECT invex.fn_product_label(p.name, p.strength)::VARCHAR(100) AS product, pb.b
  WHERE pb.is_deleted = FALSE
    AND (NULLIF(current_setting('ask.location_id', true), '')::int IS NULL
         OR pb.location_id = NULLIF(current_setting('ask.location_id', true), '')::int);
+
+-- As in 025.
+CREATE OR REPLACE VIEW invex.ask_v_orders WITH (security_barrier) AS
+SELECT o.order_date, o.order_type, o.reference_no, sl.name AS from_location, dl.name AS to_location,
+       COUNT(oi.id)::int AS item_count, CASE WHEN bool_or(COALESCE(current_setting('ask.role', true), '') NOT IN ('super_admin', 'admin')
+              AND EXISTS (SELECT 1 FROM invex.open_shorts z WHERE z.product_id = oi.product_id AND z.location_id = COALESCE(o.source_location_id, o.destination_location_id) AND z.source = 'ORDER' AND z.id = o.id::text)) IS NOT TRUE THEN COALESCE(SUM(oi.quantity), 0)::bigint END AS total_quantity
+  FROM invex.orders o
+  LEFT JOIN invex.locations sl ON sl.id = o.source_location_id
+  LEFT JOIN invex.locations dl ON dl.id = o.destination_location_id
+  LEFT JOIN invex.order_items oi ON oi.order_id = o.id AND oi.is_deleted = FALSE
+ WHERE o.is_deleted = FALSE
+   AND (NULLIF(current_setting('ask.location_id', true), '')::int IS NULL
+        OR o.source_location_id = NULLIF(current_setting('ask.location_id', true), '')::int
+        OR o.destination_location_id = NULLIF(current_setting('ask.location_id', true), '')::int)
+ GROUP BY o.id, sl.name, dl.name
+UNION ALL
+SELECT t.sent_at::timestamp, 'TRANSFER'::VARCHAR(20), ('TRANSFER-' || t.id)::VARCHAR(50), sl.name, dl.name, COUNT(i.id)::int,
+       CASE WHEN current_setting('ask.role', true) IN ('super_admin', 'admin') OR (t.received_at IS NOT NULL
+                 OR t.from_location_id = NULLIF(current_setting('ask.location_id', true), '')::int)
+                 AND bool_or(EXISTS (SELECT 1 FROM invex.open_shorts z WHERE z.product_id = i.product_id AND z.location_id = NULLIF(current_setting('ask.location_id', true), '')::int AND z.source = 'TRANSFER' AND z.id = t.id::text)) IS NOT TRUE
+            THEN COALESCE(SUM(i.sent), 0)::bigint END
+  FROM invex.transfers t
+  JOIN invex.locations sl ON sl.id = t.from_location_id
+  JOIN invex.locations dl ON dl.id = t.to_location_id
+  LEFT JOIN invex.transfer_items i ON i.transfer_id = t.id AND i.sent IS NOT NULL
+ WHERE t.sent_at IS NOT NULL AND t.status <> 'cancelled'
+   AND (NULLIF(current_setting('ask.location_id', true), '')::int IS NULL
+        OR t.from_location_id = NULLIF(current_setting('ask.location_id', true), '')::int
+        OR t.to_location_id = NULLIF(current_setting('ask.location_id', true), '')::int)
+ GROUP BY t.id, sl.name, dl.name;
+
+CREATE OR REPLACE VIEW invex.ask_v_order_lines WITH (security_barrier) AS
+SELECT o.order_date, o.order_type, o.reference_no, invex.fn_product_label(p.name, p.strength)::VARCHAR(100) AS product,
+       CASE WHEN NOT (COALESCE(current_setting('ask.role', true), '') NOT IN ('super_admin', 'admin')
+              AND EXISTS (SELECT 1 FROM invex.open_shorts z WHERE z.product_id = oi.product_id AND z.location_id = COALESCE(o.source_location_id, o.destination_location_id) AND z.source = 'ORDER' AND z.id = o.id::text)) THEN oi.quantity END AS quantity,
+       sl.name AS from_location, dl.name AS to_location
+  FROM invex.order_items oi
+  JOIN invex.orders o ON o.id = oi.order_id AND o.is_deleted = FALSE
+  JOIN invex.products p ON p.id = oi.product_id AND p.is_deleted = FALSE
+  LEFT JOIN invex.locations sl ON sl.id = o.source_location_id
+  LEFT JOIN invex.locations dl ON dl.id = o.destination_location_id
+ WHERE oi.is_deleted = FALSE
+   AND (NULLIF(current_setting('ask.location_id', true), '')::int IS NULL
+        OR o.source_location_id = NULLIF(current_setting('ask.location_id', true), '')::int
+        OR o.destination_location_id = NULLIF(current_setting('ask.location_id', true), '')::int)
+UNION ALL
+SELECT t.sent_at::timestamp, 'TRANSFER'::VARCHAR(20), ('TRANSFER-' || t.id)::VARCHAR(50), invex.fn_product_label(p.name, p.strength)::VARCHAR(100),
+       CASE WHEN current_setting('ask.role', true) IN ('super_admin', 'admin') OR (t.received_at IS NOT NULL
+                 OR t.from_location_id = NULLIF(current_setting('ask.location_id', true), '')::int)
+                 AND NOT EXISTS (SELECT 1 FROM invex.open_shorts z WHERE z.product_id = i.product_id AND z.location_id = NULLIF(current_setting('ask.location_id', true), '')::int AND z.source = 'TRANSFER' AND z.id = t.id::text)
+            THEN i.sent END,
+       sl.name, dl.name
+  FROM invex.transfer_items i
+  JOIN invex.transfers t ON t.id = i.transfer_id
+  JOIN invex.products p ON p.id = i.product_id AND p.is_deleted = FALSE
+  JOIN invex.locations sl ON sl.id = t.from_location_id
+  JOIN invex.locations dl ON dl.id = t.to_location_id
+ WHERE i.sent IS NOT NULL AND t.status <> 'cancelled'
+   AND (NULLIF(current_setting('ask.location_id', true), '')::int IS NULL
+        OR t.from_location_id = NULLIF(current_setting('ask.location_id', true), '')::int
+        OR t.to_location_id = NULLIF(current_setting('ask.location_id', true), '')::int);
 
 -- ---------------------------------------------------------------- lots
 
@@ -156,7 +229,7 @@ $$;
 
 -- ---------------------------------------------------------------- who may use them
 
-REVOKE ALL ON invex.counts, invex.count_tasks, invex.open_counts FROM PUBLIC;
+REVOKE ALL ON invex.counts, invex.count_tasks, invex.open_counts, invex.open_shorts FROM PUBLIC;
 
 -- Supabase's API roles too, by name (as 010 does), in case default privileges on invex ever grant them.
 DO $$
@@ -165,7 +238,7 @@ DECLARE
 BEGIN
   FOR api_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')
   LOOP
-    EXECUTE format('REVOKE ALL ON invex.counts, invex.count_tasks, invex.open_counts FROM %I', api_role);
+    EXECUTE format('REVOKE ALL ON invex.counts, invex.count_tasks, invex.open_counts, invex.open_shorts FROM %I', api_role);
     EXECUTE format('REVOKE ALL ON SEQUENCE invex.counts_id_seq FROM %I', api_role);
   END LOOP;
 END $$;

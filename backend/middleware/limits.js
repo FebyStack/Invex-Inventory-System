@@ -6,7 +6,7 @@ const { slots } = require('../src/utils/slots');
 const HEAVY = true; // reads or builds a lot: only a few of these run at the same time, the others wait
 const RULES = [ // the first that fits: route, requests a minute, heavy
   ['POST /sync', 600],
-  ['POST /sync/handover', 120],
+  ['POST /sync/(handover|settle)', 120],
   ['GET /sync/snapshot', 300],
   ['POST /scan/code', 600],
   ['POST /(scan/photo|products/read-photos)', 120], // read by AI, which has its own limit for a day

@@ -216,6 +216,8 @@ req('Stock in and out', 'Damaged pieces (staff) wait for an admin', 'POST', '/sy
     script=result('review'))
 req('Stock in and out', 'Another site – staff token, refused', 'POST', '/sync', 200, token='staffToken',
     body=record('stock_in', {'items': [ITEM]}, site='{{locationId2}}'), script=result('refused'))
+req('Stock in and out', 'Was a record without an answer saved? No, and now it never will be', 'POST', '/sync/settle', 200, {'id': '{{$guid}}'},
+    token='staffToken', script=f"pm.test('it was not saved', () => pm.expect({J}.saved).to.eql(false));")
 req('Stock in and out', 'What a device keeps of one site', 'GET', '/sync/snapshot', 200, token='staffToken')
 req('Stock in and out', 'Hand over records – still signed in (409 in the Postman app, 401 without the cookie)', 'POST', '/sync/handover',
     [401, 409], {'device_time': NOW, 'records': []}, token=None)

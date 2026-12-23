@@ -4,7 +4,7 @@ const { test, before } = require('node:test');
 const assert = require('node:assert/strict');
 
 let texts;
-before(async () => { texts = await import('../../frontend/src/lib/records.ts'); });
+before(async () => { texts = { ...await import('../../frontend/src/lib/records.ts'), ...await import('../../frontend/src/lib/format.ts') }; });
 
 const held = (codes, reason = codes[0]) => ({ reason: reason?.toLowerCase() ?? null, details: { items: codes.map((code) => ({ name: 'ITEM', quantity: 1, ...(code && { code }) })) } });
 
@@ -53,6 +53,10 @@ test('after an undo it is said what stays, and which product came back', () => {
   assert.match(text, /stays: 7 × ITEM; 1 × OTHER\./);
   assert.match(text, /IN-A-00009 in Records/);
   assert.doesNotMatch(text, /The stock is as it was/);
+  const nothing = { reference_no: null, items: [] }; // an admin decided the rest, and none of it could be saved
+  assert.equal(texts.staysText([nothing]), '');
+  assert.equal(texts.undoneText({ saved_later: [nothing] }), plain);
+  assert.equal(texts.undoneText({ saved_later: [nothing, ...later] }), text);
   assert.match(texts.undoneText({ saved_later: [], back: ['ITEM'] }), /ITEM was deleted\. It is back in Products/);
 });
 
@@ -66,4 +70,10 @@ test('a transfer is counted once: a second count, or what was left out of the fi
   assert.equal(texts.canApply(held('transfer_send', 'invalid_item', { partly: true })), true);
   for (const reason of ['same_person', 'transfer_not_found', 'transfer_cancelled']) assert.equal(texts.canApply(held('transfer_receive', reason)), true, reason);
   assert.equal(texts.canApply(held('transfer_receive', 'transfer_not_found'), { code: 'ALREADY_RECEIVED' }), false); // as the last try answered
+});
+
+test('the name of a field stands in a sentence without the signs around it', () => {
+  for (const [label, name] of [['Unit price (₱)', 'Unit price'], ['Name *', 'Name'], ['Reason:', 'Reason'], ['How many have this date?', 'How many have this date'], ['Low level', 'Low level'], ['', '']]) {
+    assert.equal(texts.labelText(label), name);
+  }
 });

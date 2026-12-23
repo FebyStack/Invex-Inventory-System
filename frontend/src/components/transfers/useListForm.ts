@@ -4,39 +4,37 @@ import { fullName } from '@/lib/format';
 import type { Entry } from '@/lib/offline/db';
 import { useDraft } from '@/lib/offline/drafts';
 import { finishedList, isLeft, touchList, useLeftList } from '@/lib/offline/leftList';
-import { getSync, saveRecord, syncNow, type Saved } from '@/lib/offline/sync';
+import { getSync, syncNow } from '@/lib/offline/sync';
+import type { Sent } from '@/lib/offline/unanswered';
+import { useSaveList } from '@/lib/offline/useSaveList';
 import type { Pin } from '@/lib/pin';
 import { addBox, packOf, type Box, type Row } from '@/lib/scan';
-import { playSaved } from '@/lib/sound';
+import { isLeaving } from '@/lib/session';
 
-type Form = { rows: Row[]; started: number };
+export type Form = { rows: Row[]; started: number; sent?: Sent };
 const MAX_ITEMS = 100;
 const ABOUT_PIN = /^(PIN_|WHO_)/;
 
 /**
  * What the pages to send and to receive share: a list of scanned boxes, kept in memory under `listKey`, asked about before
  * it is lost or taken over by somebody else, and saved once. `cannot`: this box may not be on it; the page then says why.
+ * `dataOf`: the list as Invex gets it from this person.
  */
-export function useListForm<F extends Form>({ kind, siteId, listKey, empty, counting = false, cannot }: {
-  kind: 'transfer_send' | 'transfer_receive'; siteId: number; listKey: string; empty: F; counting?: boolean; cannot: (box: Box) => boolean;
+export function useListForm<F extends Form>({ kind, siteId, listKey, empty, counting = false, cannot, dataOf }: {
+  kind: 'transfer_send' | 'transfer_receive'; siteId: number; listKey: string; empty: F; counting?: boolean; cannot: (box: Box) => boolean; dataOf: (who?: number) => object;
 }) {
   const [form, change] = useDraft<F>(listKey, empty);
   const { rows } = form;
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [questions, setQuestions] = useState<{ box: Box; again: boolean }[]>([]);
   const [removed, setRemoved] = useState(0);
   const [asking, setAsking] = useState(false);
-  const [saved, setSaved] = useState<{ result: Saved; lines: string[] } | null>(null);
   const last = useRef<{ before: Row[]; after: Row[]; product: number }>(null); // a box read better a moment later is not counted twice
-  const busy = useRef(false); // a double tap comes before React has disabled the button
-  const leaving = useRef<AbortController | null>(null);
-  useEffect(() => () => leaving.current?.abort(), []);
   const unsaved = rows.length > 0;
   useEffect(() => {
     if (!unsaved) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    const warn = (e: BeforeUnloadEvent) => { if (!isLeaving()) e.preventDefault(); }; // then there is a message with the items
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [unsaved]);
@@ -44,6 +42,17 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
   const isEmpty = useRef(true);
   useEffect(() => { isEmpty.current = !unsaved; }, [unsaved]);
   useEffect(() => () => { if (isEmpty.current) change(null); }, [change]);
+  const who = useRef<number>(undefined); // entered their PIN last
+  const { send, saving, saved, closeSaved, twin, answerTwin } = useSaveList<F>({
+    kind, siteId, sent: form.sent, change, now: () => ({ data: dataOf(who.current), who: who.current }),
+    takeOff: () => {
+      finishedList(listKey);
+      change(null);
+      last.current = null; who.current = undefined;
+      setAsking(false); setStatus(''); setError('');
+    },
+    say: (text) => { setAsking(false); setError(text); },
+  });
   const left = useRef(false);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !left.current && currentLocation.pathname !== nextLocation.pathname);
   function leave() {
@@ -52,7 +61,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
     blocker.proceed?.();
   }
   const stay = () => { if (!left.current) blocker.reset?.(); };
-  const [found, goOn] = useLeftList(listKey, unsaved, saving || !!saved || blocker.state === 'blocked');
+  const [found, goOn] = useLeftList(listKey, unsaved, saving || !!saved || !!twin || blocker.state === 'blocked');
 
   const setRow = (key: number, next: Partial<Row>) => change((f) => ({ ...f, rows: f.rows.map((r) => (r.key === key ? { ...r, ...next } : r)) }));
   function add(box: Box, again: boolean, pack: number, asked = false) {
@@ -86,7 +95,10 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
   function remove(key: number) {
     setStatus('');
     setRemoved(rows.find((r) => r.key === key)!.product_id);
-    change((f) => ({ ...f, rows: f.rows.filter((r) => r.key !== key) }));
+    change((f) => {
+      const stay = f.rows.filter((r) => r.key !== key);
+      return { ...f, rows: stay, sent: stay.length ? f.sent : undefined }; // emptied: what comes next is another list
+    });
   }
   /** What to do with a list that somebody may have left. */
   function decide(keep: boolean) {
@@ -96,47 +108,34 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
   }
 
   /** Gives back what is wrong with the PIN, to try it again. */
-  async function save(data: object, label: Entry['label'], pin?: Pin): Promise<string | void> {
-    if (busy.current) return;
-    busy.current = true;
-    setSaving(true); setError('');
+  async function save(label: Entry['label'], pin?: Pin): Promise<string | void> {
+    setError('');
+    who.current = pin?.user_id;
     try {
-      leaving.current = new AbortController();
-      const result = await saveRecord(kind, siteId, data, label, leaving.current.signal, pin);
-      if (result.status !== 'refused') {
-        finishedList(listKey);
-        change(null);
-        last.current = null;
-        setAsking(false); setStatus('');
-        setSaved({ result, lines: label.lines });
-        playSaved();
-        return;
-      }
+      const refused = await send(dataOf(pin?.user_id), label, pin);
+      if (!refused) return;
       void syncNow(); // the numbers on this screen, or the names, were old
-      if (pin && ABOUT_PIN.test(result.code)) return result.message;
-      const row = result.item === undefined ? undefined : rows[result.item];
-      if (row) { setRow(row.key, { error: result.message }); document.getElementById(`quantity-${row.key}`)?.scrollIntoView({ block: 'center' }); }
-      setError(row ? 'Not saved. Check the item marked below.' : `Not saved. ${result.message}`);
+      if (pin && ABOUT_PIN.test(refused.code)) return refused.message;
+      const row = refused.item === undefined ? undefined : rows[refused.item];
+      if (row) { setRow(row.key, { error: refused.message }); setTimeout(() => document.getElementById(`quantity-${row.key}`)?.scrollIntoView({ block: 'center' })); } // after the error above the list came into view
+      setError(row ? 'Not saved. Check the item marked below.' : `Not saved. ${refused.message}`);
       setAsking(false);
     } catch (err: any) {
       if (pin) return err.message as string;
       setError(err.message);
-    } finally {
-      busy.current = false;
-      setSaving(false);
     }
   }
 
   const [question] = questions;
   return {
-    kind, siteId, form, change, setRow, remove, add, onBox, save, decide, found,
+    form, change, setRow, remove, add, onBox, save, decide, found,
     /** Going to another page with items on the list. */
     leaves: blocker.state === 'blocked', leave, stay,
-    saving, error, setError, status, setStatus, removed, asking, setAsking, saved, setSaved,
+    saving, error, setError, status, removed, asking, setAsking, saved, closeSaved, twin, answerTwin,
     /** A box that waits for an answer. */
     question, answered: () => setQuestions((q) => q.slice(1)),
     /** Something else is on screen than the list. */
-    paused: saving || asking || found || !!question || !!saved || blocker.state === 'blocked',
+    paused: saving || asking || found || !!question || !!saved || !!twin || blocker.state === 'blocked',
     /** Nothing may be saved before somebody said whose list this is. */
     isLeft: () => found || (unsaved && isLeft(listKey)),
   };

@@ -1,7 +1,7 @@
 import { API_BASE } from './env';
 import { keepUser } from './offline/db';
 import { setOnline } from './online';
-import { getToken, getUser, ownerId, setSession } from './session';
+import { getToken, getUser, ownerId, setSession, startsAgain } from './session';
 
 /** Fired when the server says the signed-in user has no site yet; AppLayout shows the blocking pop-up. */
 export const NO_LOCATION_EVENT = 'invex:no-location';
@@ -32,6 +32,7 @@ const apiUrl = (path: string) => (path.startsWith('http') ? path : `${API_BASE}$
 
 /** Starts the app again: opening it hands over or keeps the waiting records and says why (openDevice in lib/offline). */
 function endSession(): never {
+  startsAgain(false);
   window.location.replace('/login');
   throw new ApiError('Your session ended. Please sign in again.', 401);
 }
@@ -51,14 +52,13 @@ async function request(path: string, init: RequestInit): Promise<Response> {
   }
 }
 
-/** This person belongs to another site now, and the app is about to start again. */
-export const MOVED_EVENT = 'invex:moved';
-
 // Access tokens last 15 minutes; the session cookie gets a new one. One refresh at a time.
 // 'ended': someone signed this device out or disabled the account. 'expired': there is no session any more.
 // 'unavailable': the server could not answer: keep the session and let the caller show the error.
 export type RefreshOutcome = 'ok' | 'ended' | 'expired' | 'unavailable';
 let refreshing: Promise<RefreshOutcome> | null = null;
+/** When this browser synced last, by the server: it remembers that also when the browser cleared its storage. */
+export let lastSyncAt: string | null = null;
 async function doRefresh(): Promise<RefreshOutcome> {
   try {
     const res = await request('/auth/refresh', { method: 'POST', signal: AbortSignal.timeout(15_000) });
@@ -69,10 +69,11 @@ async function doRefresh(): Promise<RefreshOutcome> {
     // Someone else signed in from another tab, or this person's role or site changed: start over, so nothing is saved
     // under the wrong name or site.
     if (current && (ownerId(current) !== ownerId(data.user) || current.role !== data.user.role || current.location_id !== data.user.location_id)) {
-      if (ownerId(current) === ownerId(data.user) && current.location_id !== data.user.location_id) window.dispatchEvent(new Event(MOVED_EVENT));
+      startsAgain(ownerId(current) === ownerId(data.user) && current.location_id !== data.user.location_id);
       window.location.reload();
       return 'unavailable';
     }
+    lastSyncAt = data.last_sync_at ?? null;
     setSession(data.token, data.user);
     await keepUser(data.user).catch(() => {}); // without storage the app still works online
     return 'ok';

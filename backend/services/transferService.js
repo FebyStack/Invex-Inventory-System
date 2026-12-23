@@ -139,7 +139,7 @@ async function bring(client, locationId, parts, lot, userId) {
         [row.product_id, locationId, name, row.expiry, row[lot]])).rows[0].id;
     }
   }
-  await putBack(client, locationId, parts.map(({ row, pieces }) => moved('OUT', row, row[lot], pieces)));
+  await putBack(client, { location_id: locationId }, parts.map(({ row, pieces }) => moved('OUT', row, row[lot], pieces)));
   return productModel.bringBack(client, parts.map(({ row }) => row), locationId, userId);
 }
 
@@ -294,7 +294,7 @@ async function reverse(user, id, body) {
       .map((row) => ({ row, pieces: outcomes.get(row.product_id) === 'found' ? row.sent : row.received })).filter((part) => part.pieces);
     if (!parts.length) throw new HttpError(409, 'Nothing of this transfer arrived.', { code: 'CANNOT_REVERSE' });
     await lockProducts(client, parts, [t.from_location_id, t.to_location_id]);
-    await putBack(client, t.to_location_id, parts.map(({ row, pieces }) => moved('IN', row, row.to_batch_id, pieces)));
+    await putBack(client, { location_id: t.to_location_id, at: t.received_at }, parts.map(({ row, pieces }) => moved('IN', row, row.to_batch_id, pieces)));
     const back = await bring(client, t.from_location_id, parts, 'batch_id', user.id);
     const labelled = boxes(parts, 'batch_id');
     if (!await labelModel.allThere(client, labelled, t.to_location_id)) throw used();

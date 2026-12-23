@@ -122,6 +122,8 @@ test('pieces without a date get their dates in parts, and the rest keeps waiting
   ok(await some(lot, day(100), 3));
   ok(await change(lot, day(100)));
   assert.deepEqual(await lots(id), { 'No date': [null, 0], [`EXP ${day(100)}`]: [day(100), 25], [`EXP ${day(50)}`]: [day(50), 5] });
+  const listed = ok(await t.call(admin, 'GET', '/batches')).data.filter((b) => b.product_id === id).map((b) => b.batch_no);
+  assert.deepEqual(listed.sort(), [`EXP ${day(50)}`, `EXP ${day(100)}`].sort(), 'without pieces there is nothing left to give a date');
 
   // A lot with a name keeps it. All of a lot with a date change together.
   const named = await product([['L7', null, 10], ['L8', 40, 6]]);

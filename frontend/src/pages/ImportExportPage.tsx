@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { humanize } from '@/lib/format';
+import { PICK, stillWrong } from '@/lib/importRows';
 import { can } from '@/lib/session';
 import { ErrorText, DiscardBar } from '@/components/Modal';
 import Select from '@/components/Select';
@@ -32,7 +33,6 @@ const EXPORTS = [
   ['stock-report', 'Stock report', 'Current stock by product and site'],
   ['movement-log', 'Movement log', 'Stock in / out · last 30 days'],
 ] as const;
-const PICK = 'Choose a site and a category';
 const PICKS = [['location_id', 'Site', 'locations'], ['category_id', 'Category', 'categories'], ['supplier_id', 'Supplier', 'suppliers']] as const;
 
 /** What a date or number field can show. Anything else from the file stands in a text field, as it was written. */
@@ -202,8 +202,6 @@ export default function ImportExportPage() {
   );
 }
 
-const scrollTo = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
-
 function ReviewDialog({ parsed, refs, onClose, onImported }: {
   parsed: Parsed; refs: Refs; onClose: () => void; onImported: (message: string) => void;
 }) {
@@ -218,17 +216,14 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState(false); // "Discard your changes?" after Cancel on edited rows
 
-  function edit(i: number, field: keyof Row, value: string) {
-    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
-    // An error names its column, first or last.
-    setRowErrors(({ [i]: errors = [], ...others }) => {
-      const left = errors.filter((x) => !(x.startsWith(field) || x.endsWith(field) || (x === PICK && field.endsWith('_id'))));
-      return left.length ? { ...others, [i]: left } : others;
-    });
+  function change(next: Row[]) {
+    setRows(next);
+    setRowErrors((errors) => stillWrong(errors, rows, next));
   }
+  const edit = (i: number, field: keyof Row, value: string) => change(rows.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
 
   function applyBulk() {
-    setRows((rs) => rs.map((r) => ({
+    change(rows.map((r) => ({
       ...r,
       location_id: bulk.location_id || r.location_id,
       category_id: bulk.category_id || r.category_id,
@@ -294,8 +289,7 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
               <button type="button" className="btn btn-secondary btn-sm" onClick={applyBulk}>Apply</button>
             </div>
           </div>
-          {/* Only here: ErrorText says it in a toast too, which covers the Import button. */}
-          {error && <p role="alert" className="review-error" ref={scrollTo}>{error}</p>}
+          {error && <div className="review-error"><ErrorText message={error} /></div>}
           {(parsed.note || parsed.unknown.length > 0 || wrong.length > 0 || warnings.length > 0) && (
             <div className="review-notes">
               {parsed.note && <p><b>{parsed.note}</b></p>}

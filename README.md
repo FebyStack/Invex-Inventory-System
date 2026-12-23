@@ -158,7 +158,8 @@ writes a row to `audit_logs` with the old and new values and who did it. The aut
 - **Reading the box.** `POST /api/products/read-photos` sends the photos to Groq and answers with what is printed, for
   someone to check. It saves neither the photos nor the answer, only that a reading happened: at most `PHOTO_READS_PER_DAY`.
   When it fails or takes over 8 seconds, the form is filled in by hand.
-- The import (CSV or Excel) makes products without photos. A row goes to an existing product only when name and strength agree.
+- The import (CSV or Excel) makes products without photos. A row goes to an existing product when name and strength
+  agree, however they are spelled; the review says when the spelling differs.
   Dates are `YYYY-MM-DD` or date cells; what cannot be read or looks wrong is named by row before anything is saved. At most 2,000 rows at a time.
 
 ## Records from devices
@@ -177,7 +178,8 @@ Stock in, stock out and the sending and receiving of a transfer are saved on the
   connection, and a message says how that went. When the browser deleted waiting records, a message names them to the person who made them. After 7 days
   without a connection the app locks and keeps only what waits.
 - **iPhone and iPad.** Safari deletes what a site keeps, so there records wait only in Invex on the Home Screen
-  (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection. iOS 16.4 or newer.
+  (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection. When the answer to a list gets lost there, Invex
+  first finds out whether that list is saved, and says so, before it saves another one. iOS 16.4 or newer.
 - **New versions** are taken only when every file is exactly the one of the build (`frontend/vite.config.ts`), so nothing between
   the server and the device may change them. A version that raised the number of the device database (`db.ts`) cannot be
   rolled back: publish a corrected one.

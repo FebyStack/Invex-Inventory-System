@@ -146,6 +146,9 @@ export const readDevice = (): Promise<Kept> => tx('readonly', async (store) => {
   return { user, lastContact, syncedAt, siteId, endedUserId, mark, snapshot: snapshots[0] ?? null, entries };
 }).catch((e) => { throw new StorageError(e); });
 
+/** The mark alone: whether this is still the same database. */
+export const readMark = () => tx('readonly', (store) => ask<number | undefined>(store('meta').get('mark')));
+
 /** Empties `meta` but for the mark. */
 async function clearMeta(meta: IDBObjectStore) {
   const mark = await ask(meta.get('mark'));

@@ -13,7 +13,7 @@ const UNDO_MS = 5 * 60_000;
 /** What Done saved, and where: on the device or in Invex. `lines` are the items in words, for a record not sent yet. `note`: what happens next. */
 export default function SavedSheet({ saved, lines, note, onAnother, onClose }: { saved: Saved; lines: string[]; note?: string; onAnother: () => void; onClose: () => void }) {
   const { sent, snapshot } = useSync();
-  const later = sent[saved.id]; // sent while this sheet is open
+  const later = saved.status === 'waiting' ? sent[saved.id] : undefined; // sent while this sheet is open
   const status = later?.status ?? saved.status;
   const answer = later ?? saved;
   const leftOut = later && 'left_out' in later ? later.left_out : undefined;

@@ -78,15 +78,17 @@ const reported = async (client, ids) => new Map((await client.query(
     WHERE label_id = ANY($1::int[]) AND kind = 'write_off' AND status = 'waiting' GROUP BY 1`, [ids])).rows.map((r) => [r.label_id, r.quantity]));
 
 /**
- * Undo of what was taken: `boxes` [{ id, quantity }], the pieces are in the box again, unless it went to another site since. Goes after
- * the stock: a box never has more than its lot, which can be another one by now.
+ * Undo of what was taken: `boxes` [{ id, quantity }], the pieces are in the box again, unless it never came in or is at another site
+ * since. Goes after the stock: a box never has more than its lot, which can be another one by now. A box that was in no lot, of a
+ * product that keeps lots since, is where recordService put its pieces.
  */
 const putBack = (client, boxes, locationId) => client.query(
   `WITH held AS (SELECT id, pieces_left, batch_id FROM invex.box_labels WHERE id IN (SELECT id FROM jsonb_to_recordset($1::jsonb) AS x(id int)) ORDER BY id FOR UPDATE),
         now AS (SELECT held.id, LEAST(held.pieces_left + x.quantity, l.quantity) AS pieces
                   FROM (SELECT id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS x(id int, quantity int) GROUP BY 1) x
                   JOIN held USING (id) LEFT JOIN invex.product_batches l ON l.id = held.batch_id)
-   UPDATE invex.box_labels b SET pieces_left = now.pieces, status = CASE WHEN b.status = 'empty' AND now.pieces > 0 THEN 'in_stock' ELSE b.status END
+   UPDATE invex.box_labels b SET pieces_left = now.pieces, status = CASE WHEN b.status = 'empty' AND now.pieces > 0 THEN 'in_stock' ELSE b.status END,
+          batch_id = COALESCE(b.batch_id, (SELECT invex.fn_lot_for(p.id, $2, 'No date', NULL) FROM invex.products p WHERE p.id = b.product_id AND p.track_expiry AND now.pieces > 0))
      FROM now WHERE b.id = now.id AND b.location_id = $2 AND b.status <> 'in_transit'`, [JSON.stringify(boxes), locationId]);
 
 /** Whole boxes leave with a transfer. */

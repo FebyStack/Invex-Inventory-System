@@ -4,7 +4,7 @@ const barcodeModel = require('./productBarcodeModel');
 const activityLogModel = require('./activityLogModel');
 const { HttpError } = require('../src/utils/transaction');
 const { parseCode } = require('../src/utils/barcode');
-const { normaliseStrength, normaliseName } = require('../src/utils/strength');
+const { normaliseName, nameKey } = require('../src/utils/strength');
 const { escapeLike, MAX_INT } = require('../src/utils/input');
 
 const DETAILS = `p.strength, p.form, p.maker, p.is_controlled, COALESCE(photo.has_both, FALSE) AS has_photos, photo.version AS photo_version`;
@@ -160,8 +160,7 @@ const updateProduct = async (client, id, data) => {
 const lockProduct = async (client, id) => (await client.query(
   'SELECT id, name, strength, form, maker FROM invex.products WHERE id = $1 AND is_deleted = FALSE FOR NO KEY UPDATE', [id])).rows[0];
 
-const identity = ({ name, strength, form, maker }) => JSON.stringify(
-  [normaliseName(name), normaliseStrength(strength), normaliseName(form), normaliseName(maker)]);
+const identity = (product) => JSON.stringify([nameKey(product), normaliseName(product.form), normaliseName(product.maker)]);
 const isSame = (a, b) => identity(a) === identity(b);
 
 /** Another active product with the same name, strength, form and maker, however they are spelled. */

@@ -175,6 +175,52 @@ test('one record sent ten times at the same moment is saved once', async () => {
   assert.equal(await stock(id), 47);
 });
 
+test('a record without an answer: the device asks what became of it, and one that was not saved never is', async () => {
+  const id = await product([['L1', day(30), 100]]);
+  const ask = async (key, token = staff) => { const r = await t.call(token, 'POST', '/sync/settle', { id: key }); assert.equal(r.status, 200, r.text); return r.body; };
+  const take = (quantity, extra, data) => used([{ product_id: id, quantity }], extra, data);
+
+  const saved = take(2);
+  const first = await save(saved);
+  for (let i = 0; i < 2; i += 1) assert.deepEqual(await ask(saved.id), { success: true, saved: true, record: first });
+  const review = take(3, {}, { reason: 'damaged' });
+  assert.deepEqual([(await save(review)).status, (await ask(review.id)).record.status], ['review', 'review']);
+  const held = take(1, { ...later, kind: 'nonsense' });
+  assert.deepEqual([(await save(held)).status, (await ask(held.id)).saved, (await ask(held.id)).record.status], ['held', true, 'held']);
+
+  // The request comes only now: too late, whatever it says.
+  const lost = take(5);
+  for (let i = 0; i < 2; i += 1) assert.deepEqual(await ask(lost.id), { success: true, saved: false, record: null });
+  await refused(lost, 'ID_TAKEN');
+  assert.deepEqual(await ask(lost.id), { success: true, saved: false, record: null });
+  assert.equal(await stock(id), 98);
+
+  // Somebody else hears nothing about it, and cannot stop it either.
+  const mine = take(4);
+  assert.equal((await ask(mine.id, admin)).saved, false);
+  assert.equal((await save(mine)).status, 'saved');
+  assert.deepEqual(await ask(mine.id, admin), { success: true, saved: false, record: null });
+  assert.equal(await stock(id), 94);
+
+  for (const key of [undefined, null, 7, {}, 'short', 'x'.repeat(65), "' OR 1=1 -- and more"]) {
+    const r = await t.call(staff, 'POST', '/sync/settle', { id: key });
+    assert.deepEqual([r.status, r.body.code], [400, 'INVALID_ID'], String(key));
+  }
+});
+
+test('asked at the moment the record is being saved: the answer is what happened to it', async () => {
+  const id = await product([['L1', day(30), 100]]);
+  let taken = 0;
+  for (let i = 0; i < 12; i += 1) {
+    const rec = used([{ product_id: id, quantity: 1 }]);
+    const [result, { body }] = await Promise.all([save(rec), t.call(staff, 'POST', '/sync/settle', { id: rec.id })]);
+    taken += result.status === 'saved' ? 1 : 0;
+    assert.equal(body.saved, result.status === 'saved');
+    if (!body.saved) assert.equal(result.code, 'ID_TAKEN');
+  }
+  assert.equal(await stock(id), 100 - taken);
+});
+
 test('different records at the same moment never take more than there is, live or later', async () => {
   const [a, b] = [await product([['L1', day(30), 5], ['L2', day(40), 5]]), await product([['M1', day(30), 10]])];
   const take = (live) => Array.from({ length: 8 }, (_, i) => used(
@@ -762,6 +808,15 @@ test('the session remembers when a device last synced and how much it still hold
   assert.equal(body.data.find((s) => s.current).waiting, 0);
 });
 
+test('refresh says when this browser synced last, so that it notices when its storage was cleared', async () => {
+  const { id, headers } = await cookieFor(staffId);
+  const refresh = async () => (await t.call(null, 'POST', '/auth/refresh', undefined, headers)).body.last_sync_at;
+  assert.equal(await refresh(), null);
+  const at = new Date(Date.now() - HOUR);
+  await t.db.query('UPDATE invex.sessions SET last_sync_at = $2 WHERE id = $1', [id, at]);
+  assert.equal(await refresh(), at.toISOString());
+});
+
 // ---- signed out from afar: handing over ----
 
 const cookieFor = async (userId) => {
@@ -874,11 +929,30 @@ test('one ended session hands over at most 1,000 records; the same one sent agai
 test('somebody signed in hands over at most 1,000 records of others that no admin has decided yet', async () => {
   const id = await addUser(t.db, 'eager', 'staff', ids.storeA);
   const token = await signIn(t.db, id);
-  const many = () => handover({}, Array.from({ length: 200 }, () => ({ id: randomUUID(), kind: 'stock_out', live: false })), { from_user_id: staffId }, token);
-  for (let i = 0; i < 5; i += 1) assert.equal((await many()).status, 200);
+  const many = (records = Array.from({ length: 200 }, () => ({ id: randomUUID(), kind: 'stock_out', live: false }))) => handover({}, records, { from_user_id: staffId }, token);
+  const first = Array.from({ length: 200 }, () => ({ id: randomUUID(), kind: 'stock_out', live: false }));
+  // One of them has the number under which Invex would hold `late`, should that one's own number be taken. It is not.
+  const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+  const late = { id: randomUUID(), kind: 'stock_out', live: false };
+  first[0].id = sha256(JSON.stringify([{ user_id: staffId, device_id: null }, late.id, sha256(JSON.stringify(['stock_out', null, null, null]))]));
+  assert.equal((await many(first)).status, 200);
+  for (let i = 1; i < 5; i += 1) assert.equal((await many()).status, 200);
   const r = await many();
   assert.deepEqual([r.status, r.body.code], [429, 'TOO_MANY_HELD']);
   assert.match(r.body.message, /An admin decides them/);
+  // What Invex has already may leave the device: the answer to it was lost before.
+  const again = await many(first);
+  assert.deepEqual([again.status, again.body.results?.every((x) => x.status === 'held' && x.duplicate)], [200, true]);
+  // Known is the number with the same contents. Anything else would be held as a new one, so it counts.
+  const waiting = async () => (await t.db.query("SELECT count(*)::int AS n FROM invex.stock_reviews WHERE status = 'waiting' AND details->>'sent_by' = $1", [String(id)])).rows[0].n;
+  const changed = await many(first.map((x) => ({ ...x, data: { note: 'other contents' } })));
+  assert.deepEqual([changed.status, await waiting()], [429, 1000]);
+  assert.deepEqual([(await many([late])).status, await waiting()], [429, 1000]);
+  // Also one that is held under another number, because its own belongs to something else.
+  await t.db.query("UPDATE invex.stock_reviews SET status = 'refused', decided_at = now(), decided_by = $2 WHERE id = (SELECT max(id) FROM invex.stock_reviews WHERE details->>'sent_by' = $1)", [String(id), ids.admin]);
+  const other = [{ ...first[1], data: { note: 'other contents' } }];
+  assert.deepEqual([(await many(other)).status, await waiting()], [200, 1000]);
+  assert.deepEqual([(await many(other)).status, await waiting()], [200, 1000]);
   assert.equal((await t.call(token, 'GET', '/auth/me')).status, 200); // still signed in, and their own records go on
   await t.db.query("UPDATE invex.stock_reviews SET status = 'refused', decided_at = now(), decided_by = $2 WHERE details->>'sent_by' = $1", [String(id), ids.admin]);
   assert.equal((await many()).status, 200);

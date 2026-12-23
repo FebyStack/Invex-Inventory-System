@@ -99,6 +99,7 @@ add('Auth', '/auth/login', 'post', 'Sign in', {
 });
 add('Auth', '/auth/refresh', 'post', 'Get a new access token for the session in the cookie', {
   publicRoute: true, response: signedIn, failures: [401],
+  description: 'last_sync_at: when this session last got the stock of its site, or null.',
 });
 add('Auth', '/auth/logout', 'post', 'Sign out: end the session in the cookie', { publicRoute: true });
 add('Auth', '/auth/me', 'get', 'Get the signed-in account');
@@ -210,7 +211,7 @@ add('Products', '/products/{id}/barcodes/{barcodeId}/pack-size', 'put', 'Say how
 });
 add('Products', '/products/{id}/stock', 'get', 'Get stock for a product');
 add('Products', '/products/{id}/history', 'get', 'Get stock movement history for a product', { parameters: [location] });
-add('Batches', '/batches', 'get', 'List batches', { parameters: [location], description: 'expiry_date is null for pieces nobody has entered a date for yet.' });
+add('Batches', '/batches', 'get', 'List batches', { parameters: [location], description: 'expiry_date is null for pieces nobody has entered a date for yet; without pieces such a batch is left out.' });
 add('Batches', '/batches/expiring', 'get', 'List expiring batches', { parameters: [location, days] });
 add('Batches', '/batches/{id}', 'get', 'Get a batch', { failures: [404] });
 add('Batches', '/batches/{id}/expiry', 'put', 'Change the date of a batch', {
@@ -267,6 +268,10 @@ add('Records from devices', '/sync', 'post', 'Save stock in, stock out and trans
   } }),
   failures: [400, 413, 503],
 });
+add('Records from devices', '/sync/settle', 'post', 'Ask what became of a record that was sent without an answer', {
+  description: 'Only about a record of the signed-in person or shared device. saved: true gives the answer that got lost in record, as in the results of POST /sync. saved: false: Invex does not have it, and from now on a request with this id that is still on its way comes too late. Enter it again under a new id.',
+  requestBody: body(object({ id: { ...text, description: 'The id the record was sent with.' } }, ['id'])), failures: [400, 503],
+});
 add('Records from devices', '/sync/snapshot', 'get', 'Get the stock of one site, as a device keeps it', {
   description: 'Answers 304 when If-None-Match holds the ETag of the last answer.',
   parameters: [location, query('waiting', count)], failures: [400, 404],
@@ -295,7 +300,7 @@ add('Records', '/records', 'get', 'List every record that moved stock, newest fi
 });
 add('Records', '/records/{kind}/{id}/undo', 'post', 'Undo a record: the pieces go back into the lots they came from', {
   needs: 'records.view',
-  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off is text: use the one in the list. 409 when something else has used the pieces, or it was undone before; CANNOT_UNDO for a transfer: an admin takes it back with /transfers/{id}/reverse. back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back.',
+  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off is text: use the one in the list. 409 when something else has used the pieces (ALREADY_USED), they are in another lot since, by their date (LOT_MOVED), or it was undone before; CANNOT_UNDO for a transfer: an admin takes it back with /transfers/{id}/reverse. back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back.',
   requestBody: body(object({ reason: { ...text, maxLength: 500 }, who }), { required: false }),
   failures: [400, 404, 409],
 });
@@ -350,7 +355,7 @@ for (const [step, needs, summary, description, properties = { reason }, required
   ['confirm-back', 'transfers.move', 'Say that the stock of a cancelled transfer is back', `Somebody at the sending site. ${BACK}`, {}],
   ['resolve', 'transfers.manage', 'Say what became of missing pieces', 'Some products or all; the last one closes the transfer. found: at the receiving site. returned: at the sending site. ' + BACK,
     { items: list(object({ product_id: id, outcome: choice('found', 'returned', 'lost') }, ['product_id', 'outcome'])) }, ['items']],
-  ['reverse', 'transfers.manage', 'Take a received transfer back', 'What arrived goes back to the lots it came from. Answers the new transfer. 409 ALREADY_USED when some of it was used. ' + BACK, { reason }, ['reason']],
+  ['reverse', 'transfers.manage', 'Take a received transfer back', 'What arrived goes back to the lots it came from. Answers the new transfer. 409 ALREADY_USED when some of it was used, LOT_MOVED when it is in another lot since, by its date. ' + BACK, { reason }, ['reason']],
 ]) {
   add('Transfers', `/transfers/{id}/${step}`, 'post', summary, { needs, description, failures: [400, 404, 409], requestBody: body(object({ ...properties, who }, required), { required: required.length > 0 }) });
 }
@@ -418,11 +423,11 @@ add('Import and export', '/import/products', 'post', 'Upload a CSV or Excel file
     content: { 'multipart/form-data': { schema: object({ file: binary }, ['file']) } },
   },
   failures: [400],
-  description: 'Saves nothing. data has the rows as read, each with its row in the file and its errors; unknown names the columns that are not read; note says when a CSV file was not UTF-8 or UTF-16, so its letters are a guess; warnings are to be looked at before saving; file is sent back with the commit. Dates are YYYY-MM-DD or date cells of Excel. The first row holds the column names; of an Excel file only the first sheet is read. At most 2000 rows, here and in the commit.',
+  description: 'Saves nothing. data has the rows as read, each with its row in the file and its errors; unknown names the columns that are not read; note says when a CSV file was not UTF-8 or UTF-16, so its letters are a guess; warnings are to be looked at before saving, also when the name of a row is spelled in another way than that of the product it is added to; file is sent back with the commit. Dates are YYYY-MM-DD or date cells of Excel. The first row holds the column names; of an Excel file only the first sheet is read. 400 when two columns have the same name. At most 2000 rows, here and in the commit.',
 });
 add('Import and export', '/import/products/commit', 'post', 'Commit the reviewed product import rows', {
   needs: 'products.edit', status: 201, failures: [400, 409],
-  description: 'All rows or none. 400: errors has the position of each row that needs a change. 409 CHECK_ROWS: warnings has what a person has to look at; send all of them back in checked to import it as it is. The levels are those of the site of the row.',
+  description: 'All rows or none. 400: errors has the position of each row that needs a change. A row goes to the product with the same name and strength, however they are spelled; when it can be several it is one of the errors. 409 CHECK_ROWS: warnings has what a person has to look at; send all of them back in checked to import it as it is. The levels are those of the site of the row.',
   requestBody: body(object({
     rows: list(object({ ...stockedProduct, ...siteLevels }, ['name', 'location_id', 'category_id', 'unit_price'])),
     file: { ...text, description: 'From the upload: tells when the same file was imported before.' }, checked: list(text),

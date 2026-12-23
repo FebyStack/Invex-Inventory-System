@@ -27,7 +27,7 @@ async function resolveToken(token) {
 // All a shared device may ask for: scanning, records, transfers, who did what and what to order at its own site. Everything else is refused, routes
 // added later too. What changes something also needs a person's PIN (asPerson.js, syncService).
 const SHARED_DEVICE = [
-  'GET /auth/me', 'POST /sync', 'GET /sync/snapshot', 'POST /sync/handover', 'POST /scan/(code|photo)', 'GET /products/\\d+/photos/(front|back)',
+  'GET /auth/me', 'POST /sync(/settle)?', 'GET /sync/snapshot', 'POST /sync/handover', 'POST /scan/(code|photo)', 'GET /products/\\d+/photos/(front|back)',
   'PUT /products/\\d+/barcodes/\\d+/pack-size', 'GET /records', 'POST /records/[a-z_]+/[\\w-]+/undo',
   'GET /reviews(/count)?', 'POST /reviews/\\d+/decide', 'GET /restock', 'GET /transfers(/count|/\\d+)?',
   'POST /transfers/(request|\\d+/(decline|withdraw|cancel|confirm-back|resolve|reverse))',

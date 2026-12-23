@@ -18,11 +18,11 @@ import SavedSheet from '@/components/stock/SavedSheet';
 import SiteStock from '@/components/stock/SiteStock';
 import Checklist from '@/components/transfers/Checklist';
 import ListDialogs from '@/components/transfers/ListDialogs';
-import { useListForm } from '@/components/transfers/useListForm';
+import { useListForm, type Form as ListOnScreen } from '@/components/transfers/useListForm';
 import { ExpiredDialog, LabelledBox, LotChoice } from './ScanPage';
 
-/** `request`: what another site asked for; 0 is none, also when the address names one. */
-type Form = { rows: Row[]; started: number; to: number | null; request: number | null };
+/** `request`: what another site asked for; 0 is none, also when the address names one. `answers`: the one this list was sent for. */
+type Form = ListOnScreen & { to: number | null; request: number | null; answers?: OpenTransfer };
 const EMPTY: Form = { rows: [], started: 0, to: null, request: null };
 const EXPIRED = 'Take it out with Stock out, reason Expired.';
 
@@ -49,12 +49,13 @@ function SendForm({ stock }: { stock: Snapshot }) {
   const navigate = useNavigate();
   const { syncing } = useSync();
   const param = Number(useParams().request) || null;
-  const list = useListForm<Form>({ kind: 'transfer_send', siteId: stock.site.id, listKey: `transfer_send ${stock.site.id}`, empty: EMPTY, cannot: isPast });
-  const { form: { rows, to: chosen, request }, change, error, saved, question } = list;
+  const list = useListForm<Form>({ kind: 'transfer_send', siteId: stock.site.id, listKey: `transfer_send ${stock.site.id}`, empty: EMPTY, cannot: isPast, dataOf });
+  const { form: { rows, sent, answers, to: chosen, request }, change, error, saved, question } = list;
   const others = stock.sites.filter((s) => s.id !== stock.site.id);
   const requests = requestsOf(stock.transfers);
   const wanted = request ?? param;
-  const asked = wanted ? requests.find((r) => r.id === wanted) : undefined;
+  // One that was sent without an answer may have ended its own request.
+  const asked = wanted ? sent && answers?.id === wanted ? answers : requests.find((r) => r.id === wanted) : undefined;
   const to = asked?.to.id ?? chosen ?? (others.length === 1 ? others[0].id : null);
   const site = others.find((s) => s.id === to)?.name ?? 'another site';
   useEffect(() => { if (param) void syncNow(); }, [param]); // the page this came from can know more than the device
@@ -63,13 +64,17 @@ function SendForm({ stock }: { stock: Snapshot }) {
   const mine = (r: OpenTransfer, id: number | null | undefined) => r.requested_by_id !== null && r.requested_by_id === id;
   const own = asked && !isShared() && mine(asked, getUser()?.id);
 
-  const save = (pin?: Pin) => list.save(sendData(to!, asked?.id ?? null, rows), {
-    title: `Send to ${site}`,
-    lines: rows.map((r) => {
-      const lot = r.label ?? r.lot;
-      return `${r.quantity} × ${nameOf(stock, r.product_id)}${lot?.lot ? ` (lot ${lot.lot}${lot.expiry ? `, expires ${fmtDay(lot.expiry)}` : ''})` : ''}`;
-    }),
-  }, pin);
+  function dataOf(): object { return sendData(to!, asked?.id ?? null, rows); }
+  function save(pin?: Pin) {
+    change((f) => ({ ...f, answers: asked }));
+    return list.save({
+      title: `Send to ${site}`,
+      lines: rows.map((r) => {
+        const lot = r.label ?? r.lot;
+        return `${r.quantity} × ${nameOf(stock, r.product_id)}${lot?.lot ? ` (lot ${lot.lot}${lot.expiry ? `, expires ${fmtDay(lot.expiry)}` : ''})` : ''}`;
+      }),
+    }, pin);
+  }
   function done(e: FormEvent) {
     e.preventDefault();
     if (list.isLeft() || own) return;
@@ -139,12 +144,12 @@ function SendForm({ stock }: { stock: Snapshot }) {
       </fieldset>
       <DoneBar items={rows.length} busy={list.saving} />
 
-      <ListDialogs list={list} stock={stock} onPerson={onPerson} onPin={save} lost="The items on this list are not saved. Nothing leaves the stock."
+      <ListDialogs list={list} stock={stock} onPerson={onPerson} onSave={save}
         why={question && isPast(question.box) && <ExpiredDialog box={question.box} advice={`Do not send it. ${EXPIRED}`} onClose={list.answered} />} />
       {saved && (
         <SavedSheet saved={saved.result} lines={saved.lines}
           note={`${site === 'another site' ? 'The other site' : site} counts it when it arrives.${can('transfers.manage') ? ' Until then you can cancel it in Transfers.' : ' Until then an admin can cancel it.'}`}
-          onAnother={() => { list.setSaved(null); if (param) navigate('/scan/send', { replace: true }); document.querySelector('.scanner')?.scrollIntoView({ block: 'center' }); }}
+          onAnother={() => { list.closeSaved(); if (param) navigate('/scan/send', { replace: true }); document.querySelector('.scanner')?.scrollIntoView({ block: 'center' }); }}
           onClose={() => navigate('/stock')} />
       )}
     </form>

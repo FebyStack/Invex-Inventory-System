@@ -122,6 +122,46 @@ test('stock in whose pieces were used is refused, whole', async () => {
   await refused(r.record.undo, 409, 'ALREADY_USED');
 });
 
+test('pieces that are in another lot since, by their date, are not said to be used', async () => {
+  const moved = async (what) => assert.equal((await refused(what, 409, 'LOT_MOVED', admin)).message, 'Some of it was put in another lot since, by its expiry date. Count it instead.');
+  const change = async (lot, quantity, expiry) => {
+    const r = await t.call(admin, 'PUT', `/batches/${lot}/expiry`, { expiry_date: day(expiry), reason: 'Read on the box', quantity });
+    assert.equal(r.status, 200, r.text);
+  };
+  const undated = async (pieces) => {
+    const id = await product([['A', 10, 30]]);
+    await setStock(t.db, id, ids.storeA, 30 + pieces);
+    const lot = (await one(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity) VALUES ($1, $2, 'No date', $3) RETURNING id`, [id, ids.storeA, pieces])).id;
+    return [id, lot, () => adjust({ product_id: id, adjustment_type: 'INCREASE', quantity_change: 6, batch_id: lot })];
+  };
+  const [id, lot, add] = await undated(4);
+  const up = await add();
+  await change(lot, 7, 100);
+  const now = await state(id);
+  await moved(up);
+  assert.deepEqual(await state(id), now);
+  // The rest too: they join a lot that has this date.
+  await change(lot, 3, 100);
+  await moved(up);
+  // The date came before these pieces, or the whole lot got it and stayed one: then they were used.
+  const more = await add();
+  await out([{ product_id: id, quantity: 3, lot: 'No date' }]);
+  await refused(more, 409, 'ALREADY_USED', admin);
+  const [other, whole, fill] = await undated(0);
+  const all = await fill();
+  await change(whole, 6, 100);
+  await out([{ product_id: other, quantity: 1, lot: `EXP ${day(100)}` }]);
+  await refused(all, 409, 'ALREADY_USED', admin);
+
+  // Came in while the product had no lots.
+  const loose = await product(null, { loose: 1 });
+  const came = await into([{ product_id: loose, quantity: 4 }]);
+  assert.equal((await t.call(admin, 'PUT', `/products/${loose}`, { track_expiry: true })).status, 200);
+  await moved(came.record.undo);
+  await out([{ product_id: loose, quantity: 2 }]);
+  await refused(came.record.undo, 409, 'ALREADY_USED', admin);
+});
+
 test('pieces that were reported and still wait are not taken back either', async () => {
   const id = await product([['A', 10, 3]]);
   const r = await into([{ product_id: id, quantity: 6, lot: 'NEW', expiry: day(300) }]);
@@ -148,6 +188,38 @@ test('pieces in no lot come from and go back to no lot', async () => {
   const more = await into([{ product_id: id, quantity: 4 }]);
   await out([{ product_id: id, quantity: 11 }]);
   await refused(more.record.undo, 409, 'ALREADY_USED');
+});
+
+test('taken before the product kept lots: what comes back waits for its date', async () => {
+  const track = async (id) => assert.equal((await t.call(admin, 'PUT', `/products/${id}`, { track_expiry: true })).status, 200);
+  const nodrift = async () => assert.deepEqual(await rows('SELECT * FROM invex.vw_batch_drift'), []);
+  const lots = async (id) => (await state(id)).lots.map((l) => [l.batch_no, l.expiry, l.quantity]);
+  const id = await product(null, { loose: 20 });
+  const used = await out([{ product_id: id, quantity: 4 }]);
+  const down = await adjust({ product_id: id, adjustment_type: 'DECREASE', quantity_change: 3 });
+  const damaged = await out([{ product_id: id, quantity: 2 }], {}, 'damaged');
+  await decide(await reviewId(damaged.id), 'approve');
+  const all = await out([{ product_id: id, quantity: 11 }]); // so that there is no lot yet when the first ones come back
+  await track(id);
+  await undone(used.record.undo, admin);
+  assert.deepEqual(await lots(id), [['No date', null, 4]]);
+  await nodrift();
+  for (const what of [down, damaged.record.undo, all.record.undo]) await undone(what, admin);
+  assert.deepEqual(await lots(id), [['No date', null, 20]]);
+  await nodrift();
+});
+
+test('stock that changed while a product kept no lots: with lots again they add up, also after an undo', async () => {
+  const track = async (id, on) => assert.equal((await t.call(admin, 'PUT', `/products/${id}`, { track_expiry: on })).status, 200);
+  const lots = async (id) => (await state(id)).lots.map((l) => [l.batch_no, l.quantity]);
+  const id = await product([['LATE', 90, 4], ['SOON', 10, 5]]);
+  await track(id, false);
+  const down = await adjust({ product_id: id, adjustment_type: 'DECREASE', quantity_change: 6 });
+  await track(id, true);
+  assert.deepEqual(await lots(id), [['LATE', 3]]);
+  await undone(down, admin);
+  assert.deepEqual(await lots(id), [['LATE', 3], ['No date', 6]]);
+  assert.deepEqual(await rows('SELECT * FROM invex.vw_batch_drift'), []);
 });
 
 test('what was short was never taken, so it does not come back', async () => {

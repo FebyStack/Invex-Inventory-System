@@ -88,7 +88,7 @@ test('after 15 minutes the access token stops and the cookie gets a new one', as
 
   const fresh = await refresh(d);
   assert.equal(fresh.status, 200);
-  assert.deepEqual(Object.keys(fresh.body).sort(), ['expires_in', 'success', 'token', 'user']);
+  assert.deepEqual(Object.keys(fresh.body).sort(), ['expires_in', 'last_sync_at', 'success', 'token', 'user']);
   assert.equal(fresh.headers.get('set-cookie'), null); // tabs share the cookie, so it stays as it is
   assert.equal((await me(fresh.body)).status, 200);
   assert.ok(Date.now() - (await sessionRow(d)).last_used_at < 60_000);

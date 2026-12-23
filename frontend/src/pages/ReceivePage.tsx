@@ -4,7 +4,7 @@ import { fmtRecent, fullName } from '@/lib/format';
 import type { Person, Snapshot } from '@/lib/offline/db';
 import { syncNow, useSync } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
-import { receiveTrouble, type Row } from '@/lib/scan';
+import { receiveTrouble } from '@/lib/scan';
 import { getUser, isShared } from '@/lib/session';
 import { wakeSound } from '@/lib/sound';
 import { incomingOf, notCounted, receiveData, type Incoming } from '@/lib/transfers';
@@ -18,9 +18,8 @@ import Checklist from '@/components/transfers/Checklist';
 import ListDialogs from '@/components/transfers/ListDialogs';
 import ReceivedSheet from '@/components/transfers/ReceivedSheet';
 import { cannotCount, isSender, whyNot } from '@/components/transfers/sender';
-import { useListForm } from '@/components/transfers/useListForm';
+import { useListForm, type Form } from '@/components/transfers/useListForm';
 
-type Form = { rows: Row[]; started: number };
 const EMPTY: Form = { rows: [], started: 0 };
 
 /** Nothing on this page says how much was sent: whoever counts must not know it. Admins are not told either. */
@@ -85,15 +84,16 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
   const products = stock.products.filter((p) => t.product_ids.includes(p.id));
   const list = useListForm<Form>({
     kind: 'transfer_receive', siteId: stock.site.id, listKey: `transfer_receive ${stock.site.id} ${t.key}`, empty: EMPTY, counting: true,
-    cannot: ({ product }) => !t.product_ids.includes(product.id),
+    cannot: ({ product }) => !t.product_ids.includes(product.id), dataOf,
   });
-  const { form: { rows }, error, saved, question } = list;
+  const { form: { rows, sent }, error, saved, question } = list;
   const [reason, setReason] = useState('');
   const [sharedNeeds, setSharedNeeds] = useState(false);
   const [nothing, setNothing] = useState<number[] | null>(null);
   const needsReason = isShared() ? sharedNeeds : isSender(t, getUser()?.id);
 
-  const save = (pin?: Pin) => list.save(receiveData(t, rows, isSender(t, pin?.user_id ?? getUser()?.id) ? reason : ''), {
+  function dataOf(who = getUser()?.id): object { return receiveData(t, rows, isSender(t, who) ? reason : ''); }
+  const save = (pin?: Pin) => list.save({
     title: `Receive from ${t.from}`,
     lines: [
       ...rows.map((r) => `${r.quantity} × ${nameOf(stock, r.product_id)}${r.lotNo ? ` (lot ${r.lotNo})` : ''}`),
@@ -126,7 +126,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
     <form onSubmit={done} className="scan-form with-about">
       <div className="scan-about">
         <p>From <b>{t.from}</b>, sent {fmtRecent(Date.parse(t.sent_at!))}. Count every piece that came.</p>
-        {!here && !saved && !list.saving && <p className="field-hint warn" role="status">This transfer is not on its way here any more. Somebody may have received it already.</p>}
+        {!here && !saved && !sent && <p className="field-hint warn" role="status">This transfer is not on its way here any more. Somebody may have received it already.</p>}
       </div>
       <fieldset disabled={list.saving} className="scan-find">
         <Scanner stock={stock} counting={products} onBox={list.onBox} refuse={receiveTrouble} status={list.status} removed={list.removed} paused={list.paused || !!nothing} />
@@ -149,7 +149,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
       </fieldset>
       <DoneBar items={rows.length} busy={list.saving} />
 
-      <ListDialogs list={list} stock={stock} onPerson={onPerson} onPin={save} lost={`What you counted is not saved. ${here ? 'The transfer stays on its way here.' : 'The transfer was received or cancelled already.'}`}
+      <ListDialogs list={list} stock={stock} onPerson={onPerson} onSave={save}
         why={question && !t.product_ids.includes(question.box.product.id) && (
           <Modal title="Not in this transfer" onClose={list.answered} width={420}>
             <div className="modal-body"><p><b>{fullName(question.box.product)}</b> is not in this transfer. Put it aside and tell an admin.</p></div>

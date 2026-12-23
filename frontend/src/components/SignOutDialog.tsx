@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { count, getSync, signOut, syncNow, useSync } from '@/lib/offline/sync';
+import { useEffect, useState } from 'react';
+import { count, getSync, holdBack, signOut, syncNow, useSync } from '@/lib/offline/sync';
 import { useOnline } from '@/lib/online';
 import { ownerId } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -10,19 +10,22 @@ const mine = () => getSync().waiting.filter((e) => e.user_id === ownerId());
 export default function SignOutDialog({ onClose }: { onClose: () => void }) {
   const { blocked } = useSync();
   const online = useOnline();
-  const waiting = mine();
+  const left = mine();
+  const [asked, setAsked] = useState<typeof left>([]); // these are being deleted: the dialog stays, so that its error is seen
+  const waiting = left.length ? left : asked;
   const them = waiting.length === 1 ? 'it' : 'them';
   const maybe = waiting.filter((e) => e.tries).length;
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useEffect(() => { if (deleting) { holdBack(mine()); return () => holdBack([]); } }, [deleting]);
 
   async function syncAndSignOut() {
     setBusy(true); setError('');
     try {
       await syncNow();
-      const left = mine().length;
-      if (left) throw new Error(getSync().error || `${count(left)} could not be sent. Check your connection, then try again.`);
+      const unsent = mine().length;
+      if (unsent) throw new Error(getSync().error || `${count(unsent)} could not be sent. Check your connection, then try again.`);
       await signOut();
     } catch (e: any) { setError(e.message); setBusy(false); }
   }
@@ -32,7 +35,8 @@ export default function SignOutDialog({ onClose }: { onClose: () => void }) {
       text={blocked ? `Records may still wait on this device, but Invex cannot read them. ${blocked}` : online ? 'This removes your site\'s stock from this device. You need to sign in again to use Invex.' : 'Logging out needs the internet. Try again when the connection is back.'} />
   );
   if (deleting) return (
-    <ConfirmDialog title={`Delete ${count(waiting.length)}?`} confirmLabel="Delete and sign out" danger onConfirm={() => signOut(waiting)} onClose={() => setDeleting(false)}
+    <ConfirmDialog title={`Delete ${count(waiting.length)}?`} confirmLabel="Delete and sign out" danger onConfirm={() => { setAsked(left); return signOut(left); }}
+      onClose={() => { if (!left.length) return onClose(); setAsked([]); setDeleting(false); }}
       text={maybe ? `${maybe === waiting.length ? them === 'it' ? 'It' : 'They' : `${maybe} of them`} may already be in Invex. What Invex has is undone there first, as far as it can be. The rest is deleted, and that cannot be undone.`
         : `This cannot be undone, and the stock in Invex will not include ${them}.`} />
   );

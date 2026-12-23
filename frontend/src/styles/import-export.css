@@ -174,11 +174,12 @@
 
 /* What to look at before importing. Only the list scrolls, so the tick under it stays in sight. */
 /* Its own line, away from the buttons. */
-.review-error { padding: 12px 24px 0; font-size: 13px; color: var(--danger); }
+.review-error { padding: 12px 24px 0; font-size: 13px; }
 .review-notes { padding: 12px 24px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--fg-2); overflow-wrap: anywhere; }
 .review-notes p + p { margin-top: 8px; }
 .review-notes b { color: var(--fg-1); font-weight: 600; }
 .review-notes ul { max-height: 30vh; overflow-y: auto; margin: 6px 0 0; padding-left: 18px; }
+.review-notes li { white-space: pre-wrap; } /* two spaces in a name can be all that differs */
 
 .review-table-wrap {
   max-height: 60vh;
@@ -232,7 +233,7 @@
   border-bottom-color: var(--danger);
 }
 .review-table tr.row-error .row-error-msg {
-  white-space: pre-line;
+  white-space: pre-wrap;
   color: var(--danger);
   font-size: 12px;
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;

@@ -166,8 +166,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   the record and stays when the record is undone. Deciding it with another `pack_size` corrects the barcode, not the stock. The first
   answer stays; another number goes into the review that waits (`details.others`) with who said it, or into a new one.
 - **Expiry dates at stock in.** A code without a date never takes the date of the line on the list by itself: the app asks once for each
-  date. After that the count names the date, and `Another date` puts the last box on a line of its own. A date read from a photo says so
-  on the line until somebody changes it.
+  date. After that the count names the date, and `Another date` puts the last box on a line of its own (with the number somebody typed,
+  when that is less than the box). A date read from a photo says so on the line until somebody changes it.
 - **What the AI reads is a suggestion.** `readBox` (`backend/services/photoReadService.js`) checks every field, saves nothing
   but the count, and answers within 8 seconds or says why not. It never stops anyone.
 - **What a photo matches** is decided by `matchService`: one product only when name and strength are certainly the same and no
@@ -190,6 +190,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   When the database is busy the device gets `TRY_LATER` for that record, or 503 when it is gone, and sends it again.
 - **On the device** (`frontend/src/lib/offline/sync.ts`) a record that may have been sent is never called undone or removed; it is
   undone in Invex at the next connection. On an iPhone or iPad records wait only in Invex on the Home Screen, not in the browser.
+  There a list is kept with its id (`unanswered.ts`) from before it is sent until somebody was told what became of it, and
+  nothing else is saved before `POST /api/sync/settle` said whether Invex has it. If it has not, that id is closed for good.
+  Every page that saves a list does it through `useSaveList.ts`.
 - **Write-offs.** Pieces reported damaged or expired stay in stock until an admin approves; then a stock adjustment takes
   them out. An admin's own are approved at once.
 - **Transfers** (`backend/services/transferService.js`; `transferSend.js` and `transferReceive.js` in `services/records`): `requested` →
@@ -207,7 +210,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Stock in of a product that is on its way** asks first (409 `TRANSFER_ON_WAY`, or `comingWith` from the list on the device); a separate delivery gets a review, and refusing that undoes it.
 - **Adjustments** are for admins, and need a reason code whose type is `BOTH` or equals the adjustment type.
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
-  record, stock, lots. Refused when the pieces were used since. The record stays in the list as undone. A transfer is taken back with `reverse` instead.
+  record, stock, lots. Refused when the pieces were used since, or are in another lot since (`LOT_MOVED`:
+  they got a date). The record stays in the list as undone. A transfer is taken back with `reverse` instead.
 - **Soft delete.** `DELETE` sets `is_deleted`. A product is not deleted while a site has pieces of it, an order for it or a transfer with it
   is open, or a review of it waits. The other way round too: when an admin applies a late record, a record is undone, or pieces of a transfer
   arrive or come back, and a deleted product has pieces then, it is back in Products (`productModel.bringBack`, `RESTORE_PRODUCT` in
@@ -223,8 +227,11 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Import.** At most 2,000 rows. An Excel file is read in a thread of its own, with a limit on what it unpacks to. The upload
   saves nothing and names what it cannot read (row and column) and what looks wrong. Text cells stay text, dates are YYYY-MM-DD or
   date cells. What looks wrong (`warnings`) is saved only when the person ticked it. The levels go to the site of the row. A CSV
-  file is UTF-8 or UTF-16; any other is read as Windows-1252, with a `note`. The commit saves all rows with one statement per step
-  (`backend/models/importModel.js`), because every other save of a product waits for it.
+  file is UTF-8 or UTF-16; any other is read as Windows-1252, with a `note`. A UTF-8 file with a few broken letters stays UTF-8, and
+  those rows are to be corrected. Two columns with one name are refused. A row finds its product as the product form does (`nameKey` in
+  `backend/src/utils/strength.js`: name and strength, however they are spelled); when only the spelling differs that is a warning, and
+  when it can be several products the row is to be corrected. The order of the rows decides nothing but which price is the last. The
+  commit saves all rows with one statement per step (`backend/models/importModel.js`), because every other save of a product waits for it.
 - **The hourly message** (`backend/services/restockService.js`, looked at every minute): whoever inserts the row of a site and hour in
   `restock_sends` sends it, so two servers send once, and a server that stops half way does not repeat it.
 - **Push** names no site: the message is read on a locked screen. It (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address

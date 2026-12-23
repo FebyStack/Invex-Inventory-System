@@ -12,7 +12,7 @@ const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
 const { isDate, cleanText, MAX_INT, MAX_PRICE } = require('../src/utils/input');
-const { normaliseStrength } = require('../src/utils/strength');
+const { nameKey } = require('../src/utils/strength');
 const { MAX_QUANTITY } = require('../services/records/stock');
 const { MAX_ROWS, isEmpty } = require('../src/utils/importLimits');
 const { manilaToday } = require('../services/askTime');
@@ -76,6 +76,7 @@ function validateRow(row) {
   };
   for (const field of ['name', 'strength', 'unit_of_measure']) {
     if (NO_RESULT.test(row[field])) errors.push(`${field} "${row[field]}" is a formula without a result. Write the value itself.`);
+    if (row[field]?.includes('\ufffd')) errors.push(`${field} "${row[field]}" has a letter that cannot be read. Type it again.`);
   }
   if (!row.name) errors.push('name is required');
   if (row.name.length > 100) errors.push('name can have at most 100 characters');
@@ -93,10 +94,42 @@ function validateRow(row) {
   return errors;
 }
 
+const letters = (name) => name.normalize('NFC').trim().toLowerCase();
+
+/**
+ * Gives every row its `product`: the one of `products` that the product form takes for the same, or a new one, which the rows after
+ * it share. What cannot be said for certain is added to the `errors` of the row, so that a person corrects it.
+ */
+function matchRows(rows, products) {
+  const lists = new Map();
+  const listOf = (product) => {
+    const key = nameKey(product);
+    if (!lists.has(key)) lists.set(key, []);
+    return lists.get(key);
+  };
+  products.forEach((p) => listOf(p).push(p));
+  for (const r of rows) {
+    const same = listOf(r);
+    const exact = same.filter((p) => letters(p.name) === letters(r.name));
+    const [found, another] = exact.length ? exact : same;
+    if (another) {
+      r.errors.push(exact.length ? `name "${fullName(found)}" is there more than once. Take this row out of the file and use Stock in.`
+        : `name "${fullName(r)}" can be ${same.map((p) => `"${fullName(p)}"`).join(' or ')}. Write it like the one you mean.`);
+    }
+    // Pieces of a product that tracks expiry belong to a lot; without a date there is none to put them in.
+    if (found?.track_expiry && r.initial_quantity > 0 && !r.expiry_date) r.errors.push(`expiry_date is missing: ${fullName(found)} needs one`);
+    r.product = found ?? { name: r.name, strength: r.strength, row: r.row };
+    if (!found) same.push(r.product);
+  }
+  // Only now, so that the order of the rows changes nothing. Nobody knows it yet of a new product without pieces.
+  const [dated, filled] = [(r) => r.expiry_date, (r) => r.initial_quantity > 0].map((is) => new Set(rows.filter(is).map((r) => r.product)));
+  for (const { product } of rows) product.track_expiry ||= dated.has(product) || (!product.id && !filled.has(product));
+}
+
 /**
  * What can be right but is more often a mistake, so somebody has to say yes to it: a file that was imported before (`day`), a
- * date that has passed, the same product with the same date twice (at one site, once the sites are chosen). `row` is the number
- * a row has in the file.
+ * date that has passed, a name that is written in another way than that of its product, the same product with the same date twice
+ * (at one site, once the sites are chosen). `row` is the number a row has in the file.
  */
 function doubtsAbout(rows, day) {
   const doubts = day ? [`This file was imported already, on ${day}. Its pieces are added again.`] : [];
@@ -104,19 +137,27 @@ function doubtsAbout(rows, day) {
   const same = new Map();
   for (const r of rows) {
     if (isDate(r.expiry_date) && r.expiry_date < today) doubts.push(`Row ${r.row}: the expiry date ${r.expiry_date} has passed.`);
-    const key = JSON.stringify([r.name.toLowerCase(), normaliseStrength(r.strength), r.expiry_date, r.location_id]);
-    if (!same.has(key)) same.set(key, []);
-    same.get(key).push(r.row);
+    if (letters(r.name) !== letters(r.product.name)) {
+      doubts.push(`Row ${r.row}: "${fullName(r)}" is added to "${fullName(r.product)}"${r.product.id ? ', which is in Products already' : ` of row ${r.product.row}`}.`);
+    }
+    const key = `${r.expiry_date ?? ''} ${r.location_id}`;
+    if (!same.has(r.product)) same.set(r.product, new Map());
+    const places = same.get(r.product);
+    if (!places.has(key)) places.set(key, []);
+    places.get(key).push(r.row);
   }
-  for (const [key, numbers] of same) {
+  for (const [key, numbers] of [...same.values()].flatMap((places) => [...places])) {
     if (numbers.length < 2) continue;
     const list = `${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`;
-    doubts.push(`Rows ${list}: the same product ${JSON.parse(key)[2] ? 'with the same expiry date' : 'twice'}.`);
+    doubts.push(`Rows ${list}: the same product ${key.startsWith(' ') ? 'twice' : 'with the same expiry date'}.`);
   }
   return doubts;
 }
 
-const isKnown = (column) => [...TEMPLATE_FIELDS, 'reorder_level'].includes(column.toLowerCase());
+// The second name is that of older files.
+const fieldOf = (column) => column.toLowerCase().replace(/^reorder_level$/, 'low_level');
+const isKnown = (column) => TEMPLATE_FIELDS.includes(fieldOf(column));
+const productsAndRows = (products, rows) => `${products} product${products === 1 ? '' : 's'}${rows > products ? ` from ${rows} rows` : ''}`;
 
 /** The rows of a file to look at, and the columns in it that are not read. */
 function readRows({ headers, rows }) {
@@ -136,7 +177,8 @@ function readRows({ headers, rows }) {
 // Step 1 of the import flow. Parses the uploaded file and returns its rows
 // for the review modal, each with its number in the file and what is wrong
 // in it; `unknown` columns are not read, `note` says when its letters are a
-// guess, `warnings` need a yes in step 2, and `file` is its fingerprint.
+// guess, `warnings` need a yes in step 2 (also a row that goes to a product
+// with its name written in another way), and `file` is its fingerprint.
 // Nothing is written to the database yet.
 const importProducts = async (req, res, next) => {
   if (!req.file) {
@@ -163,12 +205,16 @@ const importProducts = async (req, res, next) => {
   }
 
   const { count, headers, elsewhere, older } = parsed;
+  const twice = headers.filter((h, i) => h && headers.some((other, j) => i !== j && fieldOf(other) === fieldOf(h)));
   const wrong = elsewhere ? 'The first sheet is empty. Put the products on the first sheet.'
     : !headers.some(isKnown) && (count || headers.some(Boolean)) ? `The first row must hold the column names. Invex reads ${TEMPLATE_FIELDS.join(', ')}.`
-      : !count ? 'The uploaded file is empty'
-        : count > MAX_ROWS && tooMany(count);
+      : twice.length ? `These columns are the same: ${twice.join(', ')}. Keep one of them, then upload the file again.`
+        : !count ? 'The uploaded file is empty'
+          : count > MAX_ROWS && tooMany(count);
   if (wrong) return res.status(400).json({ success: false, message: wrong });
   const { unknown, data } = readRows(parsed);
+  const read = data.filter((r) => !r.errors.length);
+  matchRows(read, await importModel.getProducts());
 
   return res.json({
     success: true,
@@ -176,9 +222,9 @@ const importProducts = async (req, res, next) => {
     fields: TEMPLATE_FIELDS,
     unknown,
     note: older ? 'This file was saved in an older format. Check names with accents.' : null,
-    warnings: doubtsAbout(data.filter((r) => !r.errors.length), await activityLogModel.fileImportedOn(file)),
+    warnings: doubtsAbout(read.filter((r) => !r.errors.length), await activityLogModel.fileImportedOn(file)),
     file,
-    data,
+    data: data.map(({ product, ...r }) => r),
   });
 };
 
@@ -206,7 +252,6 @@ const commitImportedProducts = async (req, res, next) => {
   const file = /^[0-9a-f]{64}$/.test(req.body.file) ? req.body.file : null;
   const checked = Array.isArray(req.body.checked) ? req.body.checked : [];
 
-  const errors = [];
   const cleaned = rows.map((raw, idx) => {
     const r = normalizeRow(raw);
     const location_id = toId(raw.location_id);
@@ -223,48 +268,38 @@ const commitImportedProducts = async (req, res, next) => {
     if (supplier_id !== null && (!Number.isInteger(supplier_id) || !validSups.has(supplier_id))) {
       rowErrors.push('supplier_id must reference an active supplier');
     }
-    if (rowErrors.length) errors.push({ row: idx + 1, errors: rowErrors });
 
-    return { ...r, row: Number.isInteger(raw.row) ? raw.row : idx + 1, location_id, category_id, supplier_id };
+    return { ...r, errors: rowErrors, row: Number.isInteger(raw.row) ? raw.row : idx + 1, location_id, category_id, supplier_id };
   });
 
-  if (errors.length) {
-    return res.status(400).json({
-      success: false,
-      message: 'Nothing was imported: some rows need a change.',
-      errors,
-    });
-  }
+  const mustBeRight = () => {
+    const errors = cleaned.flatMap((r, i) => (r.errors.length ? [{ row: i + 1, errors: r.errors }] : []));
+    if (errors.length) throw new HttpError(400, 'Nothing was imported: some rows need a change.', { errors });
+  };
 
   try {
-    const created = await withTransaction(async (client) => {
+    mustBeRight();
+    const imported = await withTransaction(async (client) => {
       await productModel.lockCatalog(client);
+      matchRows(cleaned, await importModel.getProducts(client));
+      mustBeRight();
       const warnings = doubtsAbout(cleaned, file && await activityLogModel.fileImportedOn(file, client));
       if (warnings.some((w) => !checked.includes(w))) throw new HttpError(409, 'Nothing is imported yet. Look at these, and tick that they are right.', { code: 'CHECK_ROWS', warnings });
-      const productsFor = await importModel.findProducts(client, cleaned);
-      const codes = await productModel.getNextCodes(cleaned.length, client);
-      for (const r of cleaned) {
-        const same = productsFor(r);
-        const [existing, another] = same;
-        if (another) {
-          throw new HttpError(409, `Nothing was imported: there is more than one ${fullName(existing)}. Take that row out and receive it as stock.`);
-        }
-        // Pieces of a product that tracks expiry belong to a lot; without a date there is none to put them in.
-        if (existing?.track_expiry && r.initial_quantity > 0 && !r.expiry_date) {
-          throw new HttpError(409, `Nothing was imported: ${fullName(existing)} needs an expiry date. Add it to that row, or use Stock in.`);
-        }
-        if (!existing) same.push({ name: r.name, strength: r.strength, sku: codes.shift(), track_expiry: r.initial_quantity === 0 });
-        [r.product] = same;
-        r.product.track_expiry ||= !!r.expiry_date;
+      const products = [...new Set(cleaned.map((r) => r.product))];
+      if (!await importModel.lockProducts(client, products.flatMap((p) => p.id ?? []))) {
+        throw new HttpError(409, 'A product of this file was deleted just now. Nothing was imported. Press Import again.');
       }
+      const fresh = products.filter((p) => !p.id);
+      const codes = await productModel.getNextCodes(fresh.length, client);
+      fresh.forEach((p, i) => { p.sku = codes[i]; });
       await importModel.saveRows(client, cleaned);
-      const imported = cleaned.map(({ product, name }) => ({ id: product.id, sku: product.sku, name }));
+      const what = productsAndRows(products.length, cleaned.length);
       // In the same transaction: the next import of this file asks first.
       await activityLogModel.insertLog(client, {
         user_id: req.user.id, action: 'IMPORT_PRODUCTS', entity_type: 'products',
-        details: { count: imported.length, message: `Imported ${imported.length} products via file`, ...(file && { file }) },
+        details: { count: products.length, rows: cleaned.length, message: `Imported ${what} via file`, ...(file && { file }) },
       });
-      return imported;
+      return what;
     });
 
     // Trigger notification scan
@@ -272,8 +307,8 @@ const commitImportedProducts = async (req, res, next) => {
 
     return res.status(201).json({
       success: true,
-      message: `Successfully imported ${created.length} product${created.length === 1 ? '' : 's'}.`,
-      data: created,
+      message: `Successfully imported ${imported}.`,
+      data: cleaned.map(({ product, name }) => ({ id: product.id, sku: product.sku, name })),
     });
   } catch (err) {
     return next(err);

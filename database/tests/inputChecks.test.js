@@ -194,6 +194,18 @@ test('made at the same moment, names and codes still cannot differ in capitals o
   assert.deepEqual(await both((sku) => t.call(admin, 'POST', '/products', { name: sku === 'dana' ? 'Tape' : 'Gauze', category_id, photos: photos(), sku })), [201, 409]);
 });
 
+test('the name of a deleted category is free again, and of a live one it is not', async () => {
+  const add = (name) => t.call(admin, 'POST', '/categories', { name });
+  const first = (await add('Syringes')).body.category.id;
+  await refused(admin, 'POST', '/categories', { name: 'syringes' }, 409);
+  assert.equal((await t.call(admin, 'DELETE', `/categories/${first}`)).status, 200);
+  const second = await add('Syringes');
+  assert.equal(second.status, 201, second.text);
+  assert.notEqual(second.body.category.id, first);
+  const other = (await add('Needles')).body.category.id;
+  await refused(admin, 'PUT', `/categories/${other}`, { name: 'Syringes' }, 409);
+});
+
 test('product codes are one whatever the capitals', async () => {
   await t.db.query('DROP INDEX invex.idx_products_sku_lower'); // an older database that already has a pair
   let n = 0;

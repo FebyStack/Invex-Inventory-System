@@ -345,7 +345,7 @@ async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | '
   const taken = result.status === 'refused' && /^(ALREADY_SAVED|ID_TAKEN)$/.test(result.code);
   if (!again || taken || result.status !== 'refused') answered(key); // a wrong PIN says nothing about the try before
   void syncNow();
-  if (again && result.status !== 'refused') toast('Counted once, together with the try before. Did you take or add the same again since? Then enter it again.');
+  if (again && result.status !== 'refused') toast('Counted once, with the try before. The same again since then? Enter it again.');
   return taken ? { ...result, message: 'Invex already has this list as it was before you changed it. Look in Records, then enter only what is missing.' } : result;
 }
 

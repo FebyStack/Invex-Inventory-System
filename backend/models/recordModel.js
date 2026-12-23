@@ -7,7 +7,8 @@ const { tookAll, decided } = require('./countModel');
 //   stock_adjustments        corrections and older transfers. One that an approved write-off made is part of that write-off.
 //   location_transfer_logs   older transfers
 //   stock_reviews            a write-off: the lots reported in one record, whose id it has
-const KINDS = ['stock_in', 'stock_out', 'correction', 'transfer', 'write_off'];
+//   counts                   a count that waits for an admin, or did and changed nothing. What a count corrected is an adjustment or an order.
+const KINDS = ['stock_in', 'stock_out', 'correction', 'transfer', 'write_off', 'count'];
 
 const RECORDS = `
   SELECT CASE o.order_type WHEN 'IN' THEN 'stock_in' WHEN 'OUT' THEN 'stock_out' ELSE 'transfer' END AS kind,
@@ -46,9 +47,14 @@ const RECORDS = `
               WHEN bool_or(r.status = 'undone') THEN 'undone' ELSE 'refused' END,
          min(r.decided_by) FILTER (WHERE r.status = 'undone'), min(r.decided_at) FILTER (WHERE r.status = 'undone'),
          min(r.decision_note) FILTER (WHERE r.status = 'undone')
-    FROM invex.stock_reviews r WHERE r.kind = 'write_off' GROUP BY r.submission_id`;
+    FROM invex.stock_reviews r WHERE r.kind = 'write_off' GROUP BY r.submission_id
+  UNION ALL
+  SELECT 'count', c.id::text, 'counts', c.id, c.made_at, r.created_at, c.location_id, NULL, c.counted_by, c.device_id, NULL, NULL, NULL,
+         c.status, CASE c.status WHEN 'undone' THEN r.decided_by END, CASE c.status WHEN 'undone' THEN r.decided_at END, CASE c.status WHEN 'undone' THEN r.decision_note END
+    FROM invex.counts c JOIN invex.stock_reviews r ON r.id = c.review_id
+   WHERE c.status IN ('waiting', 'refused', 'undone') AND c.order_id IS NULL AND c.adjustment_id IS NULL`;
 
-const SOURCE = `CASE r.source WHEN 'orders' THEN 'ORDER' WHEN 'transfers' THEN 'TRANSFER' WHEN 'stock_adjustments' THEN 'ADJUSTMENT' ELSE 'WRITE_OFF' END`;
+const SOURCE = `CASE r.source WHEN 'orders' THEN 'ORDER' WHEN 'transfers' THEN 'TRANSFER' WHEN 'stock_adjustments' THEN 'ADJUSTMENT' WHEN 'counts' THEN 'COUNT' ELSE 'WRITE_OFF' END`;
 // `too_many`: see countModel.tookAll.
 const TOO_MANY = (product) => tookAll(product, 'r.location_id', SOURCE, `CASE r.source WHEN 'stock_reviews' THEN r.id ELSE r.row_id::text END`);
 
@@ -63,7 +69,8 @@ const BY_LOT = `SELECT id, product_id, part.batch_id, NULL, part.quantity, 0, NU
               SELECT CASE WHEN lots IS NULL THEN stock_adjustments.batch_id END, ${SIGNED} - COALESCE(sum(x.quantity), 0)::int
                 FROM jsonb_to_recordset(lots) x(quantity int) HAVING ${SIGNED} <> COALESCE(sum(x.quantity), 0)) part`;
 
-// What was in record `r`. A correction shows what it added or took away; a write-off how far each lot is; a transfer what was
+// What was in record `r`. A correction shows what it added or took away, a count what it would (not while its product is to be counted
+// today); a write-off how far each lot is; a transfer what was
 // sent, by lot, and what of it arrived.
 const items = (corrections) => `
   SELECT COALESCE(jsonb_agg(jsonb_build_object('product_id', i.product_id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
@@ -82,7 +89,11 @@ const items = (corrections) => `
            WHERE r.source = 'transfers' AND z.transfer_id = r.row_id
           UNION ALL
           SELECT id, product_id, batch_id, label_id, quantity, 0, status, NULL FROM invex.stock_reviews
-           WHERE r.source = 'stock_reviews' AND submission_id = r.id AND kind = 'write_off') i
+           WHERE r.source = 'stock_reviews' AND submission_id = r.id AND kind = 'write_off'
+          UNION ALL
+          SELECT c.id, c.product_id, NULL, NULL, CASE WHEN o.product_id IS NULL THEN c.difference END, 0, NULL, NULL
+            FROM invex.counts c LEFT JOIN invex.open_counts o ON o.product_id = c.product_id AND o.location_id = c.location_id
+           WHERE r.source = 'counts' AND c.id = r.row_id) i
     JOIN invex.products p ON p.id = i.product_id
     LEFT JOIN invex.product_batches b ON b.id = i.batch_id
     LEFT JOIN invex.box_labels x ON x.id = i.label_id`;
@@ -106,14 +117,15 @@ const REST = `
 
 /**
  * The records that match `where`, with names and items. `source`, `row_id`, `uncounted` (sent, and not received) and `too_many` of an item
- * are for the server only, as is `decided`: the correction of a count that an admin approved. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
+ * are for the server only, as is `decided`: a count that an admin approved once, or its correction. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
  * it over for them.
  */
 const rowsOf = (where, page = '', corrections = IN_ONE) => `
   SELECT r.kind, r.id, r.source, r.row_id, r.at, r.made_at, r.location_id, l.name AS location_name, r.to_location_id, tl.name AS to_location_name,
          ${name('u')} AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, k.not_saved, k.saved_later, r.status,
          ${name('d')} AS undone_by, r.undone_at, r.undo_reason, t.id AS transfer_id, t.id IS NOT NULL AND t.received_at IS NULL AS uncounted,
-         EXISTS (SELECT 1 FROM invex.counts c WHERE ((r.source = 'orders' AND c.order_id = r.row_id) OR (r.source = 'stock_adjustments' AND c.adjustment_id = r.row_id))
+         EXISTS (SELECT 1 FROM invex.counts c WHERE ((r.source = 'orders' AND c.order_id = r.row_id) OR (r.source = 'stock_adjustments' AND c.adjustment_id = r.row_id)
+                    OR (r.source = 'counts' AND c.id = r.row_id))
                     AND ${decided('c')}) AS decided
     FROM (SELECT * FROM (${RECORDS}) r WHERE ${where} ${ORDER} ${page}) r
     LEFT JOIN invex.transfers t ON r.source = 'transfers' AND t.id = r.row_id
@@ -148,10 +160,15 @@ const forExport = async (wanted, limit) => (await query(rowsOf(FILTER, 'LIMIT $6
 
 const get = async (kind, id, client = { query }) => (await client.query(rowsOf('r.kind = $1 AND r.id = $2'), [kind, id])).rows[0];
 
-/** Holds a record until the transaction ends, so that it is undone or decided once. */
-const lock = (client, { source, row_id, id }) => (source === 'stock_reviews'
-  ? client.query('SELECT 1 FROM invex.stock_reviews WHERE submission_id = $1 ORDER BY id FOR UPDATE', [id])
-  : client.query(`SELECT 1 FROM invex.${source} WHERE id = $1 FOR UPDATE`, [row_id]));
+/** Holds a record until the transaction ends, so that it is undone or decided once. The stock first when it is a count, as reviewModel.lock does. */
+async function lock(client, { source, row_id, id }) {
+  if (source === 'counts') {
+    await client.query('SELECT 1 FROM invex.product_stock WHERE (product_id, location_id) = (SELECT product_id, location_id FROM invex.counts WHERE id = $1) FOR UPDATE', [row_id]);
+  }
+  await (source === 'stock_reviews'
+    ? client.query('SELECT 1 FROM invex.stock_reviews WHERE submission_id = $1 ORDER BY id FOR UPDATE', [id])
+    : client.query(`SELECT 1 FROM invex.${source} WHERE id = $1 FOR UPDATE`, [row_id]));
+}
 
 // The adjustments of a record: itself, or the ones an approved write-off made.
 const ADJUSTMENTS = {
@@ -161,9 +178,10 @@ const ADJUSTMENTS = {
 
 /**
  * What a record did to the stock of its site: [{ type, product_id, batch_id, quantity, lots }], for services/putBack.
- * `lots`: [{ batch_id, quantity }], with its sign; null when nobody noted it (records from before migrations 020 and 022).
+ * `lots`: [{ batch_id, quantity }], with its sign; null when nobody noted it (records from before migrations 020 and 022). A count that
+ * waits did nothing.
  */
-const movesOf = async (client, { source, row_id, id }) => (await client.query(source === 'orders'
+const movesOf = async (client, { source, row_id, id }) => (source === 'counts' ? [] : (await client.query(source === 'orders'
   // What was taken from a box out of no lot, or out of one without a date, belongs where the box is now: that has the date since.
   ? `SELECT o.order_type AS type, i.product_id, i.batch_id, i.quantity,
             CASE WHEN o.made_at IS NULL THEN NULL WHEN COALESCE(now.id, i.batch_id) IS NULL THEN '[]'
@@ -174,7 +192,7 @@ const movesOf = async (client, { source, row_id, id }) => (await client.query(so
        LEFT JOIN invex.product_batches now ON now.id = b.batch_id AND now.location_id = o.source_location_id AND NOT now.is_deleted
       WHERE o.id = $1 AND i.quantity > 0 ORDER BY i.id`
   : `SELECT adjustment_type AS type, product_id, batch_id, quantity_change AS quantity, lots FROM invex.stock_adjustments
-      WHERE ${ADJUSTMENTS[source]} ORDER BY id`, [source === 'stock_reviews' ? id : row_id])).rows;
+      WHERE ${ADJUSTMENTS[source]} ORDER BY id`, [source === 'stock_reviews' ? id : row_id])).rows);
 
 /** The boxes a record moved pieces of: [{ id, quantity }]; those of a correction are in its count. */
 const boxesOf = async (client, { source, row_id, id }) => (await client.query(source === 'stock_reviews'
@@ -189,6 +207,11 @@ const setAside = (client, { source, row_id }, aside) => client.query(`UPDATE inv
 
 /** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more, those of its rest too. */
 const markUndone = async (client, { source, row_id, id }, userId, reason) => {
+  if (source === 'counts') {
+    return void await client.query(
+      `UPDATE invex.stock_reviews SET status = 'undone', decided_by = $2, decided_at = now(), decision_note = $3 WHERE id = (SELECT review_id FROM invex.counts WHERE id = $1)`,
+      [row_id, userId, reason]);
+  }
   const table = source === 'orders' ? 'orders' : 'stock_adjustments';
   await client.query(
     `UPDATE invex.${table} SET is_deleted = TRUE, undone_at = now(), undone_by = $2, undo_reason = $3 WHERE ${ADJUSTMENTS[source] ?? 'id = $1'}`,

@@ -28,7 +28,7 @@ const location = query('location_id', id); // without `sites.all`: only the pers
 const days = query('days', { ...id, default: 30 });
 const pagination = [query('limit', id), query('offset', count)];
 const orderType = choice('IN', 'OUT', 'TRANSFER');
-const recordKind = choice('stock_in', 'stock_out', 'correction', 'transfer', 'write_off');
+const recordKind = choice('stock_in', 'stock_out', 'correction', 'transfer', 'write_off', 'count');
 const horizon = { type: 'integer', enum: [7, 14, 30, 60, 90], default: 30 };
 const forecastQuery = [location, query('horizon', horizon)];
 const binary = { type: 'string', format: 'binary' };
@@ -303,13 +303,13 @@ add('Counts', '/counts', 'get', 'List counts, newest first', {
 
 add('Records', '/records', 'get', 'List every record that moved stock, newest first', {
   needs: 'records.view',
-  description: 'by is null when nobody confirmed the record with a PIN: picked_by is then who was chosen. sent_by handed it over for them. not_saved: items of the record that wait for an admin. saved_later: records an admin made of such items; undoing this record leaves them. For a transfer it is always empty: such items are a transfer of their own.',
+  description: 'count: one that waits for an admin, or was refused or taken back; what a count corrected is a correction or a stock out. by is null when nobody confirmed the record with a PIN: picked_by is then who was chosen. sent_by handed it over for them. not_saved: items of the record that wait for an admin. saved_later: records an admin made of such items; undoing this record leaves them. For a transfer it is always empty: such items are a transfer of their own.',
   parameters: [location, query('kind', recordKind), query('user_id', id), query('from', date), query('to', date), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
   failures: [400],
 });
 add('Records', '/records/{kind}/{id}/undo', 'post', 'Undo a record: pieces that left go back into the lots they came from, pieces that came in leave them', {
   needs: 'records.view',
-  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off is text: use the one in the list. 409 when something else has used the pieces (ALREADY_USED), they are in another lot since, by their date (LOT_MOVED), or it was undone before; CANNOT_UNDO for a transfer: an admin takes it back with /transfers/{id}/reverse. back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back. counts: counts made since that took the record into account and were compared again, as in the answer of /reviews/{id}/decide.',
+  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off is text: use the one in the list. 409 when something else has used the pieces (ALREADY_USED), they are in another lot since, by their date (LOT_MOVED), or it was undone before; ALREADY_DECIDED for a count that does not wait any more; CANNOT_UNDO for a transfer: an admin takes it back with /transfers/{id}/reverse. back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back. counts: counts made since that took the record into account and were compared again, as in the answer of /reviews/{id}/decide.',
   requestBody: body(object({ reason: { ...text, maxLength: 500 }, who }), { required: false }),
   failures: [400, 404, 409],
 });
@@ -462,11 +462,11 @@ for (const [path, label] of Object.entries({
   });
 }
 
-add('Import and export', '/export/records', 'get', 'Export stock in, stock out, write-offs and corrections', {
+add('Import and export', '/export/records', 'get', 'Export stock in, stock out, write-offs, corrections and counts that wait', {
   needs: 'records.view', failures: [400], response: download,
   description: 'One row per item and lot, newest record first. `from` and `to` are days in Manila, both included. More than 20,000 records: 400 TOO_MANY_ROWS.',
   parameters: [
-    query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), query('kind', choice('in', 'out', 'write_off', 'correction')),
+    query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), query('kind', choice('in', 'out', 'write_off', 'correction', 'count')),
     query('from', date), query('to', date), location, query('user_id', id),
   ],
 });

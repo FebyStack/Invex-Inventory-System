@@ -15,7 +15,7 @@ import StatusBadge, { type Tone } from '@/components/StatusBadge';
 import UndoDialog from '@/components/UndoDialog';
 
 // Field names follow GET /api/records.
-type Kind = 'stock_in' | 'stock_out' | 'correction' | 'transfer' | 'write_off';
+type Kind = 'stock_in' | 'stock_out' | 'correction' | 'transfer' | 'write_off' | 'count';
 type Status = 'saved' | 'waiting' | 'approved' | 'refused' | 'undone';
 type RecordRow = {
   kind: Kind; id: string; at: string; made_at: string | null; location_name: string | null; to_location_name: string | null;
@@ -30,7 +30,7 @@ type Option = { id: number; name: string };
 type Filters = { location_id: string; kind: string; user_id: string; from: string; to: string };
 
 const KIND: Record<Kind, [string, string]> = {
-  stock_in: ['Stock in', 'success'], stock_out: ['Stock out', 'info'], correction: ['Correction', 'warning'], transfer: ['Transfer', 'info'], write_off: ['Write-off', 'danger'],
+  stock_in: ['Stock in', 'success'], stock_out: ['Stock out', 'info'], correction: ['Correction', 'warning'], transfer: ['Transfer', 'info'], write_off: ['Write-off', 'danger'], count: ['Count', 'warning'],
 };
 const STATUS: Record<Status, [string, Tone]> = { saved: ['Saved', 'ok'], waiting: ['Waiting for an admin', 'warn'], approved: ['Approved', 'ok'], refused: ['Refused', 'neutral'], undone: ['Undone', 'neutral'] };
 const NO_FILTERS: Filters = { location_id: '', kind: '', user_id: '', from: '', to: '' };
@@ -52,7 +52,7 @@ export default function RecordsPage() {
   return (
     <>
       <header className="top-header">
-        <div className="header-title"><h1>Records</h1><p>Every stock in, stock out, transfer, write-off and correction</p></div>
+        <div className="header-title"><h1>Records</h1><p>Every stock in, stock out, transfer, write-off and correction, and counts that wait</p></div>
       </header>
       <section className="page-shell page-pad">
         <div className="record-filters">
@@ -130,7 +130,7 @@ const ItemList = ({ record, items }: { record: RecordRow; items: RecordRow['item
   <ul className="lots">
     {items.map((i, n) => (
       <li key={n}>
-        {i.quantity !== null && <><b>{record.kind === 'correction' && i.quantity > 0 && '+'}{i.quantity}</b> × </>}{i.product_name}{i.lot && `, lot ${i.lot}`}{i.expiry && ` (${fmtDay(i.expiry)})`}
+        {i.quantity !== null && <><b>{['correction', 'count'].includes(record.kind) && i.quantity > 0 && '+'}{i.quantity}</b> × </>}{i.product_name}{i.lot && `, lot ${i.lot}`}{i.expiry && ` (${fmtDay(i.expiry)})`}
         {i.label_code && <span className="sub"> · label {i.label_code}</span>}
         {typeof i.received === 'number' && i.received !== i.quantity && <span className="warn"> · {i.received} received</span>}
         {(!!i.short || i.too_many) && <span className="warn"> · {i.short ? `${i.short} more` : 'more'} taken than Invex had</span>}

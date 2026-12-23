@@ -27,7 +27,7 @@ async function addUp(client, count) {
 }
 
 /** What POST /api/records/:kind/:id/undo takes a count back with, or null. */
-const undoOf = ({ order_id, adjustment_id }) => (order_id ? { kind: 'stock_out', id: String(order_id) } : adjustment_id ? { kind: 'correction', id: String(adjustment_id) } : null);
+const undoOf = ({ id, status, order_id, adjustment_id }) => (status === 'waiting' ? { kind: 'count', id: String(id) } : order_id ? { kind: 'stock_out', id: String(order_id) } : adjustment_id ? { kind: 'correction', id: String(adjustment_id) } : null);
 
 /** The correction of a count, as recordModel knows it. */
 const correctionOf = ({ order_id, adjustment_id }) => (order_id ? { source: 'orders', row_id: order_id } : adjustment_id ? { source: 'stock_adjustments', row_id: adjustment_id } : null);

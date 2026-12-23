@@ -71,7 +71,7 @@ export function countOffText(who: string, { quantity, status, details: d }: { qu
 export const refuseCountText = ({ was }: any) => `${was?.difference < 0 ? `The ${some(was.difference)} it took off before ${was.difference === -1 ? 'stays' : 'stay'} in stock` : 'This count then changes nothing'}, and the product can be counted again.`;
 
 /** What an undo does with the pieces of this kind of record. */
-export const undoWhat = (kind: string) => (kind === 'stock_in' ? 'These pieces leave the stock again.' : kind === 'correction' ? 'What it changed in the stock is taken back.' : 'The pieces go back to where they were.');
+export const undoWhat = (kind: string) => (kind === 'stock_in' ? 'These pieces leave the stock again.' : kind === 'count' ? 'This count then changes nothing, and the product can be counted again.' : kind === 'correction' ? 'What it changed in the stock is taken back.' : 'The pieces go back to where they were.');
 /** After an undo. `record` is the answer, if there was one. */
 export function undoneText(record?: { saved_later: SavedLater[]; back?: string[]; counts?: CountAfter[] }) {
   const stays = staysText(record?.saved_later ?? []);

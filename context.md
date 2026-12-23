@@ -228,7 +228,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   once, together with what the other counts of 7 days corrected there the same way since an admin last counted or approved (`addUp`;
   `countModel.recent` goes by when the server got them, as a device can give any date; the review says it as `details.week`, for admins only);
   more waits (`count_difference`), and approving applies the difference, so what moved since stays. Missing pieces come off the lots that
-  expire first; found ones go to the lot `No date`. "Record as used" makes it a stock out instead.
+  expire first; found ones go to the lot `No date`. A count that waits is a record of its own (`count` in `recordModel.js`), so who made it can
+  undo it; once decided, its correction is the record. "Record as used" makes it a stock out instead.
 - **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what
   was counted, and an admin gets a `count_changed`. `countRandom.test.js` plays random days against a model of its own.

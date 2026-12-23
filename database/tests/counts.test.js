@@ -27,7 +27,7 @@ test('five pieces and a tenth are still small; more of either waits, and the sto
     assert.deepEqual([r.status, r.reviews], status === 'waiting' ? ['review', ['count_difference']] : ['saved', []]);
     const [item] = r.record.items;
     assert.deepEqual([item.difference, item.reported, item.on_hand], [counted - expected, 0, status === 'waiting' ? expected : counted]);
-    assert.equal(Boolean(item.undo), status === 'corrected');
+    assert.equal(Boolean(item.undo), status !== 'matched');
     await k.right(p, status === 'waiting' ? expected : counted);
   }
 });
@@ -133,7 +133,7 @@ test('several products in one record are each looked at by themselves', async ()
   const [p, q, z] = [await k.product(20), await k.product(20), await k.product(20)];
   const r = await k.count([[p, 21], [q, 2], [z, 20]]);
   assert.deepEqual(r.record.items.map((i) => i.status), ['corrected', 'waiting', 'matched']);
-  assert.deepEqual(r.record.undo, r.record.items[0].undo);
+  assert.deepEqual([r.record.undo, r.record.items.map((i) => i.undo?.kind)], [null, ['correction', 'count', undefined]]); // each by itself
   assert.deepEqual([await k.stock(p), await k.stock(q), await k.stock(z)], [21, 20, 20]);
   const both = await k.count([[p, 20], [z, 19]]);
   assert.equal(both.record.undo, null);
@@ -181,6 +181,92 @@ test('approving applies the difference, so what moved since is kept', async () =
   assert.equal((await k.undo('admin', done.body.result.correction)).status, 200);
   await k.right(p, 36);
   assert.equal((await k.counts(p))[0].status, 'undone');
+});
+
+test('who made a count takes it back within 5 minutes while it waits, and counts again', async () => {
+  const p = await k.product({ L1: [500, GOOD] });
+  const r = await k.count([[p, 5]]);
+  const [{ id }] = await k.counts(p);
+  const undo = { kind: 'count', id: String(id) };
+  assert.deepEqual([k.short(r), r.record.undo, r.record.items[0].undo], ['waiting 5 of 500', undo, undo]);
+  const get = async (who, path) => (await k.t.call(k.token[who], 'GET', path)).body.data;
+  const counted = async (who) => (await get(who, `/counts?product_id=${p}`))[0];
+  const record = async (who) => (await get(who, '/records?kind=count')).find((one) => one.id === String(id));
+  for (const who of ['a', 'admin']) assert.deepEqual([(await counted(who)).undo, (await record(who)).can_undo, (await record(who)).status], [undo, true, 'waiting'], who);
+  assert.deepEqual((await record('a')).items.map((i) => [i.product_id, i.quantity]), [[p, -495]]);
+  assert.deepEqual([(await counted('a2')).undo, (await record('a2')).can_undo], [null, false]);
+  k.no(await k.undo('a2', undo), 403, 'NOT_YOURS');
+
+  assert.equal((await k.undo('a', undo)).status, 200);
+  await k.right(p, 500);
+  assert.deepEqual([(await k.counts(p)).map((c) => c.status), await k.waiting(p)], [['undone'], []]);
+  // The admin still sees it, and by whom.
+  const review = (await get('admin', '/reviews?kind=count_difference')).find((one) => one.product_id === p);
+  assert.deepEqual([review.status, review.decided_by, review.details.counted], ['undone', k.people.a, 5]);
+  assert.deepEqual([(await record('admin')).status, (await record('a')).can_undo], ['undone', false]);
+  k.no(await k.undo('a', undo), 409, 'ALREADY_UNDONE');
+  k.no(await k.decide(review.id, { action: 'approve' }), 409, 'ALREADY_DECIDED');
+  assert.equal(k.short(await k.count([[p, 498]])), 'corrected 498 of 500');
+  assert.equal((await k.undo('a', { kind: 'count', id: '999999' })).status, 404);
+});
+
+test('a count that was taken back tells nobody how many there should be', async () => {
+  const p = await k.product(500);
+  await k.rows(`INSERT INTO invex.count_tasks (location_id, day, product_id) VALUES ($1, (now() AT TIME ZONE 'Asia/Manila')::date, $2)`, [k.ids.storeA, p]);
+  const { record } = await k.count([[p, 0]]);
+  const undone = await k.undo('a', record.undo);
+  assert.equal(undone.status, 200, undone.text);
+  const list = await k.t.call(k.token.a2, 'GET', '/records?kind=count');
+  const [mine] = list.body.data.filter((one) => one.id === record.undo.id);
+  for (const answer of [undone.body.data, mine]) assert.deepEqual([answer.status, answer.items[0].quantity], ['undone', null]);
+});
+
+test('a count is not taken back once an admin decided it, nor by staff after 5 minutes', async () => {
+  const waits = async (more) => {
+    const p = await k.product(100);
+    const r = await k.count([[p, 50]], more);
+    return [p, r.record.undo, (await k.waiting(p, 'count_difference'))[0]];
+  };
+  const [p, approved, first] = await waits();
+  assert.equal((await k.decide(first.id, { action: 'approve' })).status, 200);
+  k.no(await k.undo('a', approved), 409, 'ALREADY_DECIDED');
+  await k.right(p, 50);
+  const [q, refused, second] = await waits();
+  assert.equal((await k.decide(second.id, { action: 'refuse' })).status, 200);
+  k.no(await k.undo('a', refused), 409, 'ALREADY_DECIDED');
+  assert.deepEqual((await k.counts(q)).map((c) => c.status), ['refused']);
+  const [, old] = await waits({ live: false, made_at: ago(6) });
+  k.no(await k.undo('a', old), 403, 'UNDO_TOO_LATE');
+  assert.equal((await k.undo('admin', old)).status, 200);
+  // Approved once, and waiting again because a write-off was taken back: that is for an admin.
+  const z = await k.product(100);
+  const out = await k.move('stock_out', [[z, 50]], { reason: 'damaged' });
+  await k.count([[z, 30]]);
+  assert.equal((await k.decide((await k.waiting(z, 'count_difference'))[0].id, { action: 'approve' })).status, 200);
+  assert.equal((await k.undo('a', out.record.undo)).status, 200);
+  const [{ id, status }] = await k.counts(z);
+  assert.equal(status, 'waiting');
+  k.no(await k.undo('a', { kind: 'count', id }), 409, 'ALREADY_DECIDED');
+});
+
+test('taking back a count that waits lets the one before it be looked at, and a decision at the same moment wins or loses, never both', async () => {
+  const p = await k.product(100);
+  const out = await k.move('stock_out', [[p, 20]], { reason: 'damaged' });
+  await k.count([[p, 80]]); // without them
+  const r = await k.count([[p, 40]]);
+  const review = (await k.waiting(p, 'write_off'))[0];
+  assert.equal((await k.decide(review.id, { action: 'refuse' })).status, 200);
+  assert.ok(out.record.undo);
+  const { counts } = (await k.undo('a', r.record.undo)).body.data;
+  assert.deepEqual(counts.map((c) => `${c.status} ${c.counted} of ${c.expected}`), ['waiting 80 of 100']);
+  for (let n = 0; n < 8; n += 1) {
+    const q = await k.product(100);
+    const { record } = await k.count([[q, 50]]);
+    const [waits] = await k.waiting(q, 'count_difference');
+    const [undone, decided] = await Promise.all([k.undo('a', record.undo), k.decide(waits.id, { action: 'approve' })]);
+    assert.deepEqual([undone.status, decided.status].sort(), [200, 409], undone.text + decided.text);
+    await k.right(q, decided.status === 200 ? 50 : 100);
+  }
 });
 
 test('refusing changes nothing, and the product can be counted again', async () => {

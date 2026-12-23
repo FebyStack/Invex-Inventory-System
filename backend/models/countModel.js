@@ -59,9 +59,9 @@ async function drop(client, id, status) {
   await client.query('UPDATE invex.count_tasks SET count_id = NULL WHERE count_id = $1', [id]);
 }
 
-/** A record (recordModel) is undone: so is the count whose correction it was. */
+/** A record (recordModel) is undone: so is the count that it was, or whose correction it was. */
 async function markUndone(client, { source, row_id }) {
-  const column = { orders: 'order_id', stock_adjustments: 'adjustment_id' }[source];
+  const column = { orders: 'order_id', stock_adjustments: 'adjustment_id', counts: 'id' }[source];
   const { rows: [count] } = column ? await client.query(`SELECT id FROM invex.counts WHERE ${column} = $1`, [row_id]) : { rows: [] };
   if (count) await drop(client, count.id, 'undone');
 }

@@ -101,6 +101,7 @@ test('the name of a field stands in a sentence without the signs around it', () 
 test('an undo says where the pieces go', () => {
   assert.equal(texts.undoWhat('stock_in'), 'These pieces leave the stock again.'); // an import too
   assert.equal(texts.undoWhat('correction'), 'What it changed in the stock is taken back.');
+  assert.equal(texts.undoWhat('count'), 'This count then changes nothing, and the product can be counted again.'); // it waits still
   for (const kind of ['stock_out', 'write_off']) assert.equal(texts.undoWhat(kind), 'The pieces go back to where they were.');
 });
 

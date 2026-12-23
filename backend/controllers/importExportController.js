@@ -358,11 +358,11 @@ const appendLocationToFilename = async (baseName, location_id) => {
 };
 
 // What a file of records can be about. Transfers get a file of their own.
-const RECORDS = { in: 'stock_in', out: 'stock_out', write_off: 'write_off', correction: 'correction' };
+const RECORDS = { in: 'stock_in', out: 'stock_out', write_off: 'write_off', correction: 'correction', count: 'count' };
 const MOST_RECORDS = 20_000;
 const MOST_TRANSFERS = 5_000;
 const words = (code) => (code ? (code[0].toUpperCase() + code.slice(1)).replace(/_/g, ' ') : '');
-const TYPES = { stock_in: 'Stock in', stock_out: 'Stock out', write_off: 'Write-off', correction: 'Correction' };
+const TYPES = { stock_in: 'Stock in', stock_out: 'Stock out', write_off: 'Write-off', correction: 'Correction', count: 'Count' };
 
 const RECORD_COLUMNS = {
   Date: (r) => manilaToday(r.made_at),
@@ -386,7 +386,7 @@ const RECORD_COLUMNS = {
   'Undo reason': (r) => r.undo_reason,
 };
 
-/** GET /api/export/records?kind=in|out|write_off|correction&format=csv|xlsx&from=&to=&location_id=&user_id= : a row per item and lot. */
+/** GET /api/export/records?kind=in|out|write_off|correction|count&format=csv|xlsx&from=&to=&location_id=&user_id= : a row per item and lot. */
 const exportRecords = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
   if (!scope) return;

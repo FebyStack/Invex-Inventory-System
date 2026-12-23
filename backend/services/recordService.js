@@ -9,6 +9,7 @@ const notificationService = require('./notificationService');
 const countService = require('./countService');
 const { putBack, used } = require('./putBack');
 const { can, everySite } = require('../src/utils/capabilities');
+const { toId } = require('../src/utils/ids');
 const { seesSite } = require('../src/utils/locationScope');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 
@@ -63,10 +64,17 @@ function show(user, { source, row_id, uncounted, decided, ...record }) {
  * (countService.around).
  */
 async function undoIn(client, user, kind, id, why) {
-  const found = await recordModel.get(kind, id, client);
-  if (!found || !seesSite(user, found.location_id, found.to_location_id)) throw new HttpError(404, 'Record not found.');
+  const read = async () => {
+    const found = await recordModel.get(kind, id, client);
+    if (found && seesSite(user, found.location_id, found.to_location_id)) return found;
+    // A count is a record of its own only while it changed nothing.
+    const count = kind === 'count' && toId(id) && await countModel.get(client, id);
+    if (count && seesSite(user, count.location_id)) throw new HttpError(409, 'This count does not wait any more. Look at it in Counts.', { code: 'ALREADY_DECIDED' });
+    throw new HttpError(404, 'Record not found.');
+  };
+  const found = await read();
   await recordModel.lock(client, found);
-  check(user, await recordModel.get(kind, id, client)); // as it is now that nobody else can change it
+  check(user, await read()); // as it is now that nobody else can change it
   if (!why && !can(user.role, 'stock.move')) throw new HttpError(400, 'Say why you undo this.', { code: 'REASON_REQUIRED' });
   const moves = await recordModel.movesOf(client, found);
   const boxes = await recordModel.boxesOf(client, found);

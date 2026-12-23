@@ -20,7 +20,7 @@ test('the file of Records has the filters of the page, with the names the server
   assert.equal(app.recordsFile({ ...NONE, kind: 'stock_in' }), '/export/records?kind=in');
   assert.equal(app.recordsFile({ ...NONE, kind: 'stock_out', location_id: '2', user_id: '7', from: '2026-01-01', to: '2026-01-31' }),
     '/export/records?location_id=2&user_id=7&from=2026-01-01&to=2026-01-31&kind=out');
-  for (const kind of ['write_off', 'correction']) assert.equal(app.recordsFile({ ...NONE, kind }), `/export/records?kind=${kind}`);
+  for (const kind of ['write_off', 'correction', 'count']) assert.equal(app.recordsFile({ ...NONE, kind }), `/export/records?kind=${kind}`);
 });
 
 test('with only transfers on the page it is the file of transfers, and none when that file cannot follow a filter', () => {

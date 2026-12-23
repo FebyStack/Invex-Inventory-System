@@ -208,10 +208,10 @@ async function run(seed, steps) {
 
   const undo = async (s) => {
     s.play();
-    const e = one(s.events.filter((x) => (x.type === 'count' && !x.waits && x.difference) || ['stock_out', 'stock_in', 'write_off'].includes(x.kind) && x.id));
+    const e = one(s.events.filter((x) => (x.type === 'count' && x.difference) || ['stock_out', 'stock_in', 'write_off'].includes(x.kind) && x.id));
     if (!e) return;
     const [c] = e.type === 'count' ? await k.rows('SELECT order_id, adjustment_id FROM invex.counts WHERE id = $1', [e.id]) : [];
-    const ref = !c ? e : c.order_id ? { kind: 'stock_out', id: c.order_id } : { kind: 'correction', id: c.adjustment_id };
+    const ref = !c ? e : e.waits ? { kind: 'count', id: e.id } : c.order_id ? { kind: 'stock_out', id: c.order_id } : { kind: 'correction', id: c.adjustment_id };
     // Who reported it can take it back for five minutes, until an admin approved a part of it.
     const own = e.type === 'report' && e.maker && e.at >= 1e6 && !s.events.some((x) => x.type === 'report' && x.id === e.id && x.left);
     const by = own ? e.maker : one(['admin', 'admin2']);
@@ -223,9 +223,9 @@ async function run(seed, steps) {
       s.withdraw(reports, by);
       if (r.body.data.counts.length) seen(`undo write_off after a count: ${r.body.data.counts.at(-1).status}`);
     } else if (r.status === 200) s.drop(e);
-    else assert.ok(r.status === 409 && (e.kind === 'stock_in' || e.difference > 0), `undo ${JSON.stringify(e)} → ${r.text}`); // those pieces are used
+    else assert.ok(r.status === 409 && (e.kind === 'stock_in' || (e.difference > 0 && !e.waits)), `undo ${JSON.stringify(e)} → ${r.text}`); // those pieces are used
     s.settle(by);
-    seen(`undo ${e.kind ?? 'count'}${r.status === 200 ? '' : ' refused'}`);
+    seen(`undo ${e.kind ?? (e.waits ? 'count that waits' : 'count')}${r.status === 200 ? '' : ' refused'}`);
   };
 
   /** Pieces of an import come in like any others, while records from before it are still on their way. */

@@ -30,7 +30,7 @@ const decide = (client, id, { status, user_id, note = null, adjustment_id = null
   [id, status, user_id, note, adjustment_id, order_id]);
 
 // `record` is what the device sent, unchecked: it never leaves the server.
-const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, p.name AS product_name, p.sku,
+const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku,
          p.unit_of_measure, b.batch_no AS lot, b.expiry_date::text AS expiry, r.quantity, r.reason, r.note, r.order_id,
          o.reference_no, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by,
          r.made_at, r.created_at, r.decided_by, COALESCE(NULLIF(d.full_name, ''), d.username) AS decided_by_name, r.decided_at,

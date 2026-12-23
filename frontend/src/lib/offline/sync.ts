@@ -10,6 +10,7 @@ import {
   type Entry, type Kept, type OfflineRecord, type Snapshot,
 } from './db';
 import { openDrafts } from './drafts';
+import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
 import { forget, isKept, keepList, maybeSame, outcomeNote, unansweredOf, type SentList } from './unanswered';
 import { addNote, notesOf, type Note } from './waiting';
@@ -229,6 +230,7 @@ async function run(live?: Live) {
     }
     if (trouble) throw trouble;
     await markSynced();
+    void fetchPhotos();
   } catch (e) {
     // Moved to another site while this device was away: the new site comes with a new sign-in token (refreshSession
     // starts the app again when the site changed).
@@ -372,6 +374,7 @@ export const chooseSite = (siteId: number) => inTurn(async () => {
   const fresh = await fetchStock(siteId, null);
   if (fresh) await keepStock(fresh);
   await markSynced();
+  void fetchPhotos();
 });
 
 // ---- Opening, session end and sign-out ----

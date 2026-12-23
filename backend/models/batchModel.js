@@ -9,7 +9,7 @@ const getAllBatches = async (locationId) => {
   const result = await query(
     `SELECT pb.id, pb.product_id, pb.location_id, pb.batch_no, pb.quantity, 
             pb.expiry_date, pb.received_date, pb.created_at,
-            p.name AS product_name,
+            invex.fn_product_label(p.name, p.strength) AS product_name,
             p.sku,
             l.name AS location_name
      FROM invex.product_batches pb
@@ -29,7 +29,7 @@ const getBatchById = async (id) => {
   const result = await query(
     `SELECT pb.id, pb.product_id, pb.location_id, pb.batch_no, pb.quantity, 
             pb.expiry_date, pb.received_date, pb.created_at,
-            p.name AS product_name,
+            invex.fn_product_label(p.name, p.strength) AS product_name,
             p.sku,
             l.name AS location_name
      FROM invex.product_batches pb
@@ -135,7 +135,7 @@ const countExpiringWithStock = async (days, locationId) => {
 const getMostUrgentBatches = async (limit, locationId) => {
   const result = await query(
     `SELECT pb.id, pb.batch_no, pb.quantity, pb.expiry_date,
-            p.name AS product_name,
+            invex.fn_product_label(p.name, p.strength) AS product_name,
             p.sku,
             l.name AS location_name
      FROM invex.product_batches pb

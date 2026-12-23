@@ -1,14 +1,17 @@
 import type { InvexUser } from '@/lib/session';
 
 // Everything Invex keeps on the device (IndexedDB `invex`), and nothing else: the signed-in person, the last contact
-// with the server, the chosen site with that one site's stock, and the records still waiting to be sent.
+// with the server, the chosen site with that one site's stock and small photos of its products, and the records still
+// waiting to be sent.
 
 export type Site = { id: number; name: string };
 /** `id` is null for a lot made on this device by a stock in that has not been sent yet. `expiry` is YYYY-MM-DD. */
 export type Lot = { id: number | null; lot: string; expiry: string | null; quantity: number };
+export type Barcode = { id: number; code: string; pack_size: number | null };
 export type StockProduct = {
-  id: number; name: string; sku: string; unit_of_measure: string | null; track_expiry: boolean;
-  low: number | null; on_hand: number; lots: Lot[];
+  id: number; name: string; strength: string | null; form: string | null; maker: string | null; sku: string;
+  unit_of_measure: string | null; track_expiry: boolean; is_controlled: boolean; photo_version: string | null;
+  barcodes: Barcode[]; low: number | null; on_hand: number; lots: Lot[];
 };
 export type Snapshot = { site: Site; products: StockProduct[]; sites: Site[]; etag: string | null };
 
@@ -35,20 +38,26 @@ export type Kept = {
 
 /** The device refused to keep something: storage full, blocked or broken. */
 export class StorageError extends Error {
-  constructor() { super('This device could not save it. Free some space and try again.'); }
+  constructor(cause?: unknown) {
+    super((cause as Error)?.name === 'VersionError' // another tab runs a newer Invex
+      ? 'Invex was updated. Reload this page and enter it again.' : 'This device could not save it. Free some space and try again.');
+  }
 }
 
-type StoreName = 'meta' | 'snapshot' | 'outbox';
-const STORES: StoreName[] = ['meta', 'snapshot', 'outbox'];
+type StoreName = 'meta' | 'snapshot' | 'outbox' | 'photos';
+const STORES: StoreName[] = ['meta', 'snapshot', 'outbox', 'photos'];
 let opening: Promise<IDBDatabase> | null = null;
 
 const open = () => (opening ||= new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('invex', 1);
-  request.onupgradeneeded = () => {
+  const request = indexedDB.open('invex', 2);
+  request.onupgradeneeded = ({ oldVersion }) => {
     const db = request.result;
-    db.createObjectStore('meta');
-    db.createObjectStore('snapshot');
-    db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
+    if (oldVersion < 1) {
+      db.createObjectStore('meta');
+      db.createObjectStore('snapshot');
+      db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
+    }
+    db.createObjectStore('photos'); // key: PhotoKey
   };
   request.onsuccess = () => {
     const db = request.result;
@@ -104,6 +113,7 @@ export const keepUser = (user: InvexUser) => tx('readwrite', async (store) => {
   if (before && (before.id !== user.id || before.role !== user.role || before.location_id !== user.location_id)) {
     store('meta').clear();
     store('snapshot').clear();
+    store('photos').clear();
   }
   store('meta').put(user, 'user');
   store('meta').delete('ended_user');
@@ -124,7 +134,7 @@ export const keepSnapshot = (snapshot: Snapshot) => tx('readwrite', async (store
 
 /** Resolves once the record is on the device's disk. Throws StorageError when it could not be kept. */
 export const addEntry = (entry: Omit<Entry, 'seq'>): Promise<number> =>
-  tx('readwrite', (store) => ask(store('outbox').add(entry)) as Promise<number>).catch(() => { throw new StorageError(); });
+  tx('readwrite', (store) => ask(store('outbox').add(entry)) as Promise<number>).catch((e) => { throw new StorageError(e); });
 
 /**
  * The next records of `userId` to send, in the order they were made, marked as sent once more. Stops before a record
@@ -174,7 +184,29 @@ export const removeUnsent = (seq: number, userId: number) => tx('readwrite', asy
 export const clearDevice = (deleting: number[] = [], endedUserId: number | null = null) => tx('readwrite', async (store) => {
   store('meta').clear();
   store('snapshot').clear();
+  store('photos').clear();
   if (endedUserId !== null) store('meta').put(endedUserId, 'ended_user');
   for (const seq of deleting) store('outbox').delete(seq);
   await ask(store('outbox').count());
 });
+
+// ---- Photos: one small front photo per product, for the products of the snapshot only ----
+
+type PhotoKey = [productId: number, version: string];
+const wantedPhotos = async (store: (name: StoreName) => IDBObjectStore) => new Map((await ask<Snapshot[]>(store('snapshot').getAll()))
+  .flatMap((s) => s.products).filter((p) => p.photo_version).map((p): [string, PhotoKey] => [`${p.id},${p.photo_version}`, [p.id, p.photo_version!]]));
+
+/** Drops the photos that are no longer of use and lists the ones to get. */
+export const missingPhotos = () => tx('readwrite', async (store) => {
+  const wanted = await wantedPhotos(store);
+  for (const key of await ask(store('photos').getAllKeys())) if (!wanted.delete(String(key))) await ask(store('photos').delete(key));
+  return [...wanted.values()];
+});
+
+/** Kept only while the product is still in the snapshot: a photo that arrives after a sign-out must not stay here. */
+export const keepPhoto = (key: PhotoKey, photo: Blob) => tx('readwrite', async (store) => {
+  if ((await wantedPhotos(store)).has(String(key))) await ask(store('photos').put(photo, key));
+}).catch(() => { throw new StorageError(); });
+
+export const readPhoto = (...key: PhotoKey) =>
+  tx('readonly', (store) => ask<Blob | undefined>(store('photos').get(key))).catch(() => undefined);

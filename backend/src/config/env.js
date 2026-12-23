@@ -72,6 +72,11 @@ module.exports = {
     model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
     // The forecast summary may use its own model (GROQ_FORECAST_MODEL); default is the same current model as Ask.
     forecastModel: process.env.GROQ_FORECAST_MODEL || process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+    visionModel: process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b', // reads the photos of a box
+    // Photo readings per day (Manila), so one busy day does not use up what Groq allows. 0 turns them off.
+    photoReadsPerDay: Number.isNaN(parseInt(process.env.PHOTO_READS_PER_DAY, 10)) ? 100 : parseInt(process.env.PHOTO_READS_PER_DAY, 10),
+    // Only tests point this somewhere else.
+    url: process.env.GROQ_URL || 'https://api.groq.com/openai/v1/chat/completions',
   },
 
   upload: {

@@ -46,8 +46,8 @@ const decrementStock = async (client, productId, locationId, qty) => {
 };
 
 /** The site holding the most of a product, or null when it was never stocked anywhere. */
-const getPrimaryLocationId = async (productId) => {
-  const result = await query(
+const getPrimaryLocationId = async (productId, client = { query }) => {
+  const result = await client.query(
     `SELECT location_id FROM invex.product_stock
       WHERE product_id = $1
       ORDER BY quantity DESC, location_id ASC

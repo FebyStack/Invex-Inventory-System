@@ -44,7 +44,7 @@ async function openStock(client, locationId, items, mode) {
   const ids = [...new Set(items.map((line) => line.product_id))];
   const read = async () => {
     const { rows: products } = await client.query(
-      `SELECT id, name, sku, track_expiry, is_deleted FROM invex.products
+      `SELECT id, invex.fn_product_label(name, strength) AS name, sku, track_expiry, is_deleted FROM invex.products
         WHERE id = ANY($1::int[]) AND (NOT is_deleted OR $2)`, [ids, mode === 'held']);
     const gone = items.find((line) => !products.some((p) => p.id === line.product_id));
     if (gone) {

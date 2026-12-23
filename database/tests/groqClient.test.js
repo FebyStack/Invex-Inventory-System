@@ -2,7 +2,7 @@ require('./env');
 const { test, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const config = require('../../backend/src/config/env');
-const { chat, isConfigured, GROQ_URL, TIMEOUT_MS } = require('../../backend/services/groqClient');
+const { chat, isConfigured, TIMEOUT_MS } = require('../../backend/services/groqClient');
 
 const KEY = 'test-key-k';
 let savedKey;
@@ -50,7 +50,7 @@ test('sends model, messages, temperature and max_tokens', async () => {
   await chat(args);
   const [url, init] = fetchMock.mock.calls[0].arguments;
   const body = sentBody();
-  assert.equal(url, GROQ_URL);
+  assert.equal(url, 'https://api.groq.com/openai/v1/chat/completions');
   assert.equal(body.model, config.groq.model);
   assert.deepEqual(body.messages, args.messages);
   assert.equal(body.temperature, 0.1);
@@ -165,6 +165,21 @@ test('aborts after the timeout as AI_UNAVAILABLE', async () => {
   const pending = chat(args);
   mock.timers.tick(TIMEOUT_MS);
   await rejectsWith(pending, 502, 'AI_UNAVAILABLE');
+});
+
+test('a call can have its own timeout, answer format and reasoning effort, and says when it timed out', async () => {
+  stub(async () => ok({ content: '{}' }));
+  await chat({ ...args, response_format: { type: 'json_object' }, reasoning_effort: 'none' });
+  assert.deepEqual([sentBody().response_format, sentBody().reasoning_effort], [{ type: 'json_object' }, 'none']);
+  mock.restoreAll();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  stub((url, init) => new Promise((_, reject) => { init.signal.addEventListener('abort', () => reject(new Error('aborted'))); }));
+  const pending = chat({ ...args, timeoutMs: 100 });
+  mock.timers.tick(100);
+  await assert.rejects(pending, (e) => e.timedOut === true);
+  mock.restoreAll();
+  stub(async () => { throw new Error('refused'); });
+  await assert.rejects(chat(args), (e) => e.timedOut === false);
 });
 
 test('the key never appears in an error', async () => {

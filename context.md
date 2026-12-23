@@ -25,7 +25,7 @@ did what.
 | Frontend | React, Vite and TypeScript in `frontend/`, built to `frontend/dist` |
 | Files | Multer uploads; CSV and Excel import/export with Papaparse and ExcelJS |
 | Email | Nodemailer, optional. Without SMTP settings the alerts stay in the app |
-| AI | Groq, optional: Ask Invex and the forecast summary |
+| AI | Groq, optional: Ask Invex, the forecast summary, reading the photos of a box |
 
 ## 3. How a request travels
 
@@ -38,7 +38,9 @@ did what.
    `LOCATION_FORBIDDEN`. A single record of another site is 404 (`seesSite`).
 5. The model runs the SQL. A write that touches several tables runs inside `withTransaction`, the only place that
    says BEGIN and COMMIT.
-6. The answer is `{ success, data }` or `{ success: false, message, code? }`. Throw `HttpError(status, message)` for an
+6. Bodies are at most 100 KB. `/api/sync` and `/api/products` are mounted before the shared parser and sign the person in
+   first: 500 KB for records, 6 MB for the three routes that take photos.
+7. The answer is `{ success, data }` or `{ success: false, message, code? }`. Throw `HttpError(status, message)` for an
    expected failure.
 
 ## 4. Roles
@@ -47,11 +49,11 @@ did what.
 
 | Capability | staff | admin | super_admin |
 | --- | --- | --- | --- |
-| `stock.move`: stock in, stock out, adjustments, transfers, stock edits | own site | yes | no |
+| `stock.move`: stock in, stock out, adjustments, transfers, stock edits, saying how many are in a pack | own site | yes | no |
 | `records.view` | own site | yes | yes |
 | `records.undo`: edit or delete an order, delete an adjustment or a transfer | no | yes | yes |
 | `reviews.decide`: write-offs, held records and the rest of the review list | no | yes | no |
-| `products.edit`: products, categories, suppliers, batches, product import | no | yes | no |
+| `products.edit`: products with their photos and barcodes, reading photos, categories, suppliers, batches, product import | no | yes | no |
 | `users.staff`: staff accounts | no | yes | yes |
 | `users.admins`: admin accounts, changing a role | no | no | yes |
 | `settings.manage`: sites, reason codes, the alert scan | no | no | yes |
@@ -83,7 +85,10 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 | `users`, `sessions`, `sign_in_tries` | accounts, signed-in devices, wrong passwords |
 | `locations` | the sites: `name`, `code` (unique) |
 | `categories`, `suppliers`, `reason_codes` | lists that products, orders and adjustments point at |
-| `products` | `name`, `sku` (unique; the app calls it Code), `unit_price`, `reorder_level`, `track_expiry` |
+| `products` | `name`, `strength`, `form`, `maker` (together unique), `sku` (unique; the app calls it Code), `unit_price`, `reorder_level`, `track_expiry`, `is_controlled` (scan the barcode to take it out), `front_text` and `back_text` (what was read from the photos) |
+| `product_photos` | front and back, each as a JPEG with a small copy. The only place a photo is kept |
+| `product_barcodes` | `code` (unique; 14 digits for a product number), `pack_size` (NULL: not asked yet) |
+| `photo_reads` | one row per photo reading, for the daily limit: who, when, how it ended. Nothing of the photo |
 | `product_stock` | quantity of one product at one site, never below 0. No row: never stocked there |
 | `product_batches` | batches with an expiry date, per product and site |
 | `orders`, `order_items` | saved stock ins and stock outs, one line per lot (older rows can be transfers). `short_quantity`: pieces taken that Invex did not have |
@@ -103,6 +108,11 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 
 - **Stock never goes below zero.** The column has a CHECK, and stock rows are locked in product order before a change.
 - **One code per product**, the same at every site. Without one, a new product gets the next free `P-00001`.
+- **Strengths are never mixed up.** `backend/src/utils/strength.js` is the only judge of "the same strength"; unsure means no.
+  Wherever only a name is shown it is `invex.fn_product_label(name, strength)`.
+- **Barcodes** go through `parseCode` (`backend/src/utils/barcode.js`), when saved and when looked up. Deleting a product frees its codes.
+- **What the AI reads is a suggestion.** `readBox` (`backend/services/photoReadService.js`) checks every field, saves nothing
+  but the count, and answers within 8 seconds or says why not. It never stops anyone.
 - **Batches follow the stock.** Stock out takes the lot that expires first and never an expired one, unless the record was
   made offline: then it is saved and an admin looks at it. A product that does not track expiry is never blocked by a date.
 - **Stock in and stock out** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,

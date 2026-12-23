@@ -1,4 +1,11 @@
 const { query } = require('../src/config/db');
+const photoModel = require('./productPhotoModel');
+const barcodeModel = require('./productBarcodeModel');
+const { parseCode } = require('../src/utils/barcode');
+const { sameStrength, normaliseStrength, normaliseName } = require('../src/utils/strength');
+const { escapeLike } = require('../src/utils/input');
+
+const DETAILS = `p.strength, p.form, p.maker, p.is_controlled, COALESCE(photo.has_both, FALSE) AS has_photos, photo.version AS photo_version`;
 
 /**
  * Get all active products with optional filters.
@@ -12,9 +19,12 @@ const getAllProducts = async ({ search, category_id, supplier_id, location_id } 
   let idx = 2;
 
   if (search) {
-    conditions.push(`(p.name ILIKE $${idx} OR p.sku ILIKE $${idx})`);
-    values.push(`%${search}%`);
-    idx++;
+    const text = String(search).trim();
+    // Name and strength as one text without spaces: "250mg" finds "Dermavex 250 mg". A barcode only as a whole.
+    conditions.push(`(replace(concat_ws(' ', p.name, p.strength), ' ', '') ILIKE $${idx} OR p.maker ILIKE $${idx + 1} OR p.sku ILIKE $${idx + 1}
+      OR EXISTS (SELECT 1 FROM invex.product_barcodes b WHERE b.product_id = p.id AND b.code = $${idx + 2}))`);
+    values.push(`%${escapeLike(text.replace(/\s+/g, ''))}%`, `%${escapeLike(text)}%`, parseCode(text).code);
+    idx += 3;
   }
   if (category_id) {
     conditions.push(`p.category_id = $${idx++}`);
@@ -28,7 +38,7 @@ const getAllProducts = async ({ search, category_id, supplier_id, location_id } 
 
   const result = await query(
     `SELECT p.id, p.name, p.sku, p.unit_of_measure, p.unit_price,
-            p.reorder_level, p.track_expiry, p.notes,
+            p.reorder_level, p.track_expiry, p.notes, ${DETAILS},
             p.category_id, c.name AS category_name,
             p.supplier_id, s.name AS supplier_name,
             COALESCE(stock.quantity, 0) AS ${location_id ? 'location_stock' : 'total_stock'},
@@ -43,6 +53,7 @@ const getAllProducts = async ({ search, category_id, supplier_id, location_id } 
      FROM invex.products p
      LEFT JOIN invex.categories c ON p.category_id = c.id
      LEFT JOIN invex.suppliers  s ON p.supplier_id = s.id
+     ${photoModel.JOIN}
      LEFT JOIN (SELECT product_id, SUM(quantity)::bigint AS quantity
                   FROM invex.product_stock
                  WHERE $1::int IS NULL OR location_id = $1
@@ -61,7 +72,7 @@ const getAllProducts = async ({ search, category_id, supplier_id, location_id } 
 const getProductById = async (id, locationId = null) => {
   const result = await query(
     `SELECT p.id, p.name, p.sku, p.unit_of_measure, p.unit_price,
-            p.reorder_level, p.track_expiry, p.notes,
+            p.reorder_level, p.track_expiry, p.notes, ${DETAILS},
             p.category_id, c.name AS category_name,
             p.supplier_id, s.name AS supplier_name,
             COALESCE((SELECT SUM(ps.quantity) FROM invex.product_stock ps
@@ -73,10 +84,12 @@ const getProductById = async (id, locationId = null) => {
                 AND ($2::int IS NULL OR pb.location_id = $2)
               ORDER BY pb.created_at ASC
               LIMIT 1) AS initial_expiry_date,
+            ${barcodeModel.LIST} AS barcodes,
             p.created_at
      FROM invex.products p
      LEFT JOIN invex.categories c ON p.category_id = c.id
      LEFT JOIN invex.suppliers  s ON p.supplier_id = s.id
+     ${photoModel.JOIN}
      WHERE p.id = $1 AND p.is_deleted = FALSE`,
     [id, locationId]
   );
@@ -84,11 +97,16 @@ const getProductById = async (id, locationId = null) => {
 };
 
 /**
+ * Lets products be saved one at a time until this transaction ends. Codes, names with strengths and barcodes are checked
+ * against every other product, so two saves at once must not miss each other. Take it before any row.
+ */
+const lockCatalog = (client) => client.query("SELECT pg_advisory_xact_lock(hashtext('invex.products.sku'))");
+
+/**
  * The next free code: P-00001, P-00002, … (deleted products keep theirs).
- * Give the client of a create's transaction: the lock then holds until it commits, so creates take turns.
+ * To save a product with it, call lockCatalog first.
  */
 const getNextCode = async (client) => {
-  if (client) await client.query("SELECT pg_advisory_xact_lock(hashtext('invex.products.sku'))");
   const { rows } = await (client || { query }).query(
     `SELECT COALESCE(MAX(substring(UPPER(sku) FROM '^P-([0-9]{1,9})$')::int), 0) + 1 AS n FROM invex.products`);
   return `P-${String(rows[0].n).padStart(5, '0')}`;
@@ -105,104 +123,47 @@ const codeTaken = async (sku, exceptId = null, client = { query }) => (await cli
       AND NOT EXISTS (SELECT 1 FROM invex.products own WHERE own.id = $2 AND LOWER(own.sku) = LOWER($1))`,
   [sku, exceptId])).rows.length > 0;
 
-/**
- * Create a new product.
- * @param {object} data - { name, sku, category_id, supplier_id, unit_price, reorder_level, track_expiry, unit_of_measure }
- */
-const createProduct = async ({
-  name,
-  sku,
-  category_id,
-  supplier_id,
-  unit_price,
-  reorder_level,
-  track_expiry,
-  unit_of_measure,
-  notes,
-}, dbClient) => {
-  const executeQuery = dbClient ? dbClient.query.bind(dbClient) : query;
+const COLUMNS = ['name', 'strength', 'form', 'maker', 'sku', 'category_id', 'supplier_id', 'unit_price', 'reorder_level',
+  'unit_of_measure', 'track_expiry', 'is_controlled', 'notes', 'front_text', 'back_text'];
+const given = (data) => COLUMNS.filter((column) => data[column] !== undefined);
 
-  const result = await executeQuery(
-    `INSERT INTO invex.products (name, sku, category_id, supplier_id, unit_price, reorder_level, track_expiry, unit_of_measure, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     RETURNING id, name, sku, category_id, supplier_id, unit_price, reorder_level, track_expiry, unit_of_measure, notes, created_at`,
-    [
-      name,
-      sku,
-      category_id,
-      supplier_id,
-      unit_price,
-      reorder_level ?? 0,
-      track_expiry ?? false,
-      unit_of_measure ?? 'pcs',
-      notes ?? null,
-    ]
-  );
-  return result.rows[0];
+/** Saves a new product: { id, name, sku }. A column left undefined gets the database's default. */
+const createProduct = async (client, data) => {
+  const columns = given(data);
+  return (await client.query(
+    `INSERT INTO invex.products (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id, name, sku`,
+    columns.map((column) => data[column]))).rows[0];
 };
 
-/**
- * Update an existing active product. Only updates provided fields.
- */
-const updateProduct = async (
-  id,
-  { name, sku, category_id, supplier_id, unit_price, reorder_level, track_expiry, unit_of_measure, notes }
-) => {
-  const fields = [];
-  const values = [];
-  let idx = 1;
-
-  const columns = {
-    name,
-    sku,
-    category_id,
-    supplier_id,
-    unit_price,
-    reorder_level,
-    track_expiry,
-    unit_of_measure,
-    notes,
-  };
-
-  for (const [col, val] of Object.entries(columns)) {
-    if (val !== undefined) {
-      fields.push(`${col} = $${idx++}`);
-      values.push(val);
-    }
-  }
-
-  if (fields.length === 0) return null;
-
-  values.push(id);
-
-  const result = await query(
-    `UPDATE invex.products SET ${fields.join(', ')}
-     WHERE id = $${idx} AND is_deleted = FALSE
-     RETURNING id, name, sku, category_id, supplier_id, unit_price, reorder_level, track_expiry, unit_of_measure, notes, created_at`,
-    values
-  );
-  return result.rows[0] || null;
+/** Changes only the columns that are not undefined. */
+const updateProduct = async (client, id, data) => {
+  const columns = given(data);
+  if (columns.length === 0) return;
+  await client.query(`UPDATE invex.products SET ${columns.map((column, i) => `${column} = $${i + 2}`).join(', ')} WHERE id = $1`,
+    [id, ...columns.map((column) => data[column])]);
 };
 
-/** Just a product's name, where loading the full row would be wasteful (activity log). */
+/** Locks an active product and returns what tells it apart from others, or undefined. */
+const lockProduct = async (client, id) => (await client.query(
+  'SELECT id, name, strength, form, maker FROM invex.products WHERE id = $1 AND is_deleted = FALSE FOR NO KEY UPDATE', [id])).rows[0];
+
+const identity = ({ name, strength, form, maker }) => JSON.stringify(
+  [normaliseName(name), normaliseStrength(strength), normaliseName(form), normaliseName(maker)]);
+const isSame = (a, b) => identity(a) === identity(b);
+
+/** Another active product with the same name, strength, form and maker, however they are spelled. */
+const findSame = async (client, product, exceptId = null) => (await client.query(
+  'SELECT id, name, strength, form, maker FROM invex.active_products WHERE id IS DISTINCT FROM $1 ORDER BY id', [exceptId])).rows
+  .find((other) => isSame(other, product));
+
+/** Just a product's name with its strength, where loading the full row would be wasteful (activity log). */
 const getProductName = async (id, client) =>
-  (await client.query('SELECT name FROM invex.products WHERE id = $1', [id])).rows[0]?.name;
+  (await client.query('SELECT invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = $1', [id])).rows[0]?.name;
 
-/**
- * Find an active product by case-insensitive name match. Used by the
- * import flow to merge identical product names instead of duplicating them.
- */
-const findActiveByName = async (name, dbClient) => {
-  const executeQuery = dbClient ? dbClient.query.bind(dbClient) : query;
-  const result = await executeQuery(
-    `SELECT id, sku FROM invex.products
-     WHERE TRIM(LOWER(name)) = TRIM(LOWER($1))
-       AND is_deleted = FALSE
-     LIMIT 1`,
-    [name]
-  );
-  return result.rows[0] || null;
-};
+/** The active products an imported row can mean: the same name, and certainly the same strength. */
+const findForImport = async (client, { name, strength }) => (await client.query(
+  'SELECT id, name, strength, sku, track_expiry FROM invex.active_products WHERE TRIM(LOWER(name)) = TRIM(LOWER($1)) ORDER BY id', [name])).rows
+  .filter((p) => sameStrength(p.strength, strength));
 
 /**
  * Update the writable subset of fields used by the import flow when an
@@ -215,27 +176,10 @@ const applyImportUpdate = async (client, id, { unit_price, unit_of_measure, reor
      SET unit_price = COALESCE($1, unit_price),
          unit_of_measure = COALESCE($2, unit_of_measure),
          reorder_level = COALESCE($3, reorder_level),
-         track_expiry = CASE WHEN $4 = TRUE THEN TRUE ELSE track_expiry END,
-         updated_at = CURRENT_TIMESTAMP
+         track_expiry = CASE WHEN $4 = TRUE THEN TRUE ELSE track_expiry END
      WHERE id = $5`,
     [unit_price, unit_of_measure, reorder_level, track_expiry, id]
   );
-};
-
-/**
- * Insert a product row and return the new id. Skips the `*` columns the
- * regular createProduct returns — used by the import flow which only needs
- * the id afterward.
- */
-const insertProductMinimal = async (client, { name, sku, category_id, supplier_id, unit_price, reorder_level, track_expiry, unit_of_measure, notes }) => {
-  const result = await client.query(
-    `INSERT INTO invex.products
-       (name, sku, category_id, supplier_id, unit_price, reorder_level, track_expiry, unit_of_measure, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     RETURNING id`,
-    [name, sku, category_id, supplier_id, unit_price, reorder_level, track_expiry, unit_of_measure || 'pcs', notes ?? null]
-  );
-  return result.rows[0];
 };
 
 /**
@@ -253,8 +197,8 @@ const insertInitialBatch = async (client, { product_id, location_id, sku, expiry
 /**
  * Return the id of an existing INIT-* batch for a product, if any.
  */
-const findInitBatchByProduct = async (product_id) => {
-  const result = await query(
+const findInitBatchByProduct = async (client, product_id) => {
+  const result = await client.query(
     `SELECT id FROM invex.product_batches
      WHERE product_id = $1 AND batch_no LIKE 'INIT-%'
      LIMIT 1`,
@@ -266,8 +210,8 @@ const findInitBatchByProduct = async (product_id) => {
 /**
  * Update the expiry_date on all INIT-* batches for a product.
  */
-const updateInitBatchExpiry = async (product_id, expiry_date) => {
-  await query(
+const updateInitBatchExpiry = async (client, product_id, expiry_date) => {
+  await client.query(
     `UPDATE invex.product_batches
      SET expiry_date = $1
      WHERE product_id = $2 AND batch_no LIKE 'INIT-%'`,
@@ -279,8 +223,8 @@ const updateInitBatchExpiry = async (product_id, expiry_date) => {
  * Insert an INIT batch using a SKU pulled from the products row inline —
  * used by updateProduct when no INIT batch yet exists. It holds the stock there that no other batch covers.
  */
-const insertInitialBatchFromProductSku = async (product_id, location_id, expiry_date) => {
-  await query(
+const insertInitialBatchFromProductSku = async (client, product_id, location_id, expiry_date) => {
+  await client.query(
     `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
      VALUES ($1, $2, 'INIT-' || (SELECT sku FROM invex.products WHERE id = $1),
              GREATEST(0,
@@ -312,14 +256,17 @@ const getActiveImportReferenceIds = async () => {
 module.exports = {
   getAllProducts,
   getProductById,
+  lockCatalog,
   getNextCode,
   codeTaken,
   createProduct,
   updateProduct,
+  lockProduct,
+  isSame,
+  findSame,
   getProductName,
-  findActiveByName,
+  findForImport,
   applyImportUpdate,
-  insertProductMinimal,
   insertInitialBatch,
   findInitBatchByProduct,
   updateInitBatchExpiry,

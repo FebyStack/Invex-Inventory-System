@@ -1,6 +1,8 @@
 import { useId, useState, type KeyboardEvent } from 'react';
+import { fullName } from '@/lib/format';
 import type { StockProduct } from '@/lib/offline/db';
 import { findProducts } from '@/lib/offline/stock';
+import ProductPhoto from '@/components/ProductPhoto';
 
 const MAX = 8;
 
@@ -32,7 +34,8 @@ export default function ItemSearch({ products, onPick }: { products: StockProduc
       <div id={`${id}-list`} role="listbox" aria-label="Products" className="item-search-list" hidden={!shown.length}>
         {shown.map((p, i) => (
           <div key={p.id} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseEnter={() => setActive(i)} onClick={() => pick(p)}>
-            <span><span className="name">{p.name}</span><span className="sub">{p.sku}</span></span>
+            <ProductPhoto product={p} />
+            <span className="item-found"><span className="name">{fullName(p)}</span><span className="sub">{p.sku}</span></span>
             <span className="on-hand">{p.on_hand} here</span>
           </div>
         ))}

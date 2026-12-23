@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
+import { fullName } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { can } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -28,7 +29,7 @@ type MatrixRow = {
   id: number; name: string; sku: string; category_name: string | null; reorder_level: number | null;
   unit_price: number | string; total: number | string; by_location: Record<string, number>;
 };
-type Product = { id: number; name: string; sku: string };
+type Product = { id: number; name: string; strength: string | null; sku: string };
 type Status = { type: string; label: string; tone: string };
 
 const SWATCHES = ['#7C7CFF', '#5EEAD4', '#D4D4D8', '#F472B6', '#A78BFA', '#F87171', '#4ADE80', '#60A5FA'];
@@ -443,9 +444,9 @@ function ImportStockDialog({ products, locations, active, onClose, onDone }: {
       const product = products.find((p) => p.id === productId);
       setDone({
         title: `Imported ${fmt(add)} units`,
-        sub: `${product ? product.name : ''} · ${allocations.length} site${allocations.length === 1 ? '' : 's'}`,
+        sub: `${product ? fullName(product) : ''} · ${allocations.length} site${allocations.length === 1 ? '' : 's'}`,
       });
-      toast(`Imported ${fmt(add)} units${product ? ` of “${product.name}”` : ''}`);
+      toast(`Imported ${fmt(add)} units${product ? ` of “${fullName(product)}”` : ''}`);
       setTimeout(onDone, 800);
     } catch (err: any) { setError(err.message || 'Could not add the stock. Try again.'); setSaving(false); }
   }
@@ -460,7 +461,7 @@ function ImportStockDialog({ products, locations, active, onClose, onDone }: {
             <div className="form-group" style={{ margin: 0 }}>
               <label htmlFor="im-product">Product</label>
               <Select id="im-product" required value={String(productId)} onChange={(v) => setProductId(Number(v))}
-                options={products.map((p) => ({ value: String(p.id), label: `${p.name} · ${p.sku}` }))} />
+                options={products.map((p) => ({ value: String(p.id), label: `${fullName(p)} · ${p.sku}` }))} />
             </div>
 
             <div>

@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { fmtDay } from '@/lib/format';
+import { fmtDay, fullName } from '@/lib/format';
 import type { Snapshot } from '@/lib/offline/db';
 import { findProducts, isExpired, lotKey } from '@/lib/offline/stock';
 import { can } from '@/lib/session';
+import ProductPhoto from '@/components/ProductPhoto';
 import Pager from '@/components/Pager';
 import StatusBadge, { stockTone } from '@/components/StatusBadge';
 import SiteStock, { AsOf } from '@/components/stock/SiteStock';
@@ -50,7 +51,7 @@ function StockTable({ stock }: { stock: Snapshot }) {
               const tone = stockTone(p.on_hand, p.low ?? 0);
               return (
                 <tr key={p.id}>
-                  <td><div className="name">{p.name}</div><div className="sub">{p.sku}</div></td>
+                  <td><div className="with-photo"><ProductPhoto product={p} /><div><Link to={`/products/${p.id}`} className="name">{fullName(p)}</Link><div className="sub">{p.sku}</div></div></div></td>
                   <td data-label="On hand" className="num">{p.on_hand}{p.unit_of_measure && <span className="unit"> {p.unit_of_measure}</span>}</td>
                   <td data-label="Level"><StatusBadge tone={tone}>{WORDS[tone]}</StatusBadge></td>
                   <td data-label="Lots">

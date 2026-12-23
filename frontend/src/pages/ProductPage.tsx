@@ -1,0 +1,73 @@
+import { Link, useParams } from 'react-router-dom';
+import { apiJson } from '@/lib/api';
+import { codeText } from '@/lib/barcode';
+import { fullName } from '@/lib/format';
+import type { Barcode } from '@/lib/offline/db';
+import { useSync } from '@/lib/offline/sync';
+import { useOnline } from '@/lib/online';
+import { can } from '@/lib/session';
+import { useLoad } from '@/lib/useLoad';
+import { ErrorText } from '@/components/Modal';
+import ProductPhoto from '@/components/ProductPhoto';
+import { Skeleton } from '@/components/Skeleton';
+
+/** GET /api/products/:id */
+export type ProductDetails = {
+  id: number; name: string; strength: string | null; form: string | null; maker: string | null; sku: string;
+  category_id: number; category_name?: string | null; supplier_id: number | null; unit_price: string; reorder_level: number;
+  unit_of_measure: string | null; notes: string | null; track_expiry: boolean; is_controlled: boolean;
+  has_photos: boolean; photo_version: string | null; barcodes: Barcode[];
+};
+
+/** What the device keeps is enough to show a product; the rest comes from the server. */
+type Shown = Pick<ProductDetails, 'id' | 'name' | 'strength' | 'form' | 'maker' | 'sku' | 'unit_of_measure' | 'track_expiry' | 'is_controlled' | 'photo_version' | 'barcodes'> & Partial<ProductDetails>;
+
+/** One product as it looks on the shelf: both photos, its barcodes and its settings. Everyone can see it. */
+export default function ProductPage() {
+  const { id } = useParams();
+  const online = useOnline();
+  const { snapshot } = useSync();
+  const { data, error, reload } = useLoad(() => apiJson<{ data: ProductDetails }>(`/products/${encodeURIComponent(id!)}`).then((r) => r.data), [id, online]);
+  const product: Shown | undefined = data?.id === Number(id) ? data : online ? undefined : snapshot?.products.find((p) => p.id === Number(id));
+
+  if (!product) return (
+    <section className="page-shell page-pad">
+      {error ? <ErrorText message={online ? error : 'This needs the internet: the product is not on this device.'} onRetry={reload} />
+        : <div role="status"><span className="sr-only">Loading…</span><Skeleton width={240} height={24} style={{ marginBottom: 16 }} /><Skeleton height={320} radius={12} /></div>}
+    </section>
+  );
+  const facts: [string, string | null | undefined][] = [
+    ['Strength', product.strength], ['Form', product.form], ['Maker', product.maker], ['Invex code', product.sku], ['Category', product.category_name],
+    ['Counted in', product.unit_of_measure], ['Low stock at', product.reorder_level?.toString()], ['Lot and expiry', product.track_expiry ? 'Tracked' : 'Not tracked'],
+    ['Controlled', product.is_controlled ? 'Yes: always scan the barcode' : 'No'], ['Notes', product.notes],
+  ];
+  return (
+    <>
+      <header className="top-header">
+        <div className="header-title"><h1>{fullName(product)}</h1><p>{[product.form, product.maker].filter(Boolean).join(', ') || product.sku}</p></div>
+        <div className="header-actions">
+          <Link to={`/stock-history?product_id=${product.id}`} className="btn btn-secondary">History</Link>
+          {can('products.edit') && <><Link to="/products/new" className="btn btn-secondary">New product</Link><Link to={`/products/${product.id}/edit`} className="btn btn-primary">Edit</Link></>}
+        </div>
+      </header>
+      <section className="page-shell page-pad product-page">
+        <div className="photo-pair">
+          {(['front', 'back'] as const).map((side) => (
+            <figure key={side}><ProductPhoto product={product} side={side} large /><figcaption>{side === 'front' ? 'Front' : 'Back'}</figcaption></figure>
+          ))}
+          {!product.photo_version ? <p className="field-hint">No photos yet.{can('products.edit') && ' Press Edit to add them.'}</p>
+            : !online && <p className="field-hint" role="status">Without the internet you see the small photo of the front.</p>}
+        </div>
+        <div>
+          <dl className="facts">{facts.map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+          <h2>Barcodes</h2>
+          {product.barcodes?.length ? (
+            <ul className="barcode-list">
+              {product.barcodes.map((b) => <li key={b.id}><span className="mono">{codeText(b.code)}</span><span>{b.pack_size ? `${b.pack_size} inside` : 'Asked at the first scan'}</span></li>)}
+            </ul>
+          ) : <p className="field-hint">None yet.</p>}
+        </div>
+      </section>
+    </>
+  );
+}

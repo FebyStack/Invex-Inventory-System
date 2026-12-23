@@ -1,12 +1,13 @@
 const { groq } = require('../src/config/env');
 const { HttpError } = require('../src/utils/transaction');
 
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const TIMEOUT_MS = 20000;
 
 const isConfigured = () => Boolean(groq.apiKey);
 
-const unavailable = () => new HttpError(502, 'The AI service is unavailable right now.', { code: 'AI_UNAVAILABLE' });
+/** `timedOut` is for callers that tell people so; it is not part of the answer. */
+const unavailable = (timedOut = false) => Object.assign(
+  new HttpError(502, 'The AI service is unavailable right now.', { code: 'AI_UNAVAILABLE' }), { timedOut });
 
 const FAILED = { content: null, toolCalls: [], failed: true };
 
@@ -25,30 +26,33 @@ const parseToolCall = (call) => {
  * One chat completion (model defaults to GROQ_MODEL). Throws HttpError 503 AI_NOT_CONFIGURED / 503 AI_BUSY / 502 AI_UNAVAILABLE.
  * A bad tool call from the model (400 failed_generation, or unparsable arguments) resolves with failed: true.
  */
-const chat = async ({ messages, tools, tool_choice, max_tokens, temperature, model = groq.model }) => {
+const chat = async ({
+  messages, tools, tool_choice, max_tokens, temperature, model = groq.model, response_format, reasoning_effort, timeoutMs = TIMEOUT_MS,
+}) => {
   if (!isConfigured()) {
     throw new HttpError(503, 'The AI service is not configured.', { code: 'AI_NOT_CONFIGURED' });
   }
-  const body = { model, messages, max_tokens, temperature };
+  const body = { model, messages, max_tokens, temperature, response_format, reasoning_effort };
   // gpt-oss is a reasoning model: low effort keeps it fast and leaves max_tokens for the answer.
-  if (model.startsWith('openai/gpt-oss')) body.reasoning_effort = 'low';
+  if (!reasoning_effort && model.startsWith('openai/gpt-oss')) body.reasoning_effort = 'low';
   if (tools) body.tools = tools;
   if (tool_choice) body.tool_choice = tool_choice;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res;
   let data;
   try {
-    res = await fetch(GROQ_URL, {
+    res = await fetch(groq.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groq.apiKey}` },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
     data = await res.json().catch(() => null);
+    controller.signal.throwIfAborted(); // the time can also run out halfway through the answer
   } catch {
-    throw unavailable();
+    throw unavailable(controller.signal.aborted);
   } finally {
     clearTimeout(timer);
   }
@@ -69,4 +73,4 @@ const chat = async ({ messages, tools, tool_choice, max_tokens, temperature, mod
   return { content: message.content ?? null, toolCalls, failed: false };
 };
 
-module.exports = { GROQ_URL, TIMEOUT_MS, isConfigured, chat };
+module.exports = { TIMEOUT_MS, isConfigured, chat };

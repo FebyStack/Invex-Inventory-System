@@ -1,22 +1,22 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { can, canAtSite } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import ProductPhoto from '@/components/ProductPhoto';
 import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 import StatusBadge, { stockTone } from '../components/StatusBadge';
-import { fmtDate } from '@/lib/format';
+import { fmtDate, fullName } from '@/lib/format';
 import { fieldError } from '@/lib/formErrors';
 
-// Field names follow GET /api/products, /api/products/:id and /api/products/:id/stock.
+// Field names follow GET /api/products and /api/products/:id/stock.
 type Product = {
-  id: number; name: string; sku: string; unit_price: string; reorder_level: number;
-  unit_of_measure: string; track_expiry: boolean; notes: string | null; category_id: number; category_name?: string | null;
-  supplier_id: number | null; total_stock?: string | number; location_stock?: string | number;
-  earliest_expiry?: string | null; initial_expiry_date?: string | null;
+  id: number; name: string; strength: string | null; sku: string; unit_price: string; reorder_level: number;
+  category_name?: string | null; total_stock?: string | number; location_stock?: string | number;
+  earliest_expiry?: string | null; has_photos: boolean; photo_version: string | null;
 };
 type Option = { id: number; name: string };
 type Location = Option & { code: string };
@@ -24,31 +24,10 @@ type Refs = { categories: Option[]; suppliers: Option[]; locations: Location[] }
 type StockRow = { location_id: number; location_name: string; location_code: string; quantity: number | string };
 type Row = { locationId: number; name: string; code: string; current: number };
 
-const UNITS = [
-  { v: 'pcs', l: 'Pieces (pcs)', c: 'Count' }, { v: 'units', l: 'Units', c: 'Count' }, { v: 'sets', l: 'Sets', c: 'Count' },
-  { v: 'pairs', l: 'Pairs', c: 'Count' }, { v: 'dozen', l: 'Dozen', c: 'Count' }, { v: 'gross', l: 'Gross', c: 'Count' },
-  { v: 'ream', l: 'Ream (Paper)', c: 'Count' }, { v: 'sheet', l: 'Sheet', c: 'Count' }, { v: 'pad', l: 'Pad', c: 'Count' },
-  { v: 'box', l: 'Box / Case', c: 'Packaging' }, { v: 'pack', l: 'Pack / Sachet', c: 'Packaging' },
-  { v: 'bundle', l: 'Bundle / Crate', c: 'Packaging' }, { v: 'roll', l: 'Roll / Spool', c: 'Packaging' },
-  { v: 'bag', l: 'Bag / Pouch', c: 'Packaging' }, { v: 'carton', l: 'Carton', c: 'Packaging' },
-  { v: 'pallet', l: 'Pallet', c: 'Packaging' }, { v: 'tray', l: 'Tray', c: 'Packaging' }, { v: 'tube', l: 'Tube', c: 'Packaging' },
-  { v: 'bottle', l: 'Bottle / Vial', c: 'Packaging' }, { v: 'can', l: 'Can / Jar', c: 'Packaging' },
-  { v: 'drum', l: 'Drum / Barrel', c: 'Packaging' }, { v: 'bin', l: 'Bin / Tank', c: 'Packaging' },
-  { v: 'kg', l: 'Kilograms (kg)', c: 'Weight' }, { v: 'g', l: 'Grams (g)', c: 'Weight' }, { v: 'mg', l: 'Milligrams (mg)', c: 'Weight' },
-  { v: 'ton', l: 'Metric Ton (t)', c: 'Weight' }, { v: 'lb', l: 'Pounds (lb)', c: 'Weight' }, { v: 'oz', l: 'Ounces (oz)', c: 'Weight' },
-  { v: 'L', l: 'Liters (L)', c: 'Volume' }, { v: 'ml', l: 'Milliliters (ml)', c: 'Volume' }, { v: 'gal', l: 'Gallons (gal)', c: 'Volume' },
-  { v: 'fl-oz', l: 'Fluid Ounces (fl oz)', c: 'Volume' }, { v: 'cup', l: 'Cup', c: 'Volume' }, { v: 'pint', l: 'Pint', c: 'Volume' },
-  { v: 'qt', l: 'Quart', c: 'Volume' }, { v: 'm', l: 'Meters (m)', c: 'Length' }, { v: 'cm', l: 'Centimeters (cm)', c: 'Length' },
-  { v: 'mm', l: 'Millimeters (mm)', c: 'Length' }, { v: 'km', l: 'Kilometers (km)', c: 'Length' }, { v: 'ft', l: 'Feet (ft)', c: 'Length' },
-  { v: 'in', l: 'Inches (in)', c: 'Length' }, { v: 'yd', l: 'Yards (yd)', c: 'Length' },
-  { v: 'sq-m', l: 'Square Meters (sq m)', c: 'Area' }, { v: 'sq-ft', l: 'Square Feet (sq ft)', c: 'Area' }, { v: 'acre', l: 'Acre', c: 'Area' },
-];
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const NO_REFS: Refs = { categories: [], suppliers: [], locations: [] };
 
 const ic = { 'aria-hidden': true, width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
 const BOX = 'M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z';
-const hint = { color: 'var(--fg-4)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 } as const;
 const stateText = { textAlign: 'center', padding: 40, color: 'var(--fg-4)', fontSize: 13 } as const;
 const stockGrid = { display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) 60px minmax(76px, 1fr) 44px', gap: 12 } as const;
 
@@ -80,10 +59,8 @@ export default function ProductsPage() {
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [supplierId, setSupplierId] = useState('');
-  const [editing, setEditing] = useState<Product | 'new' | null>(null);
   const [adjusting, setAdjusting] = useState<Product | null>(null);
   const [deleting, setDeleting] = useState<Product | null>(null);
-  const [actionError, setActionError] = useState('');
 
   const products = useLoad(() => {
     const q = new URLSearchParams();
@@ -95,19 +72,12 @@ export default function ProductsPage() {
   const refs = useLoad(() => Promise.all([apiJson<any>('/categories'), apiJson<any>('/suppliers'), apiJson<any>('/locations')])
     .then(([c, s, l]): Refs => ({ categories: c.data ?? [], suppliers: s.data ?? [], locations: l.data ?? [] })), []);
   const { categories, suppliers } = refs.data ?? NO_REFS;
-  const error = products.error || refs.error || actionError;
+  const error = products.error || refs.error;
 
   // `?focus=<id>` (from Sites) scrolls to that product and highlights its row.
   const focusId = Number(useSearchParams()[0].get('focus')) || null;
   const focusRow = useRef<HTMLTableRowElement>(null);
   useEffect(() => { focusRow.current?.scrollIntoView({ block: 'center' }); }, [products.data]);
-
-  // Edit needs the full record (initial expiry date), so fetch it before opening the dialog.
-  async function openEdit(id: number) {
-    setActionError('');
-    try { setEditing((await apiJson<any>(`/products/${id}`)).data); }
-    catch (e: any) { setActionError(e.message || 'Could not load the product.'); }
-  }
 
   return (
     <>
@@ -119,10 +89,10 @@ export default function ProductsPage() {
         </div>
         <div className="header-actions">
           {canEdit && (
-            <button className="btn btn-accent" onClick={() => setEditing('new')}>
+            <Link to="/products/new" className="btn btn-accent">
               <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
               New product
-            </button>
+            </Link>
           )}
         </div>
       </header>
@@ -157,10 +127,11 @@ export default function ProductsPage() {
               <tr key={p.id} ref={p.id === focusId ? focusRow : undefined} style={p.id === focusId ? { background: 'var(--hover)' } : undefined}>
                 <td data-label="Product">
                   <div style={{ display: 'flex', alignItems: 'center' }}>
-                    <span className="product-thumb"><svg {...ic}><path d={BOX} /><path d="M3.27 6.96L12 12.01l8.73-5.05" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg></span>
+                    <ProductPhoto product={p} />
                     <div className="product-info">
-                      <span className="product-name">{p.name}</span>
+                      <Link to={`/products/${p.id}`} className="product-name">{fullName(p)}</Link>
                       <span className="product-sku">{p.sku}</span>
+                      {!p.has_photos && <StatusBadge tone="neutral">Needs photos</StatusBadge>}
                     </div>
                   </div>
                 </td>
@@ -169,17 +140,17 @@ export default function ProductsPage() {
                 <td data-label="Stock">{stockBadge(p)}</td>
                 <td data-label="Expiry">{expiry(p.earliest_expiry)}</td>
                 <td data-label="Actions" style={{ textAlign: 'right' }}>
-                  <button className="action-btn" title="View History" aria-label={`Stock history for ${p.name}`} onClick={() => navigate(`/stock-history?product_id=${p.id}`)}>
+                  <button className="action-btn" title="View History" aria-label={`Stock history for ${fullName(p)}`} onClick={() => navigate(`/stock-history?product_id=${p.id}`)}>
                     <svg {...ic}><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
                   </button>
-                  {can('stock.move') && <button className="action-btn adjust-btn" title="Adjust stock" aria-label={`Adjust stock for ${p.name}`} onClick={() => setAdjusting(p)}>
+                  {can('stock.move') && <button className="action-btn adjust-btn" title="Adjust stock" aria-label={`Adjust stock for ${fullName(p)}`} onClick={() => setAdjusting(p)}>
                     <svg {...ic}><path d={BOX} /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
                   </button>}
                   {canEdit && <>
-                    <button className="action-btn edit-btn" title="Edit" aria-label={`Edit ${p.name}`} onClick={() => openEdit(p.id)}>
+                    <button className="action-btn edit-btn" title="Edit" aria-label={`Edit ${fullName(p)}`} onClick={() => navigate(`/products/${p.id}/edit`)}>
                       <svg {...ic}><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                     </button>
-                    <button className="action-btn delete-btn" title="Delete" aria-label={`Delete ${p.name}`} onClick={() => setDeleting(p)}>
+                    <button className="action-btn delete-btn" title="Delete" aria-label={`Delete ${fullName(p)}`} onClick={() => setDeleting(p)}>
                       <svg {...ic}><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
                     </button>
                   </>}
@@ -191,189 +162,12 @@ export default function ProductsPage() {
         </div>
         {products.data?.length === 0 && <div style={stateText}>No products found.</div>}
 
-        {editing && <ProductDialog product={editing === 'new' ? null : editing} refs={refs.data ?? NO_REFS}
-          onClose={() => { setEditing(null); products.reload(); }} onSaved={() => { setEditing(null); products.reload(); }} />}
         {adjusting && <StockDialog product={adjusting} locations={refs.data?.locations ?? []}
           onClose={() => { setAdjusting(null); products.reload(); }} onSaved={() => { setAdjusting(null); products.reload(); }} />}
-        {deleting && <ConfirmDialog title="Delete product" text={`Are you sure you want to delete ${deleting.name}?`} confirmLabel="Delete" danger
-          onConfirm={() => apiJson(`/products/${deleting.id}`, { method: 'DELETE' }).then(() => { toast(`Product “${deleting.name}” deleted`); products.reload(); })} onClose={() => setDeleting(null)} />}
+        {deleting && <ConfirmDialog title="Delete product" text={`Are you sure you want to delete ${fullName(deleting)}?`} confirmLabel="Delete" danger
+          onConfirm={() => apiJson(`/products/${deleting.id}`, { method: 'DELETE' }).then(() => { toast(`Product “${fullName(deleting)}” deleted`); products.reload(); })} onClose={() => setDeleting(null)} />}
       </section>
     </>
-  );
-}
-
-/** New product, with its first stock at one site, or edit of a product's details. Stock goes through StockDialog. */
-function ProductDialog({ product, refs, onClose, onSaved }: { product: Product | null; refs: Refs; onClose: () => void; onSaved: () => void }) {
-  const [y, m, d] = (product?.initial_expiry_date || '').split('T')[0].split('-');
-  // A unit outside the list (CSV import allows free text) is kept as it is, never silently replaced.
-  const unit0 = product ? (UNITS.find((u) => u.v === product.unit_of_measure)
-    ?? (product.unit_of_measure ? { v: product.unit_of_measure, l: product.unit_of_measure } : UNITS[0])) : null;
-  const [f, setF] = useState({
-    name: product?.name ?? '', sku: '', location_id: refs.locations.length === 1 ? String(refs.locations[0].id) : '', category_id: product ? String(product.category_id) : '', supplier_id: product?.supplier_id ? String(product.supplier_id) : '',
-    unit_price: product?.unit_price ?? '', reorder_level: product ? String(product.reorder_level) : '', initial_quantity: '0',
-    track_expiry: product?.track_expiry ?? false, exp_month: m ? String(Number(m) - 1) : '', exp_day: d ? String(Number(d)) : '', exp_year: y ?? '',
-    notes: product?.notes ?? '',
-  });
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
-  const [unit, setUnit] = useState(unit0?.v ?? '');
-  const [unitText, setUnitText] = useState(unit0?.l ?? '');
-  const [unitOpen, setUnitOpen] = useState(false);
-  const [unitActive, setUnitActive] = useState(0);
-  const [error, setError] = useState('');
-  const [submitKey] = useState(newSubmitKey);
-  const [saving, setSaving] = useState(false);
-
-  const q = unitText.trim().toLowerCase();
-  const unitMatches = UNITS.filter((u) => u.l.toLowerCase().includes(q) || u.v.toLowerCase().includes(q)).slice(0, 4);
-  const [thisYear] = useState(() => new Date().getFullYear());
-
-  const nextCode = useLoad(() => (product ? Promise.resolve('') : apiJson<any>('/products/next-sku').then((r) => r.data.sku as string)), []);
-
-  function pickUnit(u: (typeof UNITS)[number]) { setUnit(u.v); setUnitText(u.l); setUnitOpen(false); }
-  function openUnits() { setUnitOpen(true); setUnitActive(0); }
-  function unitKey(e: KeyboardEvent) {
-    if (e.key === 'Escape' && unitOpen) { e.stopPropagation(); setUnitOpen(false); return; } // close the list, not the dialog
-    if (!unitOpen || unitMatches.length === 0) return;
-    if (e.key === 'ArrowDown') { e.preventDefault(); setUnitActive((i) => (i + 1) % unitMatches.length); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setUnitActive((i) => (i - 1 + unitMatches.length) % unitMatches.length); }
-    else if (e.key === 'Enter') { e.preventDefault(); pickUnit(unitMatches[Math.min(unitActive, unitMatches.length - 1)]); }
-  }
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setError('');
-    if (!unit) return fieldError('unit_search', 'Pick a unit from the list.');
-    const body: Record<string, unknown> = {
-      name: f.name, category_id: parseInt(f.category_id, 10), supplier_id: f.supplier_id ? parseInt(f.supplier_id, 10) : null,
-      unit_price: parseFloat(f.unit_price), reorder_level: f.reorder_level === '' ? 10 : parseInt(f.reorder_level, 10),
-      unit_of_measure: unit, track_expiry: f.track_expiry, notes: f.notes.trim() || null,
-    };
-    const expParts = [f.exp_month, f.exp_day, f.exp_year].filter((v) => v !== '').length;
-    if (f.track_expiry && expParts > 0 && expParts < 3) return fieldError('exp_month', 'Enter month, day and year, or leave all three empty.');
-    if (f.track_expiry && expParts === 3) {
-      const date = `${f.exp_year}-${String(Number(f.exp_month) + 1).padStart(2, '0')}-${String(parseInt(f.exp_day, 10)).padStart(2, '0')}`;
-      if (Number(f.exp_year) < 2000 || Number(f.exp_year) > 9999) return fieldError('exp_month', 'Enter a 4-digit year.');
-      if (date < new Date().toISOString().split('T')[0]) return fieldError('exp_month', 'Expiry date can’t be in the past.');
-      body.expiry_date = date;
-    }
-    if (!product) Object.assign(body, { sku: f.sku.trim() || undefined, location_id: Number(f.location_id) || undefined, initial_quantity: parseInt(f.initial_quantity, 10) || 0 });
-    setSaving(true);
-    try {
-      await apiJson(product ? `/products/${product.id}` : '/products', { method: product ? 'PUT' : 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify(body) });
-      toast(`Product “${f.name}” ${product ? 'updated' : 'added'}`);
-      onSaved();
-    } catch (err: any) { setError(err.message || 'Could not save the product.'); setSaving(false); }
-  }
-
-  return (
-    <Modal scope="products-page" title={product ? 'Edit product' : 'New product'} onClose={onClose}>
-      <form onSubmit={submit}>
-        <ErrorText message={error} />
-        <div className="form-grid" style={{ gridTemplateColumns: '1fr' }}>
-          <div className="form-group">
-            <label htmlFor="name">Product name</label>
-            <input type="text" id="name" className="form-control" required placeholder="Gloves, medium" value={f.name} onChange={set('name')} autoFocus />
-          </div>
-        </div>
-
-        <div className="form-grid">
-          <div className="form-group">
-            <label htmlFor="sku">Code {!product && <span style={hint}>(filled in if left blank)</span>}</label>
-            <input type="text" id="sku" className="form-control" autoComplete="off" readOnly={!!product} placeholder={nextCode.data ?? ''} value={product?.sku ?? f.sku} onChange={set('sku')} />
-          </div>
-          <div className="form-group">
-            <label htmlFor="category_id">Category</label>
-            <Select id="category_id" required value={f.category_id} onChange={(v) => setF((s) => ({ ...s, category_id: v }))}
-              options={[{ value: '', label: 'Select category' }, ...refs.categories.map((c) => ({ value: String(c.id), label: c.name }))]} />
-          </div>
-        </div>
-
-        <div className="form-grid">
-          <div className="form-group">
-            <label htmlFor="supplier_id">Supplier <span style={hint}>(optional)</span></label>
-            <Select id="supplier_id" value={f.supplier_id} onChange={(v) => setF((s) => ({ ...s, supplier_id: v }))}
-              options={[{ value: '', label: 'None' }, ...refs.suppliers.map((s) => ({ value: String(s.id), label: s.name }))]} />
-          </div>
-          <div className="form-group">
-            <label htmlFor="unit_search">Unit <span style={hint}>(standardized)</span></label>
-            <div className="combobox">
-              <input type="text" id="unit_search" className="form-control" placeholder="e.g. pcs, kg..." autoComplete="off" spellCheck={false} required
-                role="combobox" aria-expanded={unitOpen} value={unitText}
-                onChange={(e) => { setUnitText(e.target.value); setUnit(''); openUnits(); }}
-                onFocus={openUnits} onBlur={() => setUnitOpen(false)} onKeyDown={unitKey} />
-              {unitOpen && (
-                // preventDefault keeps focus in the input, so picking an option isn't lost to the blur
-                <div className="combobox-panel" role="listbox" onMouseDown={(e) => e.preventDefault()}>
-                  {unitMatches.length === 0 ? <div className="combobox-empty">No matching units.</div> : unitMatches.map((u, i) => (
-                    <div key={u.v} role="option" aria-selected={i === unitActive} className={`combobox-option ${i === unitActive ? 'active' : ''}`} onMouseDown={() => pickUnit(u)}>
-                      <span className="opt-label">{u.l}</span>
-                      <span className="opt-category">{u.c}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="form-grid">
-          <div className="form-group">
-            <label htmlFor="unit_price">Unit price (₱)</label>
-            <input type="number" id="unit_price" className="form-control" required step="0.01" min="0" placeholder="0.00" value={f.unit_price} onChange={set('unit_price')} />
-          </div>
-          <div className="form-group">
-            <label htmlFor="reorder_level">Reorder level <span style={hint}>(defaults to 10)</span></label>
-            <input type="number" id="reorder_level" className="form-control" min="0" placeholder="10" value={f.reorder_level} onChange={set('reorder_level')} />
-          </div>
-        </div>
-
-        {!product && (
-          <div className="form-grid">
-            <div className="form-group">
-              <label htmlFor="prod-site">Site <span style={hint}>(where the first stock goes)</span></label>
-              <Select id="prod-site" required={Number(f.initial_quantity) > 0 || f.track_expiry} value={f.location_id} onChange={(v) => setF((s) => ({ ...s, location_id: v }))}
-                placeholder="Choose a site" options={refs.locations.map((l) => ({ value: String(l.id), label: l.name }))} />
-            </div>
-            <div className="form-group">
-              <label htmlFor="initial_quantity">Quantity at this site</label>
-              <input type="number" id="initial_quantity" className="form-control" min="0" placeholder="0" value={f.initial_quantity} onChange={set('initial_quantity')} />
-            </div>
-            <div className="form-group">
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0, textTransform: 'none', letterSpacing: 0, fontSize: 13, color: 'var(--fg-2)', fontWeight: 400, cursor: 'pointer' }}>
-                <input type="checkbox" checked={f.track_expiry} style={{ width: 'auto', height: 'auto', cursor: 'pointer' }}
-                  onChange={(e) => { const on = e.target.checked; setF((s) => (on ? { ...s, track_expiry: true } : { ...s, track_expiry: false, exp_month: '', exp_day: '', exp_year: '' })); }} />
-                Track expiry dates
-              </label>
-            </div>
-          </div>
-        )}
-
-        {f.track_expiry && (
-          <div className="form-group">
-            <label htmlFor="exp_month">Expiry date <span style={hint}>(optional)</span></label>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <Select id="exp_month" style={{ flex: 1.5 }} value={f.exp_month} onChange={(v) => setF((s) => ({ ...s, exp_month: v }))}
-                options={[{ value: '', label: 'Month' }, ...MONTHS.map((name, i) => ({ value: String(i), label: name }))]} />
-              <input type="number" className="form-control" placeholder="DD" min="1" max="31" style={{ flex: '0 0 52px', textAlign: 'center' }} aria-label="Day"
-                value={f.exp_day} onChange={set('exp_day')} />
-              <Select style={{ flex: 1 }} ariaLabel="Year" value={f.exp_year} onChange={(v) => setF((s) => ({ ...s, exp_year: v }))}
-                options={[{ value: '', label: 'Year' }, ...Array.from({ length: 101 }, (_, i) => thisYear + i).map((yr) => ({ value: String(yr), label: String(yr) }))]} />
-            </div>
-          </div>
-        )}
-
-        <div className="form-group">
-          <label htmlFor="notes">Notes <span style={hint}>(optional)</span></label>
-          <textarea id="notes" className="form-control" rows={3} maxLength={2000} value={f.notes} onChange={set('notes')}
-            placeholder="Status, handling instructions, or anything worth noting about this product." />
-        </div>
-
-        <div className="modal-footer">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 
@@ -422,7 +216,7 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
     setSaving(true);
     try {
       await apiJson(`/products/${product.id}/adjust-stock`, { method: 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify({ changes }) });
-      toast(`Stock updated for “${product.name}”`);
+      toast(`Stock updated for “${fullName(product)}”`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save changes.'); setSaving(false); }
   }
@@ -431,7 +225,7 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
     <Modal scope="products-page" title="Adjust stock" onClose={onClose} width={680}>
       <form onSubmit={submit}>
         <div style={{ padding: '0 0 12px', color: 'var(--fg-3)', fontSize: 12 }}>
-          <div style={{ color: 'var(--fg-1)', fontSize: 14, fontWeight: 500 }}>{product.name}</div>
+          <div style={{ color: 'var(--fg-1)', fontSize: 14, fontWeight: 500 }}>{fullName(product)}</div>
           <div className="mono" style={{ marginTop: 2 }}>{product.sku}</div>
         </div>
 

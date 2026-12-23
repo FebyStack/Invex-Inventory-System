@@ -3,6 +3,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { DB, rebuild, seed, connect, setStock, signIn } = require('./setup');
+const { photos } = require('./photos');
 
 Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
@@ -205,7 +206,7 @@ test('a location with no batch gets INIT-<sku> with the copied expiry', async ()
 
 test('product create with expiry and initial quantity fills its INIT batch', async () => {
   const created = await ok('POST', '/products', { name: 'NEWMED', location_id: ids.storeA, category_id: ids.category,
-    unit_price: 3, track_expiry: true, expiry_date: '2027-09-09', initial_quantity: 8 });
+    unit_price: 3, track_expiry: true, expiry_date: '2027-09-09', initial_quantity: 8, photos: photos() });
   assert.deepEqual(Object.values(await batches(created.data.id, ids.storeA)), [8]);
   await noDrift(created.data.id);
 });

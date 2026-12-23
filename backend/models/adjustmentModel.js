@@ -19,7 +19,7 @@ const getCreatedAdjustment = async (client, id) => {
 const getAllAdjustments = async ({ product_id, location_id, adjustment_type } = {}) => {
   let sql = `
     SELECT sa.id, sa.adjustment_type, sa.quantity_change, sa.notes, sa.adjustment_date,
-           p.name AS product_name,
+           invex.fn_product_label(p.name, p.strength) AS product_name,
            p.sku,
            l.name AS location_name, l.code AS location_code,
            tl.name AS to_location_name, tl.code AS to_location_code,
@@ -60,7 +60,7 @@ const getAllAdjustments = async ({ product_id, location_id, adjustment_type } = 
  */
 const getAdjustmentById = async (id) => {
   const result = await query(
-    `SELECT sa.*, p.name AS product_name,
+    `SELECT sa.*, invex.fn_product_label(p.name, p.strength) AS product_name,
             p.sku,
             l.name AS location_name, l.code AS location_code,
             rc.code AS reason_code, rc.description AS reason_description,

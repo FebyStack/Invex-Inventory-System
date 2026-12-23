@@ -222,8 +222,9 @@
   width: 100%;
 }
 .review-table .name-cell  { min-width: 160px; }
-.review-table .num-cell   { width: 80px; }
-.review-table .uom-cell   { width: 70px; }
+.review-table .num-cell   { min-width: 80px; }
+.review-table .strength-cell { min-width: 90px; }
+.review-table .uom-cell   { min-width: 70px; }
 .review-table .date-cell  { width: 130px; }
 .review-table .pick-cell  { min-width: 130px; }
 .review-table tr.row-error td {

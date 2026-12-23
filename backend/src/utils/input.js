@@ -33,6 +33,12 @@ function price(raw) {
   return n;
 }
 
+/** A switch: true or false, nothing that only looks like it. */
+function yesNo(raw, label) {
+  if (typeof raw !== 'boolean') throw new HttpError(400, `${label} must be true or false.`);
+  return raw;
+}
+
 /**
  * Text fields of a request body that were sent: each must be text that fits its column.
  * `limits` is { field: most characters }.
@@ -47,4 +53,7 @@ function checkText(body, limits) {
   }
 }
 
-module.exports = { MAX_INT, MAX_PRICE, empty, requireId, optionalId, wholeNumber, price, checkText };
+/** Text for a LIKE pattern: its own % and _ are ordinary characters. */
+const escapeLike = (text) => text.replace(/[\\%_]/g, '\\$&');
+
+module.exports = { escapeLike, MAX_INT, MAX_PRICE, empty, requireId, optionalId, wholeNumber, price, yesNo, checkText };

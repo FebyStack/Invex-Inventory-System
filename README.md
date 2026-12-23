@@ -1,6 +1,6 @@
 # Invex
 
-Inventory for a business with several sites: products, stock per site, batches with expiry dates,
+Inventory for a business with several sites: products with photos and barcodes, stock per site, batches with expiry dates,
 stock in and stock out (also without a connection), transfers, stock corrections, alerts, reports, a stock forecast, and **Ask Invex**,
 a question box that answers from the data.
 
@@ -15,7 +15,7 @@ an audit trail, views and a read-only role.
 | Database | PostgreSQL, schema `invex` (`database/`). The team shares one database on Supabase. |
 | Frontend | React + Vite + TypeScript (`frontend/`). |
 | Sign-in | Invex's own sessions. Supabase Auth checks the passwords when it is configured, otherwise the database does. |
-| AI | Groq, for Ask Invex and the forecast summaries. Optional: without a key those two features are off. |
+| AI | Groq, for Ask Invex, the forecast summaries and reading what is printed on a box. Optional: without a key those three are off. |
 
 ## Run it
 
@@ -88,12 +88,14 @@ after it, in name order.
 | 018 | `submissions`: a form sent twice moves the stock once |
 | 019 | Roles `admin` and `staff`, `sessions`, `sign_in_tries`, disabled accounts, alerts per site, one code per product |
 | 020 | Records from devices: `submissions.result`, what a stock out was for, `stock_reviews` for what an admin has to look at. Drops the two order procedures and `fn_calculate_order_total` |
+| 021 | Products: strength, form, maker, photos (`product_photos`), barcodes (`product_barcodes`), the count of photo readings (`photo_reads`). `fn_product_label`: name and strength together. New products track expiry unless told otherwise |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
 
 **019 and 020 each go live together with the code that uses them**: older code reads a column 019 removes, and calls the
 procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
+**021 goes first, then its code**, which reads the new columns. Products from before it have no photos until an admin adds them.
 
 ### Stored procedures
 
@@ -111,9 +113,22 @@ undoing an order or an adjustment and the CSV product import (`backend/src/model
 
 ### Audit trail
 
-Every insert, update and delete on `products`, `product_stock`, `orders`, `stock_adjustments`, `stock_reviews` and `users`
+Every insert, update and delete on `products`, `product_barcodes`, `product_stock`, `orders`, `stock_adjustments`, `stock_reviews` and `users`
 writes a row to `audit_logs` with the old and new values and who did it. The author is the signed-in user: the backend sets
 `app.user_id` for each transaction (`backend/src/utils/transaction.js`, `backend/src/config/db.js`).
+
+## Products, photos and barcodes
+
+- **Two strengths are two products.** Name, strength, form and maker together must be new; `250MG` and `250 mg` count as the
+  same, `250` and `250 mg` do not. `backend/src/utils/strength.js` decides, and says "not the same" when it is not sure.
+- **Photos.** A new product needs a photo of the front and the back, as JPEG: at most 1280 px and 1.5 MB, with a small copy.
+  They are kept in `product_photos` only. The server takes out everything a phone adds, such as the place and the time.
+- **Barcodes.** One code belongs to one product. EAN-8, UPC, EAN-13 and ITF-14 forms of one number are the same code, and the
+  product number is taken out of a GS1 code. How many are inside a pack is asked at its first scan.
+- **Reading the box.** `POST /api/products/read-photos` sends the photos to Groq and answers with what is printed, for
+  someone to check. It saves neither the photos nor the answer, only that a reading happened: at most `PHOTO_READS_PER_DAY`.
+  When it fails or takes over 8 seconds, the form is filled in by hand.
+- The CSV import makes products without photos. A row goes to an existing product only when name and strength agree.
 
 ## Records from devices
 
@@ -130,7 +145,7 @@ Stock in and stock out are saved on the device first and sent with `POST /api/sy
   (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection, and a list
   without an answer is counted once: Invex is asked what became of it, and says so. iOS 16.4 or newer.
 
-`GET /api/sync/snapshot` is all a device may keep: the products and lots of one site, no prices or suppliers. A new kind
+`GET /api/sync/snapshot` is all a device may keep: the products (with their barcodes) and lots of one site, no prices or suppliers. A new kind
 of record is a file in `backend/services/records` with `capability`, `validate` and `apply`, registered in its `index.js`.
 
 ## Tests

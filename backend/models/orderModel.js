@@ -2,7 +2,7 @@ const { query } = require('../src/config/db');
 
 // One line per lot. `quantity` is what left or entered the stock; `short` is what was taken beyond that.
 const ITEMS = `(SELECT COALESCE(json_agg(json_build_object(
-              'product_id', i.product_id, 'product_name', p.name, 'sku', p.sku, 'quantity', i.quantity, 'short', i.short_quantity,
+              'product_id', i.product_id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku, 'quantity', i.quantity, 'short', i.short_quantity,
               'lot', b.batch_no, 'expiry', b.expiry_date) ORDER BY i.id), '[]')
      FROM invex.order_items i
      JOIN invex.products p ON p.id = i.product_id

@@ -145,7 +145,7 @@ const word = (value) => (typeof value === 'string' && /^[a-z_]{1,30}$/.test(valu
 /** Keeps a record that is not saved, or the items of it that are not (`order_id`: what was saved), for an admin to look at. */
 async function hold(client, { user, sent, raw, key, made_at, clock }, { code, message, sent_by, order_id, partly, left_out = [] }) {
   const list = Array.isArray(raw.data?.items) ? raw.data.items.slice(0, 100) : [];
-  const { rows } = await client.query('SELECT id, name FROM invex.products WHERE id = ANY($1::int[])',
+  const { rows } = await client.query('SELECT id, invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = ANY($1::int[])',
     [list.map((item) => toId(item?.product_id)).filter(Boolean)]);
   const names = new Map(rows.map((p) => [p.id, p.name]));
   const wrong = new Map(left_out.map((left) => [left.item, { code: left.code, message: left.message }]));

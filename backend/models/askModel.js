@@ -1,10 +1,10 @@
 // Scoped read queries for Ask Invex. Each function returns only its listed columns and at most 51 rows
 // (so the caller can tell there were more than 50). locationId null = every location. Soft-deleted rows never show.
 const { query } = require('../src/config/db');
+const { escapeLike } = require('../src/utils/input');
 
 const MAX_ROWS = 51;
 const rowsOf = async (sql, params) => (await query(sql, params)).rows;
-const escapeLike = (text) => text.replace(/[\\%_]/g, '\\$&');
 
 // Damerau-Levenshtein distance (two swapped neighbours count as one edit: "hotdgo" -> "Hotdog"),
 // for near spellings of products and location shorthands.
@@ -52,37 +52,41 @@ const listLocationNames = async (locationId) => (await rowsOf(
   `SELECT name FROM invex.locations
     WHERE is_deleted = FALSE AND ($1::int IS NULL OR id = $1) ORDER BY name`, [locationId])).map((r) => r.name);
 
+// "Dermavex 250 mg": strengths are told apart in every answer, and may be typed in a question.
+const LABEL = 'invex.fn_product_label(p.name, p.strength)';
+
 // Products someone may ask about: all of them, or those ever stocked at their one site.
 const IN_SCOPE = (param) => `p.is_deleted = FALSE AND (${param}::int IS NULL
             OR EXISTS (SELECT 1 FROM invex.product_stock ps WHERE ps.product_id = p.id AND ps.location_id = ${param}))`;
 
-// Products in scope whose name or code is a near spelling of the text: edit distance 2, or 1 for 6 characters or fewer.
+// Products in scope whose name (with or without its strength) or code is a near spelling of the text: edit distance 2,
+// or 1 for 6 characters or fewer.
 const nearProducts = async (text, locationId) => {
   const typed = text.toLowerCase();
-  const all = await rowsOf(`SELECT p.id, p.name, p.sku FROM invex.products p WHERE ${IN_SCOPE('$1')}`, [locationId]);
-  const distance = (p) => Math.min(...[p.name, p.sku].map((c) => {
+  const all = await rowsOf(`SELECT p.id, ${LABEL} AS name, p.sku, p.name AS plain FROM invex.products p WHERE ${IN_SCOPE('$1')}`, [locationId]);
+  const distance = (p) => Math.min(...[p.name, p.plain, p.sku].map((c) => {
     const d = editDistance(typed, c.toLowerCase());
     return d <= (c.length <= 6 ? 1 : 2) ? d : Infinity;
   }));
   return all.map((p) => ({ p, d: distance(p) })).filter((x) => x.d !== Infinity)
     .sort((a, b) => a.d - b.d || a.p.name.localeCompare(b.p.name))
-    .slice(0, 6).map(({ p }) => p);
+    .slice(0, 6).map(({ p: { id, name, sku } }) => ({ id, name, sku }));
 };
 
 const findProducts = async (text, locationId) => {
   const trimmed = String(text).trim();
   if (!trimmed) return [];
   const found = await rowsOf(
-    `SELECT p.id, p.name, p.sku
+    `SELECT p.id, ${LABEL} AS name, p.sku
        FROM invex.products p
       WHERE ${IN_SCOPE('$2')}
-        AND (p.name ILIKE '%' || $1 || '%' ESCAPE '\\' OR p.sku ILIKE '%' || $1 || '%' ESCAPE '\\')
-      ORDER BY (lower(p.name) = lower($3)) DESC, p.name LIMIT 6`, [escapeLike(trimmed), locationId, trimmed]);
+        AND (${LABEL} ILIKE '%' || $1 || '%' ESCAPE '\\' OR p.sku ILIKE '%' || $1 || '%' ESCAPE '\\')
+      ORDER BY (lower(p.name) = lower($3)) DESC, p.name, p.strength LIMIT 6`, [escapeLike(trimmed), locationId, trimmed]);
   return found.length > 0 ? found : nearProducts(trimmed, locationId);
 };
 
 const stockOfProduct = (productId, locationId) => rowsOf(
-  `SELECT p.name AS product_name, p.sku, l.name AS location_name,
+  `SELECT ${LABEL} AS product_name, p.sku, l.name AS location_name,
           ps.quantity AS on_hand, p.reorder_level
      FROM invex.product_stock ps
      JOIN invex.products p ON p.id = ps.product_id AND p.is_deleted = FALSE
@@ -94,7 +98,7 @@ const stockOfProduct = (productId, locationId) => rowsOf(
 // expired: past expiry and still holding stock, newest expiry first; days (or null for no limit) looks back.
 const expiringBatches = ({ days, locationId, status = 'expiring' }) => rowsOf(
   `WITH t AS (SELECT (now() AT TIME ZONE 'Asia/Manila')::date AS today)
-   SELECT p.name AS product_name, p.sku, pb.batch_no, l.name AS location_name, pb.quantity,
+   SELECT ${LABEL} AS product_name, p.sku, pb.batch_no, l.name AS location_name, pb.quantity,
           to_char(pb.expiry_date, 'YYYY-MM-DD') AS expiry_date,
           (pb.expiry_date - t.today)::int AS days_until_expiry
      FROM t, invex.product_batches pb
@@ -113,7 +117,7 @@ const manilaDate = (col) => `((${col} AT TIME ZONE current_setting('TimeZone')) 
 
 // from/to ('YYYY-MM-DD', inclusive, Manila) replace the days window when given.
 const productMovements = ({ productId, days, from = null, to = null, locationId }) => rowsOf(
-  `SELECT m.movement_date, p.name AS product_name, p.sku, l.name AS location_name,
+  `SELECT m.movement_date, ${LABEL} AS product_name, p.sku, l.name AS location_name,
           m.quantity_change::int AS quantity_change, m.source_type
      FROM invex.stock_movements m
      JOIN invex.products p ON p.id = m.product_id AND p.is_deleted = FALSE

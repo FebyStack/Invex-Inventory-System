@@ -60,7 +60,7 @@ async function sendEmail({ subject, html, text }) {
 async function scanLowStock() {
   // Each site on its own: a full shelf at one site does not help the other.
   const { rows } = await query(`
-    SELECT p.id, p.sku, p.name, p.reorder_level, ps.quantity, l.id AS location_id, l.name AS location_name
+    SELECT p.id, p.sku, invex.fn_product_label(p.name, p.strength) AS name, p.reorder_level, ps.quantity, l.id AS location_id, l.name AS location_name
     FROM invex.active_products p
     JOIN invex.product_stock ps ON ps.product_id = p.id
     JOIN invex.active_locations l ON l.id = ps.location_id
@@ -95,7 +95,7 @@ async function scanExpiring(daysAhead = 7) {
       pb.quantity,
       pb.expiry_date,
       (pb.expiry_date - CURRENT_DATE)::int AS days_until_expiry,
-      p.name          AS product_name,
+      invex.fn_product_label(p.name, p.strength) AS product_name,
       l.id            AS location_id,
       l.name          AS location_name
     FROM invex.product_batches pb

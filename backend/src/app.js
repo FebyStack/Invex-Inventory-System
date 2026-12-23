@@ -8,7 +8,6 @@ const openApi = require('./openapi');
 
 // Import route modules
 const authRoutes = require('../routes/authRoute');
-const productRoutes = require('../routes/productRoute');
 const categoryRoutes = require('../routes/categoryRoute');
 const supplierRoutes = require('../routes/supplierRoute');
 const orderRoutes = require('../routes/orderRoute');
@@ -51,8 +50,9 @@ app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
-// Before the parser below: it signs people in first and then reads up to 500 KB.
+// Before the parser below: these sign people in first and then read more than it allows (500 KB; 6 MB with photos).
 app.use('/api/sync', require('../routes/syncRoute'));
+app.use('/api/products', require('../routes/productRoute'));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(require('../middleware/siteIds').siteIds);
@@ -101,9 +101,8 @@ app.get('/api/health', (req, res) => {
 app.use('/api', authenticate, requireAssignedLocation);
 
 // Forms that move stock: a repeat of the same submission is saved once.
-app.use(['/api/products', '/api/adjustments', '/api/transfers', '/api/locations', '/api/import', '/api/reviews'], submitOnce);
+app.use(['/api/adjustments', '/api/transfers', '/api/locations', '/api/import', '/api/reviews'], submitOnce);
 
-app.use('/api/products', productRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/suppliers', supplierRoutes);
 app.use('/api/orders', orderRoutes);

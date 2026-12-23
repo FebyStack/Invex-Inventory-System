@@ -73,8 +73,8 @@ async function seed(db) {
   const category = await id(`INSERT INTO invex.categories (name) VALUES ('Test')`);
   const storeA = await id(`INSERT INTO invex.locations (name, code, type) VALUES ('Store A', 'A', 'store')`);
   const storeB = await id(`INSERT INTO invex.locations (name, code, type) VALUES ('Store B', 'B', 'store')`);
-  const product = (name) => id(`INSERT INTO invex.products (name, sku, category_id, unit_price)
-                                VALUES ($1, $1, $2, 10)`, [name, category]);
+  const product = (name) => id(`INSERT INTO invex.products (name, sku, category_id, unit_price, track_expiry)
+                                VALUES ($1, $1, $2, 10, FALSE)`, [name, category]);
   const widget = await product('WIDGET');
   const gadget = await product('GADGET');
   const empty = await product('EMPTY');

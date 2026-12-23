@@ -14,6 +14,8 @@ import ReviewsPage from '@/pages/ReviewsPage';
 import DashboardPage from '@/pages/DashboardPage';
 import UsersPage from '@/pages/UsersPage';
 import ProductsPage from '@/pages/ProductsPage';
+import ProductPage from '@/pages/ProductPage';
+import ProductFormPage from '@/pages/ProductFormPage';
 import BatchesPage from '@/pages/BatchesPage';
 import StockHistoryPage from '@/pages/StockHistoryPage';
 import OrdersPage from '@/pages/OrdersPage';
@@ -53,9 +55,14 @@ export default function App() {
             <Route path="stock/out" element={<StockMovePage key="stock_out" kind="stock_out" />} />
             <Route path="stock/in" element={<StockMovePage key="stock_in" kind="stock_in" />} />
           </Route>
+          <Route path="products/:id" element={<ProductPage />} />
           <Route element={<OnlinePage />}>
             <Route path="dashboard" element={<DashboardPage />} />
             <Route path="products" element={<ProductsPage />} />
+            <Route element={<ProtectedRoute capability="products.edit" />}>
+              <Route path="products/new" element={<ProductFormPage key="new" />} />
+              <Route path="products/:id/edit" element={<ProductFormPage />} />
+            </Route>
             <Route path="categories" element={<CategoriesPage />} />
             <Route path="suppliers" element={<SuppliersPage />} />
             <Route path="batches" element={<BatchesPage />} />

@@ -1,6 +1,7 @@
 // The nightly backup: at BACKUP_HOUR (Manila) pg_dump writes the invex schema, encrypted on its way to the disk, into BACKUP_DIR.
 // The file is read back before it counts. The first server that claims the night (backup_runs) makes it; one that starts later
 // that day still does. What goes wrong is noted there and tells the super admin, in the bell and by push.
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
@@ -11,7 +12,7 @@ const pushModel = require('../models/pushModel');
 const pushService = require('./pushService');
 const realtimeService = require('./realtimeService');
 const { run: runTool, version, misfit, restore } = require('./pgTools');
-const { manilaToday, manilaTime, addDays, daysBetween } = require('./askTime');
+const { manilaToday, manilaTime, addDays } = require('./askTime');
 const { BackupError, readKey, encrypt } = require('../src/utils/backupBox');
 const { describeError } = require('../src/utils/describeError');
 const { HttpError, withTransaction } = require('../src/utils/transaction');
@@ -22,9 +23,7 @@ const LONGEST = 45 * MINUTE; // after an hour it counts as stopped, whatever it 
 const NOT_SET_UP_WAITS = 30; // minutes, for a server that has it all to go first
 const APP = fs.realpathSync.native(path.resolve(__dirname, '../..'));
 const FILE = /^invex-(\d{4}-\d\d-\d\d)(-\d{4}(?:\d\d)?)?\.dump\.enc$/;
-const KEEP = 7; // files, however old
-const TAKEN = 'There is a backup of this moment already.';
-const GAP = 40; // days between two backups: more than that is a clock that is wrong, or was
+const KEEP = 7; // days with a backup that stay at least, however old
 
 const setUp = () => Boolean(config.backup.dir && config.backup.key);
 
@@ -70,12 +69,12 @@ async function make(names, lost) {
   if (!there.some((file) => FILE.test(file)) && await backupModel.wroteTo(config.backup.dir)) {
     throw new BackupError('The backup folder has none of the backups Invex made in it. Is its disk connected? For a new disk, or after a restore, copy the old backups to it first.');
   }
-  // After a restore the database can lack a backup whose file is there. That file may be the only good one of its day.
-  const name = names.find((free) => !there.includes(free));
-  if (!name) throw new BackupError(TAKEN);
-  // One backup runs at a time, so what is half done here is from a server that stopped.
-  for (const left of there.filter((file) => /^\.invex-.*\.part$/.test(file))) await fs.promises.rm(path.join(dir, left));
-  const part = path.join(dir, `.${name}.part`);
+  // Half files of servers that stopped. A server on another database may be writing here right now, but none does for an hour.
+  for (const left of there.filter((file) => /^\.invex-.*\.part$/.test(file)).map((file) => path.join(dir, file))) {
+    const written = (await fs.promises.stat(left).catch(() => null))?.mtimeMs;
+    if (Date.now() - written > 60 * MINUTE) await fs.promises.rm(left, { force: true });
+  }
+  const part = path.join(dir, `.invex-${randomUUID()}.part`);
   const signal = AbortSignal.any([AbortSignal.timeout(LONGEST), lost]);
   const { child, ended } = runTool('pg_dump', ['--format=custom', '--schema=invex', '--no-password', '--lock-wait-timeout=60000'], { signal });
   try {
@@ -83,8 +82,9 @@ async function make(names, lost) {
     const list = await restore(part, key, ['--list'], { signal });
     if ((list.match(/ TABLE DATA invex /g) ?? []).length < tables) throw new BackupError('The backup does not hold every table.');
     const { size } = await fs.promises.stat(part);
-    // A server on another database may have written here meanwhile.
-    if (fs.existsSync(path.join(dir, name))) throw new BackupError(TAKEN);
+    // Only now: after a restore, or with two servers, a file this database does not know can be there. It may be the only good one of its day.
+    const name = names.find((free) => !fs.existsSync(path.join(dir, free)));
+    if (!name) throw new BackupError('There is a backup of this moment already.');
     await fs.promises.rename(part, path.join(dir, name));
     return { file: name, bytes: size, folder: config.backup.dir };
   } catch (err) {
@@ -96,19 +96,20 @@ async function make(names, lost) {
 }
 
 /**
- * Deletes files from more than BACKUP_KEEP_DAYS before the newest one that was there when `made` was made, but never the KEEP newest.
- * Nothing at all when that newest one is far from `made`: then the clock is wrong, or was. Returns that in words, else null.
+ * Deletes a file when it is from more than BACKUP_KEEP_DAYS before `made` and that many days with a backup are newer: so a clock
+ * that is wrong, for a night or for months, never takes the last ones. What is dated after `made` is left alone and does not
+ * count: the clock was wrong then, or is now. Returns that in words, else null.
  */
 async function prune(made) {
-  const files = (await fs.promises.readdir(config.backup.dir)).map((name) => FILE.exec(name)).filter(Boolean)
-    .map(([name, day, time = '']) => ({ name, day, time })).sort((a, b) => (a.day + a.time < b.day + b.time ? 1 : -1));
+  const { keepDays } = config.backup;
   const today = FILE.exec(made)[1];
-  const before = files.find((file) => file.name !== made)?.day;
-  if (!before) return null;
-  if (!(Math.abs(daysBetween(before, today)) <= GAP)) return `No old backup was deleted: the newest one before this is of ${before}. Check the clock of the server. If it is right and that date is not, move that file to another folder.`;
-  const oldest = addDays(before < today ? before : today, -config.backup.keepDays);
-  for (const { name, day } of files.slice(KEEP)) if (day < oldest) await fs.promises.rm(path.join(config.backup.dir, name));
-  return null;
+  const files = (await fs.promises.readdir(config.backup.dir)).filter((name) => FILE.test(name)).map((name) => ({ name, day: FILE.exec(name)[1] }));
+  const days = [...new Set(files.map(({ day }) => day))].sort().reverse();
+  const last = days.filter((day) => day <= today).slice(0, Math.max(KEEP, keepDays)).at(-1);
+  const oldest = addDays(today, -keepDays);
+  for (const { name, day } of files) if (day < oldest && day < last) await fs.promises.rm(path.join(config.backup.dir, name));
+  const ahead = files.filter(({ day }) => day > today).length;
+  return ahead ? `${ahead} file${ahead === 1 ? '' : 's'} in the backup folder ${ahead === 1 ? 'has' : 'have'} a date that is still to come, up to ${days[0]}. Check the clock of the server. When it is right, move them to another folder.` : null;
 }
 
 async function alert(message) {

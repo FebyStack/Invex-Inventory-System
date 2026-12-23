@@ -301,6 +301,8 @@ test('the app card: version, uptime, the newest migration, and keys as yes or no
   assert.ok(app.uptime_seconds >= 0 && Date.parse(app.started_at) <= Date.now());
   const newest = fs.readdirSync(path.join(__dirname, '../migrations')).filter((f) => /^0.*\.sql$/.test(f)).sort().at(-1).replace('.sql', '');
   assert.equal(app.migration, newest, 'a new migration goes on top of MIGRATIONS in systemModel.js');
+  assert.ok(systemModel.newerThan('026_counts').includes('027_system_health.sql'), 'what a restored backup of 026 needs');
+  assert.deepEqual(systemModel.newerThan(newest), []);
   const files = fs.readdirSync(path.join(__dirname, '../migrations')).filter((f) => /^0.*\.sql$/.test(f) && f >= '019').map((f) => f.replace('.sql', ''));
   assert.deepEqual(systemModel.MIGRATIONS.map(([name]) => name), files.sort().reverse());
   const made = await rows('SELECT m FROM unnest($1::text[]) m WHERE to_regclass(m) IS NULL', [systemModel.MIGRATIONS.map(([, name]) => name)]);

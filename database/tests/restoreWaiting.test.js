@@ -30,6 +30,8 @@ const call = async (token, method, url, body, headers = {}) => {
     method, headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }), ...headers }, body: body && JSON.stringify(body) });
   return { status: res.status, body: await res.json().catch(() => null) };
 };
+const restore = (database) => spawnSync(process.execPath, [path.join(root, 'scripts/restore-backup.js'), path.join(dir, fs.readdirSync(dir)[0]), database, '--yes'], {
+  cwd: root, encoding: 'utf8', timeout: 60_000, env: { ...process.env, BACKUP_KEY: KEY } });
 const record = (kind, location_id, data) => ({ id: randomUUID(), v: 1, kind, location_id, made_at: new Date().toISOString(), live: false, data });
 const send = async (token, ...records) => {
   const r = await call(token, 'POST', '/sync', { device_time: new Date().toISOString(), records });
@@ -58,7 +60,6 @@ before(async () => {
   await db.query(`ALTER TABLE invex.backup_runs ALTER started_at SET DEFAULT now() - interval '2 hours'`);
   there.backedUp = await numbers(db);
   await (await backupService.now(ids.user)).done;
-  const [file] = fs.readdirSync(dir);
 
   // After the backup: a product, a transfer, an account with a session, a record; and somebody loses their access.
   there.product = await k.product({ X1: [20, '2027-12-31'] });
@@ -79,11 +80,11 @@ before(async () => {
 
   pg('dropdb', '--if-exists', '--force', COPY);
   pg('createdb', COPY);
-  script = spawnSync(process.execPath, [path.join(root, 'scripts/restore-backup.js'), path.join(dir, file), COPY, '--yes'], {
-    cwd: root, encoding: 'utf8', timeout: 60_000, env: { ...process.env, BACKUP_KEY: KEY } });
+  script = restore(COPY);
   assert.equal(script.status, 0, script.stderr);
   copy = new Client({ ...DB, database: COPY });
   await copy.connect();
+  there.first = await numbers(copy);
   child = spawn(process.execPath, ['-e', `const s = require('./backend/src/app').listen(0, '127.0.0.1', () => console.log('PORT ' + s.address().port))`], {
     cwd: root, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, DB_NAME: COPY } });
   port = await new Promise((resolve, reject) => {
@@ -116,8 +117,8 @@ test('a restore signs everybody out, and an old token never becomes another pers
 test('no number that was given out after the backup is given out again', async () => {
   const now = await numbers(copy);
   for (const [name, n] of Object.entries(there.numbers)) assert.ok(now[name] > (n ?? 0) + 100_000, `${name}: ${n}, now ${now[name]}`);
-  // Further with every minute: the same file put back once more goes on above what the first copy gave out.
-  for (const [name, n] of Object.entries(there.backedUp)) assert.ok(now[name] >= (n ?? 0) + 1_000_000 + 100 * 120, `${name}: ${n}, now ${now[name]}`);
+  // Further with every second: the same file put back once more goes on above what the first copy gave out.
+  for (const [name, n] of Object.entries(there.backedUp)) assert.ok(now[name] >= (n ?? 0) + 1_000_000 + 10 * 7200, `${name}: ${n}, now ${now[name]}`);
   const code = (await call(await signIn(copy, k.ids.admin), 'GET', '/products/next-sku')).body;
   assert.match(JSON.stringify(code), /"P-60\d{5}"/);
 });
@@ -159,7 +160,27 @@ test('what waits on devices reaches what it was made for, or an admin, and never
   assert.deepEqual(await read('SELECT * FROM invex.vw_batch_drift'), []);
 });
 
+test('the same file put back twice in a row never gives the same numbers', async () => {
+  const again = `${COPY}2`;
+  pg('dropdb', '--if-exists', '--force', again);
+  pg('createdb', again);
+  const db = new Client({ ...DB, database: again });
+  try {
+    const run = restore(again);
+    assert.equal(run.status, 0, run.stderr);
+    await db.connect();
+    const second = await numbers(db);
+    for (const [name, n] of Object.entries(there.first)) assert.ok(second[name] > n && second[name] < n + 100_000, `${name}: ${n}, then ${second[name]}`);
+  } finally {
+    await db.end();
+    pg('dropdb', '--if-exists', '--force', again);
+  }
+});
+
 test('the script says from when the data is and what to do again', () => {
   assert.match(script.stdout, /as it was on \d{4}-\d\d-\d\d at \d\d:\d\d \(Manila\)/);
   for (const words of [/everybody is signed out/i, /accounts .*disabled/i, /passwords or PINs/i, /iPads .*removed/i, /stays on the device/]) assert.match(script.stdout, words);
+  // First the devices are kept away, then the stock that is gone from them as well, then the rest.
+  const places = [/iPads? .*offline/, /start Invex/, /are gone, also from the devices/, /disable them again/, /To review/].map((words) => script.stdout.search(words));
+  assert.ok(places.every((at, i) => at > (places[i - 1] ?? 0)), places.join());
 });

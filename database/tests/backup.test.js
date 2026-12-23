@@ -183,41 +183,56 @@ const night = (day) => `invex-${addDays(today(), day)}.dump.enc`;
 const nights = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => night(from + i));
 
 test('files older than 30 days go, only after a good backup, and nothing else in the folder does', async () => {
-  const old = night(-32);
-  const kept = [...nights(-31, -1), 'notes.txt', 'invex-2020-01-01.dump.enc.txt'];
-  put(old, `invex-${addDays(today(), -400)}-1530.dump.enc`, `invex-${addDays(today(), -33)}-153012.dump.enc`, ...kept, '.invex-1.part');
+  const kept = [...nights(-30, -1), 'notes.txt', 'invex-2020-01-01.dump.enc.txt'];
+  put(night(-31), `invex-${addDays(today(), -400)}-1530.dump.enc`, `invex-${addDays(today(), -33)}-153012.dump.enc`, ...kept);
   await printed(() => withPath('/nowhere', () => tick('02:00:00')));
-  assert.ok(files().includes(old), 'a failed night deletes nothing');
-  await tick('02:00:00', 0);
+  assert.ok(files().includes(night(-31)), 'a failed night deletes nothing');
   await (await backupService.now(ids.user, at('10:00:00'))).done;
   assert.deepEqual(files(), [...kept, `invex-${today()}-1000.dump.enc`].sort());
   fs.utimesSync(path.join(dir, night(-1)), 0, 0);
   config.backup.keepDays = 1;
   await tick('02:00:00', 1);
-  assert.deepEqual(files(), [...nights(-5, -1), night(1), `invex-${today()}-1000.dump.enc`, 'invex-2020-01-01.dump.enc.txt', 'notes.txt'].sort(), 'the 7 newest stay, however old');
+  assert.deepEqual(files(), [...nights(-5, -1), night(1), `invex-${today()}-1000.dump.enc`, 'invex-2020-01-01.dump.enc.txt', 'notes.txt'].sort(), 'the last 7 days with a backup stay');
 });
 
-test('a clock that is wrong deletes nothing, and the System page says that old files stay', async () => {
-  const kept = nights(-40, -1);
-  put(...kept);
-  await tick('02:00:00', 365);
-  assert.deepEqual(files(), [...kept, night(365)]);
-  const seen = await health();
-  assert.deepEqual([seen.status, seen.last_good.ok, seen.last_good.message],
-    ['check', true, `No old backup was deleted: the newest one before this is of ${addDays(today(), -1)}. Check the clock of the server. If it is right and that date is not, move that file to another folder.`]);
-  // The clock is right again: the file from the future is named until somebody takes it away.
+test('whatever the clock says and for how long, the last 30 nights stay', async () => {
+  for (const ahead of [365, 38, -365]) {
+    fs.readdirSync(dir).forEach((file) => fs.rmSync(path.join(dir, file)));
+    await db.query('DELETE FROM invex.backup_runs');
+    put(...nights(-45, -1));
+    for (let i = 0; i < 4; i += 1) await tick('02:00:00', ahead + i);
+    const wrong = nights(ahead, ahead + 3);
+    assert.deepEqual(files(), [...(ahead > 0 ? nights(-26, -1) : nights(-45, -1)), ...wrong].sort(), `${ahead} days`);
+    // Right again: what is dated later is left alone and does not push out the real ones.
+    await tick('02:00:00');
+    assert.ok([...nights(-26, 0), ...(ahead > 0 ? wrong : [])].every((file) => files().includes(file)), `${ahead} days, then right`);
+  }
+});
+
+test('files with a date that is still to come: the System page says so until they are gone', async () => {
+  put(...nights(-3, -1), night(20), night(365));
   await tick('02:00:00');
-  assert.deepEqual(files(), [...kept, night(0), night(365)]);
-  assert.match((await health()).last_good.message, new RegExp(`of ${addDays(today(), 365)}\\. `));
+  assert.deepEqual(files(), [...nights(-3, 0), night(20), night(365)].sort());
+  const seen = await health();
+  assert.deepEqual([seen.status, seen.last_good.ok], ['check', true]);
+  assert.match(seen.last_good.message, new RegExp(`^2 files in the backup folder have a date that is still to come, up to ${addDays(today(), 365)}\\. .*clock`));
+  fs.rmSync(path.join(dir, night(20)));
   fs.rmSync(path.join(dir, night(365)));
   await tick('02:00:00', 1);
-  assert.deepEqual([files(), (await last()).message], [[...nights(-30, -1), night(0), night(1)], null]);
+  assert.equal((await last()).message, null);
 });
 
-test('a clock that is some weeks ahead deletes no more than the right one', async () => {
-  put(...nights(-30, -1));
-  await tick('02:00:00', 35);
-  assert.deepEqual(files(), [...nights(-30, -1), night(35)]);
+test('two servers with one folder do not touch the half file of each other, and both nights are made', async () => {
+  const old = '.invex-1.part'; const theirs = `.${night(0)}.part`;
+  put(old, theirs);
+  fs.utimesSync(path.join(dir, old), Date.now() / 1000 - 3601, Date.now() / 1000 - 3601);
+  // The other one, on another database, ends first: while ours is still being written.
+  const real = execFileSync('which', ['pg_dump'], { encoding: 'utf8' }).trim();
+  const slow = pretend('pg_dump', `if [ "$1" != --version ]; then touch "${dir}/${night(0)}"; fi\nexec "${real}" "$@"`);
+  await withPath(`${slow}:${process.env.PATH}`, () => tick('02:07:00'));
+  assert.deepEqual([(await last()).ok, (await last()).file], [true, `invex-${today()}-0207.dump.enc`], (await last()).message);
+  assert.deepEqual(files(), [theirs, `invex-${today()}-0207.dump.enc`, night(0)].sort());
+  assert.equal(fs.readFileSync(path.join(dir, theirs), 'utf8'), 'x');
 });
 
 test('a file that is there is never replaced: the new one gets the time in its name', async () => {
@@ -358,8 +373,10 @@ test('a server that stops during a backup: noted at the next look, and that nigh
     await tick('02:03:00');
     await tick('02:04:00');
     assert.deepEqual((await runs()).map((r) => [r.day, r.ok]), [[today(), false], [today(), true]]);
-    assert.deepEqual([files(), await bell('boss')], [[`invex-${today()}.dump.enc`], []]);
-    fs.rmSync(path.join(dir, files()[0]));
+    const [part, made] = files(); // the half file goes with a backup that is made an hour later
+    assert.deepEqual([made, files().length, await bell('boss')], [`invex-${today()}.dump.enc`, 2, []]);
+    assert.match(part, /^\.invex-.*\.part$/);
+    [part, made].forEach((file) => fs.rmSync(path.join(dir, file)));
   }
 });
 

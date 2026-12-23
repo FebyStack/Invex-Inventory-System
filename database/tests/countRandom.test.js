@@ -87,15 +87,6 @@ async function run(seed, steps) {
       assert.equal(r.code, 'COUNT_WAITING', what);
       return seen('a second count waits');
     }
-    if (!got && r.status === 'held' && r.code === 'NOT_ENOUGH') {
-      // With this record a count after it would take off more than there is: an admin has to look.
-      const pieces = Math.min(item.quantity, free);
-      const would = { type: 'move', at, pieces: -pieces };
-      s.events.push(would);
-      assert.ok(s.play() < 0, what);
-      s.drop(would);
-      return seen('held');
-    }
     if (!got) {
       assert.ok(isLive && r.code === 'NOT_ENOUGH' && item.quantity > stock - reported, what);
       return seen('not enough');

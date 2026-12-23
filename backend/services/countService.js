@@ -34,9 +34,9 @@ async function pick(client, product, count, wanted, before, again) {
   got.push(...take(product, inOrder(all), wanted - pieces(got)));
   const left = pieces(got);
   if (left < wanted) {
-    const only = `takes ${wanted} off, but only ${left} of ${product.name} ${left === 1 ? 'is' : 'are'} left.`;
-    throw new HttpError(409, again ? `${product.name} was counted after this. With it, that count ${only} Count it again first.` : `This count ${only} Refuse it and count again.`,
-      { code: 'NOT_ENOUGH', product_id: product.id, left });
+    // Not expected to happen: a count that is compared again leaves as many as before. If it does, nothing changes, and who made the record hears no number.
+    if (again) throw new HttpError(409, `${product.name} was counted after this, and the two do not fit together. Count it again first.`, { code: 'NOT_ENOUGH' });
+    throw new HttpError(409, `This count takes ${wanted} off, but only ${left} of ${product.name} ${left === 1 ? 'is' : 'are'} left. Refuse it and count again.`, { code: 'NOT_ENOUGH', left });
   }
   return got.map((lot) => ({ batch_id: lot.id, quantity: -lot.quantity }));
 }

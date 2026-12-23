@@ -25,6 +25,8 @@ template's sample calendar, unconfirmed).
   formula (`csvHelper.toCSV`). Tests: `database/tests/inputSafety.test.js`.
   A database connection that drops while in use fails that request only and no longer ends the server (`db.js`,
   `askSql.js`). Test: `database/tests/connectionDrop.test.js`.
+  Neither does a broken live-update connection (`realtimeService.js`, test `liveConnection.test.js`). One transfer opens
+  by its number only for the locations it touches. Locations, orders, adjustments and batches are still open to every role.
 - System documentation (Claude doc, written 2026-12-04 from `origin/main` ad4238d):
   https://claude.ai/artifact/72csnaHWdmLS5XvEb7P6bB
 - Codebase map (Floorplan plugin, `floorplan/`, not in git): open locally with `node floorplan/serve.mjs`.

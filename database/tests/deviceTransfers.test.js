@@ -114,6 +114,15 @@ test('a labelled box that is scanned to be sent goes as a whole, until somebody 
   assert.equal(app.addBox([], box, { out: true })[0].quantity, '1'); // a stock out takes pieces from it
 });
 
+test('a labelled box that is on its way is not entered by its name: that would count it twice', () => {
+  const says = (code, location_name) => app.refusedLabel({ code, message: `M ${location_name}.`, location_name }, 'Site B');
+  assert.match(says('LABEL_IN_TRANSIT', 'Site B'), /Receive/);
+  assert.match(says('LABEL_IN_TRANSIT', 'Site A'), /^M Site A\. .*admin/);
+  for (const at of ['Site A', 'Site B']) assert.doesNotMatch(says('LABEL_IN_TRANSIT', at), /by name/);
+  assert.match(says('LABEL_OTHER_SITE', 'Site A'), /^M Site A\. Search for the product by name/);
+  assert.match(says('UNKNOWN_CODE'), /^Invex does not know this label\./);
+});
+
 test('counting adds up per lot that a code names; another date asks nothing', () => {
   const box = (lot, expiry = null) => ({ product: P(), raw: '4800000000033', barcode: { id: 1, code: '4800000000033', pack_size: 1 }, lot, expiry, count: null });
   let rows = [];

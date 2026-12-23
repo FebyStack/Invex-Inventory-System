@@ -116,6 +116,12 @@ export const receiveTrouble = ({ status }: Pick<StockLabel, 'status'>): string =
   : status === 'printed' ? 'This box does not come with a transfer. If it is a delivery, record it with Stock in.'
   : 'This box is in the stock here already. Count only what came with the transfer.');
 
+/** Invex refused a label: what to do now. A box on its way is never entered by its name, that would count it twice. */
+export function refusedLabel({ code, message, location_name }: { code?: string; message: string; location_name?: string }, here: string): string {
+  if (code === 'LABEL_IN_TRANSIT') return location_name === here ? labelTrouble({ status: 'in_transit' }, false) : `${message} If it is still here, tell an admin.`;
+  return `${code === 'UNKNOWN_CODE' ? 'Invex does not know this label.' : message} Search for the product by name if this box belongs here.`;
+}
+
 /** `raw`: how it was scanned. `pack_size`: an answer to "How many inside?" that Invex does not have yet. */
 export type Row = {
   key: number; product_id: number; quantity: string; error?: string; raw: string | null; pack_size: number | null;

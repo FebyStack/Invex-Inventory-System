@@ -40,6 +40,8 @@ export default function TransferPage() {
   const [step, setStep] = useState<Step | null>(null);
   const [going, setGoing] = useState('');
   const title = useRef<HTMLHeadingElement>(null);
+  const acted = useRef(false);
+  useEffect(() => { if (acted.current && document.activeElement === document.body) title.current?.focus(); }, [t]); // the button that was pressed is gone
   useEffect(() => { window.addEventListener(TRANSFERS_EVENT, reload); return () => window.removeEventListener(TRANSFERS_EVENT, reload); }, [reload]);
 
   /** The scan pages work for the site of this device: someone who works at every site changes it here. */
@@ -53,7 +55,8 @@ export default function TransferPage() {
   function done(text: string, answer?: TransferAnswer) {
     setStep(null);
     toast([text, answer?.back && backText(answer.back)].filter(Boolean).join('. '));
-    title.current?.focus(); // the button that was pressed is gone
+    acted.current = true;
+    title.current?.focus();
     if (answer && String(answer.id) !== id) navigate(`/transfers/${answer.id}`); // a reversal is a transfer of its own
   }
 

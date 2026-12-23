@@ -6,7 +6,7 @@ import type { Snapshot, StockLabel, StockProduct } from '@/lib/offline/db';
 import { getSync, syncNow } from '@/lib/offline/sync';
 import { isOnline } from '@/lib/online';
 import { pixelsOf, scanPhoto } from '@/lib/photo';
-import { boxOf, labelCode, makeLook, readOf, SAME_BOX_MS, type Box, type Read } from '@/lib/scan';
+import { boxOf, labelCode, makeLook, readOf, refusedLabel, SAME_BOX_MS, type Box, type Read } from '@/lib/scan';
 import { useHandScanner } from '@/lib/useHandScanner';
 import ItemSearch from '@/components/stock/ItemSearch';
 import Camera from './Camera';
@@ -128,7 +128,7 @@ export default function Scanner({ stock, onBox, refuse, paused, status, action, 
       const box = known && getSync().snapshot && boxOf(getSync().snapshot!, read);
       if (box) return found(box, !!label && isLast(box, at), true); // its barcode was readable first
       if (label && known) why = refuse(answer.label) || why;
-      else if (label && answer.status) why = `${answer.code === 'UNKNOWN_CODE' ? 'Invex does not know this label.' : answer.message} Search for the product by name if this box belongs here.`;
+      else if (label && answer.status) why = refusedLabel({ ...answer.data, code: answer.code, message: answer.message }, stock.site.name);
     }
     setMissing({ code: label ?? codeText(read.raw), why });
   }

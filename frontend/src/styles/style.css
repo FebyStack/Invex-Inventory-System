@@ -168,7 +168,7 @@ h3 { font-size: 14px; }
 
 a { text-decoration: none; color: var(--fg-1); transition: color var(--transition-speed); }
 .link { display: inline-block; text-decoration: underline; text-underline-offset: 2px; } /* a link in a sentence */
-@media (pointer: coarse) { .link { padding-block: 14px; margin-block: -14px; } }
+@media (pointer: coarse) { .link { padding-block: 15px; margin-block: -15px; } }
 
 input, button, select, textarea { font-family: inherit; color: inherit; }
 input:focus, textarea:focus, select:focus { outline: none; }

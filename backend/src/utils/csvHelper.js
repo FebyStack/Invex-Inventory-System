@@ -1,13 +1,16 @@
 const fs = require('fs');
 const Papa = require('papaparse');
+const { keepRows, checkColumns } = require('./importLimits');
 
 /**
- * Reads a CSV file: { headers, rows: [{ row, cells: { header: text } }] }. `row` is its number in the file. Every cell stays the
+ * Reads a CSV file: { headers, rows: [{ row, cells: { header: text } }], count } (keepRows). `row` is its number in the file. Every cell stays the
  * text it is: 00123 is no number here. Cells beyond the last column are in `__parsed_extra`.
  */
 const parseCSV = (filePath) => {
   const { data, meta } = Papa.parse(fs.readFileSync(filePath, 'utf8'), { header: true, transformHeader: (header) => header.trim() });
-  return { headers: meta.fields ?? [], rows: data.map((cells, i) => ({ row: i + 2, cells })) };
+  const headers = meta.fields ?? [];
+  checkColumns(headers.length);
+  return { headers, ...keepRows(data.map((cells, i) => ({ row: i + 2, cells }))) };
 };
 
 /**

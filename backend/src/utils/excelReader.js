@@ -5,20 +5,28 @@ const { parentPort, workerData } = require('node:worker_threads');
 const ExcelJS = require('exceljs');
 
 const MAX_UNPACKED = 20 * 1024 * 1024;
+const { keepRows, checkColumns } = require('./importLimits');
 
 /** Unpacks what is in the file up to the limit and keeps none of it: exceljs unpacks everything, however much that is. */
 function checkSize(zip) {
+  // Only the plain form Excel writes, so that exceljs finds the same entries as this does: one list, right before its end, and as
+  // many entries as it says. All ones means that the real number is elsewhere, which only files of over 4 GB need.
+  const must = (ok) => { if (!ok) throw new Error('This is not an Excel file.'); };
   const end = zip.lastIndexOf('PK\x05\x06', undefined, 'latin1');
-  // All ones: the real numbers are elsewhere, which only files of over 4 GB need.
-  if (end < 0 || [4, 6, 8, 10].some((i) => zip.readUInt16LE(end + i) === 0xffff) || zip.readUInt32LE(end + 12) === 0xffffffff) throw new Error('This is not an Excel file.');
+  must(end >= 0 && [4, 6, 8, 10].every((i) => zip.readUInt16LE(end + i) !== 0xffff));
+  const from = zip.readUInt32LE(end + 16);
+  must(from + zip.readUInt32LE(end + 12) === end);
   let left = MAX_UNPACKED;
-  for (let at = zip.readUInt32LE(end + 16); at < end;) {
-    if (zip.readUInt32LE(at) !== 0x02014b50) throw new Error('This is not an Excel file.');
+  let entries = 0;
+  let at = from;
+  for (; at < end; entries += 1) {
+    must(zip.readUInt32LE(at) === 0x02014b50 && [20, 24, 42].every((i) => zip.readUInt32LE(at + i) !== 0xffffffff));
     const start = zip.readUInt32LE(at + 42);
     const data = zip.subarray(start + 30 + zip.readUInt16LE(start + 26) + zip.readUInt16LE(start + 28));
     if (zip.readUInt16LE(at + 10) === 8) left -= inflateRawSync(data, { maxOutputLength: Math.max(left, 1) }).length;
     at += 46 + zip.readUInt16LE(at + 28) + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
+  must(at === end && entries > 0 && entries === zip.readUInt16LE(end + 10));
 }
 
 /** What the cell shows, where its raw value is something else: 5% is stored as 0.05, a date as a Date, a formula with its result. */
@@ -29,7 +37,7 @@ const cellValue = (cell) => {
   if (value instanceof Date) return Number.isNaN(+value) ? '#VALUE!' : value.toISOString().slice(0, 10);
   if (value && typeof value === 'object') return value.error ?? '#FORMULA!'; // a formula without a result
   if (typeof value === 'number' && /%/.test(numFmt || '')) return `${Number((value * 100).toFixed(6))}%`;
-  return typeof value === 'string' ? value.slice(0, 1000) : value; // no field takes more
+  return value;
 };
 
 (async () => {
@@ -49,10 +57,11 @@ const cellValue = (cell) => {
   worksheet.eachRow((line, row) => {
     const cells = {};
     line.eachCell((cell, column) => {
+      checkColumns(column);
       if (row === 1) headers[column - 1] = String(cellValue(cell)).trim();
       else cells[headers[column - 1] ?? ''] = cellValue(cell);
     });
     if (row > 1) rows.push({ row, cells });
   });
-  parentPort.postMessage({ headers: Array.from(headers, (header) => header ?? ''), rows });
+  parentPort.postMessage({ headers: Array.from(headers, (header) => header ?? ''), ...keepRows(rows) }); // the server's own thread gets no more than it needs
 })();

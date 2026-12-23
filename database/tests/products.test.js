@@ -232,7 +232,12 @@ test('how many are in a pack: staff answer once, an admin may correct it', async
   assert.equal((await get(p.id)).barcodes[0].pack_size, 7);
   const trail = (await t.db.query(`SELECT count(*)::int AS n FROM invex.audit_logs WHERE table_name = 'product_barcodes' AND action = 'UPDATE' AND record_id = $1`, [id])).rows[0].n;
   assert.equal(trail, 2);
-  await t.call(tokens.admin, 'DELETE', `/products/${p.id}`);
+  // What staff answered waits for an admin; until then the product stays.
+  const gone = () => t.call(tokens.admin, 'DELETE', `/products/${p.id}`);
+  refused(await gone(), 409, 'PRODUCT_IN_USE');
+  const review = (await t.db.query('SELECT id FROM invex.stock_reviews WHERE product_id = $1', [p.id])).rows[0].id;
+  assert.equal((await t.call(tokens.admin, 'POST', `/reviews/${review}/decide`, { action: 'checked' })).status, 200);
+  assert.equal((await gone()).status, 200);
   assert.equal((await answer(7, tokens.admin)).status, 404);
 });
 
@@ -558,6 +563,26 @@ test('a small Excel file that grows without end is refused, and the server goes 
   const rule = await repack(await two((s) => { s.getCell('A2').dataValidation = { type: 'whole', operator: 'greaterThan', formulae: [0] }; }), 'sqref="A2"', 'sqref="A1:XFD1048576"');
   assert.deepEqual((await upload(rule, 'p.xlsx')).data.map((r) => r.name), ['Item'], 'a rule for the whole sheet is nothing to read');
   assert.equal((await upload(Buffer.from('no workbook'), 'p.xlsx')).success, false);
+
+  // A file whose list of contents says something else than what is in it is no Excel file: nothing in it is unpacked unseen.
+  const plain = await two(() => {});
+  const end = plain.lastIndexOf('PK\x05\x06', undefined, 'latin1');
+  const changed = (at, bytes) => { const copy = Buffer.from(plain); copy.set(bytes, end + at); return copy; };
+  assert.equal((await upload(plain, 'p.xlsx')).success, true);
+  for (const [what, file] of [['list elsewhere', changed(16, [255, 255, 255, 255])], ['fewer entries', changed(8, [1, 0, 1, 0])], ['no entries', changed(8, [0, 0, 0, 0])],
+    ['something in front', Buffer.concat([Buffer.alloc(64), plain])], ['something between', Buffer.concat([plain.subarray(0, end), Buffer.alloc(9), plain.subarray(end)])]]) {
+    assert.match((await upload(file, 'p.xlsx')).error, /not an Excel file/, what);
+  }
+});
+
+test('a wide file, one of long texts and one of many rows are refused without work', async () => {
+  const wide = Array.from({ length: 60 }, (_, i) => `c${i}`).join(',');
+  assert.match((await upload(`name,${wide}\nGauze,1\n`)).error, /more than 50 columns/);
+  const started = Date.now();
+  const { data, warnings } = await upload(`name,strength,unit_price\nLong,${'0'.repeat(200_000)}1,1\n${'x'.repeat(200_000)},,1\n`);
+  assert.deepEqual([data.map((r) => r.errors.length), warnings, data[1].name.length], [[1, 1], [], 200]);
+  assert.match((await upload(`name,unit_price\n${'a,1\n'.repeat(60_000)}`)).message, /The file has 60000 rows/);
+  assert.ok(Date.now() - started < 3000);
 });
 
 test('a file that is downloaded can be opened, whatever characters a name has', async () => {

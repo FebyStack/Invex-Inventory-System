@@ -15,6 +15,7 @@ const { toId } = require('../src/utils/ids');
 const { isDate, printable, MAX_INT, MAX_PRICE } = require('../src/utils/input');
 const { normaliseStrength } = require('../src/utils/strength');
 const { MAX_QUANTITY } = require('../services/records/stock');
+const { MAX_ROWS, isEmpty } = require('../src/utils/importLimits');
 const { manilaToday } = require('../services/askTime');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 
@@ -33,7 +34,6 @@ const TEMPLATE_FIELDS = [
   'expiry_date',
 ];
 
-const MAX_ROWS = 2000;
 const tooMany = (n) => `The file has ${n} rows. Invex imports at most ${MAX_ROWS} at a time. Split it into smaller files and import them one by one.`;
 
 // What a cell of a spreadsheet shows when its formula has no result; #FORMULA! is ours (excelReader.js).
@@ -117,15 +117,13 @@ function doubtsAbout(rows, day) {
   return doubts;
 }
 
-/** A file as rows to look at: its lines that hold something, and the columns in it that are not read. */
+/** The rows of a file to look at, and the columns in it that are not read. */
 function readRows({ headers, rows }) {
-  const isEmpty = (v) => !String(v ?? '').trim();
   const known = [...TEMPLATE_FIELDS, 'reorder_level'];
-  const lines = rows.filter(({ cells }) => !Object.values(cells).every(isEmpty));
-  const unnamed = lines.some(({ cells }) => Object.keys(cells).some((key) => /^(__parsed_extra|_\d+)?$/.test(key) && !isEmpty(cells[key])));
+  const unnamed = rows.some(({ cells }) => Object.keys(cells).some((key) => /^(__parsed_extra|_\d+)?$/.test(key) && !isEmpty(cells[key])));
   return {
     unknown: [...headers.filter((h) => !/^(_\d+)?$/.test(h) && !known.includes(h.toLowerCase())), ...(unnamed ? ['(no name)'] : [])],
-    data: lines.map(({ row, cells }) => {
+    data: rows.map(({ row, cells }) => {
       // toCSV puts the apostrophe in front.
       const plain = Object.entries(cells).map(([key, v]) => [key.toLowerCase(), typeof v === 'string' ? v.replace(/^'(?=[=+\-@\t\r\n])/, '') : v]);
       const read = normalizeRow(Object.fromEntries(plain));
@@ -166,20 +164,20 @@ const importProducts = async (req, res, next) => {
     try { fs.unlinkSync(filePath); } catch { /* ignore */ }
   }
 
-  const { unknown, data } = readRows(parsed);
-  if (data.length === 0) {
+  if (parsed.count === 0) {
     return res.status(400).json({ success: false, message: 'The uploaded file is empty' });
   }
-  if (data.length > MAX_ROWS) {
-    return res.status(400).json({ success: false, message: tooMany(data.length) });
+  if (parsed.count > MAX_ROWS) {
+    return res.status(400).json({ success: false, message: tooMany(parsed.count) });
   }
+  const { unknown, data } = readRows(parsed);
 
   return res.json({
     success: true,
     message: `Parsed ${data.length} row${data.length === 1 ? '' : 's'}.`,
     fields: TEMPLATE_FIELDS,
     unknown,
-    warnings: doubtsAbout(data, await activityLogModel.fileImportedOn(file)),
+    warnings: doubtsAbout(data.filter((r) => !r.errors.length), await activityLogModel.fileImportedOn(file)),
     file,
     data,
   });

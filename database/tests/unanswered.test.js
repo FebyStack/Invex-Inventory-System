@@ -252,6 +252,12 @@ test('a second tab is opened while the first one saves: the first says that noth
   assert.match(message, /^Another tab .*press Done again/);
 });
 
+test('the app syncs while the list is on its way: it is saved all the same', async () => {
+  const it = await phone('safari');
+  it.browser.net.meanwhile = () => it.page.sync.syncNow();
+  assert.equal((await done(it.page, 5)).status, 'saved');
+});
+
 test('the page is loaded again: it says what became of the list, saved or not, with its items', async () => {
   const it = await phone('safari');
   await unanswered(it, 'lose', 5);
@@ -289,6 +295,18 @@ test('signing out: first what became of the list, and the message has to be read
   assert.match(notes(it.page)[0].title, /^Your list is saved/);
 });
 
+test('signing out without a site: the page is closed, so the message is for the next time they sign in', async () => {
+  const it = await phone('safari');
+  await unanswered(it, 'lose', 5);
+  try {
+    await t.db.query(MOVE, [ana, null]);
+    const page = await it.browser.load();
+    const owner = page.session.ownerId();
+    await page.sync.signOut();
+    assert.deepEqual(page.waiting.notesOf(owner).map((n) => n.title), ['Your list is saved']);
+  } finally { await t.db.query(MOVE, [ana, ids.storeA]); }
+});
+
 for (const device of ['homeScreen', 'chrome']) {
   test(`${device}: a list without an answer waits on the device and is sent again by itself, as before`, async () => {
     const it = await phone(device);
@@ -323,6 +341,23 @@ for (const [how, title] of [['lose', /^Your list is saved/], ['never', /^Your li
     } finally { await t.db.query(MOVE, [ana, ids.storeA]); }
   });
 }
+
+test('the site is taken away while the answer comes in: the page closes at once, so a message says it the next time', async () => {
+  const it = await phone('safari');
+  const on = pageOf(it);
+  await on.put([ids.gadget, 5]);
+  it.browser.net.lose = 1;
+  it.browser.net.meanwhile = () => setImmediate(() => { it.browser.net.down = true; });
+  await on.done();
+  window.addEventListener('invex:no-location', () => setTimeout(on.close)); // what AppLayout does
+  try {
+    await t.db.query(MOVE, [ana, null]);
+    it.browser.net.down = false;
+    await it.page.sync.syncNow();
+    await on.drawn();
+    assert.deepEqual(notes(await it.browser.load()).map((n) => [n.title, n.lines]), [['Your list is saved', ['5 × Gadget']]]);
+  } finally { await t.db.query(MOVE, [ana, ids.storeA]); }
+});
 
 test('the app starts again while a list is on its way, or just after the answer: one message afterwards, and it is true', async () => {
   for (const [how, title] of [[null, /^Your list is saved/], ['lose', /^Your list is saved/], ['never', /^Your list was not saved/]]) {

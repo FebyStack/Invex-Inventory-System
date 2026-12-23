@@ -59,7 +59,8 @@
   body:has(.done-bar) .toast-region { bottom: calc(var(--above-bar) + 88px); }
 
   /* Today: one task fills the screen between the two bars. */
-  .main-content > .today { display: flex; flex-direction: column; height: calc(100dvh - 56px - var(--bar)); min-height: 0; padding: 0; }
+  .main-content:has(> .today) { display: flex; flex-direction: column; height: 100dvh; }
+  .main-content > .today { flex: 1; display: flex; flex-direction: column; min-height: 230px; padding: 0; }
   .today-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 6px 16px; }
   .today-head h1 { font-size: 20px; line-height: 1.2; }
   .today-head p { font-size: 13px; color: var(--fg-3); }

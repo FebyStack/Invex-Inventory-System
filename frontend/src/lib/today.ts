@@ -47,7 +47,7 @@ export function todayCards({ can, shared, me, stock, waiting, transfers, reviews
   const trouble = waiting.filter((e) => e.user_id === me && e.message);
   const records: Card[] = trouble.length ? [{
     key: 'records', kind: 'records', title: `${n(trouble.length, 'record needs', 'records need')} you`, button: 'Look at it',
-    text: trouble.length === 1 && !shared ? `${trouble[0].label.title}: ${trouble[0].message}` : 'Invex did not take it yet. See why.',
+    text: shared ? 'Invex did not take it yet. Press Sync now, and tell an admin when it stays.' : trouble.length === 1 ? `${trouble[0].label.title}: ${trouble[0].message}` : 'Invex did not take them yet. See why.',
   }] : [];
 
   const lotsOf = (wanted: (expiry: string) => boolean) => known.flatMap((product) => product.lots

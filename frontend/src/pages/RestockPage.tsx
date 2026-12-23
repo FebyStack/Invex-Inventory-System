@@ -47,20 +47,15 @@ export default function RestockPage() {
     lastRow.current = null;
   }, [rows]);
 
-  // From Today: "Order it" opens the question for that product at the site of this device.
-  const [params, setParams] = useSearchParams();
-  const asked = Number(params.get('order'));
-  useEffect(() => {
-    if (!asked || !rows || !online) return;
-    setOrdering(rows.find((r) => r.product.id === asked && r.location_id === snapshot?.site.id && r.state !== 'ordered') ?? null);
-    setParams({}, { replace: true });
-  }, [asked, rows, online, snapshot, setParams]);
-
   const at = fromDevice ? '' : site; // the device keeps one site
   const shown = rows?.filter((r) => !at || r.location_id === Number(at));
   const otherOrders = orders.filter((o) => (!at || o.location_id === Number(at)) && !rows?.some((r) => r.order_id === o.id));
   const uncounted = fromDevice && stock ? toCount(stock) : [];
   const actions = can('restock.order') && !shared;
+  // From Today: "Order it" opens the question for that product at the site of this device.
+  const [params, setParams] = useSearchParams();
+  const asked = actions && online ? rows?.find((r) => r.product.id === Number(params.get('order')) && r.location_id === snapshot?.site.id && r.state !== 'ordered') : undefined;
+  const toOrder = ordering ?? asked;
   const severalSites = !fromDevice && allSites && !at;
 
   const closeButton = (o: OpenOrder) => (
@@ -154,7 +149,7 @@ export default function RestockPage() {
         )}
         {can('products.edit') && !shared && online && <Suggestions site={at} severalSites={severalSites} />}
       </section>
-      {ordering && <OrderedDialog row={ordering} onClose={() => setOrdering(null)} />}
+      {toOrder && <OrderedDialog row={toOrder} onClose={() => { setOrdering(null); if (asked) setParams({}, { replace: true }); }} />}
       {closing && (
         <ConfirmDialog title={closing.received ? 'Will the rest not come?' : 'Cancel this order?'} confirmLabel={closing.received ? 'Yes, close the order' : 'Yes, cancel the order'} closeLabel="Keep the order" danger onClose={() => setClosing(null)}
           text={<>{fullName(closing.product)} for {closing.location_name}, expected {fmtDay(closing.expected_date)}. {closing.received > 0 && `${closing.received} of ${closing.quantity} arrived; the other ${closing.quantity - closing.received} are not waited for any more. `}This changes the list in Invex only: tell the supplier yourself.</>}

@@ -9,6 +9,16 @@ const plus = (last: string): GuideCard => ({
   title: 'Everything starts with +',
   lines: ['Press + at the bottom of the page: Stock out for what you take, Stock in for what arrives, Send and Receive for another site, Count for what is on the shelf.', FIND, last],
 });
+/** Instead of that one, on a phone. */
+const phonePlus = (last: string): GuideCard => ({
+  title: 'Start with Today, or press +',
+  lines: [
+    'Today shows one thing to do at a time. Swipe up for the next one. A swipe changes nothing: use the button on the card.',
+    '+ opens the camera. Choose at the bottom what you do: Stock in, Stock out, Count, Send or Receive.',
+    'Hold the barcode in view, take a photo of the box, or press Search by name. Enter how many, then save.',
+    last, 'All other pages are in Menu, at the bottom right.',
+  ],
+});
 const HOME = 'On an iPhone or iPad: open Invex in Safari, press Share, then "Add to Home Screen". From then on open it from there, and sign in there once.';
 const COMPUTER = 'On Android or a computer: choose "Install Invex" in the menu under your name, if it is there.';
 const OFFLINE = 'Without internet you can go on: records are saved on this device and sent by themselves later. The label at the top says how many are waiting.';
@@ -69,7 +79,10 @@ const SUPER_ADMIN: GuideCard[] = [
   { title: 'Keep Invex at hand', lines: [HOME, COMPUTER, 'Turn on notifications on your Profile. You then hear when a backup fails.'] },
 ];
 
-export const guideOf = (can: (capability: Capability) => boolean, shared: boolean) => (shared ? SHARED : can('system.view') ? SUPER_ADMIN : can('sites.all') ? ADMIN : STAFF);
+export function guideOf(can: (capability: Capability) => boolean, shared: boolean, phone = false) {
+  const cards = shared ? SHARED : can('system.view') ? SUPER_ADMIN : can('sites.all') ? ADMIN : STAFF;
+  return phone && can('stock.move') ? [phonePlus(cards[0].lines[2]), ...cards.slice(1)] : cards;
+}
 
 /** Once for each person, on whatever device, and once for each shared device. `seenHere`: this device remembers it. */
 export const isGuideDue = (user: Pick<InvexUser, 'device' | 'guide_seen_at'>, seenHere: boolean) => !seenHere && (!!user.device || user.guide_seen_at === null);

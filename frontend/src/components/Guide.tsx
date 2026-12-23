@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { guideOf } from '@/lib/guide';
+import { usePhone } from '@/lib/phone';
 import { can, isShared } from '@/lib/session';
 import { Modal } from '@/components/Modal';
 
 /** How Invex works, one card at a time. `onClose`: read to the end or skipped. */
 export default function Guide({ onClose }: { onClose: () => void }) {
-  const cards = guideOf(can, isShared());
+  const cards = guideOf(can, isShared(), usePhone());
   const [at, setAt] = useState(0);
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), [at]); // so that each card is read out

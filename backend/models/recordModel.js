@@ -2,7 +2,7 @@ const { query } = require('../src/config/db');
 
 // Everything that changed the stock, as one list. Each row comes from one place (`source`, `row_id`):
 //   orders                   stock in, stock out, older transfers
-//   transfers                transfers, from the moment they are sent (migration 024); undone when cancelled or taken back
+//   transfers                transfers, from the moment they are sent (migration 025); undone when cancelled or taken back
 //   stock_adjustments        corrections and older transfers. One that an approved write-off made is part of that write-off.
 //   location_transfer_logs   older transfers
 //   stock_reviews            a write-off: the lots reported in one record, whose id it has

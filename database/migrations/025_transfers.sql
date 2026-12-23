@@ -1,4 +1,4 @@
--- 024: transfers in two steps: request (optional), send, on the way, receive.
+-- 025: transfers in two steps: request (optional), send, on the way, receive.
 --   1. transfers, transfer_items (one row per product) and transfer_lots (the lots that travel, and the box labels with
 --      them). What is sent leaves the sending site at once and is at neither site until it is received. The database refuses
 --      that one person sends and receives, unless an admin gives a reason, and that somebody sends what they asked for.

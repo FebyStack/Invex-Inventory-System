@@ -1,9 +1,9 @@
-// Migration 024 on a database that already holds data from the version before it. Run: pnpm test
+// Migration 025 on a database that already holds data from the version before it. Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { rebuild, connect, seed, applyMigration, setStock } = require('./setup');
 
-const FILE = '024_transfers.sql';
+const FILE = '025_transfers.sql';
 let db; let ids; let old;
 const rows = async (sql, params) => (await db.query(sql, params)).rows;
 const contents = async () => ({
@@ -18,7 +18,7 @@ const contents = async () => ({
 });
 
 before(async () => {
-  rebuild({ upTo: '023' });
+  rebuild({ upTo: '024' });
   db = await connect();
   ids = await seed(db);
   await setStock(db, ids.widget, ids.storeB, 2);

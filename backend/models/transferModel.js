@@ -1,7 +1,7 @@
 const { query } = require('../src/config/db');
 const photoModel = require('./productPhotoModel');
 
-// Transfers between two sites (migration 024). requested → in_transit → received, or short while pieces are missing; the
+// Transfers between two sites (migration 025). requested → in_transit → received, or short while pieces are missing; the
 // other ends are declined, cancelled (by way of cancelling when it was sent) and reversed. The transfer row is locked before
 // anything else of it, and before any stock row.
 const STATUSES = ['requested', 'declined', 'in_transit', 'received', 'short', 'cancelling', 'cancelled', 'reversed'];

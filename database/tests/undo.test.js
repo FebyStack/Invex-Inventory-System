@@ -388,7 +388,7 @@ test('the list: every kind, newest first, with who, where, what and on which dev
   const used = await sync('stock_out', { reason: 'other', note: 'Training', items: [{ product_id: id, quantity: 2 }] });
   const waste = await out([{ product_id: id, quantity: 3 }], {}, 'damaged');
   const fix = await adjust({ product_id: id, adjustment_type: 'DECREASE', quantity_change: 1, notes: 'Shelf count' });
-  // Transfers as they were saved before migration 024, both ways: they can still be read.
+  // Transfers as they were saved before migration 025, both ways: they can still be read.
   const { id: adjusted } = await one(`INSERT INTO invex.stock_adjustments (product_id, location_id, to_location_id, adjustment_type, quantity_change, reason_code_id, user_id, adjustment_date)
     VALUES ($1, $2, $3, 'TRANSFER', 4, (SELECT id FROM invex.reason_codes WHERE code = 'TRANSFER'), $4, now()) RETURNING id`, [id, ids.storeA, ids.storeB, ids.admin]);
   const move = { kind: 'transfer', id: `adjustment-${adjusted}` };

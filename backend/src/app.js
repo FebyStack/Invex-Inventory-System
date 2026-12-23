@@ -41,6 +41,7 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(require('../middleware/siteIds').siteIds);
 
 app.get('/api-docs/openapi.json', (req, res) => res.json(openApi));
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(null, {

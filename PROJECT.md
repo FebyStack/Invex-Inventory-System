@@ -20,6 +20,9 @@ template's sample calendar, unconfirmed).
   explainer is a collapsed `<details>`. Dashboard has a ghost-reveal entrance (`dashboard.css`, off under reduced
   motion). Forecast header controls reserve room for the Ask button (`ask.css`). PR #25. P2 items in the audit note
   are still open.
+- Input safety (2026-12-23, branch `security-quick-fixes`): `backend/middleware/siteIds.js` reads every site number in a
+  body or query one way before any route (400 `INVALID_SITE` for anything but digits); exported CSV text never runs as a
+  formula (`csvHelper.toCSV`). Tests: `database/tests/inputSafety.test.js`.
 - System documentation (Claude doc, written 2026-12-04 from `origin/main` ad4238d):
   https://claude.ai/artifact/72csnaHWdmLS5XvEb7P6bB
 - Codebase map (Floorplan plugin, `floorplan/`, not in git): open locally with `node floorplan/serve.mjs`.

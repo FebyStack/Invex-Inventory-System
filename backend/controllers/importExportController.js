@@ -283,7 +283,7 @@ const commitImportedProducts = async (req, res, next) => {
 };
 
 // Helper for exporting
-const sendExportFile = async (res, data, format, filenameBase, csvOptions) => {
+const sendExportFile = async (res, data, format, filenameBase) => {
   if (format === 'xlsx') {
     const buffer = await excelHelper.toExcel(data);
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.xlsx"`);
@@ -291,7 +291,7 @@ const sendExportFile = async (res, data, format, filenameBase, csvOptions) => {
     return res.send(buffer);
   } else {
     // Default to CSV
-    const csvStr = csvHelper.toCSV(data, csvOptions);
+    const csvStr = csvHelper.toCSV(data);
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.csv"`);
     res.setHeader('Content-Type', 'text/csv');
     return res.send(csvStr);
@@ -384,7 +384,7 @@ const exportForecast = async (req, res, next) => {
       trend: row.trend,
     }));
     const name = scope.locationId ? await appendLocationToFilename('forecast', scope.locationId) : 'forecast';
-    await sendExportFile(res, data, req.query.format === 'xlsx' ? 'xlsx' : 'csv', name, { escapeFormulae: true });
+    await sendExportFile(res, data, req.query.format === 'xlsx' ? 'xlsx' : 'csv', name);
   } catch (error) {
     next(require('./forecastController').mapSetupError(error));
   }

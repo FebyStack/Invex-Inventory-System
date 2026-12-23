@@ -81,13 +81,16 @@ const COMES_BACK = `SELECT jsonb_agg(invex.fn_product_label(p.name, p.strength) 
    WHERE p.is_deleted AND CASE r.details ->> 'kind' WHEN 'stock_in' THEN TRUE WHEN 'transfer_send' THEN TRUE
      WHEN 'transfer_receive' THEN EXISTS (SELECT 1 FROM invex.transfer_items i WHERE i.transfer_id = r.transfer_id AND i.product_id = p.id AND i.sent > 0)
      ELSE ps.quantity > t.asked END`;
+// A write-off that waits: did a count since then leave these pieces out? If they stay after all, that count is compared again.
+const ASSUMED = `r.kind = 'write_off' AND r.status = 'waiting' AND EXISTS (SELECT 1 FROM invex.counts n WHERE n.product_id = r.product_id AND n.location_id = r.location_id
+     AND n.made_at >= r.made_at AND n.expected < n.stock AND n.status NOT IN ('refused', 'undone'))`;
 // `record` is what the device sent, unchecked: it never leaves the server. `pack_size` is the number the barcode has now.
 const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku,
          p.unit_of_measure, b.batch_no AS lot, b.expiry_date::text AS expiry, x.code AS label_code, r.quantity, r.reason, r.note, r.order_id,
          o.reference_no, r.transfer_id, t.status AS transfer_status, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, r.device_id, v.name AS device,
          r.made_at, r.created_at, r.decided_by, COALESCE(NULLIF(d.full_name, ''), d.username) AS decided_by_name, r.decided_at,
          r.decision_note, c.pack_size, r.details - 'record' AS details,
-         CASE WHEN r.kind = 'held' AND r.status = 'waiting' THEN (${COMES_BACK}) END AS comes_back
+         CASE WHEN r.kind = 'held' AND r.status = 'waiting' THEN (${COMES_BACK}) END AS comes_back, ${ASSUMED} AS count_assumed
     FROM invex.stock_reviews r
     LEFT JOIN invex.users u ON u.id = r.user_id
     LEFT JOIN invex.devices v ON v.id = r.device_id

@@ -68,7 +68,7 @@ export default function RecordsPage() {
         </div>
         {!isShared() && (file
           ? <ExportButtons path={file} name="records" empty={data?.total === 0}>{!filters.kind && 'Transfers have a file of their own: choose the kind Transfer.'}</ExportButtons>
-          : <p className="export field-hint">The file of transfers has no period and no person. Clear those to export it.</p>)}
+          : <p className="export field-hint">The file of transfers cannot be of one person. Choose Everyone to export it.</p>)}
         <ErrorText message={error} onRetry={reload} />
         {(data || !error) && (
           <table className="list-table stack-table record-list">

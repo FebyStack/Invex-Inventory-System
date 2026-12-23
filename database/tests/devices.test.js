@@ -716,5 +716,10 @@ test('removing a device cuts it off at once; what it still held goes to an admin
   // A confirmed one, and one that was saved at once without a confirmed person.
   assert.deepEqual(await seen('stock_out', (await save('ana')).record.id), ['ana', 'Front desk', null, null]);
   assert.deepEqual(await seen('stock_out', (await save('ben', '1112', { live: false })).record.id), [null, 'Front desk', 'ben', null]);
-  assert.equal((await t.call(admin, 'POST', '/sync/handover', { from_device_id: 999999, records: [left] })).status, 400);
+  // A shared iPad that Invex does not know: an admin hands in what it kept, under the name it had.
+  const gone = record({ live: false, made_as: 'Ana on iPad 1' });
+  const send = (token) => t.call(token, 'POST', '/sync/handover', { from_device_id: 999999, device_time: new Date().toISOString(), records: [gone] });
+  assert.equal((await send(await signIn(t.db, people.ana))).status, 400);
+  assert.deepEqual((await send(admin)).body.results, [{ id: gone.id, status: 'held' }]);
+  assert.deepEqual(await seen('stock_out', (await apply(gone.id)).id), ['Ana on iPad 1 (not confirmed)', null, null, 'manager']);
 });

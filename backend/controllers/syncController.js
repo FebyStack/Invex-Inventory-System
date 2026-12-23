@@ -9,6 +9,7 @@ const deviceModel = require('../models/deviceModel');
 const { cookieToken, clearSession } = require('./authController');
 const { authenticate } = require('../middleware/authMiddleware');
 const { actor } = require('../src/config/db');
+const { can } = require('../src/utils/capabilities');
 const { pinKey } = require('../src/utils/pinBox');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { HttpError } = require('../src/utils/transaction');
@@ -80,22 +81,28 @@ async function handOverEnded(req, res) {
   return answer(res, results);
 }
 
-/** Records another person, or a shared device that was removed, left in this browser, sent by whoever is signed in now. */
+/**
+ * Records another person, or a shared device that was removed, left in this browser, sent by whoever is signed in now. Invex may not know
+ * who that was, after a backup was put back: then an admin hands them in, and they keep the name the device has (`made_as`).
+ */
 async function handOverLeft(req, res) {
   const records = readRecords(req, 200);
   const person = toId(req.body.from_user_id);
   const device = person ? null : toId(req.body.from_device_id);
-  if (!(person ? await userModel.getUserById(person) : device && await deviceModel.exists(device))) {
-    throw new HttpError(400, 'This person or device is not in Invex.', { code: 'INVALID_PERSON' });
+  if (!person && !device) throw new HttpError(400, 'This person or device is not in Invex.', { code: 'INVALID_PERSON' });
+  const known = person ? await userModel.getUserById(person) : await deviceModel.exists(device);
+  if (!known && !can(req.user.role, 'reviews.decide')) {
+    throw new HttpError(400, 'Invex does not know who made this. An admin has to sign in on this device to hand it in.', { code: 'INVALID_PERSON' });
   }
   // One request may name anybody, so there is a limit here as well. What does not fit stays on the device.
-  const from = person ? { id: person } : { id: null, device: { id: device } };
+  const from = !known ? req.user : person ? { id: person } : { id: null, device: { id: device } };
   const left = await reviewModel.leftBy(req.user, syncService.marksOf(from, records));
   if (left.new && left.wait + left.new > sessionModel.HANDOVER.records) {
     throw new HttpError(429, 'Too many records of others wait for an admin. An admin decides them on To review first, then the rest is sent.', { code: 'TOO_MANY_HELD' });
   }
   return answer(res, await syncService.holdAll(from, records, req.body.device_time,
-    { code: 'LEFT_ON_DEVICE', message: 'Another person was signed in on the device when the record was sent.', sent_by: req.user }));
+    { code: 'LEFT_ON_DEVICE', sent_by: req.user, ...(known ? { message: 'Another person was signed in on the device when the record was sent.' }
+      : { message: 'Invex does not know the account it was made with. Ask who made it before you apply it.', unknown: person ? `Account ${person}` : `Shared iPad ${device}` }) }));
 }
 
 /** POST /api/sync/handover: see the two above. */

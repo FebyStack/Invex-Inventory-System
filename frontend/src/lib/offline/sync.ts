@@ -471,8 +471,11 @@ export async function saveRecord(kind: string, location_id: number, data: object
   const who = pin && await sealPin(state.snapshot?.pin_key, pin, id, [kind, location_id, made_at, data]); // good for exactly this
   const online = isOnline();
   const changes = left.aborted ? null : listChanges(listKey); // left: it is thrown away already
+  const me = getUser();
+  const picked = pin && state.snapshot?.people?.find((p) => p.id === pin.user_id)?.full_name;
+  const made_as = [picked, me?.device?.name ?? (me?.full_name || me?.username)].filter(Boolean).join(' on ');
   const seq = await addEntry({
-    user_id: ownerId(), record: { id, kind, location_id, made_at, v: 1, data, who }, label,
+    user_id: ownerId(), record: { id, kind, location_id, made_at, v: 1, data, who, made_as }, label,
     tries: 0, message: null, live_until: online ? Date.now() + LIVE_MS : 0,
   }, changes?.rest);
   await deviceChanged();
@@ -586,7 +589,7 @@ export async function signedIn(token: string, user: InvexUser) {
   setNotice('');
   renewPush().catch(() => {});
   askToKeep().catch(() => {});
-  void syncNow();
+  void syncAll(); // what failed before may need just this person
 }
 
 /** The server says nobody is signed in here any more. `ended`: by someone else, so what waits goes to an admin. */

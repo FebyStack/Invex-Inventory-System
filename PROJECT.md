@@ -615,5 +615,11 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   photos, no PIN and no stock numbers. Saving takes it away in the same step as the record is kept (`addEntry`, `settle` puts a refused one
   back); one tab keeps them (the lock `invex-lists`); a request for stock keeps its submission key. A task of another site changes the
   site of an admin's device only until its page is left (`lib/detour.ts`).
+- Clinic 10, fixes after the hard tests (branch `clinic-10-fix2`, on top of 9b, no new migration): a database that misses a migration
+  from 018 on is named in the log and on System, `/api/health` is 503 `UPDATING` and the sign-in page says so (`systemModel.MIGRATIONS`).
+  020 run again changes no function or rule that a later file made; 022 to 025 run again say in a NOTICE which files have to follow
+  (`migrationAgain.test.js`). Old times without a zone are read in the database's zone (`utils/dbTime.js`). Transfers have a period
+  (the day sent, or asked for) on the Done tab and in their file. What an unknown account or iPad left on a device is handed in by an
+  admin who signs in there (`made_as`). A held record of a deleted site says to record it elsewhere and refuse it.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

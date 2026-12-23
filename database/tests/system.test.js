@@ -301,14 +301,39 @@ test('the app card: version, uptime, the newest migration, and keys as yes or no
   assert.ok(app.uptime_seconds >= 0 && Date.parse(app.started_at) <= Date.now());
   const newest = fs.readdirSync(path.join(__dirname, '../migrations')).filter((f) => /^0.*\.sql$/.test(f)).sort().at(-1).replace('.sql', '');
   assert.equal(app.migration, newest, 'a new migration goes on top of MIGRATIONS in systemModel.js');
-  assert.ok(systemModel.newerThan('026_counts').includes('027_system_health.sql'), 'what a restored backup of 026 needs');
-  assert.deepEqual(systemModel.newerThan(newest), []);
-  const files = fs.readdirSync(path.join(__dirname, '../migrations')).filter((f) => /^0.*\.sql$/.test(f) && f >= '019').map((f) => f.replace('.sql', ''));
+  const files = fs.readdirSync(path.join(__dirname, '../migrations')).filter((f) => /^0.*\.sql$/.test(f) && f >= '018').map((f) => f.replace('.sql', ''));
   assert.deepEqual(systemModel.MIGRATIONS.map(([name]) => name), files.sort().reverse());
   const made = await rows('SELECT m FROM unnest($1::text[]) m WHERE to_regclass(m) IS NULL', [systemModel.MIGRATIONS.map(([, name]) => name)]);
   assert.deepEqual(made, []);
   assert.ok(database.bytes > 1e6);
   assert.deepEqual([database.tables.length, Object.keys(database.tables[0])], [5, ['name', 'bytes', 'rows']]);
+});
+
+test('a migration that is missing: the log and the System page name its file, a stranger only hears that Invex is being updated', async () => {
+  assert.deepEqual((await health()).app.missing, []);
+  const logged = [];
+  const log = console.error;
+  console.error = (...args) => logged.push(args.join(' '));
+  // In between and not only the newest: the way it looks when one was forgotten.
+  await t.db.query('ALTER TABLE invex.product_photos RENAME TO away_photos');
+  await t.db.query('ALTER TABLE invex.submissions RENAME TO away_submissions');
+  try {
+    for (let i = 0; i < 2; i += 1) {
+      const r = await t.call(null, 'GET', '/health');
+      assert.deepEqual([r.status, r.body.ok, r.body.code], [503, false, 'UPDATING']);
+      assert.match(r.body.message, /being updated/);
+      assert.doesNotMatch(r.text, /0\d\d|sql|photos|submissions/);
+    }
+    const { app } = await health();
+    assert.deepEqual([app.status, app.missing, app.migration], ['check', ['018_submissions.sql', '021_product_photos_barcodes.sql'], '027_system_health']);
+    const named = logged.filter((line) => /018_submissions\.sql, 021_product_photos_barcodes\.sql/.test(line));
+    assert.equal(named.length, 1, 'said once, not at every question');
+  } finally {
+    console.error = log;
+    await t.db.query('ALTER TABLE invex.away_photos RENAME TO product_photos');
+    await t.db.query('ALTER TABLE invex.away_submissions RENAME TO submissions');
+  }
+  assert.deepEqual((await t.call(null, 'GET', '/health')).body, { ok: true });
 });
 
 // ---------------------------------------------------------------- guide and names

@@ -18,6 +18,16 @@ const DAY = 24 * HOUR;
 /** A card: "Check this" when something on it needs somebody. */
 const card = (look, data) => ({ status: look ? 'check' : 'ok', ...data });
 
+let said = '';
+/** The migration files the database misses, in the order to run them. The log names them, once and again when they change. */
+async function missingMigrations() {
+  const files = await systemModel.missingMigrations();
+  const names = files.join(', ');
+  if (names && names !== said) console.error(`❌ The database is behind this version of Invex. Run these files of database/migrations, in this order: ${names}`);
+  said = names;
+  return files;
+}
+
 const CARDS = {
   async hourly(now) {
     const full = Math.floor(now / HOUR) * HOUR;
@@ -66,10 +76,13 @@ const CARDS = {
     return card(kinds.some((k) => now - k.oldest_at > DAY), { total: kinds.reduce((sum, k) => sum + k.count, 0), kinds });
   },
 
-  app: async (now) => card(false, {
-    version, node: process.version, uptime_seconds: Math.floor(process.uptime()), started_at: new Date(now - process.uptime() * 1000),
-    migration: await systemModel.migration(), ai: isConfigured(), push: Boolean(pushService.key()), supabase_sign_in: supabaseAuth.isSupabaseAuthConfigured(),
-  }),
+  async app(now) {
+    const missing = await missingMigrations();
+    return card(missing.length, {
+      version, node: process.version, uptime_seconds: Math.floor(process.uptime()), started_at: new Date(now - process.uptime() * 1000),
+      migration: await systemModel.migration(), missing, ai: isConfigured(), push: Boolean(pushService.key()), supabase_sign_in: supabaseAuth.isSupabaseAuthConfigured(),
+    });
+  },
 
   async backup(now) {
     const { hour, keepDays, key, dir } = config.backup;
@@ -101,4 +114,4 @@ async function health(now = new Date()) {
   return { checked_at: now, ...cards };
 }
 
-module.exports = { health };
+module.exports = { health, missingMigrations };

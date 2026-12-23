@@ -689,3 +689,30 @@ for (const [name, open] of [['a phone', phone], ['a shared iPad', ipad]]) {
     assert.deepEqual(notes(page), []);
   });
 }
+
+test('after a restore Invex does not know who made what waits here: an admin who signs in hands it in, with the name', async () => {
+  const boss = ids.admin;
+  const dan = await addUser(t.db, 'dan', 'staff', ids.storeA);
+  const browser = openBrowser('chrome', t.port, await cookieOf(dan));
+  const { sync, session } = await browser.load();
+  browser.net.down = true;
+  await done({ sync }, 3);
+  browser.net.down = false;
+  // The database is an older one now.
+  await t.db.query('DELETE FROM invex.sessions WHERE user_id = $1', [dan]);
+  await t.db.query('DELETE FROM invex.activity_logs WHERE user_id = $1', [dan]);
+  await t.db.query('DELETE FROM invex.users WHERE id = $1', [dan]);
+  const as = async (userId) => {
+    const user = (await t.call(await signIn(t.db, userId), 'GET', '/auth/me')).body.user;
+    await sync.signedIn(await signIn(t.db, userId), user);
+    await sync.syncNow();
+    return (await rows("SELECT details ->> 'made_as' AS made_as, details ->> 'sent_by' AS sent_by FROM invex.stock_reviews WHERE details ->> 'made_as' IS NOT NULL"));
+  };
+  assert.deepEqual(await as(ana), []);
+  const [entry] = sync.getSync().waiting;
+  assert.match(entry.message, /An admin has to sign in on this device/);
+  // At once, although it failed before and rests.
+  assert.deepEqual(await as(boss), [{ made_as: 'dan', sent_by: String(boss) }]);
+  assert.equal(sync.getSync().waiting.length, 0);
+  assert.equal(session.getUser().id, boss);
+});

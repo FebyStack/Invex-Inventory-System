@@ -17,6 +17,9 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const next = pageOf(useLocation().state?.asked);
   const { notice } = useSync();
+  const [updating, setUpdating] = useState(false);
+  const askUpdating = () => apiJson("/health").then(() => setUpdating(false), (err) => setUpdating(err.code === "UPDATING"));
+  useEffect(() => { askUpdating(); }, []);
   // After too many wrong tries the server says when to come back.
   const [retryAt, setRetryAt] = useState(0);
   const [now, setNow] = useState(Date.now);
@@ -52,6 +55,7 @@ export default function LoginPage() {
         setRetryAt(Date.now() + err.data.retry_after * 1000);
         return;
       }
+      if (!(err.status < 500)) askUpdating();
       setError(err.message || "Sign-in failed. Please try again.");
       toast(err.message || "Sign-in failed. Please try again.", "error");
     } finally {
@@ -84,6 +88,7 @@ export default function LoginPage() {
         </p>
 
         {notice && <p role="status" className="login-notice">{notice}</p>}
+        {updating && <p role="status" className="login-notice">Invex is being updated, and an admin has to finish it. Until then you may not be able to sign in, or something may not work.</p>}
         {needsHomeScreen() && <p className="login-notice">This is the browser. Is Invex on your Home Screen? Then open it from there. If not: press Share, then "Add to Home Screen", and sign in there.</p>}
         <form onSubmit={submit}>
           <div className={`auth-field${identifier ? " has-value" : ""}`}>

@@ -79,6 +79,7 @@ async function undoIn(client, user, kind, id, why) {
     if (kind === 'stock_in') await restockModel.giveBack(client, found.row_id);
     if (boxes.length && kind !== 'stock_in') await labelModel.putBack(client, boxes, found.location_id);
     else if (boxes.length && !await labelModel.sendBack(client, boxes.map((box) => box.id), found.location_id)) throw used();
+    if (kind === 'stock_in') for (const id of ids) await labelModel.unmark(client, id, found.location_id);
   });
   const back = await productModel.bringBack(client, moves, found.location_id, user.id);
   await activityLogModel.insertLog(client, {

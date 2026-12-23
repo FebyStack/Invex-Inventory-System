@@ -124,6 +124,29 @@ test('nothing comes in at a site that is being deleted, whichever way it comes',
   assert.equal((await one('SELECT location_id FROM invex.users WHERE id = $1', [person])).location_id, t.ids.storeA);
 });
 
+test('a record from a site that was deleted: To review says what to do with it, and that works', async () => {
+  const boxes = (location_id) => ({ v: 1, id: randomUUID(), kind: 'stock_in', location_id, made_at: new Date().toISOString(), data: { items: [{ product_id: t.ids.gadget, quantity: 5 }] } });
+  const save = async (token, rec) => (await t.call(token, 'POST', '/sync', { records: [rec], device_time: new Date().toISOString() })).body.results[0];
+  // Somebody who works at another site by now, and an admin.
+  const moved = await signIn(t.db, await addUser(t.db, `moved${n}`, 'staff', t.ids.storeA));
+  await t.db.query(DELETED[0], [site]);
+  for (const token of [moved, admin]) {
+    const rec = boxes(site);
+    const held = await save(token, rec);
+    assert.deepEqual([held.status, held.code], ['held', 'INVALID_SITE']);
+    const review = await one('SELECT id, details FROM invex.stock_reviews WHERE submission_id = $1', [rec.id]);
+    const words = /^That site was deleted\. Record the pieces at the site that has them now, then refuse this one\.$/;
+    assert.match(review.details.message, words);
+    const applied = await t.call(admin, 'POST', `/reviews/${review.id}/decide`, { action: 'apply' });
+    assert.equal(applied.status, 400);
+    assert.match(applied.body.message, words);
+    assert.equal((await save(admin, boxes(t.ids.storeA))).status, 'saved');
+    assert.equal((await t.call(admin, 'POST', `/reviews/${review.id}/decide`, { action: 'refuse', note: 'Recorded at Store A' })).status, 200);
+  }
+  const now = await save(admin, { ...boxes(site), live: true });
+  assert.deepEqual([now.status, now.message], ['refused', 'That site was deleted. Choose another site.']);
+});
+
 test('a person whose site was deleted comes back only at another site; pieces left behind earlier can still leave', async () => {
   const id = await addUser(t.db, `back${n}`, 'staff', site);
   assert.equal((await t.call(admin, 'PUT', `/users/${id}`, { disabled: true })).status, 200);

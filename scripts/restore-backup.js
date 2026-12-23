@@ -134,7 +134,7 @@ async function main() {
     });
     await report(db);
     const setting = config.db.connectionString ? `end the address in DATABASE_URL with /${database}` : `set DB_NAME=${database}`;
-    const newer = systemModel.newerThan(await systemModel.migration(db));
+    const newer = await systemModel.missingMigrations(db);
     const time = made ? `${made} (Manila)` : 'the time of the backup';
     return console.log(`
 Done. Everything is as it was ${made ? `on ${time}` : `at ${time}`}. What was changed after that is not in it.

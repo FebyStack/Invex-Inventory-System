@@ -72,9 +72,9 @@ function add(tag, path, method, summary, options = {}) {
   };
 }
 
-add('Health', '/health', 'get', 'Is the API up and its database reachable?', {
+add('Health', '/health', 'get', 'Is the API up, and its database reachable and up to date?', {
   publicRoute: true, failures: [503],
-  response: { description: 'Both work.', content: json(object({ ok: boolean }, ['ok'])) },
+  response: { description: 'All of it works. 503 with the code UPDATING: the database misses a migration.', content: json(object({ ok: boolean }, ['ok'])) },
 });
 
 const role = choice('staff', 'admin', 'super_admin');
@@ -243,7 +243,7 @@ const stockItem = object({
 const deviceRecord = object({
   id: recordId, kind: choice('stock_in', 'stock_out', 'transfer_send', 'transfer_receive', 'count'), location_id: { ...id, description: 'The site it was made at. transfer_receive: the site that receives.' }, made_at: time,
   live: { ...boolean, description: 'true: the person waits for the answer, so a rule that is broken refuses the record. false: made earlier, so what can be saved is saved, and an admin gets a review of the rest.' },
-  who, data: object({
+  who, made_as: { ...text, description: 'Whose name the device had when it was made. Used only when Invex does not know the account any more.' }, data: object({
     reason: { ...choice('used', 'damaged', 'expired', 'other'), description: 'Stock out.' }, note: { ...text, maxLength: 500 },
     to_location_id: { ...id, description: 'transfer_send.' }, request_id: { ...id, description: 'transfer_send: the transfer that was asked for.' },
     transfer_id: { ...id, description: 'transfer_receive. Or send_id.' }, send_id: { ...text, description: 'transfer_receive: the id of the record that sent it, when the device does not know its transfer yet.' },
@@ -276,7 +276,7 @@ add('Records from devices', '/sync/snapshot', 'get', 'Get the stock of one site,
   parameters: [location, query('waiting', count)], failures: [400, 404],
 });
 add('Records from devices', '/sync/handover', 'post', 'Hand over records that can no longer be sent by their maker', {
-  description: 'Without from_user_id: with the cookie of a session that was ended. With it: signed in, for another person who used this device. Nothing is applied; an admin decides. An ended session can hand over at most 1,000 records, until 14 days after it ended and until a request without more; then 401 SESSION_EXPIRED. Results: id, status, and the code of a refused one.',
+  description: 'Without from_user_id: with the cookie of a session that was ended. With it: signed in, for another person who used this device. Nothing is applied; an admin decides. A person or device that Invex does not know (after a backup was put back) needs reviews.decide, else 400 INVALID_PERSON; the records then keep the name in made_as. An ended session can hand over at most 1,000 records, until 14 days after it ended and until a request without more; then 401 SESSION_EXPIRED. Results: id, status, and the code of a refused one.',
   requestBody: body(object({ ...deviceRecords(200), from_user_id: id, from_device_id: { ...id, description: 'Instead of from_user_id: records of a removed shared device.' }, more: { ...boolean, description: 'More requests follow: keep the cookie.' } }, ['device_time', 'records'])),
   failures: [400, 409, 413, 503],
 });
@@ -345,8 +345,8 @@ const reason = { ...text, maxLength: 500 };
 const requestKey = { name: 'Idempotency-Key', in: 'header', schema: { ...text, minLength: 16, maxLength: 64 }, description: 'New for every request. A shared device needs it: the PIN is given for this key.' };
 add('Transfers', '/transfers', 'get', 'List transfers between sites, newest first', {
   needs: 'records.view',
-  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null until the transfer was counted, except for staff of the sending site. actions: what this person may do now.',
-  parameters: [location, query('status', { ...text, example: 'requested,in_transit', description: `One or more, with commas: ${transferStatus.join(', ')}.` }), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
+  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null until the transfer was counted, except for staff of the sending site. actions: what this person may do now. `from` and `to` are days in Manila, both included: when it was sent, or asked for while nothing was sent.',
+  parameters: [location, query('from', date), query('to', date), query('status', { ...text, example: 'requested,in_transit', description: `One or more, with commas: ${transferStatus.join(', ')}.` }), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
   failures: [400],
 });
 add('Transfers', '/transfers/count', 'get', 'Count the transfers that wait for this person', { needs: 'records.view', parameters: [location] });
@@ -473,7 +473,7 @@ add('Import and export', '/export/records', 'get', 'Export stock in, stock out, 
 add('Import and export', '/export/transfers', 'get', 'Export transfers', {
   needs: 'records.view', failures: [400], response: download,
   description: 'One row per item and lot, newest transfer first, with the filters of GET /transfers. While the receiving site has not counted, only who works at the sending site gets the numbers and lots; for the others these cells are empty. More than 5,000 transfers: 400 TOO_MANY_ROWS.',
-  parameters: [query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), location, query('status', { type: 'string', example: 'in_transit,short', description: 'One or more, with commas.' })],
+  parameters: [query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), query('from', date), query('to', date), location, query('status', { type: 'string', example: 'in_transit,short', description: 'One or more, with commas.' })],
 });
 
 const pdf = { description: 'A4.', content: { 'application/pdf': { schema: binary } } };

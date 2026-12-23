@@ -21,6 +21,7 @@ const TABS = {
 } as const;
 type Tab = keyof typeof TABS;
 const PAGE = 50;
+const NO_PERIOD = { from: '', to: '' };
 /** Everything that is still open fits: the server gives no more at a time. */
 const ALL = 200;
 const NEXT: Partial<Record<Action, string>> = {
@@ -34,6 +35,7 @@ export default function TransfersPage() {
   const asked = params.get('tab');
   const tab: Tab = asked === 'way' || asked === 'done' ? asked : 'todo';
   const [site, setSite] = useState('');
+  const [period, setPeriod] = useState(NO_PERIOD);
   const sites = useLoad(() => (can('sites.all') ? apiJson<{ data: Option[] }>('/locations').then((r) => r.data) : Promise.resolve(null)), []);
   return (
     <>
@@ -56,28 +58,35 @@ export default function TransfersPage() {
           {sites.data && <Select ariaLabel="Site" value={site} onChange={setSite}
             options={[{ value: '', label: 'All sites' }, ...sites.data.map((s) => ({ value: String(s.id), label: s.name }))]} />}
         </div>
-        <List key={`${tab} ${site}`} tab={tab} site={site} />
+        {tab === 'done' && (
+          <div className="record-filters">
+            <label>From <input type="date" className="form-control" max={period.to || undefined} value={period.from} onChange={(e) => setPeriod({ ...period, from: e.target.value })} /></label>
+            <label>To <input type="date" className="form-control" min={period.from || undefined} value={period.to} onChange={(e) => setPeriod({ ...period, to: e.target.value })} /></label>
+            {(period.from || period.to) && <button type="button" className="btn btn-ghost" onClick={() => setPeriod(NO_PERIOD)}>Clear</button>}
+          </div>
+        )}
+        <List key={`${tab} ${site} ${tab === 'done' ? Object.values(period) : ''}`} tab={tab} site={site} period={tab === 'done' ? period : NO_PERIOD} />
       </section>
     </>
   );
 }
 
-function List({ tab, site }: { tab: Tab; site: string }) {
+function List({ tab, site, period }: { tab: Tab; site: string; period: typeof NO_PERIOD }) {
   const [page, setPage] = useState(0);
   const size = tab === 'todo' ? ALL : PAGE;
   const { data, error, reload } = useLoad(() => apiJson<{ total: number; data: Transfer[] }>(
-    `/transfers?${new URLSearchParams({ status: TABS[tab][1], page: String(page + 1), limit: String(size), ...(site && { location_id: site }) })}`), [page]);
+    `/transfers?${new URLSearchParams({ status: TABS[tab][1], page: String(page + 1), limit: String(size), ...(site && { location_id: site }), ...(period.from && { from: period.from }), ...(period.to && { to: period.to }) })}`), [page]);
   useEffect(() => { window.addEventListener(TRANSFERS_EVENT, reload); return () => window.removeEventListener(TRANSFERS_EVENT, reload); }, [reload]);
   if (error && !data) return <ErrorText message={error} onRetry={reload} />;
   const rows = data && (tab === 'todo' ? data.data.filter(isToDo) : data.data);
   const others = tab === 'todo' ? data?.data.filter((t) => t.status === 'requested' && !isToDo(t)) ?? [] : [];
   return (
     <>
-      {!isShared() && <ExportButtons path={transfersFile({ status: TABS[tab][1], location_id: site })} name="transfers" empty={data?.total === 0}>{tab !== 'done' && 'The number sent is left out until the other site has counted.'}</ExportButtons>}
+      {!isShared() && <ExportButtons path={transfersFile({ status: TABS[tab][1], location_id: site, ...period })} name="transfers" empty={data?.total === 0}>{tab === 'done' ? 'From and To are the day it was sent, or asked for when nothing was sent.' : 'The number sent is left out until the other site has counted.'}</ExportButtons>}
       <ErrorText message={error} onRetry={reload} />
       {rows?.length === 0 ? (
         <div className="list-empty">
-          <div className="title">{tab === 'todo' ? 'Nothing to do' : tab === 'way' ? 'Nothing is on the way' : 'No finished transfers yet'}</div>
+          <div className="title">{tab === 'todo' ? 'Nothing to do' : tab === 'way' ? 'Nothing is on the way' : period.from || period.to ? 'No finished transfers in this period' : 'No finished transfers yet'}</div>
           {tab === 'todo' && <div>What another site asks for or sends appears here.</div>}
         </div>
       ) : <Table rows={rows} />}

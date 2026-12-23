@@ -13,16 +13,17 @@ const MAX_LABELS = 100;
 const log = (client, req, action, product_id, details, location_id) => activityLogModel.insertLog(client, {
   user_id: req.user.id, action, entity_type: 'products', entity_id: product_id, location_id, details: JSON.stringify(details) });
 
-/** The lot of boxes that are at a site already. It must hold `asked` pieces that are in no labelled box yet. */
+/** The lot of boxes that are at a site already. It must hold `asked` pieces that are in no labelled box yet and do not wait to be written off. */
 async function lotInStock(client, product_id, { location_id, batch_id }, asked) {
   const product = (await openStock(client, location_id, [{ product_id }])).get(product_id);
   const lot = (batch_id || !product.track_expiry) && product.lots.find((l) => l.id === batch_id); // the one without an id: pieces in no lot
   if (!lot) throw new HttpError(400, 'Choose the lot these boxes are in.', { code: 'INVALID_LOT' });
-  const left = Math.max(0, lot.quantity - await labelModel.labelled(client, product_id, location_id, batch_id));
+  const waiting = await labelModel.waiting(client, product_id, location_id, batch_id);
+  const left = Math.max(0, lot.quantity - waiting - await labelModel.labelled(client, product_id, location_id, batch_id));
   if (asked <= left) return lot;
   const said = left ? `Only ${left} pieces${lot.lot ? ` of lot ${lot.lot}` : ''} have no label yet. Make fewer labels, or first void`
     : `${lot.lot ? `Lot ${lot.lot}` : 'This site'} has no pieces without a label. First void`;
-  throw new HttpError(409, `${said} the labels of boxes that are gone.`, { code: 'NOT_ENOUGH', left });
+  throw new HttpError(409, `${said} the labels of boxes that are gone.${waiting ? ` ${waiting} ${waiting === 1 ? 'piece waits' : 'pieces wait'} to be written off on To review.` : ''}`, { code: 'NOT_ENOUGH', left });
 }
 
 /** POST /api/labels { product_id, count, pieces, lot?, expiry?, in_stock?: { location_id, batch_id? } }: with in_stock the boxes are there already. */

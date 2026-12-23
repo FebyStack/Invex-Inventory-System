@@ -91,7 +91,9 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
   (HttpOnly, SameSite=Strict, 30 days, sent to `/api`). `POST /api/auth/refresh` trades the cookie for a new token, or says
   why not: `SESSION_ENDED`, `SESSION_EXPIRED`, `NO_SESSION`. The cookie of an ended session still works for one thing:
   `POST /api/sync/handover` keeps what the device had not sent, for an admin to decide. That ends when the device says it is
-  done, after 1,000 records or after 14 days (`sessionModel.HANDOVER`).
+  done, after 1,000 records or after 14 days (`sessionModel.HANDOVER`). Records of an account or shared iPad that Invex does not
+  know (after a backup was put back) stay on the device until an admin signs in there. They are then held in the admin's name with
+  `details.made_as`, the name the device kept; every page shows that name as the maker, "(not confirmed)".
 - A session ends at sign-out, when the account is disabled, when an admin sets a new password, or from the list of
   signed-in devices. Changing your own password ends your other sessions. Open sockets close with code 4401.
 - A session is opened by `sessionModel.signIn`, on the locked account: only while the password that was checked is still the
@@ -190,6 +192,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   Pieces without a date can get it in parts; boxes with a label stay with the lot of their label. The page sends the date it showed, so
   nobody overwrites a date they have not seen, and offers to print the labels that show the old date.
 - **Today** is the date in Manila: `(now() AT TIME ZONE 'Asia/Manila')::date`, never `CURRENT_DATE`.
+- **Old columns without a time zone** (`timestamp`) hold the clock of the database. `utils/dbTime.js` reads them in the database's zone,
+  whatever the server's is; filter them with `manilaDayStart`, never with a bare date. New columns are `timestamptz`.
 - **Stock in, stock out and both ends of a transfer** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,
   person and site from the session. `live` records can be refused; earlier ones are saved with a review, or held.
   One item that cannot be saved never holds up the others: only those items are held, in one review, and an admin applies them
@@ -271,7 +275,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   `backup_runs` makes it; one runs at a time. Who makes it holds a database lock on a connection of its own: an open row without
   that lock is of a server that stopped, whoever looks next closes it (`stopped`), and that night is free again. `pg_dump` is encrypted on its way to the disk and read back before it counts. A
   failure is a row and an alert to the super admin, never a crash. `scripts/restore-backup.js` writes only to an empty database that
-  is not the app's. A new migration goes on top of `MIGRATIONS` in `systemModel.js`.
+  is not the app's. A new migration goes on top of `MIGRATIONS` in `systemModel.js`:
+  when the database misses one, the log (at the start too) and the System page name its file, and `GET /api/health` is 503 `UPDATING` (no names), which
+  the sign-in page shows.
 - **What is noted about trouble** (`backend/models/eventModel.js`, `describeError.js`) holds no password, PIN, token, photo, request
   body or SQL value, nor does the log. An unknown name is counted, not kept. At most 10 alike an hour and 1,000 a day; 90 days.
 - **Every activity action has a name to show** in `backend/src/utils/actionNames.js`; a test fails while one is missing.
@@ -279,7 +285,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   `transferService`: a number a person may not know yet is an empty cell. What was written off is one piece of SQL (`WRITTEN_OFF` in
   `reportModel.js`) for the totals by month and the comparison of the sites.
 - **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. A label for a box that is in stock already
-  (`in_stock` when it is made) adds nothing, and is refused for more pieces than its lot has without a label. Its row is locked after
+  (`in_stock` when it is made) adds nothing, and is refused for more pieces than its lot has without a label or a waiting write-off;
+  without lots, undoing the delivery makes such labels `printed` again. Its row is locked after
   the stock rows. Taking pieces without scanning the box leaves `pieces_left` as it was, but never above what its lot has. A label counts as the barcode of a
   controlled product. A box that is sent whole travels (`in_transit`) and works at no site until it is received; from part of a box the pieces
   travel loose and the label stays.

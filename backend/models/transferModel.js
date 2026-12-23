@@ -34,17 +34,20 @@ const rowsOf = (more = '') => `
 
 const get = async (id) => (await query(`${rowsOf()} WHERE t.id = $1`, [id])).rows[0];
 
-// A filter that is empty is left out.
-const FILTER = '($1::int IS NULL OR $1 IN (t.from_location_id, t.to_location_id)) AND ($2::text[] IS NULL OR t.status = ANY($2))';
+// A filter that is empty is left out. The day (Manila) is the one it was sent, or asked for while nothing was sent.
+const DAY = "(COALESCE(t.sent_at, t.requested_at) AT TIME ZONE 'Asia/Manila')::date";
+const FILTER = `($1::int IS NULL OR $1 IN (t.from_location_id, t.to_location_id)) AND ($2::text[] IS NULL OR t.status = ANY($2))
+  AND ($3::date IS NULL OR ${DAY} >= $3) AND ($4::date IS NULL OR ${DAY} <= $4)`;
+const filterValues = ({ locationId, statuses, from, to }) => [locationId, statuses, from, to];
 /** Newest first: { total, data }. */
-const list = async ({ locationId, statuses }, { limit, offset }) => {
-  const { rows: [{ total }] } = await query(`SELECT count(*)::int AS total FROM invex.transfers t WHERE ${FILTER}`, [locationId, statuses]);
-  const { rows: data } = await query(`${rowsOf()} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $3 OFFSET $4::bigint`, [locationId, statuses, limit, offset]);
+const list = async (filter, { limit, offset }) => {
+  const { rows: [{ total }] } = await query(`SELECT count(*)::int AS total FROM invex.transfers t WHERE ${FILTER}`, filterValues(filter));
+  const { rows: data } = await query(`${rowsOf()} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $5 OFFSET $6::bigint`, [...filterValues(filter), limit, offset]);
   return { total, data };
 };
 
 /** At most `limit` transfers for a file, newest first, with the lots of each item. */
-const forExport = async ({ locationId, statuses }, limit) => (await query(`${rowsOf(LOTS)} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $3`, [locationId, statuses, limit])).rows;
+const forExport = async (filter, limit) => (await query(`${rowsOf(LOTS)} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $5`, [...filterValues(filter), limit])).rows;
 
 /** Transfers that wait for somebody at this site: asked of it, coming to it, or coming back to it. */
 const waitingAt = async (locationId) => (await query(

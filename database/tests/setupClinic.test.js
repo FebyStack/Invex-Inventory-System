@@ -56,6 +56,15 @@ test('a missing or weak password, a broken file or an unknown option changes not
   await untouched();
 });
 
+test('a database that misses migrations is left alone, and their files are named', async () => {
+  await db.query('ALTER TABLE invex.counts RENAME TO away');
+  const { status, out } = run();
+  await db.query('ALTER TABLE invex.away RENAME TO counts');
+  assert.equal(status, 1);
+  assert.match(out, /026_counts\.sql/);
+  await untouched();
+});
+
 test('it creates the sites and the super admin', async () => {
   const { status, out } = run();
   assert.equal(status, 0, out);

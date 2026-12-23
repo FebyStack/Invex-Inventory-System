@@ -86,6 +86,7 @@ test('a missing key or folder, no nightly backup and no good one are said in pla
   assert.match(app.backupWarnings({ ...well, key: false })[0], /cannot make backups: no key is set/);
   assert.match(app.backupWarnings({ ...well, key: false, folder: false })[0], /no folder and no key is set/);
   assert.deepEqual(app.backupWarnings({ ...well, hour: null, last_good: null }), ['The nightly backup is off on this server.', 'There is no good backup yet.']);
+  assert.deepEqual(app.backupWarnings({ ...well, last_good: { ...run(1, true), message: 'No old backup was deleted.' } }), ['No old backup was deleted.']);
 });
 
 test('Back up now waits for its own backup, not for the one before', () => {

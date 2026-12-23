@@ -34,7 +34,7 @@ export function backupWarnings({ hour, key, folder, last_good }: Pick<Backup, 'h
   return [
     missing && `This server cannot make backups: ${missing} is set for them. Whoever looks after the server sets it. The README says how.`,
     hour === null && 'The nightly backup is off on this server.',
-    !last_good && 'There is no good backup yet.',
+    last_good ? last_good.message : 'There is no good backup yet.',
   ].filter((line): line is string => !!line);
 }
 

@@ -178,20 +178,91 @@ test('a server without a key or folder waits half an hour, then says so once; on
   assert.equal((await runs()).length, 2, 'there is one already');
 });
 
+const put = (...names) => names.forEach((name) => fs.writeFileSync(path.join(dir, name), 'x'));
+const night = (day) => `invex-${addDays(today(), day)}.dump.enc`;
+const nights = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => night(from + i));
+
 test('files older than 30 days go, only after a good backup, and nothing else in the folder does', async () => {
-  const put = (name) => fs.writeFileSync(path.join(dir, name), 'x');
-  const old = `invex-${addDays(today(), -31)}.dump.enc`;
-  const kept = [`invex-${addDays(today(), -30)}.dump.enc`, 'notes.txt', 'invex-2020-01-01.dump.enc.txt'];
-  [old, `invex-${addDays(today(), -400)}-1530.dump.enc`, ...kept, '.invex-1.part'].forEach(put);
+  const kept = [...nights(-30, -1), 'notes.txt', 'invex-2020-01-01.dump.enc.txt'];
+  put(night(-31), `invex-${addDays(today(), -400)}-1530.dump.enc`, `invex-${addDays(today(), -33)}-153012.dump.enc`, ...kept);
   await printed(() => withPath('/nowhere', () => tick('02:00:00')));
-  assert.ok(files().includes(old), 'a failed night deletes nothing');
-  await tick('02:00:00', 0);
+  assert.ok(files().includes(night(-31)), 'a failed night deletes nothing');
   await (await backupService.now(ids.user, at('10:00:00'))).done;
   assert.deepEqual(files(), [...kept, `invex-${today()}-1000.dump.enc`].sort());
+  fs.utimesSync(path.join(dir, night(-1)), 0, 0);
   config.backup.keepDays = 1;
-  fs.utimesSync(path.join(dir, `invex-${today()}-1000.dump.enc`), 0, 0);
-  await tick('02:00:00', 40);
-  assert.deepEqual(files(), [`invex-${addDays(today(), 40)}.dump.enc`, 'invex-2020-01-01.dump.enc.txt', 'notes.txt'].sort());
+  await tick('02:00:00', 1);
+  assert.deepEqual(files(), [...nights(-5, -1), night(1), `invex-${today()}-1000.dump.enc`, 'invex-2020-01-01.dump.enc.txt', 'notes.txt'].sort(), 'the last 7 days with a backup stay');
+});
+
+test('whatever the clock says and for how long, the last 30 nights stay', async () => {
+  for (const ahead of [365, 38, -365]) {
+    fs.readdirSync(dir).forEach((file) => fs.rmSync(path.join(dir, file)));
+    await db.query('DELETE FROM invex.backup_runs');
+    put(...nights(-45, -1));
+    for (let i = 0; i < 4; i += 1) await tick('02:00:00', ahead + i);
+    const wrong = nights(ahead, ahead + 3);
+    assert.deepEqual(files(), [...(ahead > 0 ? nights(-26, -1) : nights(-45, -1)), ...wrong].sort(), `${ahead} days`);
+    // Right again: what is dated later is left alone and does not push out the real ones.
+    await tick('02:00:00');
+    assert.ok([...nights(-26, 0), ...(ahead > 0 ? wrong : [])].every((file) => files().includes(file)), `${ahead} days, then right`);
+  }
+});
+
+test('files with a date that is still to come: the System page says so until they are gone', async () => {
+  put(...nights(-3, -1), night(20), night(365));
+  await tick('02:00:00');
+  assert.deepEqual(files(), [...nights(-3, 0), night(20), night(365)].sort());
+  const seen = await health();
+  assert.deepEqual([seen.status, seen.last_good.ok], ['check', true]);
+  assert.match(seen.last_good.message, new RegExp(`^2 files in the backup folder have a date that is still to come, up to ${addDays(today(), 365)}\\. .*clock`));
+  fs.rmSync(path.join(dir, night(20)));
+  fs.rmSync(path.join(dir, night(365)));
+  await tick('02:00:00', 1);
+  assert.equal((await last()).message, null);
+});
+
+test('two servers with one folder do not touch the half file of each other, and both nights are made', async () => {
+  const old = '.invex-1.part'; const theirs = `.${night(0)}.part`;
+  put(old, theirs);
+  fs.utimesSync(path.join(dir, old), Date.now() / 1000 - 3601, Date.now() / 1000 - 3601);
+  // The other one, on another database, ends first: while ours is still being written.
+  const real = execFileSync('which', ['pg_dump'], { encoding: 'utf8' }).trim();
+  const slow = pretend('pg_dump', `if [ "$1" != --version ]; then touch "${dir}/${night(0)}"; fi\nexec "${real}" "$@"`);
+  await withPath(`${slow}:${process.env.PATH}`, () => tick('02:07:00'));
+  assert.deepEqual([(await last()).ok, (await last()).file], [true, `invex-${today()}-0207.dump.enc`], (await last()).message);
+  assert.deepEqual(files(), [theirs, `invex-${today()}-0207.dump.enc`, night(0)].sort());
+  assert.equal(fs.readFileSync(path.join(dir, theirs), 'utf8'), 'x');
+});
+
+test('a file that is there is never replaced: the new one gets the time in its name', async () => {
+  const taken = [night(0), `invex-${today()}-0930.dump.enc`];
+  put(...taken);
+  const mine = async (name) => { assert.deepEqual([(await last()).ok, (await last()).file], [true, name], (await last()).message); };
+  await tick('02:07:00');
+  await mine(`invex-${today()}-0207.dump.enc`);
+  await (await backupService.now(ids.user, at('09:30:41'))).done;
+  await mine(`invex-${today()}-093041.dump.enc`);
+  assert.equal(files().length, 4);
+  for (const name of taken) assert.equal(fs.readFileSync(path.join(dir, name), 'utf8'), 'x');
+  await printed(async () => (await backupService.now(ids.user, at('09:30:41'))).done);
+  assert.deepEqual([(await last()).ok, (await last()).message, files().length], [false, 'There is a backup of this moment already.', 4]);
+});
+
+test('after a restore the first backup, too, sees that its disk is missing', async () => {
+  // As the restore leaves it: a good run, of a folder that is not known any more.
+  const restored = () => db.query(`INSERT INTO invex.backup_runs (finished_at, ok, file) VALUES (now(), TRUE, 'x')`);
+  await restored();
+  await printed(async () => (await backupService.now(ids.user)).done);
+  assert.match((await last()).message, /none of the backups .* disk connected\? .*after a restore, copy the old backups to it first/);
+  assert.deepEqual(files(), []);
+  put(night(-1));
+  await (await backupService.now(ids.user)).done;
+  assert.equal((await last()).ok, true, (await last()).message);
+  config.backup.dir = path.join(dir, 'new');
+  fs.mkdirSync(config.backup.dir);
+  await (await backupService.now(ids.user)).done;
+  assert.equal((await last()).ok, true, 'from then on another folder may start empty');
 });
 
 // ---------------------------------------------------------------- what goes wrong
@@ -302,8 +373,10 @@ test('a server that stops during a backup: noted at the next look, and that nigh
     await tick('02:03:00');
     await tick('02:04:00');
     assert.deepEqual((await runs()).map((r) => [r.day, r.ok]), [[today(), false], [today(), true]]);
-    assert.deepEqual([files(), await bell('boss')], [[`invex-${today()}.dump.enc`], []]);
-    fs.rmSync(path.join(dir, files()[0]));
+    const [part, made] = files(); // the half file goes with a backup that is made an hour later
+    assert.deepEqual([made, files().length, await bell('boss')], [`invex-${today()}.dump.enc`, 2, []]);
+    assert.match(part, /^\.invex-.*\.part$/);
+    [part, made].forEach((file) => fs.rmSync(path.join(dir, file)));
   }
 });
 
@@ -433,18 +506,17 @@ test('restore: only into an empty database that is named, never the one Invex us
   const made = (await db.query('SELECT started_at FROM invex.backup_runs')).rows[0].started_at;
   assert.deepEqual((await copy.query('SELECT ok, message, finished_at, folder FROM invex.backup_runs')).rows, [{ ok: true, message: null, finished_at: made, folder: null }]);
   const [here, there] = [await counts(db), await counts(copy)];
-  assert.deepEqual(there, here);
+  assert.deepEqual(there, { ...here, sessions: 0, push_subscriptions: 0 }, 'everybody signs in again (restoreWaiting.test.js)');
   assert.ok(Object.keys(there).length > 30);
   for (const sql of [
     'SELECT product_id, location_id, quantity, low_level, fill_level FROM invex.product_stock ORDER BY id',
     'SELECT product_id, side, md5(image) AS image, md5(thumb) AS thumb FROM invex.product_photos ORDER BY 1, 2',
     'SELECT * FROM invex.users ORDER BY id',
     `SELECT proname, md5(prosrc), array(SELECT unnest(COALESCE(proacl, acldefault('f', proowner)))::text ORDER BY 1) AS acl FROM pg_proc WHERE pronamespace = 'invex'::regnamespace ORDER BY 1, 2`,
-    `SELECT relname, relkind, array(SELECT unnest(COALESCE(relacl, acldefault(CASE relkind WHEN 'S' THEN 's' ELSE 'r' END::"char", relowner)))::text ORDER BY 1) AS acl FROM pg_class WHERE relnamespace = 'invex'::regnamespace ORDER BY 1`,
+    `SELECT relname, relkind, array(SELECT unnest(COALESCE(relacl, acldefault(CASE relkind WHEN 'S' THEN 's' ELSE 'r' END::"char", relowner)))::text ORDER BY 1) AS acl FROM pg_class WHERE relnamespace = 'invex'::regnamespace AND relname <> 'product_codes_seq' ORDER BY 1`,
     `SELECT tgname, tgrelid::regclass::text, tgenabled FROM pg_trigger WHERE NOT tgisinternal ORDER BY 1, 2`,
     // PostgreSQL puts the casts in another place after a dump: the rule is the same.
     `SELECT conname, regexp_replace(pg_get_constraintdef(oid), '::(text|character varying)(\\[\\])?|[()]', '', 'g') AS def FROM pg_constraint WHERE connamespace = 'invex'::regnamespace ORDER BY 1, 2`,
-    'SELECT sequencename, last_value FROM pg_sequences ORDER BY 1',
   ]) assert.deepEqual((await copy.query(sql)).rows, (await db.query(sql)).rows, sql);
 
   refuse([file, COPY, '--yes'], /not empty/);

@@ -101,9 +101,9 @@ server stopped is tried again the same day, three times at most.
 | Setting | What to put |
 |---|---|
 | `BACKUP_KEY` | 64 characters that lock the files. Make them once: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Keep a copy somewhere else**, on paper or in a password manager, not only on the same computer: without it no backup can be read, not even by you. Files made with an older key need that older key. |
-| `BACKUP_DIR` | The full path of a folder for the files, like `/Volumes/Backups/invex`. Make it yourself, outside the folder of Invex. Another disk, or a folder that is copied to another place: a backup on the computer that breaks is no backup. When the files that were in it are gone, because the disk is not connected for example, Invex says so and writes nothing. For a new disk, copy the old files to it first, or name another folder. |
+| `BACKUP_DIR` | The full path of a folder for the files, like `/Volumes/Backups/invex`. Make it yourself, outside the folder of Invex. Another disk, or a folder that is copied to another place: a backup on the computer that breaks is no backup. When the files that were in it are gone, because the disk is not connected for example, Invex says so and writes nothing. For a new disk, copy the old files to it first, or name another folder. After a restore the old files must be in the folder that is named. A file that is there is never replaced: the new one gets the time in its name. |
 | `BACKUP_HOUR` | The hour, 0 to 23. Leave the line out for 02:00. Every other server on the same database keeps `BACKUP_HOUR=off`. |
-| `BACKUP_KEEP_DAYS` | How many days files are kept, 30 unless set. The newest good one is never deleted. |
+| `BACKUP_KEEP_DAYS` | How many days files are kept, 30 unless set. The dates in the names count. The last 30 days that have a backup always stay (never fewer than 7), so a clock that is wrong cannot take them. When a file has a date that is still to come, the System page says so. |
 
 The server also needs the PostgreSQL tools `pg_dump` and `pg_restore`, of the same version as the database (`SHOW server_version`;
 for 17 on a Mac: `brew install postgresql@17`, and its `bin` folder on the path). Older ones are refused, and so are 17 and newer on
@@ -115,7 +115,8 @@ transaction pooler (6543), which `pg_dump` cannot use. Then start Invex again, s
 you need it. You need the file (`invex-2027-01-31.dump.enc`), the `BACKUP_KEY` it was made with, and a computer with Invex and
 the PostgreSQL tools on it.
 
-1. Stop Invex, so that nobody saves anything while you work. (Only trying it out? Leave it running.)
+1. Stop Invex, so that nobody saves anything while you work: Ctrl+C in the window where it runs, or, where a service of the
+   computer runs it, stop that. (Only trying it out? Leave it running, and end after step 4.)
 2. Make an empty database, on the same database server: `createdb -h localhost -U postgres invex_restored`, or the SQL
    `CREATE DATABASE invex_restored`. Use the same database user as Invex does.
    *The database server itself is gone?* Install PostgreSQL or make a new Supabase project, and put its address, user and
@@ -125,9 +126,33 @@ the PostgreSQL tools on it.
    It shows the file and the database, and changes nothing.
 4. The same line with ` --yes` at the end does it. It checks the whole file before it writes anything, and either everything goes
    in or nothing does. At the end it lists the rows in every table and the pieces in stock at each site: see whether that looks right.
-5. In `backend/.env`, set `DB_NAME=invex_restored` (or end the address in `DATABASE_URL` with it) and start Invex again. Sign in and
-   look at Stock and Records. What was saved after the backup is not in it; devices that still have records send them.
-6. Leave the old database alone until you are sure. Nothing here deletes it.
+5. **Keep every shared iPad offline**, in flight mode or switched off, also one that was removed since the backup: they send what
+   they still have as soon as Invex runs. Is there one you cannot get at, a lost one for example? Then let nobody reach Invex from
+   outside until step 7 is done, and do that step on the server itself.
+6. Start Invex with the new database:
+   - A backup from before an update of Invex lacks the newer files of `database/migrations/`. The script names them, each with its
+     command, like `psql -h localhost -p 5432 -U postgres -d invex_restored -v ON_ERROR_STOP=1 -f database/migrations/028_name.sql`.
+     Run them in the folder of Invex, in that order. When it names none, there is nothing to do.
+   - In `backend/.env`, set `DB_NAME=invex_restored` (or end the address in `DATABASE_URL` with it). A new computer needs the whole
+     `backend/.env`: `BACKUP_KEY` before step 3, and `BACKUP_DIR` and the other settings now.
+   - Copy the older backup files into `BACKUP_DIR` if they are not in it.
+   - Start Invex: `pnpm start` in the folder of Invex, or start its service. If it still runs, stop it first (step 1).
+7. Everything is as it was when the backup was made; the script says when that was. **Before the others start, do again what was
+   changed after it:**
+   - Stock in, stock out, transfers and counts that were sent after that time are gone, also from the devices. Enter them again, or
+     count every product. Until then the stock in Invex is not what is on the shelf.
+   - Everybody is signed out and signs in again. Shared iPads stay set up.
+   - Accounts that were disabled since then work again. Disable them. Make new accounts again.
+   - Roles, sites, passwords and PINs are the old ones. Change again what was changed.
+   - Shared iPads that were removed since then work again. Remove them. Set up new ones again.
+8. Now the iPads may go online. Look at **To review**. Devices send the records they still have. What belongs to a product or a
+   transfer that is lost waits there: make the product or the transfer again by hand, then refuse it. What was saved under an
+   account or an iPad that is not in the backup stays on the device ("Needs attention"). Enter it by hand.
+
+   New products, orders and transfers get much higher numbers than before, like `P-1000043`. That is meant: a number that was given
+   out after the backup must never come again. For the same reason use only this script. A database that was put back another way,
+   with `pg_restore` or by Supabase, does not have these higher numbers, and records from devices could reach the wrong product.
+9. Leave the old database alone until you are sure. Nothing here deletes it.
 
 "Not restored:" is followed by the reason, and the database is still empty then. *Another BACKUP_KEY*: find the key of that time.
 *Damaged or cut off*: take the file of another night. Accounts and passwords come back with the data. Where Supabase Auth checks

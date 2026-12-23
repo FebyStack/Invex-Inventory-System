@@ -62,6 +62,9 @@ const finish = (id, { ok, bytes = null, file = null, message = null, folder = nu
   'UPDATE invex.backup_runs SET finished_at = now(), ok = $2, bytes = $3, file = $4, message = $5, folder = $6 WHERE id = $1 AND finished_at IS NULL',
   [id, ok, bytes, file, message?.slice(0, 300), folder]);
 
+/** Something to know about a good one. */
+const note = (id, message) => query('UPDATE invex.backup_runs SET message = $2 WHERE id = $1', [id, message]);
+
 /** Ends the run of a server that stopped half way. True when there was one. None takes an hour, whoever still holds the lock then. */
 async function closeStopped() {
   await query(`SELECT pg_terminate_backend(a.pid) FROM pg_stat_activity a WHERE a.usename = current_user AND a.pid IN (SELECT k.pid FROM ${HOLDERS})
@@ -71,8 +74,10 @@ async function closeStopped() {
       WHERE finished_at IS NULL AND (started_at < now() - INTERVAL '1 hour' OR NOT EXISTS (SELECT 1 FROM ${HOLDERS}))`)).rowCount > 0;
 }
 
-/** Whether a good backup went into this folder before. */
-const wroteTo = async (folder) => (await query('SELECT EXISTS (SELECT 1 FROM invex.backup_runs WHERE ok AND folder = $1) AS yes', [folder])).rows[0].yes;
+/** Whether there must be older backups in this folder: a good one went into it before, or the last good one is from before a restore, which forgets the folder. */
+const wroteTo = async (folder) => (await query(
+  `SELECT EXISTS (SELECT 1 FROM invex.backup_runs WHERE ok AND folder = $1)
+       OR COALESCE((SELECT folder IS NULL FROM invex.backup_runs WHERE ok ORDER BY id DESC LIMIT 1), FALSE) AS yes`, [folder])).rows[0].yes;
 
 /** What the database is, to check a backup against: { version: 18, tables: 41 }. */
 const database = async () => (await query(
@@ -87,4 +92,4 @@ async function overview() {
   return { running: await one('finished_at IS NULL'), last: await one('finished_at IS NOT NULL'), last_good: await one('ok'), failed };
 }
 
-module.exports = { claim, finish, closeStopped, wroteTo, database, overview };
+module.exports = { claim, finish, note, closeStopped, wroteTo, database, overview };

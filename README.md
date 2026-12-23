@@ -174,7 +174,7 @@ Stock in and stock out are saved on the device first and sent with `POST /api/sy
 - **Damaged and expired** pieces stay in stock until an admin approves the write-off.
 - **On the device** (`frontend/src/lib/offline`). A record that fails alone does not hold up the others; it is tried again more
   and more rarely. One that may have reached the server is never called undone or removed: it is undone there at the next
-  connection, and a message says how that went. When the browser deleted waiting records, a message names them. After 7 days
+  connection, and a message says how that went. When the browser deleted waiting records, a message names them to the person who made them. After 7 days
   without a connection the app locks and keeps only what waits.
 - **iPhone and iPad.** Safari deletes what a site keeps, so there records wait only in Invex on the Home Screen
   (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection. iOS 16.4 or newer.

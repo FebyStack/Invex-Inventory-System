@@ -14,7 +14,7 @@ import {
 import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
 import { answered, isUnanswered, sameRecord } from './unanswered';
-import { addNote, clearNotes, compareWaiting, getNotes, isResting, restUntil, type Note } from './waiting';
+import { addNote, compareWaiting, isResting, notesOf, restUntil, type Note } from './waiting';
 
 // Every daily action is a record: kept on the device first (db.ts), then sent from here, online or not. A record leaves
 // the device only after the server's answer for it arrived. Whatever happens in between, it is sent again: the server
@@ -228,7 +228,7 @@ async function drain(userId: number, live?: Live) {
       try {
         const text = await undoSent(entry, result);
         await settle([entry.seq]);
-        addNote({ title: entry.label.title, lines: entry.label.lines, text });
+        addNote({ owner: entry.user_id, title: entry.label.title, lines: entry.label.lines, text });
       } catch (e) {
         await orStop(e);
         await settle([], [rest(entry, (e as Error).message)]);
@@ -439,7 +439,7 @@ const askToKeep = async () => { if (!await navigator.storage?.persisted?.()) awa
 async function tellIfCleared() {
   const { data } = await apiJson<{ data: { current: boolean; last_sync_at: string | null }[] }>('/auth/sessions');
   if (data.some((d) => d.current && d.last_sync_at)) addNote({
-    title: 'This device lost what Invex kept on it', lines: [], text: 'Records that were not sent before are gone. Check your last ones in Records, and enter what is missing.',
+    owner: ownerId(), title: 'This device lost what Invex kept on it', lines: [], text: 'Records that were not sent before are gone. Check your last ones in Records, and enter what is missing.',
   });
 }
 
@@ -452,7 +452,7 @@ export async function openDevice() {
   const outcome = await (kept?.user ? Promise.race([refresh, new Promise<'unavailable'>((r) => { setTimeout(r, OPEN_MS, 'unavailable'); })]) : refresh);
   if (outcome === 'ok') {
     await readAgain(); // another person or site: what was kept for the old one is gone
-    if (kept && !kept.user && !kept.endedUserId && !getNotes().length && !isShared() && !needsHomeScreen()) await tellIfCleared().catch(() => {});
+    if (kept && !kept.user && !kept.endedUserId && !isShared() && !needsHomeScreen() && !notesOf(ownerId()).length) await tellIfCleared().catch(() => {});
   } else if (outcome === 'unavailable') {
     if (!kept?.user) return set({ phase: tooLong() ? 'locked' : 'unreachable' });
     if (!getUser()) setSession(null, kept.user);
@@ -492,11 +492,10 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
   await clearDevice([], left ? userId : null).catch(() => {});
   await dropPush().catch(() => {});
   await deviceChanged();
-  const gone = ended ? getNotes().map((n) => [n.title, ...n.lines].join('. ')) : [];
-  if (ended) clearNotes();
   if (ended) set({ notice: [userId !== null && userId < 0 ? 'This is no longer a shared device. Sign in with your own account.' : 'You were signed out on this device.',
     sent > 0 && `${count(sent, 'waiting record')} ${sent === 1 ? 'was' : 'were'} sent to an admin.`,
-    left > 0 && `${count(left)} ${left === 1 ? 'is' : 'are'} still on this device and will be sent to an admin when there is a connection.`, ...gone,
+    left > 0 && `${count(left)} ${left === 1 ? 'is' : 'are'} still on this device and will be sent to an admin when there is a connection.`,
+    notesOf(userId ?? 0).length > 0 && (userId! < 0 ? 'Some records of this iPad may be missing. Check its last ones in Records.' : 'There is a message about your records. Sign in on this device to read it.'),
   ].filter(Boolean).join(' ') });
   else set({ notice: [kept.user && 'Your session ended. Please sign in again.',
     kept.entries.length > 0 && `${count(kept.entries.length)} ${kept.entries.length === 1 ? 'is' : 'are'} safe on this device. Sign in to send ${kept.entries.length === 1 ? 'it' : 'them'}.`,
@@ -514,7 +513,7 @@ export async function signOut(deleting: Entry[] = []) {
     const left = chosen().filter((e) => e.undo).length;
     if (left && maybeSent.some((e) => !e.undo)) throw new Error(`${count(left)} may already be in Invex, and that could not be sorted out now. Press again to sign out: ${left === 1 ? 'it stays' : 'they stay'} on this device until the next person signs in here.`);
   }
-  if (getNotes().length) throw new Error('There is a message for you at the top of the page. Read it and press OK, then log out.');
+  if (notesOf(ownerId()).length) throw new Error('There is a message for you at the top of the page. Read it and press OK, then log out.');
   await inTurn(async () => {
     await apiJson('/auth/logout', { method: 'POST' });
     await clearDevice(chosen().map((e) => e.seq)).catch(() => {}); // opening the sign-in page tries it again

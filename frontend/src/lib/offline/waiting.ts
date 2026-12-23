@@ -17,15 +17,22 @@ const write = (key: string, value: unknown) => { try { if (value) localStorage.s
 // ---- Messages ----
 
 const NOTES = 'invex_notes';
-export type Note = { id: number; title: string; lines: string[]; text: string };
+const KEEP_MS = 14 * 24 * 60 * 60_000;
+export type Note = { id: number; owner: number; title: string; lines: string[]; text: string };
 let notes: Note[] | null = null;
+let shown: { from: Note[]; owner: number; notes: Note[] } | null = null;
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((l) => l());
 const keep = (next: Note[]) => { notes = next; write(NOTES, next.length && next); changed(); };
-export const getNotes = () => (notes ??= read<Note[]>(NOTES) ?? []);
-export const addNote = (note: Omit<Note, 'id'>) => keep([...getNotes(), { id: Date.now() + Math.random(), ...note }]);
-export const tickNote = (id: number) => keep(getNotes().filter((n) => n.id !== id));
-export const clearNotes = () => keep([]);
+const all = () => (notes ??= (read<Note[]>(NOTES) ?? []).filter((n) => n.id > Date.now() - KEEP_MS));
+/** The messages for `owner` (session.ts, ownerId). They name products, so nobody else sees them, also not before signing in. */
+export function notesOf(owner: number) {
+  const from = all();
+  if (shown?.from !== from || shown.owner !== owner) shown = { from, owner, notes: from.filter((n) => n.owner === owner) };
+  return shown.notes;
+}
+export const addNote = (note: Omit<Note, 'id'>) => keep([...all(), { id: Date.now() + Math.random(), ...note }]);
+export const tickNote = (id: number) => keep(all().filter((n) => n.id !== id));
 export function onNotes(listener: () => void) {
   const elsewhere = (e: StorageEvent) => { if (e.key === NOTES) { notes = null; listener(); } }; // another tab
   listeners.add(listener);
@@ -38,7 +45,7 @@ export function onNotes(listener: () => void) {
 // The browser can throw away the database with the waiting records. So there is a short second list outside of it, with
 // the mark of the database it belongs to (db.ts).
 const LIST = 'invex_waiting';
-type List = { mark: number | null; waiting: { label: string; time: string }[] };
+type List = { mark: number | null; waiting: { owner: number; label: string; time: string }[] };
 let last: List | null = null;
 
 /** What waited in a database that is another one now. */
@@ -47,12 +54,13 @@ export const gone = (before: List | null, mark: number | null) => (before?.mark 
 /** Called with all the device holds after every change: tells when records vanished that were neither sent nor removed. */
 export function compareWaiting(mark: number | null, entries: Entry[], when: (time: string) => string) {
   const lost = gone(read<List>(LIST) ?? last, mark).filter((l) => !entries.some((e) => e.record.made_at === l.time));
-  last = { mark, waiting: entries.map(({ label, record }) => ({ label: `${label.title}: ${label.lines.join(', ')}`.slice(0, 200), time: record.made_at })) };
+  last = { mark, waiting: entries.map(({ user_id, label, record }) => ({ owner: user_id, label: `${label.title}: ${label.lines.join(', ')}`.slice(0, 200), time: record.made_at })) };
   write(LIST, entries.length && last);
-  if (!lost.length) return;
-  addNote({
-    title: `${lost.length === 1 ? '1 record is' : `${lost.length} records are`} gone from this device`,
-    lines: lost.map((r) => `${when(r.time)}. ${r.label}`),
-    text: 'The browser deleted what Invex kept here, and Invex may not have them. Check these on the shelf and in Records, then enter what is missing.',
-  });
+  for (const owner of new Set(lost.map((r) => r.owner))) {
+    const lines = lost.filter((r) => r.owner === owner).map((r) => `${when(r.time)}. ${r.label}`);
+    addNote({
+      owner, lines, title: `${lines.length === 1 ? '1 record is' : `${lines.length} records are`} gone from this device`,
+      text: 'The browser deleted what Invex kept here, and Invex may not have them. Check these on the shelf and in Records, then enter what is missing.',
+    });
+  }
 }

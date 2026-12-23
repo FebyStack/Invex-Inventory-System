@@ -238,6 +238,20 @@ test('undo when the lot of the box came, or got its date, after pieces were take
   assert.deepEqual(await rows('SELECT * FROM invex.vw_batch_drift'), []);
 });
 
+test('undo of a record with a box that never came in: the box stays as it was', async () => {
+  const id = await product();
+  await setStock(db, id, ids.storeA, 10);
+  await rows(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date) VALUES ($1, $2, 'L1', 10, $3)`, [id, ids.storeA, GOOD]);
+  const [box] = await make(id);
+  const r = await send('stock_out', { reason: 'used', items: [{ product_id: id, quantity: 4, label_code: box.code }, { product_id: id, quantity: 2, lot: 'L1' }] }, later);
+  assert.deepEqual([r.status, r.reviews], ['review', ['short']]);
+  const boxes = () => rows('SELECT status, pieces_left, location_id, batch_id FROM invex.box_labels WHERE id = $1', [box.id]);
+  const [before, taken] = [await boxes(), await stock(id)];
+  const done = await undo(r);
+  assert.equal(done.status, 200, done.text);
+  assert.deepEqual([taken, await stock(id), await lots(id), await boxes()], [8, 10, ['10 L1'], before]);
+});
+
 test('damaged pieces of a box: the box goes down when an admin approves, and back up with an undo', async () => {
   const [label] = await make(await product());
   const inside = saved(await receive(label));

@@ -74,7 +74,7 @@ did what.
 | `products.edit`: products with their photos, barcodes and levels, box labels, reading photos, categories, suppliers, product import | no | yes | no |
 | `users.staff`: staff accounts | no | yes | yes |
 | `users.admins`: admin accounts, changing a role | no | no | yes |
-| `settings.manage`: sites, reason codes, the alert scan | no | no | yes |
+| `settings.manage`: sites, the alert scan | no | no | yes |
 | `devices.manage`: shared iPads | no | yes | yes |
 | `sites.all` | no | yes | yes |
 | `analytics.view`: reports, forecast, money in Ask Invex | no | yes | yes |

@@ -257,7 +257,7 @@ scripts/                clinic set-up, checks and evaluation runs
 
 | Role | Can |
 |---|---|
-| `super_admin` | Adds and disables admins and staff, manages sites and reason codes, sees every site, the reports and the logs, undoes a record. Moves no stock. |
+| `super_admin` | Adds and disables admins and staff, manages sites, sees every site, the reports and the logs, undoes a record. Moves no stock. |
 | `admin` | All inventory work at every site: products, stock, undo, reports, logs. Adds and disables staff. |
 | `staff` | Day-to-day stock work and records at their own site |
 

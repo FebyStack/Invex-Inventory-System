@@ -544,6 +544,8 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   - **Late records** are saved as far as possible (`leaveOut` in `syncService.js`); the rest waits for an admin. A PIN is sealed
     together with its record (`pinBox.js`, `pin.ts`); the old seal can go once no device has `pin_contents_since` empty.
   - **Accounts and sites** are locked before a decision about them; only fields that were sent change.
+  - **A list sent from a browser without the Home Screen** is kept until somebody was told what became of it
+    (`lib/offline/useSaveList.ts`, `/sync/settle`): every form that saves such a list uses that hook.
   - Uploads stay in memory; `backend/uploads` is not used any more. 024 is **not applied on Supabase**; it runs before the code.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

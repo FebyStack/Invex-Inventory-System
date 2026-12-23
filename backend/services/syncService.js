@@ -187,6 +187,8 @@ async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed 
 
 /** A sent record belongs to the shared device it came from, else to the person. */
 const ownerOf = (user) => (user.device ? { user_id: null, device_id: user.device.id } : { user_id: user.id, device_id: null });
+/** Instead of the hash of a record: nothing was saved under this number, and nothing will be. */
+const CLOSED = 'closed';
 
 /** Runs `work` for a record that was not saved before, and keeps its answer; else gives the first answer again. */
 async function once({ user, id, key, hash }, work) {
@@ -198,6 +200,7 @@ async function once({ user, id, key, hash }, work) {
       [owner.user_id, owner.device_id, key, hash]);
     if (!rowCount) {
       const first = await sentBefore(client, owner, key);
+      if (first.closed) return { id, status: 'refused', code: 'ID_TAKEN', message: 'This was not saved: Invex was asked about it before it arrived. Save it again.' };
       if (first.result && first.own && first.request_hash === hash) return { id, ...first.result, duplicate: true };
       return { id, status: 'refused', code: 'ALREADY_SAVED', message: 'This was already saved before. Check the records.' };
     }
@@ -209,8 +212,24 @@ async function once({ user, id, key, hash }, work) {
 }
 
 const sentBefore = async (db, { user_id, device_id }, key) => (await db.query(
-  `SELECT request_hash, result, user_id IS NOT DISTINCT FROM $2 AND device_id IS NOT DISTINCT FROM $3 AS own FROM invex.submissions
+  `SELECT request_hash, result, request_hash = '${CLOSED}' AS closed, user_id IS NOT DISTINCT FROM $2 AND device_id IS NOT DISTINCT FROM $3 AS own FROM invex.submissions
     WHERE key = $1 AND (user_id = $2 OR device_id = $3 OR result IS NOT NULL)`, [key, user_id, device_id])).rows[0];
+
+/**
+ * What became of the record `key`, for whoever sent it without getting an answer: its first answer, or null. Then its
+ * number is used up, so that a request that is still on its way can no longer save it.
+ */
+const settle = (user, key) => withTransaction(async (client) => {
+  if (!isId(key)) throw noId();
+  const { user_id, device_id } = ownerOf(user);
+  const own = [user_id, device_id, key];
+  // One that is being saved at this moment is waited for, as in `once`.
+  await client.query(`INSERT INTO invex.submissions (user_id, device_id, key, request_hash) VALUES ($1, $2, $3, '${CLOSED}') ON CONFLICT DO NOTHING`, own);
+  const { rows: [{ result }] } = await client.query('SELECT result FROM invex.submissions WHERE (user_id = $1 OR device_id = $2) AND key = $3', own);
+  return result && { id: key, ...result };
+});
+
+const isId = (id) => typeof id === 'string' && /^[\w-]{16,64}$/.test(id);
 
 /** What the service needs to know about one record as it was sent. The PIN (`who`) is taken off: it is never kept. */
 function read(value, user, device_time, now) {
@@ -218,7 +237,7 @@ function read(value, user, device_time, now) {
   const isRecord = cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned);
   const { who, ...raw } = isRecord ? cleaned : {};
   const sent = isRecord ? raw : cleaned;
-  const valid = typeof raw.id === 'string' && /^[\w-]{16,64}$/.test(raw.id);
+  const valid = isId(raw.id);
   const contents = JSON.stringify([raw.kind, raw.location_id, raw.made_at, raw.data]);
   return {
     user, who, sent, raw, valid, now, id: typeof raw.id === 'string' ? raw.id : null,
@@ -362,4 +381,4 @@ async function decide(id, action, note, user, dates) {
   return { record, reviews, ...(left_out && { left_out }) };
 }
 
-module.exports = { saveAll, holdAll, decide };
+module.exports = { saveAll, settle, holdAll, decide };

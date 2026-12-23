@@ -156,7 +156,8 @@ Stock in and stock out are saved on the device first and sent with `POST /api/sy
 - **The server decides** who made it and at which site, from the session, and corrects the time with the device's clock.
 - **Damaged and expired** pieces stay in stock until an admin approves the write-off.
 - **iPhone and iPad.** Safari deletes what a site keeps, so there records wait only in Invex on the Home Screen
-  (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection. iOS 16.4 or newer.
+  (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection, and a list
+  without an answer is counted once: Invex is asked what became of it, and says so. iOS 16.4 or newer.
 
 `GET /api/sync/snapshot` is all a device may keep: the products (with their barcodes) and lots of one site, no prices or suppliers. A new kind
 of record is a file in `backend/services/records` with `capability`, `validate` and `apply`, registered in its `index.js`.

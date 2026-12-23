@@ -41,7 +41,7 @@ const errors = {
   404: 'The requested record was not found.',
   409: 'The request conflicts with existing inventory data.',
   413: 'Too many records or too much data in one request.',
-  429: 'Too many tries or questions, or the summary is still in its cooldown window.',
+  429: 'Too many tries, questions or requests, or the summary is still in its cooldown window.',
   503: 'The service or database feature is unavailable.',
 };
 
@@ -243,6 +243,10 @@ add('Records from devices', '/sync', 'post', 'Save stock in and stock out record
     stockOut: { summary: 'Stock out', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0002', kind: 'stock_out', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { reason: 'used', items: [{ product_id: 1, quantity: 2 }] } }] } },
   } }),
   failures: [400, 413, 503],
+});
+add('Records from devices', '/sync/settle', 'post', 'Ask what became of a record that was sent without an answer', {
+  description: 'Only about a record of the signed-in person. saved: true gives the answer that got lost in record, as in the results of POST /sync. saved: false: Invex does not have it, and from now on a request with this id that is still on its way comes too late (refused with ID_TAKEN). Enter it again under a new id. At most 120 times a minute for each person.',
+  requestBody: body(object({ id: { ...text, description: 'The id the record was sent with.' } }, ['id'])), failures: [400, 429, 503],
 });
 add('Records from devices', '/sync/snapshot', 'get', 'Get the stock of one site, as a device keeps it', {
   description: 'Answers 304 when If-None-Match holds the ETag of the last answer.',

@@ -371,6 +371,23 @@ test('no PIN and no envelope is written down anywhere, and none is printed', asy
 
 // ---- the end of a shared device
 
+test('a shared device asks what became of a list: only its own, and up to 120 times a minute', async () => {
+  const other = await shareDevice(t, { name: 'Other iPad' });
+  const ask = async (token, id) => { const r = await t.call(token, 'POST', '/sync/settle', { id }); return r.status === 200 ? r.body.saved : r.status; };
+  const { sent } = await save('ana');
+  assert.deepEqual([await ask(ipad.token, sent.id), await ask(other.token, sent.id), await ask(await signIn(t.db, people.ana), sent.id)], [true, false, false]);
+  const late = record();
+  assert.equal(await ask(ipad.token, late.id), false);
+  late.who = await ipad.who(people.ana, late.id, PIN.ana);
+  const before = await stock(ids.gadget);
+  const [refused] = await send([late]);
+  assert.deepEqual([refused.status, refused.code, await stock(ids.gadget)], ['refused', 'ID_TAKEN', before]);
+  const answers = [];
+  for (let i = 0; i < 14; i += 1) answers.push(...await Promise.all(Array.from({ length: 10 }, () => ask(other.token, randomUUID()))));
+  assert.ok(answers.slice(0, 110).every((a) => a === false) && answers.includes(429), String(answers));
+  assert.equal(await ask(ipad.token, sent.id), true, 'another device');
+});
+
 test('removing a device cuts it off at once; what it still held goes to an admin', async () => {
   const old = await shareDevice(t, { name: 'Old iPad' });
   const socket = await t.openSocket(old.token);

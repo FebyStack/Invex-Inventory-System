@@ -5,11 +5,7 @@ const { test, before } = require('node:test');
 const assert = require('node:assert/strict');
 
 let isApple;
-let unanswered;
-before(async () => {
-  ({ isApple } = await import('../../frontend/src/lib/homeScreen.ts'));
-  unanswered = await import('../../frontend/src/lib/offline/unanswered.ts');
-});
+before(async () => { ({ isApple } = await import('../../frontend/src/lib/homeScreen.ts')); });
 
 const device = (userAgent, platform, maxTouchPoints) => ({ userAgent, platform, maxTouchPoints });
 const IOS = 'AppleWebKit/605.1.15 (KHTML, like Gecko)';
@@ -32,19 +28,4 @@ test('a Mac, a Windows laptop with a touch screen and Android are not', () => {
     device('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', 'Win32', 10),
     device('Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36', 'Linux armv81', 5),
   ]) assert.equal(isApple(it), false, `${it.userAgent} on ${it.platform}`);
-});
-
-test('a list sent without an answer is the same record on the next try, changed or not, until Invex answers', () => {
-  const { sameRecord, answered, isUnanswered } = unanswered;
-  let n = 0;
-  const send = (key, quantity) => sameRecord(key, { items: [{ product_id: 1, quantity }] }, () => `id-${++n}`);
-  const first = send('7 stock_out 1', 2);
-  assert.deepEqual(send('7 stock_out 1', 2), first);
-  assert.equal(send('7 stock_out 1', 3).id, first.id, 'changed: Invex says that it has the first one');
-  assert.notEqual(send('7 stock_in 1', 2).id, first.id);
-  assert.notEqual(send('8 stock_out 1', 2).id, first.id, 'another person');
-  assert.equal(isUnanswered('7 stock_out 1'), true);
-  answered('7 stock_out 1');
-  assert.equal(isUnanswered('7 stock_out 1'), false);
-  assert.notEqual(send('7 stock_out 1', 2).id, first.id);
 });

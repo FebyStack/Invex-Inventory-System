@@ -179,6 +179,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   One item that cannot be saved never holds up the others: only those items are held, in one review, and an admin applies them
   later (also of a deleted product), fills in a missing expiry date, or refuses them. At most 100,000 pieces in one record.
   When the database is busy the device gets `TRY_LATER` for that record, or 503 when it is gone, and sends it again.
+- **On the device** (`frontend/src/lib/offline/sync.ts`) a record that may have been sent is never called undone or removed; it is
+  undone in Invex at the next connection. On an iPhone or iPad records wait only in Invex on the Home Screen, not in the browser.
 - **Write-offs.** Pieces reported damaged or expired stay in stock until an admin approves; then a stock adjustment takes
   them out. An admin's own are approved at once.
 - **Transfers** happen two ways: `POST /api/transfers` and an adjustment of type TRANSFER.

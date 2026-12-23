@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { isApple, needsHomeScreen } from '@/lib/homeScreen';
 import { useOnline } from '@/lib/online';
-import { needsHomeScreen, onApple, pushState, sendTest, turnOff, turnOn } from '@/lib/push';
+import { pushState, sendTest, turnOff, turnOn } from '@/lib/push';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import { Skeleton } from '@/components/Skeleton';
@@ -28,12 +29,12 @@ export default function Notifications() {
         : (
           <>
             {state === 'server_off' && <p>Notifications are not set up on the server of Invex yet. Ask the person who takes care of Invex. The restock list works without them.</p>}
-            {state === 'unsupported' && <p>This browser cannot show notifications. {onApple ? 'Update this iPhone or iPad to the newest iOS, then open Invex again.' : 'Open Invex in the newest Chrome, Edge, Firefox or Safari.'}</p>}
+            {state === 'unsupported' && <p>This browser cannot show notifications. {isApple(navigator) ? 'Update this iPhone or iPad to the newest iOS, then open Invex again.' : 'Open Invex in the newest Chrome, Edge, Firefox or Safari.'}</p>}
             {state === 'blocked' && (
               <details>
                 <summary>Notifications of Invex are blocked on this device. How to allow them</summary>
                 <ol>
-                  {onApple ? <li>Open Settings, then Notifications, then Invex. Switch on "Allow Notifications".</li>
+                  {isApple(navigator) ? <li>Open Settings, then Notifications, then Invex. Switch on "Allow Notifications".</li>
                     : <li>Press the icon to the left of the web address (on a phone: hold the Invex icon, then App info). Set Notifications to "Allow".</li>}
                   <li>Come back here and press "Check again".</li>
                 </ol>
@@ -57,16 +58,7 @@ export default function Notifications() {
             )}
           </>
         )}
-      {needsHomeScreen && (
-        <>
-          <p>On an iPhone or iPad, Invex has to be on the Home Screen: for notifications, and to keep working without the internet.</p>
-          <ol>
-            <li>Press Share <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 15V3M8 7l4-4 4 4M8 11H6v10h12V11h-2" /></svg> in Safari.</li>
-            <li>Choose "Add to Home Screen".</li>
-            <li>Open Invex from the Home Screen, and come back to this page.</li>
-          </ol>
-        </>
-      )}
+      {needsHomeScreen() && <p>On an iPhone or iPad, only Invex on the Home Screen can show notifications. How to add it is at the top of this page.</p>}
       <p role="status">{note}</p>
       <ErrorText message={failed} />
     </div>

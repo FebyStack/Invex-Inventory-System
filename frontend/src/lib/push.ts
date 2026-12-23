@@ -1,4 +1,5 @@
 import { apiJson } from './api';
+import { needsHomeScreen } from './homeScreen';
 import { can, isShared } from './session';
 
 // Notifications of the restock list, also with Invex closed. The browser keeps one subscription for this app; the server
@@ -7,10 +8,6 @@ import { can, isShared } from './session';
 /** "Turn off" on this device. The permission of the browser stays, so without this the next start would turn it on again. */
 const OFF = 'invex_push_off';
 
-/** An iPad says it is a Mac, but a Mac has no touch screen. */
-export const onApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const inHomeScreen = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
-export const needsHomeScreen = onApple && !inHomeScreen;
 const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
 const serverKey = () => apiJson<{ key: string | null }>('/push/key').then((r) => r.key);
@@ -19,7 +16,7 @@ const current = async () => (supported ? (await navigator.serviceWorker.getRegis
 export type PushState = 'server_off' | 'home_screen' | 'unsupported' | 'blocked' | 'off' | 'on';
 export async function pushState(): Promise<PushState> {
   if (!await serverKey()) return 'server_off';
-  if (needsHomeScreen) return 'home_screen';
+  if (needsHomeScreen()) return 'home_screen';
   if (!supported) return 'unsupported';
   if (Notification.permission === 'denied') return 'blocked';
   return Notification.permission === 'granted' && !localStorage.getItem(OFF) && await current() ? 'on' : 'off';
@@ -65,5 +62,9 @@ export async function renewPush() {
   if (await serverKey()) await subscribe();
 }
 
-/** Nobody is signed in here any more, so nothing may be shown. The server forgets it by itself. */
-export const dropPush = async () => { await (await current())?.unsubscribe(); };
+/** Nobody is signed in here any more, so nothing may be shown, also nothing from before. The server forgets it by itself. */
+export async function dropPush() {
+  const shown = await (await navigator.serviceWorker?.getRegistration())?.getNotifications?.();
+  shown?.forEach((n) => n.close());
+  await (await current())?.unsubscribe();
+}

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { fmtDate, timeAgo } from '@/lib/format';
+import { needsHomeScreen } from '@/lib/homeScreen';
 import { count, getSync, signedIn, syncNow } from '@/lib/offline/sync';
 import { ownerId } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
@@ -78,6 +79,7 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
       <form onSubmit={submit}>
         <ErrorText message={error || sites.error} />
         <p style={{ marginBottom: 16 }}>You are signed out here, and this device shows only the stock of the site you choose. Everyone there who has a PIN can use it, until an admin removes it on this page.</p>
+        {needsHomeScreen() && <p className="field-hint warn" style={{ marginBottom: 16 }}>Share it from the Home Screen instead: what you share in this browser stays in this browser, and Invex on the Home Screen has to be shared again.</p>}
         <div className="form-group"><label htmlFor="device-name">Name</label>
           <input id="device-name" className="form-control" required maxLength={60} autoComplete="off" autoFocus placeholder="iPad at the front desk" value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div className="form-group"><label htmlFor="device-site">Site</label>

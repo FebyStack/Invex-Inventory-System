@@ -7,6 +7,9 @@ import { installFormErrors } from '@/lib/formErrors';
 import { startOffline } from '@/lib/offline/sync';
 import { startUpdates } from '@/lib/offline/updates';
 
+const root = document.getElementById('root');
+if (!root) throw new Error('This browser is too old for Invex.'); // old.js says so on the page
+
 installFormErrors();
 startOffline();
 startUpdates().catch(() => {}); // blocked or not supported: the app then needs a connection to open
@@ -23,7 +26,7 @@ const router = createBrowserRouter([{ path: '*', element: <App /> }]);
 // Somebody pressed a notification: the service worker hands its link to the page that is open.
 navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.link) void router.navigate(e.data.link); });
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <RouterProvider router={router} />
   </React.StrictMode>,

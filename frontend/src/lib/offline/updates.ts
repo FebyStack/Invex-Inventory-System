@@ -18,5 +18,14 @@ export async function startUpdates() {
     controlled = true;
   });
   const registration = await sw.register('/sw.js');
-  setInterval(() => { registration.update().catch(() => {}); }, 60 * 60 * 1000);
+  const look = () => { registration.update().catch(() => {}); };
+  setInterval(look, 60 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') look(); }); // a sleeping device has no timers
 }
+
+/** Android and computers offer to install the app; on an iPhone or iPad see HomeScreenNotice. */
+type InstallOffer = Event & { prompt: () => Promise<unknown> };
+let offer: InstallOffer | null = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); offer = e as InstallOffer; });
+export const canInstall = () => offer !== null;
+export const install = () => { offer?.prompt().catch(() => {}); offer = null; }; // an offer works once

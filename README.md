@@ -172,6 +172,15 @@ Stock in and stock out are saved on the device first and sent with `POST /api/sy
   review that names them: the admin applies them later, fills in a missing expiry date, or refuses them.
 - **The server decides** who made it and at which site, from the session, and corrects the time with the device's clock.
 - **Damaged and expired** pieces stay in stock until an admin approves the write-off.
+- **On the device** (`frontend/src/lib/offline`). A record that fails alone does not hold up the others; it is tried again more
+  and more rarely. One that may have reached the server is never called undone or removed: it is undone there at the next
+  connection, and a message says how that went. When the browser deleted waiting records, a message names them. After 7 days
+  without a connection the app locks and keeps only what waits.
+- **iPhone and iPad.** Safari deletes what a site keeps, so there records wait only in Invex on the Home Screen
+  (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection. iOS 16.4 or newer.
+- **New versions** are taken only when every file is exactly the one of the build (`frontend/vite.config.ts`), so nothing between
+  the server and the device may change them. A version that raised the number of the device database (`db.ts`) cannot be
+  rolled back: publish a corrected one.
 
 `GET /api/sync/snapshot` is all a device may keep: the products (with their barcodes) and lots of one site, no prices or suppliers. A new kind
 of record is a file in `backend/services/records` with `capability`, `validate` and `apply`, registered in its `index.js`.

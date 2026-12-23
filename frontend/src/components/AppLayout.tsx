@@ -6,13 +6,16 @@ import { Restock, useLoadRestock } from '@/lib/restock';
 import { useLoad } from '@/lib/useLoad';
 import { roleLabel } from '@/lib/format';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import HomeScreenNotice from '@/components/HomeScreenNotice';
 import NoLocationDialog from '@/components/NoLocationDialog';
+import PageNotes from '@/components/PageNotes';
 import NotificationsBell from '@/components/NotificationsBell';
 import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
 import PlusButton from '@/components/scan/PlusButton';
 import SignOutDialog from '@/components/SignOutDialog';
 import { SyncLabel, SyncSheet } from '@/components/SyncStatus';
 import UpdateBar from '@/components/UpdateBar';
+import { canInstall, install } from '@/lib/offline/updates';
 
 /** One outline icon family (Lucide paths, 24px grid, stroke drawn by sidebar.css). */
 const Icon = ({ children }: { children: ReactNode }) => <svg viewBox="0 0 24 24" aria-hidden="true">{children}</svg>;
@@ -33,6 +36,7 @@ const icons = {
   reports: <path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3"/>,
   forecast: <path d="M22 7l-8.5 8.5-5-5L2 17M16 7h6v6"/>,
   importExport: <path d="M21 16l-4 4-4-4M17 20V4M3 8l4-4 4 4M7 4v16"/>,
+  install: <path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>,
   devices: <><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M12 18h.01"/></>,
   users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></>,
   reasonCodes: <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>,
@@ -151,6 +155,7 @@ export default function AppLayout() {
               <button role="menuitem" className="user-menu-item" onClick={() => setThemeState(theme === 'dark' ? 'light' : 'dark')}>
                 <Icon>{theme === 'dark' ? icons.sun : icons.moon}</Icon><span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
               </button>
+              {canInstall() && <button role="menuitem" className="user-menu-item" onClick={() => { setMenuOpen(false); install(); }}><Icon>{icons.install}</Icon><span>Install Invex</span></button>}
               {!shared && <>
                 <div className="user-menu-sep" />
                 <button role="menuitem" className="user-menu-item danger" onClick={() => { setMenuOpen(false); setSigningOut(true); }}><Icon>{icons.logout}</Icon><span>Log out</span></button>
@@ -165,7 +170,7 @@ export default function AppLayout() {
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<Restock value={restock}><Outlet /></Restock></>}</main>
+      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<PageNotes /><HomeScreenNotice /><Restock value={restock}><Outlet /></Restock></>}</main>
     </div>
     <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
     {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}

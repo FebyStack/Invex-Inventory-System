@@ -17,7 +17,7 @@ export default function SavedSheet({ saved, lines, onAnother, onClose }: { saved
   const [until] = useState(() => Date.now() + UNDO_MS);
   const [undoing, setUndoing] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [undone, setUndone] = useState(false);
+  const [undone, setUndone] = useState<'' | 'now' | 'later'>('');
   const [error, setError] = useState('');
 
   /** Gives back what went wrong. */
@@ -25,22 +25,24 @@ export default function SavedSheet({ saved, lines, onAnother, onClose }: { saved
     setUndoing(true); setError('');
     try {
       const inInvex = 'record' in saved ? saved.record.undo : await takeBack(saved.id);
+      if (inInvex === 'later') return setUndone('later');
       if (inInvex && isShared() && !pin) return setAsking(true);
       if (inInvex) await undoRecord(inInvex, { pin });
-      setAsking(false); setUndone(true);
+      setAsking(false); setUndone('now');
     } catch (e: any) {
       if (pin && /^(PIN_|WHO_)/.test(e.code ?? '')) return e.message as string;
       setAsking(false); setError(e.message);
     } finally { setUndoing(false); }
   }
 
-  const title = undone ? 'Undone' : saved.status === 'waiting' && !later ? 'Saved on this device' : status === 'held' ? 'Sent to an admin' : 'Saved';
+  const title = undone ? undone === 'now' ? 'Undone' : 'Not undone yet' : saved.status === 'waiting' && !later ? 'Saved on this device' : status === 'held' ? 'Sent to an admin' : 'Saved';
   if (asking) return <WhoAreYou people={snapshot?.people ?? []} onPin={undo} onClose={() => setAsking(false)} />; // instead of the sheet: Escape closes one of them
   return (
     <Modal title={title} onClose={onClose} width={440}>
       <div className="modal-body saved-sheet">
         <p role="status">
-          {undone ? 'The stock is as it was before.'
+          {undone === 'now' ? 'The stock is as it was before.'
+            : undone ? 'This may already be in Invex. It is sorted out at the next connection, and a message here says how.'
             : status === 'waiting' ? 'It will sync by itself.'
             : status === 'held' ? 'Invex could not use this record as it is. An admin will look at it.'
             : status === 'review' ? `${later ? 'Synced. ' : ''}An admin will check this.`

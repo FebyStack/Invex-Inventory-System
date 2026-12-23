@@ -50,7 +50,9 @@ The same labels are used on every page: In stock (green; Products shows the coun
 Products, Records and Batches show each row as a card with labelled fields; the sidebar opens from the menu button at the top left.
 
 ## Without internet
-Stock, Stock out and Stock in keep working. Without internet, scan the barcode or search by name: photos are not recognised then. What you record is kept on the device and sent when the connection is back; the label at the top says how many records wait, and opening it shows them, with "Sync now". Every record is saved only once, also when it is sent again. Other pages need the internet. Sync before you log out: records that were not sent are only on that device.
+Stock, Stock out and Stock in keep working. Without internet, scan the barcode or search by name: photos are not recognised then. What you record is kept on the device and sent when the connection is back; the label at the top says how many records wait, and opening it shows them, with "Sync now". Every record is saved only once, also when it is sent again. Other pages need the internet. A record that keeps failing says "Needs attention" there and does not hold up the others. If you undo or remove one that may already be in Invex, it is undone at the next connection and a message at the top of the page says how that went. If a message says that records are gone from the device, check those on the shelf and in Records, and enter what is missing. After 7 days without internet Invex locks until there is a connection; what waits is kept. Sync before you log out: records that were not sent are only on that device.
+On an iPhone or iPad this works only in Invex on the Home Screen: in Safari press Share, then "Add to Home Screen", open Invex from there and sign in. In the browser, saving needs the internet. Invex needs iOS 16.4 or newer.
+"A new version is ready": save what you are typing, then press Update.
 
 ## Common tasks
 - Delete a product (admins): Products. First take its pieces out at every site, close its orders on the Restock page and decide what waits in To review; Invex says where and how many.

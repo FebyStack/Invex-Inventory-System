@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useBlocker, useNavigate } from 'react-router-dom';
 import { fmtDay, fmtRecent, fullName } from '@/lib/format';
 import { fieldError } from '@/lib/formErrors';
-import type { Lot, Snapshot, StockLabel, StockProduct } from '@/lib/offline/db';
+import type { Lot, Person, Snapshot, StockLabel, StockProduct } from '@/lib/offline/db';
 import { useDraft } from '@/lib/offline/drafts';
 import { finishedList, isLeft, touchList, useLeftList } from '@/lib/offline/leftList';
 import { isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
-import { getSync, saveRecord, syncNow, type Saved } from '@/lib/offline/sync';
+import { getSync, mayBeSaved, saveRecord, syncNow, type Saved } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
 import { addBox, datedLine, isPast, labelTrouble, lotOf, packOf, withDate, type Box, type Row } from '@/lib/scan';
 import { can, isShared } from '@/lib/session';
@@ -78,6 +78,21 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [unsaved]);
+  // The reason and the note belong to whoever chose them. Without items nobody is asked before leaving, so they go too.
+  const empty = useRef(true);
+  useEffect(() => { empty.current = !unsaved; }, [unsaved]);
+  useEffect(() => () => { if (empty.current) change(null); }, [change]);
+  const chosen = useRef<Person>(null);
+  /** On a shared device: another person than the one before takes this list over. Gives false when they have to look at it first. */
+  function takesOver(person: Person) {
+    const before = chosen.current;
+    chosen.current = person;
+    if (!out || !before || before.id === person.id || (reason === 'used' && !note)) return true;
+    change((f) => ({ ...f, reason: 'used', note: '' }));
+    setAsking(false);
+    setError(`The reason was chosen by ${before.full_name}, so it is "Used" again. Choose the reason, then press Done.`);
+    return false;
+  }
   const left = useRef(false);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !left.current && currentLocation.pathname !== nextLocation.pathname);
   const [found, goOn] = useLeftList(listKey, unsaved, saving || !!saved || blocker.state === 'blocked');
@@ -156,7 +171,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
       if (result.status !== 'refused') {
         finishedList(listKey);
         change((f) => (f.expired.length ? { ...EMPTY, reason: 'expired', rows: f.expired, started: f.started } : EMPTY));
-        last.current = null;
+        last.current = null; chosen.current = null;
         setAsking(false); setStatus('');
         setSaved({ result, lines });
         playSaved();
@@ -247,11 +262,12 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
           })}
           onOther={() => answered(() => put(question.box, question.again, question.pack!, question.asked, true))} />
       ) : <PackSizeDialog box={question.box} onClose={() => answered()} onSave={(pack) => answered(() => add(question.box, question.again, pack, true))} />)}
-      {asking && !found && <WhoAreYou people={stock.people ?? []} onPin={save} onClose={() => setAsking(false)} />}
+      {asking && !found && <WhoAreYou people={stock.people ?? []} onPerson={takesOver} onPin={save} onClose={() => setAsking(false)} />}
       {saved && <SavedSheet saved={saved.result} lines={saved.lines} onAnother={() => { setSaved(null); document.querySelector('.scanner')?.scrollIntoView({ block: 'center' }); }} onClose={() => { if (unsaved) setSaved(null); else navigate('/stock'); }} />}
       {found && <FoundList started={started} rows={[...rows, ...expired]} products={stock.products} onDecide={decide} />}
       {blocker.state === 'blocked' && (
-        <ConfirmDialog title="Leave without saving?" danger confirmLabel="Leave" text="The items on this list are not saved. Nothing leaves or enters the stock."
+        <ConfirmDialog title="Leave without saving?" danger confirmLabel="Leave"
+          text={mayBeSaved(kind, stock.site.id) ? 'This list may be saved already, because Invex did not answer. Look in Records before you enter it again.' : 'The items on this list are not saved. Nothing leaves or enters the stock.'}
           onConfirm={() => { left.current = true; change(null); blocker.proceed(); }} onClose={() => { if (!left.current) blocker.reset(); }} />
       )}
     </form>

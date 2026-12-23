@@ -8,6 +8,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
 /**
  * Writes dist/sw.js, which keeps the built app on the device so that it opens without a connection. Only the app's own
  * files: anything under /api and /ws never passes through it. Every build gets its own cache, filled before it is used; from then on every opening gets that build.
+ * A file is kept only when it is exactly the one of this build. Otherwise the older build goes on, and the browser tries again later.
  * It also shows the notifications of the restock list (lib/push.ts).
  */
 function serviceWorker(): Plugin {
@@ -20,11 +21,21 @@ function serviceWorker(): Plugin {
       const files = fs.readdirSync(dist, { recursive: true, encoding: 'utf8' })
         .filter((f) => f !== 'sw.js' && f !== 'robots.txt' && fs.statSync(path.join(dist, f)).isFile()).sort()
       const hash = createHash('sha256')
-      for (const f of files) hash.update(f).update(fs.readFileSync(path.join(dist, f)))
+      const known: Record<string, string> = {}
+      for (const f of files) {
+        const content = fs.readFileSync(path.join(dist, f))
+        hash.update(f).update(content)
+        known[`/${f.split(path.sep).join('/')}`] = `sha256-${createHash('sha256').update(content).digest('base64')}`
+      }
       fs.writeFileSync(path.join(dist, 'sw.js'), `const CACHE = 'invex-${hash.digest('hex').slice(0, 12)}';
-const FILES = ${JSON.stringify(files.map((f) => `/${f.split(path.sep).join('/')}`))};
-self.addEventListener('install', (e) => e.waitUntil(
-  caches.open(CACHE).then((cache) => cache.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
+const FILES = ${JSON.stringify(known)};
+/** All or nothing: another content (integrity) or a redirect fails, and then none of them is kept. */
+const fill = async () => {
+  const cache = await caches.open(CACHE);
+  const kept = (await cache.keys()).map((r) => new URL(r.url).pathname);
+  await cache.addAll(Object.keys(FILES).filter((f) => !kept.includes(f)).map((f) => new Request(f, { cache: 'reload', redirect: 'error', integrity: FILES[f] })));
+};
+self.addEventListener('install', (e) => e.waitUntil(fill().then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(
   caches.keys().then((names) => Promise.all(names.filter((n) => n !== CACHE).map((n) => caches.delete(n))))
     .then(() => self.clients.claim())));
@@ -32,7 +43,8 @@ self.addEventListener('fetch', (e) => {
   const { origin, pathname } = new URL(e.request.url);
   if (e.request.method !== 'GET' || origin !== location.origin || /^\\/(api|ws)/.test(pathname)) return;
   const file = e.request.mode === 'navigate' ? '/index.html' : pathname;
-  if (FILES.includes(file)) e.respondWith(caches.open(CACHE).then((cache) => cache.match(file)).then((hit) => hit || fetch(e.request)));
+  if (file === '/index.html') e.waitUntil(fill().catch(() => {})); // the browser may have thrown files away
+  if (FILES[file]) e.respondWith(caches.open(CACHE).then((cache) => cache.match(file)).then((hit) => hit || fetch(e.request)));
 });
 self.addEventListener('push', (e) => {
   let sent = null;

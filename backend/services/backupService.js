@@ -18,7 +18,7 @@ const { HttpError, withTransaction } = require('../src/utils/transaction');
 const { hasDbConfig } = require('../src/config/db');
 
 const MINUTE = 60_000;
-const LONGEST = 45 * MINUTE; // after an hour another server counts it as stopped (backupModel.closeStopped)
+const LONGEST = 45 * MINUTE; // after an hour it counts as stopped, whatever it does (backupModel.closeStopped)
 const NOT_SET_UP_WAITS = 30; // minutes, for a server that has it all to go first
 const APP = fs.realpathSync.native(path.resolve(__dirname, '../..'));
 const FILE = /^invex-(\d{4}-\d\d-\d\d)(-\d{4})?\.dump\.enc$/;
@@ -46,8 +46,8 @@ async function folder() {
   return real;
 }
 
-/** Makes the file `name` and reads it back. Returns { file, bytes }. */
-async function make(name) {
+/** Makes the file `name` and reads it back. Returns { file, bytes, folder }. Stops when `lost` says so. */
+async function make(name, lost) {
   const dir = await folder();
   const { key } = config.backup;
   readKey(key);
@@ -55,10 +55,15 @@ async function make(name) {
   const wrong = misfit('pg_dump', tool, server);
   if (wrong) throw new BackupError(wrong);
 
+  const there = await fs.promises.readdir(dir);
+  // The folder a disk is seen in can stay when the disk is gone; then this is the computer's own disk. The newest file is never deleted.
+  if (!there.some((file) => FILE.test(file)) && await backupModel.wroteTo(config.backup.dir)) {
+    throw new BackupError('The backup folder has none of the backups Invex made in it. Is its disk connected? For a new disk, copy the old backups to it first, or set another folder as BACKUP_DIR.');
+  }
   // One backup runs at a time, so what is half done here is from a server that stopped.
-  for (const left of (await fs.promises.readdir(dir)).filter((file) => /^\.invex-.*\.part$/.test(file))) await fs.promises.rm(path.join(dir, left));
+  for (const left of there.filter((file) => /^\.invex-.*\.part$/.test(file))) await fs.promises.rm(path.join(dir, left));
   const part = path.join(dir, `.${name}.part`);
-  const signal = AbortSignal.timeout(LONGEST);
+  const signal = AbortSignal.any([AbortSignal.timeout(LONGEST), lost]);
   const { child, ended } = runTool('pg_dump', ['--format=custom', '--schema=invex', '--no-password', '--lock-wait-timeout=60000'], { signal });
   try {
     await Promise.all([ended, pipeline(child.stdout, encrypt(key), fs.createWriteStream(part, { flags: 'wx', mode: 0o600, flush: true }), { signal })]);
@@ -66,10 +71,11 @@ async function make(name) {
     if ((list.match(/ TABLE DATA invex /g) ?? []).length < tables) throw new BackupError('The backup does not hold every table.');
     const { size } = await fs.promises.stat(part);
     await fs.promises.rename(part, path.join(dir, name));
-    return { file: name, bytes: size };
+    return { file: name, bytes: size, folder: config.backup.dir };
   } catch (err) {
     child.kill();
     await fs.promises.rm(part, { force: true });
+    if (lost.aborted) throw new BackupError('The connection to the database broke during this backup.');
     throw err;
   }
 }
@@ -90,16 +96,16 @@ async function alert(message) {
 }
 
 /** Makes the backup a run was claimed for and notes how it went. Never throws. */
-async function work({ id }, name, today) {
+async function work({ run: { id }, lock }, name, today) {
   let result;
   try {
-    result = { ok: true, ...await make(name) };
+    result = { ok: true, ...await make(name, lock.lost) };
   } catch (err) {
     result = { ok: false, message: say(err) };
     console.error('[backup] failed:', err instanceof BackupError ? err.message : describeError(err));
   }
   try {
-    await backupModel.finish(id, result);
+    try { await backupModel.finish(id, result); } finally { await lock.release(); }
     if (!result.ok) return await alert(result.message);
     const solved = await notificationModel.resolve('BACKUP');
     if (solved.length) realtimeService.broadcast({ type: 'notification:read', data: { ids: solved } }, null, 'system.view');
@@ -109,7 +115,7 @@ async function work({ id }, name, today) {
   }
 }
 
-const closeStopped = async () => { if (await backupModel.closeStopped()) await alert('The server stopped during this backup.'); };
+const closeStopped = async () => { if (await backupModel.closeStopped()) await alert('Not finished: the server stopped during this backup.'); };
 
 /** Makes the backup of this night when it is time and nobody has. */
 async function tick(now = new Date()) {
@@ -117,23 +123,27 @@ async function tick(now = new Date()) {
   const [hour, minute] = manilaTime(now).split(':').map(Number);
   if (hour * 60 + minute < config.backup.hour * 60 + (setUp() ? 0 : NOT_SET_UP_WAITS)) return;
   const day = manilaToday(now);
-  const run = await backupModel.claim({ day, setUp: setUp() });
-  if (run) await work(run, `invex-${day}.dump.enc`, day);
+  const mine = await backupModel.claim({ day, setUp: setUp() });
+  if (mine) await work(mine, `invex-${day}.dump.enc`, day);
 }
 
 /** "Back up now": { run, done }. `done` resolves when it has ended, well or not. */
 async function now(userId, at = new Date()) {
   await closeStopped();
-  const run = await backupModel.claim({ setUp: setUp(), userId });
-  if (!run) throw new HttpError(409, 'A backup is being made right now.', { code: 'BACKUP_RUNNING' });
+  const mine = await backupModel.claim({ setUp: setUp(), userId });
+  if (!mine) throw new HttpError(409, 'A backup is being made right now.', { code: 'BACKUP_RUNNING' });
   const day = manilaToday(at);
-  return { run, done: work(run, `invex-${day}-${manilaTime(at).replace(':', '')}.dump.enc`, day) };
+  return { run: mine.run, done: work(mine, `invex-${day}-${manilaTime(at).replace(':', '')}.dump.enc`, day) };
 }
 
 let timer = null;
 /** Looks once a minute, and at once: a check that takes longer than that is not joined by a second one. */
 function start() {
-  if (timer || !hasDbConfig() || config.backup.hour === null) return;
+  if (timer || !hasDbConfig()) return;
+  if (config.backup.hour === null) { // one that was started by hand here
+    closeStopped().catch((err) => console.error('[backup] check failed:', describeError(err)));
+    return;
+  }
   let running = false;
   const check = async () => {
     if (running) return;
@@ -145,4 +155,4 @@ function start() {
   console.log(`[backup] every night from ${String(config.backup.hour).padStart(2, '0')}:00${setUp() ? '' : ', but BACKUP_DIR and BACKUP_KEY are not both set'}`);
 }
 
-module.exports = { tick, now, start };
+module.exports = { tick, now, start, closeStopped };

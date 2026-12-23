@@ -93,14 +93,15 @@ Your own computer, a test server, a second one for a demo: when it uses the same
 
 Every night at 02:00 in Manila the clinic's server saves everything Invex knows, photos included, in one encrypted file. A server
 that was off at that hour does it when it starts. Each file is read back before it counts. When a night fails, the super admin
-gets a message in the bell, and the System page says why; **Back up now** is there too.
+gets a message in the bell, and the System page says why; **Back up now** is there too. A backup that was cut off because the
+server stopped is tried again the same day, three times at most.
 
 **Set it up once**, on the clinic's server, in `backend/.env`:
 
 | Setting | What to put |
 |---|---|
 | `BACKUP_KEY` | 64 characters that lock the files. Make them once: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Keep a copy somewhere else**, on paper or in a password manager, not only on the same computer: without it no backup can be read, not even by you. Files made with an older key need that older key. |
-| `BACKUP_DIR` | The full path of a folder for the files, like `/Volumes/Backups/invex`. Make it yourself, outside the folder of Invex. Another disk, or a folder that is copied to another place: a backup on the computer that breaks is no backup. |
+| `BACKUP_DIR` | The full path of a folder for the files, like `/Volumes/Backups/invex`. Make it yourself, outside the folder of Invex. Another disk, or a folder that is copied to another place: a backup on the computer that breaks is no backup. When the files that were in it are gone, because the disk is not connected for example, Invex says so and writes nothing. For a new disk, copy the old files to it first, or name another folder. |
 | `BACKUP_HOUR` | The hour, 0 to 23. Leave the line out for 02:00. Every other server on the same database keeps `BACKUP_HOUR=off`. |
 | `BACKUP_KEEP_DAYS` | How many days files are kept, 30 unless set. The newest good one is never deleted. |
 

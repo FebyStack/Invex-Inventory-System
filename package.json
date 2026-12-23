@@ -4,7 +4,7 @@
   "description": "Invex Inventory Management System - Backend API",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node --max-semi-space-size=8 server.js",
     "dev": "nodemon server.js",
     "test": "node --test --test-concurrency=1 \"database/tests/*.test.js\"",
     "db:migrate:supabase": "node scripts/migrate-supabase.js",

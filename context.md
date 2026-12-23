@@ -36,7 +36,7 @@ did what.
 2. `authenticate` reads the session, the person, their role and their site from the database on every request, so a
    change works at once. `req.user` has `id, username, role, location_id, capabilities`.
    Then `backend/middleware/limits.js`: how often one person or shared device may ask for what costs much, and how many
-   reports and files are made at the same time. 429 `TOO_MANY_REQUESTS` with `retry_after_seconds`; the app sends waiting
+   reports are made at the same time; exports one by one, because of their memory. 429 `TOO_MANY_REQUESTS` with `retry_after_seconds`; the app sends waiting
    records again by itself. One person also gets at most half of the database connections (`takeShare` in `db.js`).
 3. `requireCan('<capability>')` on the route: 403 `NOT_ALLOWED`.
 4. The controller validates, then `scopeLocation(req, res, id)` holds staff to their own site: 403
@@ -260,7 +260,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Push** names no site: the message is read on a locked screen. It (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address
   or a key. A message has a number and a link, never a product.
 - **Backups** (`backend/services/backupService.js`, looked at every minute): from `BACKUP_HOUR` on, whoever inserts the night's row in
-  `backup_runs` makes it; one runs at a time. `pg_dump` is encrypted on its way to the disk and read back before it counts. A
+  `backup_runs` makes it; one runs at a time. Who makes it holds a database lock on a connection of its own: an open row without
+  that lock is of a server that stopped, whoever looks next closes it (`stopped`), and that night is free again. `pg_dump` is encrypted on its way to the disk and read back before it counts. A
   failure is a row and an alert to the super admin, never a crash. `scripts/restore-backup.js` writes only to an empty database that
   is not the app's. A new migration goes on top of `MIGRATIONS` in `systemModel.js`.
 - **What is noted about trouble** (`backend/models/eventModel.js`, `describeError.js`) holds no password, PIN, token, photo, request

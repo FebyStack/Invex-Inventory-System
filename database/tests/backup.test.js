@@ -1,8 +1,8 @@
 // The nightly backup: when, once, what it looks like, what goes wrong, and that it can be put back. The clock is a parameter.
 // Needs pg_dump and pg_restore on the path, as new as the local server. Run: pnpm test
-const { test, before, after, beforeEach } = require('node:test');
+const { test, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -90,6 +90,7 @@ after(async () => {
   await db.end();
   await t.stop();
 });
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'invex-backup-'));
   config.backup = { hour: 2, dir, key: KEY, keepDays: 30 };
@@ -264,15 +265,85 @@ test('the password and the key are not on a command line, and the programs never
   assert.doesNotMatch(env, /JWT_SECRET/);
 });
 
-test('a server that stopped during a backup: an hour later that one counts as failed', async () => {
-  await db.query(`INSERT INTO invex.backup_runs (day, started_at) VALUES ($1, now() - INTERVAL '59 minutes')`, [addDays(today(), -1)]);
-  await tick('01:00:00');
-  assert.equal((await last()).finished, false);
-  await db.query(`UPDATE invex.backup_runs SET started_at = now() - INTERVAL '61 minutes'`);
-  await tick('01:01:00');
-  assert.deepEqual([(await last()).ok, await bell('boss')], [false, ['Backup failed: The server stopped during this backup.']]);
+const STOPPED = 'Not finished: the server stopped during this backup.';
+const health = async () => (await t.call(token.boss, 'GET', '/system/health')).body.data.backup;
+/** A second server: it starts the backup of tonight with a pg_dump that never ends. Resolves, to a way to kill it, once it is at it. */
+async function otherServer(call = `tick(new Date('${today()}T02:00:00+08:00'))`) {
+  const started = path.join(dir, 'started');
+  const bin = pretend('pg_dump', `if [ "$1" = --version ]; then PATH="${process.env.PATH}" exec pg_dump --version; fi\ntouch "${started}"; exec sleep 60`);
+  const child = spawn(process.execPath, ['-e', `require('./backend/services/backupService').${call}`], { cwd: root, stdio: 'ignore',
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, BACKUP_KEY: KEY, BACKUP_DIR: dir, BACKUP_HOUR: '2' } });
+  for (let i = 0; i < 200 && !fs.existsSync(started); i += 1) await new Promise((resolve) => { setTimeout(resolve, 50); });
+  assert.ok(fs.existsSync(started), 'the other server did not start');
+  fs.rmSync(started);
+  return async (signal) => {
+    const gone = new Promise((resolve) => { child.on('exit', resolve); });
+    child.kill(signal);
+    await gone;
+    await new Promise((resolve) => { setTimeout(resolve, 200); }); // the database hears of it
+  };
+}
+
+test('a server that stops during a backup: noted at the next look, and that night is made after all', async () => {
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    await db.query('DELETE FROM invex.backup_runs; DELETE FROM invex.notifications');
+    const kill = await otherServer();
+    // While it runs nobody closes it, takes the night or starts another one.
+    await tick('02:01:00');
+    assert.equal((await t.call(token.boss, 'POST', '/system/backup')).body.code, 'BACKUP_RUNNING');
+    assert.ok((await health()).running);
+    await db.query(`UPDATE invex.backup_runs SET started_at = now() - INTERVAL '40 minutes'`);
+    await tick('02:02:00');
+    assert.deepEqual((await runs()).map((r) => r.finished), [false], signal);
+    await kill(signal);
+    const seen = await health();
+    assert.deepEqual([seen.running, seen.status, seen.last.ok, seen.last.manual, seen.last.message], [null, 'check', false, false, STOPPED]);
+    assert.deepEqual(await bell('boss'), [`Backup failed: ${STOPPED}`]);
+    await tick('02:03:00');
+    await tick('02:04:00');
+    assert.deepEqual((await runs()).map((r) => [r.day, r.ok]), [[today(), false], [today(), true]]);
+    assert.deepEqual([files(), await bell('boss')], [[`invex-${today()}.dump.enc`], []]);
+    fs.rmSync(path.join(dir, files()[0]));
+  }
+});
+
+test('after a server that stopped, Back up now works at once', async () => {
+  await (await otherServer(`now(${ids.user})`))('SIGKILL');
+  await (await backupService.now(ids.user)).done;
+  assert.deepEqual((await runs()).map((r) => [r.ok, r.message]), [[false, STOPPED], [true, null]]);
+});
+
+test('a night during which the server stops again and again is tried three times', async () => {
+  for (let i = 1; i <= 4; i += 1) {
+    await db.query('INSERT INTO invex.backup_runs (day) SELECT $1 WHERE $2 < 4', [today(), i]);
+    await tick('01:59:00');
+    assert.equal((await runs()).filter((r) => r.message === STOPPED).length, Math.min(i, 3));
+  }
   await tick('02:00:00');
-  assert.equal((await last()).ok, true);
+  assert.equal((await runs()).length, 3);
+});
+
+test('a server without a connection to the database for its backup stops it, and says so', async () => {
+  const slow = pretend('pg_dump', `if [ "$1" = --version ]; then PATH="${process.env.PATH}" exec pg_dump --version; fi\nexec sleep 60`);
+  await printed(() => withPath(`${slow}:${process.env.PATH}`, async () => {
+    const { done } = await backupService.now(ids.user);
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    await db.query(`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`);
+    await done;
+  }));
+  assert.deepEqual([(await last()).ok, (await last()).message], [false, 'The connection to the database broke during this backup.']);
+});
+
+test('a folder that lost its backups is not written to: its disk is not there', async () => {
+  await tick('02:00:00');
+  fs.rmSync(path.join(dir, files()[0]));
+  await printed(async () => (await backupService.now(ids.user)).done);
+  assert.match((await last()).message, /^The backup folder has none of the backups .* disk connected\?/);
+  assert.deepEqual([files(), (await health()).status], [[], 'check']);
+  config.backup.dir = path.join(dir, 'new');
+  fs.mkdirSync(config.backup.dir);
+  await (await backupService.now(ids.user)).done;
+  assert.equal((await last()).ok, true, 'another folder starts empty');
 });
 
 test('a database that cannot be reached does not stop the server', async () => {
@@ -329,6 +400,7 @@ test('restore: only into an empty database that is named, never the one Invex us
   refuse([file, DB.database, '--yes'], /database Invex uses/);
   refuse([file, COPY, '--yes'], /no database called/);
   refuse([path.join(dir, 'gone'), COPY, '--yes'], /not found/);
+  refuse([dir, COPY, '--yes'], /is a folder, not a backup/);
   refuse([file, COPY, '--yes'], /BACKUP_KEY/, { BACKUP_KEY: '' });
 
   pg('createdb', COPY);
@@ -357,7 +429,9 @@ test('restore: only into an empty database that is named, never the one Invex us
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Pieces in stock: 15/);
   // The run that made the file was still open when the picture of the database was taken.
-  assert.deepEqual((await copy.query('SELECT ok, message FROM invex.backup_runs')).rows, [{ ok: true, message: null }]);
+  // It was made then, not now; and the folder of the copy may be a new one.
+  const made = (await db.query('SELECT started_at FROM invex.backup_runs')).rows[0].started_at;
+  assert.deepEqual((await copy.query('SELECT ok, message, finished_at, folder FROM invex.backup_runs')).rows, [{ ok: true, message: null, finished_at: made, folder: null }]);
   const [here, there] = [await counts(db), await counts(copy)];
   assert.deepEqual(there, here);
   assert.ok(Object.keys(there).length > 30);

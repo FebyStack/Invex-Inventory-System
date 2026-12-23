@@ -5,6 +5,7 @@ const backupModel = require('../models/backupModel');
 const photoReadModel = require('../models/photoReadModel');
 const supabaseAuth = require('./supabaseAuthService');
 const pushService = require('./pushService');
+const backupService = require('./backupService');
 const { isConfigured } = require('./groqClient');
 const { isOpen } = require('./restockService');
 const { manilaTime } = require('./askTime');
@@ -72,6 +73,7 @@ const CARDS = {
 
   async backup(now) {
     const { hour, keepDays, key, dir } = config.backup;
+    await backupService.closeStopped(); // of a server that is gone: nothing is being made
     const runs = await backupModel.overview();
     // A night takes a day and a bit: two hours for a server that starts late or a backup that takes long.
     const old = !runs.last_good || now - runs.last_good.finished_at > DAY + 2 * HOUR;

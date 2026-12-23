@@ -321,17 +321,17 @@ const commitImportedProducts = async (req, res, next) => {
   }
 };
 
-// Helper for exporting
+/** Sends `rows` (any iterable: made one by one, they never are all in memory) as a file. Without `columns` they have to be an array. */
 const sendExportFile = async (res, rows, format, filenameBase, columns) => {
-  const data = rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, v]) => [key, typeof v === 'string' ? cleanText(v) : v])));
+  const clean = (row) => Object.fromEntries(Object.entries(row).map(([key, v]) => [key, typeof v === 'string' ? cleanText(v) : v]));
   if (format === 'xlsx') {
-    const buffer = await excelHelper.toExcel(data, columns);
+    const buffer = await excelHelper.toExcel(Iterator.from(rows).map(clean), columns ?? Object.keys(rows[0] ?? {}));
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.xlsx"`);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     return res.send(buffer);
   } else {
     // Default to CSV
-    const csvStr = csvHelper.toCSV(data, columns);
+    const csvStr = `\ufeff${csvHelper.toCSV(Array.from(rows, clean), columns)}`; // the mark of UTF-8: without it Excel takes ñ for two letters
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.csv"`);
     res.setHeader('Content-Type', 'text/csv');
     return res.send(csvStr);
@@ -391,7 +391,8 @@ const exportRecords = async (req, res) => {
     throw new HttpError(400, `That is more than ${MOST_RECORDS.toLocaleString('en-US')} records. Choose a shorter period.`, { code: 'TOO_MANY_ROWS' });
   }
   const columns = Object.entries(RECORD_COLUMNS);
-  const rows = records.map((record) => recordService.show(req.user, record)).flatMap((record) => record.items.map((item) => Object.fromEntries(columns.map(([name, read]) => [name, read(record, item)]))));
+  const rows = Iterator.from(records).map((record) => recordService.show(req.user, record))
+    .flatMap((record) => record.items.map((item) => Object.fromEntries(columns.map(([name, read]) => [name, read(record, item)]))));
   const base = kind ? `records-${kind.replace('_', '-')}` : 'records';
   await sendExportFile(res, rows, format, scope.locationId ? await appendLocationToFilename(base, scope.locationId) : base, columns.map(([name]) => name));
 };
@@ -434,7 +435,7 @@ const exportTransfers = async (req, res) => {
     throw new HttpError(400, `That is more than ${MOST_TRANSFERS.toLocaleString('en-US')} transfers. Choose one site, or fewer kinds.`, { code: 'TOO_MANY_ROWS' });
   }
   const columns = Object.entries(TRANSFER_COLUMNS);
-  const rows = transfers.flatMap((t) => t.items.flatMap((item) => (item.lots?.length ? item.lots : [{}])
+  const rows = Iterator.from(transfers).flatMap((t) => t.items.flatMap((item) => (item.lots?.length ? item.lots : [{}])
     .map((lot, n) => Object.fromEntries(columns.map(([name, read]) => [name, read(t, item, lot, n)])))));
   await sendExportFile(res, rows, format, scope.locationId ? await appendLocationToFilename('transfers', scope.locationId) : 'transfers', columns.map(([name]) => name));
 };

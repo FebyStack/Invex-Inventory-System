@@ -86,6 +86,8 @@ const frontendDir = require('fs').existsSync(frontendDist) ? frontendDist : fron
 // Built files carry a hash of their contents in their name and never change; everything else (the page, the service
 // worker, the manifest) is checked for a new version every time.
 const HASHED = /[\\/]assets[\\/][^\\/]+-[\w-]{8}\.\w+$/;
+// '//other.example' is no page here, and as an address of its own it is another site.
+app.use((req, res, next) => (req.method === 'GET' && /^[/\\]{2}/.test(req.path) ? res.redirect('/') : next()));
 app.use(express.static(frontendDir, {
   setHeaders: (res, file) => res.set('Cache-Control', HASHED.test(file) ? 'public, max-age=31536000, immutable' : 'no-cache'),
 }));

@@ -353,3 +353,10 @@ test('an account or device id that is not a plain whole number finds nothing', a
   }
   assert.equal((await call(tokens.staff, 'GET', '/auth/me')).status, 200);
 });
+
+test('an address with two slashes in front leads to the start of Invex, never to another site', async () => {
+  for (const path of ['//other.example', '//other.example/scan?x=1', '///other.example', '/\\other.example', '//other.example/%2e%2e']) {
+    const res = await t.page(path, { redirect: 'manual' });
+    assert.deepEqual([res.status, res.headers.get('location')], [302, '/'], path);
+  }
+});

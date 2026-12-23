@@ -31,7 +31,7 @@ const TEMPLATE_ROWS = [
 const EXPORTS = [
   ['products', 'Products catalog', 'All active products with categories and suppliers'],
   ['stock-report', 'Stock report', 'Current stock by product and site'],
-  ['movement-log', 'Movement log', 'Stock in / out · last 30 days'],
+  ['movement-log', 'Movement log', 'Everything that changed the stock, since the start'],
 ] as const;
 const PICKS = [['location_id', 'Site', 'locations'], ['category_id', 'Category', 'categories'], ['supplier_id', 'Supplier', 'suppliers']] as const;
 

@@ -96,6 +96,13 @@ export default function AppLayout() {
   useEffect(() => { window.addEventListener(TRANSFERS_EVENT, recountTransfers); return () => window.removeEventListener(TRANSFERS_EVENT, recountTransfers); }, [recountTransfers]);
   const badges: Record<string, [n: number | null, what: string]> = { '/transfers': [transfers.data, 'to do'], '/reviews': [reviews.data, 'waiting'], '/restock': [restock.toOrder, 'to order'] };
   const menuRef = useRef<HTMLDivElement>(null);
+  const account = useRef<HTMLButtonElement>(null);
+  const openMenu = useRef<HTMLButtonElement>(null);
+  /** A dialog gives the focus back to what had it, and the menu it was opened from is gone by then; on a phone the sidebar too. */
+  function openGuide() {
+    (openMenu.current?.getClientRects().length ? openMenu : account).current?.focus();
+    setMenuOpen(false); setMobileOpen(false); setGuide(true);
+  }
   const groups = navGroups().map((g) => ({ ...g, items: g.items.filter(([, to, , needs]) => (!needs || can(needs)) && (!shared || SHARED_LINKS.includes(to))) })).filter((g) => g.items.length);
   const name = user?.device?.name || user?.full_name || user?.username || 'User';
   const initials = name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
@@ -137,7 +144,7 @@ export default function AppLayout() {
     <>
     <div className="min-h-screen flex" inert={noLocation}>
       <div className="mobile-topbar">
-        <button className="mobile-menu-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
+        <button ref={openMenu} className="mobile-menu-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>
         <div className="mobile-brand"><img draggable={false} src="/icons/icon-192.png" alt="Invex" /><span aria-hidden="true">Invex</span></div>
@@ -166,7 +173,7 @@ export default function AppLayout() {
           {menuOpen && (
             <div className="user-menu" role="menu" aria-label="Account">
               {!shared && <NavLink to="/profile" role="menuitem" className="user-menu-item" onClick={() => setMobileOpen(false)}><Icon>{icons.profile}</Icon><span>Profile</span></NavLink>}
-              <button role="menuitem" className="user-menu-item" onClick={() => { setMenuOpen(false); setMobileOpen(false); setGuide(true); }}><Icon>{icons.guide}</Icon><span>Guide</span></button>
+              <button role="menuitem" className="user-menu-item" onClick={openGuide}><Icon>{icons.guide}</Icon><span>Guide</span></button>
               <button role="menuitem" className="user-menu-item" onClick={() => setThemeState(theme === 'dark' ? 'light' : 'dark')}>
                 <Icon>{theme === 'dark' ? icons.sun : icons.moon}</Icon><span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
               </button>
@@ -177,7 +184,7 @@ export default function AppLayout() {
               </>}
             </div>
           )}
-          <button className="user-profile-card" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={`Menu for ${name}`} onClick={() => setMenuOpen((o) => !o)}>
+          <button ref={account} className="user-profile-card" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={`Menu for ${name}`} onClick={() => setMenuOpen((o) => !o)}>
             <div className="user-avatar" aria-hidden="true">{initials}</div>
             <div className="user-info"><div className="user-name">{name}</div><div className="user-role">{shared ? user?.location_name : roleLabel(user?.role)}</div></div>
             <svg className="user-chevron" viewBox="0 0 24 24" aria-hidden="true">{icons.chevrons}</svg>

@@ -4,6 +4,7 @@ const { slots } = require('../src/utils/slots');
 // How often one person, or one shared device, may ask for what costs the server most. Far above the busiest clinic: a
 // scanner at two boxes a second, a day of waiting records, one export after another. Kept in memory: there is one server.
 const HEAVY = true; // reads or builds a lot: only a few of these run at the same time, the others wait
+const FILE = 'file'; // heavy, and one at a time: the largest take some 150 MB while they are made
 const RULES = [ // the first that fits: route, requests a minute, heavy
   ['POST /sync', 600],
   ['POST /sync/(handover|settle)', 120],
@@ -11,7 +12,8 @@ const RULES = [ // the first that fits: route, requests a minute, heavy
   ['POST /scan/code', 600],
   ['POST /(scan/photo|products/read-photos)', 120], // read by AI, which has its own limit for a day
   ['(POST|PUT) /products.*', 240], // photos
-  ['GET /(export/.+|labels\\.pdf|restock\\.pdf)', 120, HEAVY],
+  ['GET /export/.+', 120, FILE],
+  ['GET /(labels\\.pdf|restock\\.pdf)', 120, HEAVY],
   ['POST /import/.+', 30, HEAVY],
   ['GET /(reports/(movement-log|stock-summary|site-comparison)|forecast)', 120, HEAVY],
   ['POST /forecast/summary', 30],
@@ -24,6 +26,7 @@ const RULES = [ // the first that fits: route, requests a minute, heavy
 // Heavy ones at the same time: one database connection stays free for the daily work, and one person never takes every place.
 const AT_ONCE = Math.max(1, Math.min(4, config.db.poolMax - 1));
 const heavy = slots({ each: Math.ceil(AT_ONCE / 2), all: AT_ONCE, ms: 30_000 });
+const file = slots({ each: 1, all: 1, ms: 30_000 });
 
 /** Seconds to wait before `who` may ask again, or 0. What is left (at most a minute's worth) grows back all the time. */
 function secondsToWait({ perMinute, asked }, who, now = Date.now()) {
@@ -52,8 +55,15 @@ async function limits(req, res, next) {
   if (seconds) return refuse(res, seconds, 'That was a lot in a short time.');
   if (!rule.heavy) return next();
 
-  let giveBack;
-  try { giveBack = await heavy(who); } catch { return refuse(res, 10, 'Invex is busy with other reports and files.'); }
+  const places = [];
+  const giveBack = () => places.forEach((back) => back());
+  try {
+    if (rule.heavy === FILE) places.push(await file(who));
+    places.push(await heavy(who));
+  } catch {
+    giveBack();
+    return refuse(res, 10, 'Invex is busy with other reports and files.');
+  }
   if (res.destroyed) return giveBack(); // nobody waits for it any more
   // The place is free when the work is done, not when the person has gone; a file that was cut off never says it is done.
   const { end } = res;

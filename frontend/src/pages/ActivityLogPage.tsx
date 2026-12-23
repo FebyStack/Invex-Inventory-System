@@ -43,6 +43,7 @@ function details(raw: unknown, action: string): ReactNode {
     case 'CREATE_PRODUCT': return <>Registered new product: {b('name')} ({v('sku')}).</>;
     case 'UPDATE_PRODUCT': return <>Modified product details for {b('name')}.</>;
     case 'DELETE_PRODUCT': return 'Removed product from catalog.';
+    case 'RESTORE_PRODUCT': return <>Put {b('name')} back in Products, because there are pieces of it.</>;
     case 'CREATE_CATEGORY': return <>Created new category: {b('name')}.</>;
     case 'UPDATE_CATEGORY': return <>Updated category details for {b('name')}.</>;
     case 'DELETE_CATEGORY': return 'Removed category from the system.';

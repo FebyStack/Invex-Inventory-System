@@ -61,13 +61,26 @@ const ITEMS = `
 
 const ORDER = 'ORDER BY r.made_at DESC, r.at DESC, r.source, r.row_id DESC';
 const name = (table) => `COALESCE(NULLIF(${table}.full_name, ''), ${table}.username)`;
+// What of record `r` an admin has to look at first, so it is not saved, and what an admin saved of it later: records of their
+// own, which stay when `r` is undone (a write-off is one record with its rest). `rest_of` is the order that was saved first.
+const REST = `
+  SELECT (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', i -> 'name', 'quantity', i -> 'quantity', 'lot', i -> 'lot', 'label_code', i -> 'label_code') ORDER BY h.id, n), '[]')
+            FROM invex.stock_reviews h, jsonb_array_elements(h.details -> 'items') WITH ORDINALITY AS e(i, n)
+           WHERE h.kind = 'held' AND h.status = 'waiting'
+             AND ((r.source = 'orders' AND h.details ->> 'rest_of' = r.row_id::text) OR (r.source = 'stock_reviews' AND h.submission_id = r.id))) AS not_saved,
+         (SELECT COALESCE(jsonb_agg(jsonb_build_object('kind', r.kind, 'id', o.id::text, 'reference_no', o.reference_no, 'items',
+                    (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', invex.fn_product_label(p.name, p.strength), 'quantity', i.quantity) ORDER BY i.id), '[]')
+                       FROM invex.order_items i JOIN invex.products p ON p.id = i.product_id WHERE i.order_id = o.id AND i.quantity > 0)) ORDER BY o.id), '[]')
+            FROM invex.stock_reviews h JOIN invex.orders o ON o.id = h.order_id AND NOT o.is_deleted
+           WHERE r.source = 'orders' AND h.kind = 'held' AND h.status = 'approved' AND h.details ->> 'rest_of' = r.row_id::text) AS saved_later`;
+
 /**
  * The records that match `where`, with names and items. `source` and `row_id` are for the server only. What its reviews know
  * about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed it over for them.
  */
 const rowsOf = (where, page = '') => `
   SELECT r.kind, r.id, r.source, r.row_id, r.at, r.made_at, r.location_id, l.name AS location_name, r.to_location_id, tl.name AS to_location_name,
-         ${name('u')} AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, r.status,
+         ${name('u')} AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, k.not_saved, k.saved_later, r.status,
          ${name('d')} AS undone_by, r.undone_at, r.undo_reason
     FROM (SELECT * FROM (${RECORDS}) r WHERE ${where} ${ORDER} ${page}) r
     LEFT JOIN invex.locations l ON l.id = r.location_id
@@ -78,7 +91,8 @@ const rowsOf = (where, page = '') => `
    CROSS JOIN LATERAL (
      SELECT max(h.details ->> 'picked_name') AS picked_by, max(h.details ->> 'sent_by_name') AS sent_by FROM invex.stock_reviews h
       WHERE h.kind IN ('person', 'held') AND ((r.source = 'orders' AND h.order_id = r.row_id) OR (r.source = 'stock_reviews' AND h.submission_id = r.id))) w
-   CROSS JOIN LATERAL (${ITEMS}) x ${ORDER}`;
+   CROSS JOIN LATERAL (${ITEMS}) x
+   CROSS JOIN LATERAL (${REST}) k ${ORDER}`;
 
 // A filter that is empty is left out. `from` and `to` are days in Manila, both included.
 const FILTER = `($1::int IS NULL OR $1 IN (r.location_id, r.to_location_id)) AND ($2::text IS NULL OR r.kind = $2) AND ($3::int IS NULL OR r.by_id = $3)
@@ -123,7 +137,7 @@ const boxesOf = async (client, { source, row_id, id }) => (await client.query(so
   : `SELECT label_id AS id, quantity FROM invex.order_items WHERE $1 = 'orders' AND order_id = $2 AND label_id IS NOT NULL`,
 source === 'stock_reviews' ? [id] : [source, row_id])).rows;
 
-/** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more. */
+/** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more, those of its rest too. */
 const markUndone = async (client, { source, row_id, id }, userId, reason) => {
   const table = source === 'orders' ? 'orders' : 'stock_adjustments';
   await client.query(
@@ -132,7 +146,7 @@ const markUndone = async (client, { source, row_id, id }, userId, reason) => {
   if (source === 'stock_adjustments') return;
   await client.query(
     `UPDATE invex.stock_reviews SET status = 'undone', decided_by = $2, decided_at = now(), decision_note = $3
-      WHERE ${source === 'orders' ? 'order_id' : 'submission_id'} = $1 AND ((status = 'waiting' AND kind <> 'pack_size') OR (kind = 'write_off' AND status = 'approved'))`,
+      WHERE ${source === 'orders' ? "(order_id = $1 OR details ->> 'rest_of' = $1::text)" : 'submission_id = $1'} AND ((status = 'waiting' AND kind <> 'pack_size') OR (kind = 'write_off' AND status = 'approved'))`,
     [source === 'orders' ? row_id : id, userId, reason]);
 };
 

@@ -4,11 +4,13 @@ const { toId } = require('../../src/utils/ids');
 const { parseCode } = require('../../src/utils/barcode');
 const stockModel = require('../../src/models/stockModel');
 const labelModel = require('../../models/labelModel');
+const productModel = require('../../models/productModel');
 
 const MAX_ITEMS = 100;
 const MAX_QUANTITY = 100_000;
 
-const tooMany = (item) => invalid('One record can have at most 100,000 pieces. Save the rest in a new one.', item);
+// Kept apart from INVALID_RECORD: held alone, the rest can still be applied.
+const tooMany = (item) => new HttpError(400, 'One record can have at most 100,000 pieces. Save the rest in a new one.', { code: 'TOO_MANY_PIECES', item });
 const invalid = (message, item) => new HttpError(400, message, { code: 'INVALID_RECORD', item });
 
 /** A text of at most `max` characters, or null when there is none. */
@@ -73,6 +75,7 @@ async function openStock(client, locationId, items, mode) {
     }
     return products;
   };
+  if (mode === 'held') await productModel.lockIfDeleted(client, ids);
   // A deleted product gets no stock row by itself, and this site may never have had it.
   await client.query('INSERT INTO invex.product_stock (product_id, location_id, quantity) SELECT id, $2, 0 FROM unnest($1::int[]) AS id ORDER BY id ON CONFLICT DO NOTHING',
     [(await read()).filter((p) => p.is_deleted).map((p) => p.id), locationId]);

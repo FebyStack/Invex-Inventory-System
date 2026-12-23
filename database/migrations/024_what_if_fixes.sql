@@ -725,6 +725,8 @@ ALTER TABLE invex.notifications
 
 -- The list of records looks up the reviews of each order: who was picked, who handed it over.
 CREATE INDEX IF NOT EXISTS idx_stock_reviews_order ON invex.stock_reviews (order_id) WHERE order_id IS NOT NULL;
+-- And the items of it that were not saved with it.
+CREATE INDEX IF NOT EXISTS idx_stock_reviews_rest_of ON invex.stock_reviews ((details ->> 'rest_of')) WHERE details ->> 'rest_of' IS NOT NULL;
 
 -- ========================================================================
 -- only the app's own login may run the functions and procedures of the schema. Must come after every CREATE

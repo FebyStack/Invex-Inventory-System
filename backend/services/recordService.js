@@ -3,6 +3,7 @@ const recordModel = require('../models/recordModel');
 const labelModel = require('../models/labelModel');
 const restockModel = require('../models/restockModel');
 const activityLogModel = require('../models/activityLogModel');
+const productModel = require('../models/productModel');
 const stockModel = require('../src/models/stockModel');
 const notificationService = require('./notificationService');
 const { can } = require('../src/utils/capabilities');
@@ -97,13 +98,13 @@ async function putBack(client, locationId, moves) {
   }
 }
 
-/** Undoes a record and returns it. */
+/** Undoes a record and returns it, with `back`: the names of deleted products that are in Products again, as they have pieces now. */
 async function undo(user, kind, id, reason) {
   if (reason !== undefined && reason !== null && (typeof reason !== 'string' || reason.length > 500)) {
     throw new HttpError(400, 'The reason can have at most 500 characters.', { code: 'INVALID_REASON' });
   }
   const why = reason?.trim() || null;
-  const record = await withTransaction(async (client) => {
+  const { record, back } = await withTransaction(async (client) => {
     const found = await recordModel.get(kind, id, client);
     if (!found || !seesSite(user, found.location_id, found.to_location_id)) throw new HttpError(404, 'Record not found.');
     await recordModel.lock(client, found);
@@ -112,7 +113,9 @@ async function undo(user, kind, id, reason) {
     const moves = await recordModel.movesOf(client, found);
     const boxes = await recordModel.boxesOf(client, found);
     await recordModel.markUndone(client, found, user.id, why);
+    await productModel.lockIfDeleted(client, moves.map((move) => move.product_id));
     await putBack(client, found.location_id, moves);
+    const names = await productModel.bringBack(client, moves, found.location_id, user.id);
     if (kind === 'stock_in') await restockModel.giveBack(client, found.row_id);
     if (boxes.length && kind !== 'stock_in') await labelModel.putBack(client, boxes);
     else if (boxes.length && !await labelModel.sendBack(client, boxes.map((box) => box.id))) throw used();
@@ -120,10 +123,10 @@ async function undo(user, kind, id, reason) {
       user_id: user.id, action: 'UNDO_RECORD', entity_type: found.source, entity_id: found.row_id, location_id: found.location_id,
       details: JSON.stringify({ kind, reference_no: found.reference_no, reason: why }),
     });
-    return recordModel.get(kind, id, client);
+    return { record: await recordModel.get(kind, id, client), back: names };
   });
   notificationService.requestScan();
-  return show(user, record);
+  return { ...show(user, record), ...(back.length && { back }) };
 }
 
 module.exports = { show, undo };

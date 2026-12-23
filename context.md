@@ -112,7 +112,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
   person; `asPerson` does this for the routes, `syncService` for records. A PIN is never returned, logged or saved in clear.
   Every wrong one is in the activity log (`PIN_WRONG`); 10 for one person in 24 hours are an alert for the admins, once a day.
   A record from before the last change of the PIN is not compared with it. Records sealed as before 024 count until that
-  device sends a new seal (`devices.pin_contents_since`).
+  device sends a new seal (`devices.pin_contents_since`; a device registered since then needs it from the start).
 - On a shared device a list that nobody touched for 10 minutes asks before it goes on (`frontend/src/lib/offline/leftList.ts`),
   and people with the same name are shown with their username.
 - Passwords need 12 characters or more, with upper case, lower case and a number.
@@ -178,6 +178,7 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   person and site from the session. `live` records can be refused; earlier ones are saved with a review, or held.
   One item that cannot be saved never holds up the others: only those items are held, in one review, and an admin applies them
   later (also of a deleted product), fills in a missing expiry date, or refuses them. At most 100,000 pieces in one record.
+  What an admin applied of it is a record of its own (`rest_of` in the details of the review): undoing the first one leaves it, and says so.
   When the database is busy the device gets `TRY_LATER` for that record, or 503 when it is gone, and sends it again.
 - **On the device** (`frontend/src/lib/offline/sync.ts`) a record that may have been sent is never called undone or removed; it is
   undone in Invex at the next connection. On an iPhone or iPad records wait only in Invex on the Home Screen, not in the browser.
@@ -189,7 +190,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
   record, stock, lots. Refused when the pieces were used since, and for transfers. The record stays in the list as undone.
 - **Soft delete.** `DELETE` sets `is_deleted`. Deleting a transfer log entry does not move stock. A product is not deleted while a site
-  has pieces of it, an order for it is open, or a review of it waits.
+  has pieces of it, an order for it is open, or a review of it waits. The other way round too: when an admin applies a late record,
+  or a record is undone, and a deleted product has pieces then, it is back in Products (`productModel.bringBack`, `RESTORE_PRODUCT` in
+  the activity log, `back` in the answer), or that is refused because another product has its name or its category is deleted.
 - **Low** means one thing: `fill_level` above 0, and stock minus expired lots at or below `low_level`. `invex.fn_restock` is the only
   place that says so; the restock list, the alerts, the reports and Ask Invex all read it.
 - **What can be used** is stock minus expired lots: `invex.vw_usable_stock`, the one definition behind `fn_restock`, the forecast, the

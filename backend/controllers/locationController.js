@@ -186,6 +186,7 @@ const IN_USE = {
   devices: ['shared iPad', 'shared iPads', 'Remove the shared iPads on the Shared iPads page.'],
   products: ['product in stock', 'products in stock', 'Ask an admin to transfer the stock or adjust it to 0.'],
   orders: ['open order', 'open orders', 'Ask an admin to cancel the open orders on the Restock page.'],
+  transfers: ['transfer that is not finished', 'transfers that are not finished', 'Ask an admin to finish or cancel the transfers on the Transfers page.'],
   reviews: ['record to review', 'records to review', 'Ask an admin to decide the records on the To review page.'],
 };
 

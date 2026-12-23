@@ -9,7 +9,7 @@ import ProductPhoto from '@/components/ProductPhoto';
 const MAX = 8;
 
 /** Finds a product on the device by name or code. Enter also takes the number under a barcode or on an Invex label. */
-export default function ItemSearch({ products, onPick, onCode }: { products: StockProduct[]; onPick: (product: StockProduct) => void; /** A barcode number or label code typed by hand. */ onCode: (raw: string) => void }) {
+export default function ItemSearch({ products, onHand = true, onPick, onCode }: { products: StockProduct[]; /** Say how many are here. */ onHand?: boolean; onPick: (product: StockProduct) => void; /** A barcode number or label code typed by hand. */ onCode: (raw: string) => void }) {
   const id = useId();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -43,7 +43,7 @@ export default function ItemSearch({ products, onPick, onCode }: { products: Sto
           <div key={p.id} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseEnter={() => setActive(i)} onClick={() => pick(p)}>
             <ProductPhoto product={p} />
             <span className="item-found"><span className="name">{fullName(p)}</span><span className="sub">{p.sku}</span></span>
-            <span className="on-hand">{p.on_hand} here</span>
+            {onHand && <span className="on-hand">{p.on_hand} here</span>}
           </div>
         ))}
       </div>

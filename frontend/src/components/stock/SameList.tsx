@@ -7,7 +7,7 @@ export default function SameList({ note, onSame, onOther }: { note: Note; onSame
   return (
     <Modal title="Is this the same list?" onClose={() => {}} width={420}>
       <div className="modal-body">
-        <p>Invex has this list already ({fmtDateTime(note.list!.made_at)}):</p>
+        <p>Invex has this list already ({note.list!.title}, {fmtDateTime(note.list!.made_at)}):</p>
         <ul className="twin-lines">{note.lines.map((line, i) => <li key={i}>{line}</li>)}</ul>
         <p>Is the list on the screen the same one?</p>
       </div>

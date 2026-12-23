@@ -1,7 +1,7 @@
 /** Mirrors backend/src/utils/capabilities.js. The server decides what each role can do and sends the list with the user. */
 export type Capability = 'stock.move' | 'stock.correct' | 'records.view' | 'records.undo' | 'records.undo.own' | 'products.edit' | 'users.staff'
   | 'users.admins' | 'settings.manage' | 'sites.all' | 'analytics.view' | 'logs.view' | 'reviews.decide' | 'devices.manage'
-  | 'restock.order' | 'restock.alerts';
+  | 'restock.order' | 'restock.alerts' | 'transfers.move' | 'transfers.manage';
 /** On a shared device nobody is signed in, but the device itself: it has no id and no name, and `device` says which one it is. */
 export type InvexUser = {
   id: number | null; username: string | null; full_name: string | null; email: string | null; role: string;

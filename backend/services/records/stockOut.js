@@ -2,23 +2,25 @@ const { HttpError } = require('../../src/utils/transaction');
 const { toId } = require('../../src/utils/ids');
 const labelModel = require('../../models/labelModel');
 const { manilaToday } = require('../askTime');
-const { invalid, readText, readItems, openStock, openLabels, labelError, readCodes, pieces, lotsNamed, saveOrder, showDate, shown } = require('./stock');
+const { invalid, readText, readItems, openStock, openLabels, labelError, onItsWay, readCodes, pieces, lotsNamed, saveOrder, showDate, shown } = require('./stock');
 
 // Used and other leave the stock at once. Damaged and expired stay in it until an admin approves the write-off.
 const MOVES = ['used', 'other'];
 const REASONS = [...MOVES, 'damaged', 'expired'];
 
+/** The items, with the lot somebody chose from the list. */
+const readLines = (data) => readItems(data, (raw, item) => {
+  const chosen = raw.batch_id !== undefined && raw.batch_id !== null;
+  const batch_id = chosen ? toId(raw.batch_id) : null;
+  if (chosen && !batch_id) throw invalid('Choose a lot from the list.', item);
+  return { batch_id };
+});
+
 function validate(data) {
   if (!REASONS.includes(data?.reason)) throw invalid('Choose a reason.');
   const note = readText(data.note, 500, 'The note');
   if (data.reason === 'other' && !note) throw new HttpError(400, 'Say what it was for.', { code: 'NOTE_REQUIRED' });
-  const items = readItems(data, (raw, item) => {
-    const chosen = raw.batch_id !== undefined && raw.batch_id !== null;
-    const batch_id = chosen ? toId(raw.batch_id) : null;
-    if (chosen && !batch_id) throw invalid('Choose a lot from the list.', item);
-    return { batch_id };
-  });
-  return { reason: data.reason, note, items };
+  return { reason: data.reason, note, items: readLines(data) };
 }
 
 /** Takes up to `quantity` pieces from `lots`, in that order, never more than the site has. Returns them by lot. */
@@ -67,6 +69,7 @@ async function openBoxes(client, locationId, items, { live, moves }) {
     if (status === 'void') throw labelError(line, 'LABEL_VOID', 'This label was cancelled.');
     if (status === 'printed') throw labelError(line, 'LABEL_NOT_RECEIVED',
       'This box is not in stock yet. Record it as stock in first. If it was here already, ask an admin to print a label for it with “Already in stock”.');
+    if (status === 'in_transit') throw onItsWay(line);
     if (location_id !== locationId) throw labelError(line, 'LABEL_OTHER_SITE', `This box is at ${location_name}.`, { location_name });
     if (status === 'empty') throw labelError(line, 'LABEL_EMPTY', `This box of ${product_name} is empty.`);
     const asked = items.reduce((sum, other) => sum + (other.label === line.label ? other.quantity : 0), 0);
@@ -101,17 +104,20 @@ function mustFit(line, product, { reason, chosen, lots, expired }) {
   throw no('NOT_ENOUGH', left ? `Only ${left} left of ${name}${lot ? ` in lot ${lot}` : ''}.` : `No ${name} left at this site.`, { left, lot });
 }
 
-async function apply(client, { user, record, mode, now, approver }) {
-  const { reason, items } = record.data;
+/**
+ * Chooses the pieces for these items, lot by lot, and asks for the reviews that needs. Sets `taken` (the pieces by lot), `short` and
+ * `box` on every item. Nothing has moved after it. Returns { stock, reviews }.
+ */
+async function pickPieces(client, { user, location_id, made_at, items, reason, mode, now }) {
   const live = mode === 'live';
   const moves = MOVES.includes(reason);
   // The lots are chosen as they were when it was made. One that is expired when the record arrives is always looked at.
   const expiredOn = (today) => (lot) => Boolean(lot.expiry) && lot.expiry < today;
-  const expired = expiredOn(manilaToday(record.made_at));
+  const expired = expiredOn(manilaToday(made_at));
   const overdue = expiredOn(manilaToday(now));
-  const stock = await openStock(client, record.location_id, items, mode);
-  if (!moves) await leaveOutReported(client, record.location_id, stock);
-  await openBoxes(client, record.location_id, items, { live, moves });
+  const stock = await openStock(client, location_id, items, mode);
+  if (!moves) await leaveOutReported(client, location_id, stock);
+  await openBoxes(client, location_id, items, { live, moves });
   const reviews = await readCodes(client, items, stock, live, user);
   const pick = (line) => {
     const product = stock.get(line.product_id);
@@ -143,7 +149,13 @@ async function apply(client, { user, record, mode, now, approver }) {
   // Lots the person chose go first, so a line without one does not empty them.
   items.filter((line) => line.batch_id || line.lot).forEach(pick);
   items.filter((line) => !line.batch_id && !line.lot).forEach(pick);
+  return { stock, reviews };
+}
 
+async function apply(client, { user, record, mode, now, approver }) {
+  const { reason, items } = record.data;
+  const moves = MOVES.includes(reason);
+  const { stock, reviews } = await pickPieces(client, { ...record, user, reason, items, mode, now });
   let order = null;
   if (moves) {
     // One line per lot. What was short is written on the last one.
@@ -163,4 +175,4 @@ async function apply(client, { user, record, mode, now, approver }) {
   };
 }
 
-module.exports = { capability: 'stock.move', validate, apply };
+module.exports = { capability: 'stock.move', validate, apply, readLines, pickPieces };

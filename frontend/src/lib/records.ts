@@ -10,8 +10,11 @@ export const itemText = (i: HeldItem) => `${amountOf(i)} × ${i.name ?? 'Unknown
 
 /** Reasons that stay the same however often it is tried. */
 const FOR_GOOD = new Set(['LABEL_UNKNOWN', 'LABEL_PRODUCT', 'INVALID_RECORD', 'NOTE_REQUIRED', 'INVALID_SITE', 'CATEGORY_DELETED']);
+const COUNTED = new Set(['ALREADY_RECEIVED', 'ALREADY_REVERSED']);
 /** Can something of this held record still be saved? `failed`: what the last try answered. */
-export function canApply({ reason, details }: { reason: string | null; details: { items?: HeldItem[] } | null }, failed?: { code?: string; left_out?: LeftOut[] } | null) {
+export function canApply({ reason, details }: { reason: string | null; details: { kind?: string; partly?: boolean; items?: HeldItem[] } | null }, failed?: { code?: string; left_out?: LeftOut[] } | null) {
+  // A transfer is counted once: what was left out of that count is missing, and is found on the transfer itself.
+  if (details?.kind === 'transfer_receive' && (details.partly || COUNTED.has(failed?.code ?? reason?.toUpperCase() ?? ''))) return false;
   const items = (details?.items ?? []).map((i, item) => ({ ...i, ...failed?.left_out?.find((l) => l.item === item) }));
   if (!failed?.left_out && FOR_GOOD.has(failed?.code ?? '')) return false;
   if (!items.some((i) => i.code)) return !FOR_GOOD.has(reason?.toUpperCase() ?? '');
@@ -28,6 +31,8 @@ export const notSaved = (result: { status: string; left_out?: LeftOut[] }, lines
 
 /** Deleted products that are in Products again. */
 export const backText = (names: string[]) => `${names.join(' and ')} ${names.length === 1 ? 'was deleted. It is' : 'were deleted. They are'} back in Products, because there are pieces of ${names.length === 1 ? 'it' : 'them'}. Barcodes have to be added again.`;
+/** What was done, and the deleted products that this brought back, if any. */
+export const doneText = (text: string, back?: string[]) => (back ? `${text.replace(/\.$/, '')}. ${backText(back)}` : text);
 
 /** What an admin saved later of a record: it stays when the record is undone. Empty when they could not save any of it. */
 export type SavedLater = { reference_no: string | null; items: { name: string; quantity: number }[] };

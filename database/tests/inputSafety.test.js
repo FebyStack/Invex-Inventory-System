@@ -1,5 +1,4 @@
-// A site number is read one way before any route, a transfer opens only for the sites it touches, and exported text
-// never runs in a spreadsheet.
+// A site number is read one way before any route, and exported text never runs in a spreadsheet.
 // Drives the real Express app on a local port; no database rows needed. Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -53,27 +52,6 @@ test('a site number is digits only, in the body and in the query', () => {
   assert.equal(run(req), 'next');
   assert.deepEqual(req, { body: { location_id: 7, to_location_id: 8, notes: '1_0' }, query: { location_id: '', from_location_id: 9 } });
   for (const body of [undefined, null, {}, { location_id: null }, []]) assert.equal(run({ body }), 'next');
-});
-
-test('a transfer opens by its number only for the sites it touches', async () => {
-  const transferModel = require('../../backend/models/transferModel');
-  const { getTransferById } = require('../../backend/controllers/transferController');
-  const saved = transferModel.getTransferById;
-  transferModel.getTransferById = async () => ({ id: 5, from_location_id: 1, to_location_id: 2 });
-  const open = async (user) => {
-    let status = 200;
-    const res = { status(code) { status = code; return this; }, json: () => status };
-    await getTransferById({ user, params: { id: '5' }, query: {} }, res, (err) => { throw err; });
-    return status;
-  };
-  try {
-    assert.equal(await open({ role: 'staff', location_id: 1 }), 200);
-    assert.equal(await open({ role: 'staff', location_id: 2 }), 200);
-    assert.equal(await open({ role: 'staff', location_id: 3 }), 404); // the same answer as for a number that does not exist
-    assert.equal(await open({ role: 'super_admin', location_id: null }), 200);
-  } finally {
-    transferModel.getTransferById = saved;
-  }
 });
 
 test('exported text never runs as a formula in a spreadsheet, and numbers stay numbers', () => {

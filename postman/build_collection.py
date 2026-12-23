@@ -243,15 +243,53 @@ req('Reviews', 'Approve again (409)', 'POST', '/reviews/{{reviewId}}/decide', 40
 req('Orders', 'Get all orders', 'GET', '/orders', 200)
 req('Orders', 'Get order by id', 'GET', '/orders/{{orderId}}', 200)
 
-# ── Transfers ──
-req('Transfers', 'Create transfer', 'POST', '/transfers', 201,
-    {'product_id': '{{productId}}', 'from_location_id': '{{locationId}}', 'to_location_id': '{{locationId2}}',
-     'quantity': 3, 'notes': 'Postman transfer'}, save={'transferId': f'{J}.data.id'})
-req('Transfers', 'Create transfer – insufficient stock (400)', 'POST', '/transfers', 400,
-    {'product_id': '{{productId}}', 'from_location_id': '{{locationId}}', 'to_location_id': '{{locationId2}}',
-     'quantity': 999999})
+# ── Transfers ── (sending and receiving are records)
+def pieces(quantity):
+    return [{'product_id': '{{productId}}', 'quantity': quantity}]
+
+
+def state(status):
+    return f"pm.test('the transfer is {status}', () => pm.expect({J}.data.status).to.eql('{status}'));"
+
+
+SENT = f'{J}.results[0].record.id'
+req('Transfers', 'Ask for stock', 'POST', '/transfers/request', 201,
+    {'from_location_id': '{{locationId}}', 'to_location_id': '{{locationId2}}', 'note': 'Postman request', 'items': pieces(3)},
+    save={'transferId': f'{J}.data.id'}, script=state('requested'))
+req('Transfers', 'Send what was asked for (staff)', 'POST', '/sync', 200, token='staffToken',
+    body=record('transfer_send', {'to_location_id': '{{locationId2}}', 'request_id': '{{transferId}}', 'items': pieces(3)}), script=result('saved'))
+req('Transfers', 'Send more than there is, refused', 'POST', '/sync', 200, token='staffToken',
+    body=record('transfer_send', {'to_location_id': '{{locationId2}}', 'items': pieces(99999)}), script=result('refused'))
 req('Transfers', 'Get all transfers', 'GET', '/transfers', 200)
-req('Transfers', 'Get transfer by id', 'GET', '/transfers/{{transferId}}', 200)
+req('Transfers', 'How many wait for me', 'GET', '/transfers/count', 200, token='staffToken')
+req('Transfers', 'Receive two of three', 'POST', '/sync', 200,
+    record('transfer_receive', {'transfer_id': '{{transferId}}', 'items': pieces(2)}, site='{{locationId2}}'), script=result('saved'))
+req('Transfers', 'Get transfer by id', 'GET', '/transfers/{{transferId}}', 200, script=state('short'))
+req('Transfers', 'What became of the missing one – staff token (403)', 'POST', '/transfers/{{transferId}}/resolve', 403,
+    {'items': [{'product_id': '{{productId}}', 'outcome': 'found'}]}, token='staffToken')
+req('Transfers', 'The missing one was found', 'POST', '/transfers/{{transferId}}/resolve', 200,
+    {'items': [{'product_id': '{{productId}}', 'outcome': 'found'}]}, script=state('received'))
+req('Transfers', 'Take it back – no reason (400)', 'POST', '/transfers/{{transferId}}/reverse', 400, {})
+req('Transfers', 'Take it back', 'POST', '/transfers/{{transferId}}/reverse', 200, {'reason': 'Postman'})
+req('Transfers', 'Send again (admin)', 'POST', '/sync', 200,
+    record('transfer_send', {'to_location_id': '{{locationId2}}', 'items': pieces(1)}), save={'transferId': SENT}, script=result('saved'))
+req('Transfers', 'Receive what I sent myself, refused', 'POST', '/sync', 200,
+    record('transfer_receive', {'transfer_id': '{{transferId}}', 'items': pieces(1)}, site='{{locationId2}}'), script=result('refused'))
+req('Transfers', 'The number sent, before the count', 'GET', '/transfers/{{transferId}}/sent', 200)
+req('Transfers', 'The number sent – staff token (403)', 'GET', '/transfers/{{transferId}}/sent', 403, token='staffToken')
+req('Transfers', 'Cancel it', 'POST', '/transfers/{{transferId}}/cancel', 200, {'reason': 'Postman'}, script=state('cancelling'))
+req('Transfers', 'It is back (staff)', 'POST', '/transfers/{{transferId}}/confirm-back', 200, {}, token='staffToken', script=state('cancelled'))
+req('Transfers', 'Ask and take it back', 'POST', '/transfers/request', 201,
+    {'from_location_id': '{{locationId}}', 'to_location_id': '{{locationId2}}', 'items': pieces(1)}, save={'transferId': f'{J}.data.id'})
+req('Transfers', 'Take the request back', 'POST', '/transfers/{{transferId}}/withdraw', 200, {}, script=state('cancelled'))
+req('Transfers', 'Ask once more', 'POST', '/transfers/request', 201,
+    {'from_location_id': '{{locationId}}', 'to_location_id': '{{locationId2}}', 'items': pieces(1)}, save={'transferId': f'{J}.data.id'})
+req('Transfers', 'Decline (staff)', 'POST', '/transfers/{{transferId}}/decline', 200, {'reason': 'We need it here'}, token='staffToken',
+    script=state('declined'))
+req('Transfers', 'Send one that stays there', 'POST', '/sync', 200, token='staffToken',
+    body=record('transfer_send', {'to_location_id': '{{locationId2}}', 'items': pieces(1)}), save={'transferId': SENT}, script=result('saved'))
+req('Transfers', 'Receive it', 'POST', '/sync', 200,
+    record('transfer_receive', {'transfer_id': '{{transferId}}', 'items': pieces(1)}, site='{{locationId2}}'), script=result('saved'))
 
 # ── Adjustments ──
 req('Adjustments', 'Create adjustment (increase)', 'POST', '/adjustments', 201,
@@ -343,7 +381,6 @@ req('Activity Logs', 'Activity logs – staff token (403)', 'GET', '/activity-lo
 
 # ── Clean-up (soft deletes; accounts are disabled, never deleted) ──
 req('Clean-up', 'Delete product – staff token (403)', 'DELETE', '/products/{{productId}}', 403, token='staffToken')
-req('Clean-up', 'Delete transfer', 'DELETE', '/transfers/{{transferId}}', 200)
 req('Clean-up', 'Delete product while sites have pieces of it (409)', 'DELETE', '/products/{{productId}}', 409,
     script="pm.test('PRODUCT_IN_USE', () => pm.expect(pm.response.json().code).to.eql('PRODUCT_IN_USE'));")
 left = "({J}.data.find(s => s.location_id == pm.environment.get('{site}')) || {{}}).quantity"

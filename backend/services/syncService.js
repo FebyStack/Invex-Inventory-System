@@ -16,9 +16,11 @@ const labelModel = require('../models/labelModel');
 const barcodeModel = require('../models/productBarcodeModel');
 const productModel = require('../models/productModel');
 const reviewModel = require('../models/reviewModel');
+const transferModel = require('../models/transferModel');
 const userModel = require('../models/userModel');
 const notificationService = require('./notificationService');
 const { confirm } = require('./pinService');
+const { undoIn } = require('./recordService');
 const records = require('./records');
 
 const MINUTE = 60_000;
@@ -77,7 +79,7 @@ async function writeOff(client, review, userId, note) {
   const { rows: [lots] } = await client.query(
     `SELECT COALESCE(sum(quantity), 0)::int AS all, COALESCE(sum(quantity) FILTER (WHERE id = $3), 0)::int AS named
        FROM invex.product_batches WHERE product_id = $1 AND location_id = $2 AND NOT is_deleted`, [product_id, location_id, batch_id]);
-  const boxed = label_id ? await labelModel.left(client, label_id) : Infinity;
+  const boxed = label_id ? await labelModel.left(client, label_id, location_id) : Infinity;
   const left = Math.max(0, Math.min(boxed, batch_id ? Math.min(stock, lots.named) : stock - lots.all));
   if (left < quantity) {
     throw new HttpError(409, `Only ${left} of these pieces are left. Count them, then refuse this one.`, { code: 'NOT_ENOUGH', left });
@@ -86,7 +88,7 @@ async function writeOff(client, review, userId, note) {
   const { rows: [reason] } = await client.query(
     'SELECT id FROM invex.reason_codes WHERE code = $1 ORDER BY is_deleted, id LIMIT 1', [review.reason.toUpperCase()]);
   const { p_adjustment_id } = await call(client, 'sp_adjust_stock',
-    [product_id, location_id, 'DECREASE', quantity, reason.id, userId, review.note, batch_id, null, null]);
+    [product_id, location_id, 'DECREASE', quantity, reason.id, userId, review.note, batch_id, null]);
   await reviewModel.decide(client, review.id, { status: 'approved', user_id: userId, note, adjustment_id: p_adjustment_id });
 }
 
@@ -121,25 +123,28 @@ async function leaveOut(client, raw, live, work) {
 
 /**
  * Saves a record with the reviews it needs. `user` made it; `who` has the rights: the same person, or the admin who
- * applies a held record (`held`; `picked`: who was chosen for it, not confirmed). Returns { status, record, reviews, left_out?, back? }, and `after`: { order_id, log } for the caller only.
+ * applies a held record (`held`; `picked`: who was chosen for it, not confirmed; `override_reason`: why one person may send and
+ * receive). Returns { status, record, reviews, left_out?, back? }, and `after`: { order_id, transfer_id, log } for the caller only.
  * `back`: the names of deleted products that are in Products again, because this left pieces of them. `rest_of`: the order
  * this is the rest of, when it is one that was partly saved before.
  */
-async function apply(client, { user, who, raw, key, live, held, now, made_at, clock, unconfirmed, sent_by, picked, rest_of }) {
+async function apply(client, { user, who, raw, key, live, held, override_reason, now, made_at, clock, unconfirmed, sent_by, picked, rest_of }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
   const mode = held ? 'held' : live ? 'live' : 'later';
   const { record, done, back, left_out } = await leaveOut(client, raw, live, async (some) => {
     const { handler, record: checked } = await check(client, who, some);
-    const saved = await handler.apply(client, { user, record: { ...checked, id: key, made_at }, mode, now, approver });
-    return { record: checked, done: saved, back: held ? await productModel.bringBack(client, checked.data.items, checked.location_id, who.id, writtenOff(saved.reviews)) : [] };
+    const saved = await handler.apply(client, { user, who, record: { ...checked, id: key, made_at }, mode, now, approver, override_reason });
+    const back = saved.back ?? (held ? await productModel.bringBack(client, checked.data.items, checked.location_id, who.id, writtenOff(saved.reviews)) : []);
+    return { record: checked, done: saved, back };
   });
+  const { order, transfer } = done;
   const waiting = new Set();
   const odd = [...(unconfirmed ? [{ kind: 'person', details: unconfirmed }] : []), ...(clock ? [{ kind: 'clock', ...clock }] : [])];
   for (const review of [...done.reviews, ...odd]) {
     const aboutBarcode = review.kind === 'pack_size'; // the record itself is right
     if (aboutBarcode && can(user.role, 'products.edit')) continue;
     const row = await reviewModel.insert(client, {
-      note: record.data.note, ...review, order_id: done.order?.id, submission_id: key, location_id: record.location_id,
+      note: record.data.note, ...review, order_id: order?.id, transfer_id: transfer?.id, submission_id: key, location_id: record.location_id,
       user_id: user.id, device_id: user.device?.id, made_at,
     });
     if (approver && review.kind === 'write_off') await writeOff(client, row, approver);
@@ -148,7 +153,7 @@ async function apply(client, { user, who, raw, key, live, held, now, made_at, cl
   if (left_out.length) {
     const rest = { ...raw, data: { ...raw.data, items: left_out.map(({ item }) => raw.data.items[item]) } };
     await hold(client, { user, sent: rest, raw: rest, key, made_at, unconfirmed: unconfirmed ?? picked },
-      { ...left_out[0], sent_by, order_id: done.order?.id, rest_of: rest_of ?? done.order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
+      { ...left_out[0], sent_by, order_id: order?.id, transfer_id: transfer?.id, rest_of: rest_of ?? order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
     waiting.add('held');
   }
   return {
@@ -158,21 +163,21 @@ async function apply(client, { user, who, raw, key, live, held, now, made_at, cl
     record: {
       kind: record.kind, ...done.result,
       // What POST /api/records/:kind/:id/undo wants to know.
-      undo: done.order ? { kind: record.kind, id: String(done.order.id) }
+      undo: order ? { kind: record.kind, id: String(order.id) }
         : done.reviews.some((review) => review.kind === 'write_off') ? { kind: 'write_off', id: key } : null,
     },
     reviews: [...waiting],
-    after: done.order && {
-      order_id: done.order.id,
-      log: [user.id, done.log, 'orders', done.order.id, { reference_no: done.order.reference_no, itemCount: done.result.items.length }],
+    after: (order || transfer) && {
+      order_id: order?.id, transfer_id: transfer?.id,
+      log: [user.id, done.log, order ? 'orders' : 'transfers', (order || transfer).id, { reference_no: order?.reference_no, itemCount: done.result.items.length }],
     },
   };
 }
 
 const word = (value) => (typeof value === 'string' && /^[a-z_]{1,30}$/.test(value) ? value : null);
 
-/** Keeps a record that is not saved, or the items of it that are not (`partly`; `order_id`: what was saved, `rest_of`: what was saved first), for an admin to look at. */
-async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, rest_of, partly, left_out = [] }) {
+/** Keeps a record that is not saved, or the items of it that are not (`partly`; `order_id` or `transfer_id`: what was saved, `rest_of`: the order that was saved first), for an admin to look at. */
+async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, transfer_id, rest_of, partly, left_out = [] }) {
   const list = Array.isArray(raw.data?.items) ? raw.data.items.slice(0, 100) : [];
   const { rows } = await client.query('SELECT id, invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = ANY($1::int[])',
     [list.map((item) => toId(item?.product_id)).filter(Boolean)]);
@@ -188,8 +193,12 @@ async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed 
       ...wrong.get(i),
     };
   });
+  const location_id = toId(raw.location_id);
+  const about = raw.data ?? {};
   await reviewModel.insert(client, {
-    kind: 'held', location_id: toId(raw.location_id), submission_id: key, order_id, reason: code.toLowerCase(),
+    kind: 'held', location_id, submission_id: key, order_id,
+    transfer_id: transfer_id ?? await transferModel.idFor(client, {
+      transfer_id: toId(about.transfer_id ?? about.request_id), send_id: typeof about.send_id === 'string' ? about.send_id : null, location_id }), reason: code.toLowerCase(),
     user_id: user.id, device_id: user.device?.id, made_at,
     details: {
       kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }), ...(rest_of && { rest_of }), ...unconfirmed,
@@ -394,14 +403,17 @@ const withDates = (raw, dates = []) => {
   return { ...raw, data: { ...raw.data, items: raw.data.items.map((value, item) => (found.has(item) && value && !value.expiry ? { ...value, expiry: found.get(item) } : value)) } };
 };
 
-/** An admin decides a review; `pack_size` corrects the number of a `pack_size` review, `dates` see withDates. Returns what an applied record did, or undefined. */
-async function decide(id, { action, note, pack_size, dates }, user) {
+/**
+ * An admin decides a review; `pack_size` corrects the number of a `pack_size` review, `dates` see withDates, `override_reason`: why one
+ * person may send and receive a transfer. Returns what an applied record did, or undefined.
+ */
+async function decide(id, { action, note, override_reason, pack_size, dates }, user) {
   const result = await withTransaction(async (client) => {
     const review = await reviewModel.lock(client, id);
     if (!review || !seesSite(user, review.location_id)) throw new HttpError(404, 'Review not found.');
     const status = reviewModel.statusAfter(review.kind, action);
     if (!status) throw new HttpError(400, 'Choose what to do with this one.', { code: 'INVALID_ACTION' });
-    if (review.status !== 'waiting') throw new HttpError(409, 'Someone already decided this one.', { code: 'ALREADY_DECIDED' });
+    if (review.status !== 'waiting') throw new HttpError(409, await reviewModel.decision(client, review, user.id), { code: 'ALREADY_DECIDED' });
     if (review.kind === 'held' && action === 'refuse' && !note) {
       throw new HttpError(400, 'Say why this record is not saved.', { code: 'NOTE_REQUIRED' });
     }
@@ -412,11 +424,12 @@ async function decide(id, { action, note, pack_size, dates }, user) {
       if (barcode.pack_size !== pack_size) await barcodeModel.setPackSize(client, barcode.id, pack_size);
     }
     if (action === 'approve') return void await writeOff(client, review, user.id, note);
+    if (review.kind === 'separate_delivery' && action === 'refuse') await undoIn(client, user, 'stock_in', String(review.order_id), note);
     let applied;
     if (action === 'apply') {
       const raw = review.details.record && typeof review.details.record === 'object' ? review.details.record : {};
       applied = await apply(client, {
-        user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, now: review.created_at, made_at: review.made_at,
+        user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, override_reason, now: review.created_at, made_at: review.made_at,
         picked: 'picked' in review.details && { picked: review.details.picked, picked_name: review.details.picked_name },
         rest_of: review.details.rest_of,
         sent_by: review.details.sent_by && { id: review.details.sent_by, full_name: review.details.sent_by_name },
@@ -424,11 +437,11 @@ async function decide(id, { action, note, pack_size, dates }, user) {
       applied.sent_by = review.details.sent_by_name;
       applied.maker = { user_id: review.user_id, device_id: review.device_id };
     }
-    await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id, back: applied?.back });
+    await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id, transfer_id: applied?.after?.transfer_id, back: applied?.back });
     return applied;
   });
   void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size, ...(dates?.length && { dates }) });
-  if (['approve', 'apply'].includes(action)) notificationService.requestScan();
+  if (action !== 'checked') notificationService.requestScan();
   if (!result) return undefined;
   const { after, record, reviews, left_out, back, maker } = result;
   if (after) {

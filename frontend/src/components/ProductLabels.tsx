@@ -15,13 +15,13 @@ import { toast } from '@/components/Toast';
 import type { ProductDetails } from '@/pages/ProductPage';
 
 /** GET /api/labels */
-type Label = StockLabel & { id: number; location_name: string | null };
+type Label = StockLabel & { id: number; location_name: string | null; going_to: string | null };
 type Product = Pick<ProductDetails, 'id' | 'track_expiry' | 'barcodes'> & Partial<Pick<ProductDetails, 'levels'>>;
 /** GET /api/batches */
 type Lot = { id: number; product_id: number; batch_no: string; quantity: number; expiry_date: string | null };
 
 const SHOWN = 10;
-const STATE: Record<Label['status'], [string, Tone]> = { printed: ['Not received yet', 'neutral'], in_stock: ['In stock', 'ok'], empty: ['Empty', 'neutral'], void: ['Cancelled', 'neutral'] };
+const STATE: Record<Label['status'], [string, Tone]> = { printed: ['Not received yet', 'neutral'], in_stock: ['In stock', 'ok'], in_transit: ['On its way', 'neutral'], empty: ['Empty', 'neutral'], void: ['Cancelled', 'neutral'] };
 
 /** The QR labels for the boxes of one product: print them, see where each box is, and cancel one. */
 export default function ProductLabels({ product }: { product: Product }) {
@@ -58,7 +58,7 @@ export default function ProductLabels({ product }: { product: Product }) {
           <li key={l.id}>
             <div>
               <span className="mono">{l.code}</span>
-              <div className="sub">{[l.status === 'in_stock' || l.status === 'empty' ? `${l.pieces_left} of ${l.pieces} left` : `${l.pieces} pieces`, l.location_name, l.lot && `lot ${l.lot}`, l.expiry && `expires ${fmtDay(l.expiry)}`].filter(Boolean).join(' · ')}</div>
+              <div className="sub">{[l.status !== 'printed' && l.status !== 'void' ? `${l.pieces_left} of ${l.pieces} left` : `${l.pieces} pieces`, l.going_to ? `${l.location_name} → ${l.going_to}` : l.location_name, l.lot && `lot ${l.lot}`, l.expiry && `expires ${fmtDay(l.expiry)}`].filter(Boolean).join(' · ')}</div>
             </div>
             <StatusBadge tone={STATE[l.status][1]}>{STATE[l.status][0]}</StatusBadge>
             {l.status === 'in_stock' && <button type="button" className="btn btn-ghost" disabled={!online || busy} aria-label={`Print label ${l.code} again`} onClick={() => printAgain([l])}>Print</button>}

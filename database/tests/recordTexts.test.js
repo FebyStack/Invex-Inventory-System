@@ -60,6 +60,18 @@ test('after an undo it is said what stays, and which product came back', () => {
   assert.match(texts.undoneText({ saved_later: [], back: ['ITEM'] }), /ITEM was deleted\. It is back in Products/);
 });
 
+test('a transfer is counted once: a second count, or what was left out of the first, cannot be applied', () => {
+  const held = (kind, reason, more) => ({ reason, details: { kind, items: [{ name: 'Gloves', quantity: 2 }], ...more } });
+  for (const reason of ['already_received', 'already_reversed']) {
+    assert.equal(texts.canApply(held('transfer_receive', reason)), false, reason);
+    assert.equal(texts.canApply(held('transfer_send', reason)), true, reason); // then it goes without its request
+  }
+  assert.equal(texts.canApply(held('transfer_receive', 'invalid_item', { partly: true })), false);
+  assert.equal(texts.canApply(held('transfer_send', 'invalid_item', { partly: true })), true);
+  for (const reason of ['same_person', 'transfer_not_found', 'transfer_cancelled']) assert.equal(texts.canApply(held('transfer_receive', reason)), true, reason);
+  assert.equal(texts.canApply(held('transfer_receive', 'transfer_not_found'), { code: 'ALREADY_RECEIVED' }), false); // as the last try answered
+});
+
 test('the name of a field stands in a sentence without the signs around it', () => {
   for (const [label, name] of [['Unit price (₱)', 'Unit price'], ['Name *', 'Name'], ['Reason:', 'Reason'], ['How many have this date?', 'How many have this date'], ['Low level', 'Low level'], ['', '']]) {
     assert.equal(texts.labelText(label), name);

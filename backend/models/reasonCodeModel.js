@@ -4,7 +4,6 @@ const { query } = require('../src/config/db');
  * Get all active reason codes. Optionally filter by adjustment type:
  *   - INCREASE  → returns codes with adjustment_type IN ('INCREASE', 'BOTH')
  *   - DECREASE  → returns codes with adjustment_type IN ('DECREASE', 'BOTH')
- *   - TRANSFER  → transfers decrement the source, so returns DECREASE-compatible codes
  */
 const getAll = async ({ type } = {}) => {
   let sql = `SELECT id, code, description, adjustment_type, created_at
@@ -12,10 +11,9 @@ const getAll = async ({ type } = {}) => {
              WHERE is_deleted = FALSE`;
   const values = [];
 
-  const normalized = type === 'TRANSFER' ? 'DECREASE' : type;
-  if (normalized === 'INCREASE' || normalized === 'DECREASE') {
+  if (type === 'INCREASE' || type === 'DECREASE') {
     sql += ` AND adjustment_type IN ($1, 'BOTH')`;
-    values.push(normalized);
+    values.push(type);
   }
 
   sql += ` ORDER BY code`;

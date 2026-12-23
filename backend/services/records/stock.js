@@ -1,4 +1,4 @@
-// What stock in and stock out share: reading the items, the stock of one site by lot, and saving the order.
+// What the kinds of record share: reading the items, the stock of one site by lot, moving pieces and saving an order.
 const { HttpError } = require('../../src/utils/transaction');
 const { toId } = require('../../src/utils/ids');
 const { parseCode } = require('../../src/utils/barcode');
@@ -22,10 +22,11 @@ const readText = (value, max, what, item) => {
 
 /**
  * The items of a record; `more(raw, item)` reads the fields of one kind. The same item twice is added up. With `boxes` an item
- * with a label is that whole box: its quantity is not read (0), and the same one twice stays two items.
+ * with a label is that whole box: its quantity is not read (0), and the same one twice stays two items. With `none` there may
+ * be no items.
  */
-function readItems(data, more, { boxes = false } = {}) {
-  if (!Array.isArray(data?.items) || !data.items.length) throw invalid('Add at least one item.');
+function readItems(data, more = () => ({}), { boxes = false, none = false } = {}) {
+  if (!Array.isArray(data?.items) || (!data.items.length && !none)) throw invalid('Add at least one item.');
   if (data.items.length > MAX_ITEMS) throw invalid(`Save at most ${MAX_ITEMS} items at a time.`);
   const items = new Map();
   let total = 0;
@@ -103,6 +104,8 @@ async function openLabels(client, items) {
 }
 const labelError = ({ item, product_id, label_code }, code, message, extra) => new HttpError(409, message, { code, item, product_id, label_code, ...extra });
 
+const onItsWay = (line) => labelError(line, 'LABEL_IN_TRANSIT', `This box is on its way to ${line.label.going_to}.`, { location_name: line.label.going_to });
+
 /** Somebody said how many are inside this barcode: an admin compares it with the box. */
 const packSizeReview = (product_id, { id, code }, pack_size) => ({ kind: 'pack_size', product_id, details: { barcode_id: id, code, pack_size } });
 
@@ -167,6 +170,21 @@ const pieces = (lots) => lots.reduce((sum, lot) => sum + lot.quantity, 0);
 const lotsNamed = (product, name) => product.lots.filter((l) => l.lot?.toLowerCase() === name.toLowerCase())
   .sort((a, b) => (b.lot === name) - (a.lot === name));
 
+/** Moves pieces in (sign 1) or out (-1) of one site, and of their lots. `lines`: [{ product_id, batch_id, quantity }]. */
+async function movePieces(client, lines, locationId, sign) {
+  const json = JSON.stringify(lines);
+  await client.query(
+    `UPDATE invex.product_stock s SET quantity = s.quantity + $3 * x.quantity, last_updated = CURRENT_TIMESTAMP
+       FROM (SELECT product_id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS l(product_id int, quantity int)
+              GROUP BY 1) x
+      WHERE s.product_id = x.product_id AND s.location_id = $2 AND x.quantity > 0`, [json, locationId, sign]);
+  await client.query(
+    `UPDATE invex.product_batches b SET quantity = b.quantity + $2 * x.quantity
+       FROM (SELECT batch_id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS l(batch_id int, quantity int)
+              GROUP BY 1) x
+      WHERE b.id = x.batch_id`, [json, sign]);
+}
+
 /**
  * Saves one IN or OUT order with its lines and moves the stock and the lots with it. The caller holds the stock rows
  * (openStock). `lines`: [{ product_id, batch_id, label_id, quantity, short }]. Returns { id, reference_no }.
@@ -184,24 +202,13 @@ async function saveOrder(client, type, { user, record, mode, stock, lines }) {
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz::timestamp, $10::timestamptz, $11)`,
     [id, type, ...sites, user.id, user.device?.id, reference_no, record.data.reason, record.data.note, record.made_at, mode !== 'live']);
 
-  const json = JSON.stringify(lines);
   await client.query(
     `INSERT INTO invex.order_items (order_id, product_id, batch_id, label_id, quantity, short_quantity, unit_price)
      SELECT $1, x.product_id, x.batch_id, x.label_id, x.quantity, x.short, p.unit_price
        FROM ROWS FROM (jsonb_to_recordset($2::jsonb) AS (product_id int, batch_id int, label_id int, quantity int, short int)) WITH ORDINALITY
             AS x(product_id, batch_id, label_id, quantity, short, n)
-       JOIN invex.products p ON p.id = x.product_id ORDER BY x.n`, [id, json]);
-  const sign = type === 'IN' ? 1 : -1;
-  await client.query(
-    `UPDATE invex.product_stock s SET quantity = s.quantity + $3 * x.quantity, last_updated = CURRENT_TIMESTAMP
-       FROM (SELECT product_id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS l(product_id int, quantity int)
-              GROUP BY 1) x
-      WHERE s.product_id = x.product_id AND s.location_id = $2 AND x.quantity > 0`, [json, record.location_id, sign]);
-  await client.query(
-    `UPDATE invex.product_batches b SET quantity = b.quantity + $2 * x.quantity
-       FROM (SELECT batch_id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS l(batch_id int, quantity int)
-              GROUP BY 1) x
-      WHERE b.id = x.batch_id`, [json, sign]);
+       JOIN invex.products p ON p.id = x.product_id ORDER BY x.n`, [id, JSON.stringify(lines)]);
+  await movePieces(client, lines, record.location_id, type === 'IN' ? 1 : -1);
   return { id, reference_no };
 }
 
@@ -211,4 +218,7 @@ const showDate = (ymd) => (ymd ? new Date(`${ymd}T00:00:00Z`)
 
 const shown = ({ lot, expiry, quantity }) => ({ lot, expiry, quantity });
 
-module.exports = { MAX_QUANTITY, invalid, tooMany, readText, readItems, openStock, openLabels, labelError, packSizeReview, readCodes, pieces, lotsNamed, saveOrder, showDate, shown };
+module.exports = {
+  MAX_QUANTITY, invalid, tooMany, readText, readItems, openStock, openLabels, labelError, onItsWay, packSizeReview, readCodes, pieces, lotsNamed, movePieces, saveOrder,
+  showDate, shown,
+};

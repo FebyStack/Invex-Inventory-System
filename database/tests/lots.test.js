@@ -211,22 +211,26 @@ test('nothing else changes a lot by hand', async () => {
 
 // ---- a transfer ----
 
-const move = (id, quantity, { from = ids.storeA, to = ids.storeB, ...more } = {}) => t.call(admin, 'POST', '/transfers',
-  { product_id: id, from_location_id: from, to_location_id: to, quantity, ...more });
+/** Sends pieces to another site, where somebody else receives all of them. Returns the refusal, or how they were received. */
+const move = async (id, quantity, { from = ids.storeA, to = ids.storeB, ...more } = {}) => {
+  const [sender, receiver] = from === ids.storeA ? [staff, admin] : [admin, staff];
+  const sent = await send('transfer_send', { to_location_id: to, items: [{ product_id: id, quantity, ...more }] }, { by: sender, location_id: from });
+  return sent.status !== 'saved' ? sent
+    : send('transfer_receive', { transfer_id: sent.record.id, items: [{ product_id: id, quantity }] }, { by: receiver, location_id: to });
+};
 
 test('a transfer keeps the date of every piece: another date is another lot', async () => {
   const id = await product([['L1', 40, 6], ['L2', 50, 2], ['No date', null, 1]]);
   await setStock(t.db, id, ids.storeB, 1);
   await addLot(id, ids.storeB, 'l1', 300, 1);
   await addLot(id, ids.storeB, 'L2', 400, 0);
-  ok(await move(id, 4), 201);
+  assert.equal((await move(id, 4)).status, 'saved');
   assert.deepEqual(await lots(id, ids.storeB), { l1: [day(300), 1], L2: [day(400), 0], [`L1 (${day(40)})`]: [day(40), 4] });
-  // The same change by hand, on the Adjustments page: again to the lot with that date; an empty lot takes the date.
-  ok(await t.call(admin, 'POST', '/adjustments', { product_id: id, location_id: ids.storeA, to_location_id: ids.storeB, adjustment_type: 'TRANSFER',
-    quantity_change: 5, reason_code_id: reason.TRANSFER }), 201);
+  // Again to the lot with that date; an empty lot takes the date.
+  assert.equal((await move(id, 5)).status, 'saved');
   assert.deepEqual(await lots(id, ids.storeB), { l1: [day(300), 1], L2: [day(50), 2], [`L1 (${day(40)})`]: [day(40), 6], 'No date': [null, 1] });
   // Back where the name is free or its own, it has its own name again.
-  ok(await move(id, 6, { from: ids.storeB, to: ids.storeA, batch_id: await lotId(id, `L1 (${day(40)})`, ids.storeB) }), 201);
+  assert.equal((await move(id, 6, { from: ids.storeB, to: ids.storeA, batch_id: await lotId(id, `L1 (${day(40)})`, ids.storeB) })).status, 'saved');
   assert.deepEqual(await lots(id), { L1: [day(40), 6], L2: [day(50), 0], 'No date': [null, 0] });
   // Stock in finds it there under the name it got.
   await t.db.query('UPDATE invex.product_batches SET batch_no = $2 WHERE id = $1', [await lotId(id, 'L1'), `L1 (${day(40)})`]);
@@ -237,21 +241,22 @@ test('a transfer keeps the date of every piece: another date is another lot', as
   assert.deepEqual((await lots(id))[`L1 (${day(40)})`], [day(40), 7]);
 });
 
-test('expired pieces do not go to another site, and the page says why', async () => {
+test('expired pieces do not go to another site, and the answer says why', async () => {
   const id = await product([['OLD', -3, 6], ['TODAY', 0, 2]]);
   const [old, start] = [await lotId(id, 'OLD'), await lots(id)];
-  refused(await move(id, 1, { batch_id: old }), 400, new RegExp(`^Lot OLD expired on ${words(day(-3))}\\. .*Stock out, reason Expired`));
-  refused(await move(id, 3), 400, /^Only 2 of these can go to another site: the others have expired\. .*Stock out/);
+  const no = (r, code, message) => { assert.deepEqual([r.status, r.code], ['refused', code]); assert.match(r.message, message); };
+  no(await move(id, 1, { batch_id: old }), 'EXPIRED_LOT', new RegExp(`^Lot OLD of .* expired on ${words(day(-3))}\\.`));
+  no(await move(id, 3), 'NOT_ENOUGH', /^Only 2 left/);
   assert.deepEqual([await lots(id), await lots(id, ids.storeB)], [start, {}]);
-  ok(await move(id, 2), 201);
+  assert.equal((await move(id, 2)).status, 'saved');
   assert.deepEqual([await lots(id), await lots(id, ids.storeB)], [{ OLD: [day(-3), 6], TODAY: [day(0), 0] }, { TODAY: [day(0), 2] }]);
-  refused(await move(id, 1), 400, /^None of these can go to another site: they have expired\./);
+  no(await move(id, 1), 'EXPIRED_LOT', /^Only expired stock of .* is left: lot OLD/);
   // Written off here, they still can be.
   ok(await t.call(admin, 'POST', '/adjustments', { product_id: id, location_id: ids.storeA, adjustment_type: 'DECREASE', quantity_change: 6, reason_code_id: reason.EXPIRED }), 201);
   assert.equal((await lots(id)).OLD[1], 0);
   // Without tracking nobody looks at the date.
   const free = await product([['OLD', -3, 6]], { tracked: false });
-  ok(await move(free, 1, { batch_id: await lotId(free, 'OLD') }), 201);
+  assert.equal((await move(free, 1, { batch_id: await lotId(free, 'OLD') })).status, 'saved');
 });
 
 // ---- adding pieces by hand ----
@@ -293,11 +298,10 @@ test('pieces an admin takes off by hand come from the lot the admin says, and no
   refused(r, 409, /Lot NEW has only 16 /);
   assert.equal(r.body.code, 'NOT_ENOUGH');
   assert.deepEqual(await lots(id), { OLD: [day(10), 5], NEW: [day(200), 16] });
-  // To another site the same, on both ways there.
-  const away = { product_id: id, quantity: 17, batch_id, from_location_id: ids.storeA, to_location_id: ids.storeB };
-  refused(await t.call(admin, 'POST', '/transfers', away), 409, /Lot NEW has only 16 /);
-  refused(await take(17, { batch_id, adjustment_type: 'TRANSFER', to_location_id: ids.storeB, reason_code_id: reason.TRANSFER }), 409, /Lot NEW has only 16 /);
-  assert.deepEqual([await lots(id), await lots(id, ids.storeB)], [{ OLD: [day(10), 5], NEW: [day(200), 16] }, {}]);
+  // To another site the same.
+  const away = await send('transfer_send', { to_location_id: ids.storeB, items: [{ product_id: id, quantity: 17, batch_id }] });
+  assert.deepEqual([away.status, away.code, away.left], ['refused', 'NOT_ENOUGH', 16]);
+  assert.deepEqual(await lots(id), { OLD: [day(10), 5], NEW: [day(200), 16] });
   ok(await take(2), 201); // the app of before names no lot: what expires first
   assert.deepEqual(await lots(id), { OLD: [day(10), 3], NEW: [day(200), 16] });
 });

@@ -107,6 +107,7 @@ export default function RestockPage() {
                       <StatusBadge tone={STATE[r.state][1]}>{STATE[r.state][0]}</StatusBadge>
                       {r.expected_date && <div className="sub">Expected {fmtDay(r.expected_date)}{r.state === 'late' && ', not here yet'}{r.ordered_by && `. Ordered by ${r.ordered_by}`}</div>}
                       {!!r.received && <div className="sub">{r.received} of {r.ordered} arrived</div>}
+                      {r.transfers.map((t) => <div className="sub" key={t.id}>{online ? <Link to={`/transfers/${t.id}`} className="link">On its way from {t.from.name}</Link> : `On its way from ${t.from.name}`}</div>)}
                     </div></td>
                     {actions && (
                       <td className="restock-actions" onClick={(e) => { lastRow.current = e.currentTarget.closest('tr'); }}>

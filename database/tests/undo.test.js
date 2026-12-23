@@ -78,7 +78,7 @@ const adjust = async (body) => {
   const { id } = await one(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`);
   const r = await t.call(admin, 'POST', '/adjustments', { location_id: ids.storeA, reason_code_id: id, ...body });
   assert.equal(r.status, 201, r.text);
-  return { kind: body.adjustment_type === 'TRANSFER' ? 'transfer' : 'correction', id: body.adjustment_type === 'TRANSFER' ? `adjustment-${r.body.data.id}` : String(r.body.data.id) };
+  return { kind: 'correction', id: String(r.body.data.id) };
 };
 const reviewId = async (key, kind = 'write_off') => (await one('SELECT id FROM invex.stock_reviews WHERE submission_id = $1 AND kind = $2 ORDER BY id LIMIT 1', [key, kind])).id;
 const decide = async (id, action, body) => { const r = await t.call(admin, 'POST', `/reviews/${id}/decide`, { action, ...body }); assert.equal(r.status, 200, r.text); };
@@ -460,13 +460,16 @@ test('the list: every kind, newest first, with who, where, what and on which dev
   const used = await sync('stock_out', { reason: 'other', note: 'Training', items: [{ product_id: id, quantity: 2 }] });
   const waste = await out([{ product_id: id, quantity: 3 }], {}, 'damaged');
   const fix = await adjust({ product_id: id, adjustment_type: 'DECREASE', quantity_change: 1, notes: 'Shelf count' });
-  const move = await adjust({ product_id: id, adjustment_type: 'TRANSFER', quantity_change: 4, to_location_id: ids.storeB });
-  const sent = await t.call(admin, 'POST', '/transfers', { product_id: id, from_location_id: ids.storeA, to_location_id: ids.storeB, quantity: 5 });
-  assert.equal(sent.status, 201, sent.text);
+  // Transfers as they were saved before migration 025, both ways: they can still be read.
+  const { id: adjusted } = await one(`INSERT INTO invex.stock_adjustments (product_id, location_id, to_location_id, adjustment_type, quantity_change, reason_code_id, user_id, adjustment_date)
+    VALUES ($1, $2, $3, 'TRANSFER', 4, (SELECT id FROM invex.reason_codes WHERE code = 'TRANSFER'), $4, now()) RETURNING id`, [id, ids.storeA, ids.storeB, ids.admin]);
+  const move = { kind: 'transfer', id: `adjustment-${adjusted}` };
+  const { id: logged } = await one(`INSERT INTO invex.location_transfer_logs (product_id, from_location_id, to_location_id, quantity, transferred_by, transferred_at)
+    VALUES ($1, $2, $3, 5, $4, now() + interval '1 second') RETURNING id`, [id, ids.storeA, ids.storeB, ids.admin]);
 
   const { data, total } = await list('?limit=6');
   assert.ok(total >= 6);
-  assert.deepEqual(data.map((r) => [r.kind, r.id]), [['transfer', `log-${sent.body.data.id}`], ['transfer', move.id], ['correction', fix.id], ['write_off', waste.sent.id],
+  assert.deepEqual(data.map((r) => [r.kind, r.id]), [['transfer', `log-${logged}`], ['transfer', move.id], ['correction', fix.id], ['write_off', waste.sent.id],
     ['stock_out', String(used.record.id)], ['stock_in', String(inn.record.id)]]);
   const { at, made_at, reference_no, ...row } = data[4];
   assert.ok(Date.parse(at) && Date.parse(made_at) && /^OUT-/.test(reference_no));
@@ -474,7 +477,7 @@ test('the list: every kind, newest first, with who, where, what and on which dev
     kind: 'stock_out', id: String(used.record.id), location_id: ids.storeA, location_name: 'Store A', to_location_id: null, to_location_name: null,
     by: 'ana', by_id: staffId, picked_by: null, sent_by: null, device: null, reason: 'other', note: 'Training',
     items: [{ product_id: id, product_name: `${name} 5 mg`, sku, quantity: 2, short: 0, lot: 'A', expiry, label_code: null }],
-    not_saved: [], saved_later: [], status: 'saved', undone_by: null, undone_at: null, undo_reason: null, can_undo: true });
+    transfer_id: null, not_saved: [], saved_later: [], status: 'saved', undone_by: null, undone_at: null, undo_reason: null, can_undo: true });
   assert.deepEqual([data[0].to_location_name, data[0].items[0].quantity, data[0].can_undo, data[1].to_location_id], ['Store B', 5, false, ids.storeB]);
   assert.deepEqual([data[2].by, data[2].note, data[2].items[0].quantity, data[2].items[0].lot], ['manager', 'Shelf count', -1, 'A']);
   assert.doesNotMatch(JSON.stringify(data), /price|cost|supplier/);

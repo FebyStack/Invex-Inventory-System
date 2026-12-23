@@ -67,7 +67,6 @@ exports.createAdjustment = async (req, res, next) => {
   try {
     const { product_id: rawProduct, batch_id: rawBatch, adjustment_type, quantity_change, reason_code_id: rawReason, notes } = req.body;
     const location_id = siteId(req.body.location_id);
-    const to_location_id = siteId(req.body.to_location_id);
 
     // --- Validation ---
     if (!rawProduct || !location_id || !adjustment_type || !quantity_change || !rawReason) {
@@ -80,26 +79,11 @@ exports.createAdjustment = async (req, res, next) => {
     if (!stockModel.ADJUSTMENT_TYPES.includes(adjustment_type)) {
       return res.status(400).json({
         success: false,
-        message: 'adjustment_type must be INCREASE, DECREASE, or TRANSFER.',
+        message: 'adjustment_type must be INCREASE or DECREASE.',
       });
     }
 
-    if (adjustment_type === 'TRANSFER' && !to_location_id) {
-      return res.status(400).json({
-        success: false,
-        message: 'to_location_id is required for transfers.',
-      });
-    }
-
-    if (adjustment_type === 'TRANSFER' && location_id === to_location_id) {
-      return res.status(400).json({
-        success: false,
-        message: 'Source and destination sites must be different.',
-      });
-    }
-
-    // Without `sites.all` people adjust their own site. A TRANSFER moves stock out of location_id, so that side must
-    // be theirs; the destination may be any site.
+    // Without `sites.all` people adjust their own site.
     if (!scopeLocation(req, res, location_id)) return;
 
     const product_id = requireId(rawProduct, 'product');
@@ -129,14 +113,13 @@ exports.createAdjustment = async (req, res, next) => {
 
     // sp_adjust_stock saves the adjustment, moves the stock and keeps the batches in step, in one transaction.
     // The saved row and the product name (for the log) are read after.
-    const toLocation = adjustment_type === 'TRANSFER' ? to_location_id : null;
-    const params = [product_id, location_id, adjustment_type, qty, reason_code_id, req.user.id, notes || null, batch_id, toLocation, null];
+    const params = [product_id, location_id, adjustment_type, qty, reason_code_id, req.user.id, notes || null, batch_id, null];
     const { adjustment, productName } = await callProcedure(
       'sp_adjust_stock',
       params,
       {
         before: async (client) => {
-          await stockModel.lockStock(client, [product_id], [location_id, toLocation].filter(Boolean));
+          await stockModel.lockStock(client, [product_id], [location_id]);
           if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, location_id, adjustment_type === 'INCREASE' ? 0 : qty);
           else if (adjustment_type === 'INCREASE') params[7] = await lotToFill(client, product_id, location_id, req.body.lot?.trim(), expiry);
         },
@@ -152,7 +135,6 @@ exports.createAdjustment = async (req, res, next) => {
       product_id,
       product_name: productName,
       location_id,
-      to_location_id: adjustment_type === 'TRANSFER' ? to_location_id : null,
       quantity_change: qty,
       reason: reasonCode.code,
     });

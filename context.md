@@ -61,11 +61,13 @@ did what.
 
 | Capability | staff | admin | super_admin |
 | --- | --- | --- | --- |
-| `stock.move`: stock in, stock out, transfers, scanning, their own PIN, saying how many are in a pack | own site | yes | no |
+| `stock.move`: stock in, stock out, scanning, their own PIN, saying how many are in a pack | own site | yes | no |
+| `transfers.move`: ask for, send, decline and receive transfers, say that a cancelled one is back | own site | yes | no |
+| `transfers.manage`: cancel a transfer, decide about missing pieces, take one back, receive what they sent themselves (with a reason) | no | yes | no |
 | `stock.correct`: adjustments, changing the date of a lot | no | yes | no |
 | `records.view` | own site | yes | yes |
 | `records.undo.own`: undo what they made themselves, for 5 minutes | yes | no | no |
-| `records.undo`: undo any record, at any time; delete a transfer log entry | no | yes | yes, with a reason |
+| `records.undo`: undo any record, at any time | no | yes | yes, with a reason |
 | `restock.order`: say that an item was ordered, or cancel that | no | yes | no |
 | `restock.alerts`: get the hourly restock message | own site | yes | no |
 | `reviews.decide`: write-offs, held records and the rest of the review list | no | yes | no |
@@ -132,16 +134,17 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 | `product_stock` | quantity of one product at one site, never below 0, with that site's `low_level` and `fill_level`. No row: never stocked there |
 | `restock_orders`, `restock_receipts` | what an admin marked as ordered, and which stock in brought how much of it. `open_restock_orders` (a view) is what is still waited for |
 | `restock_sends` | one row per site and hour: the hourly message was sent, or there was nothing to say |
-| `box_labels` | one row per printed box label: `code`, `pieces`, `pieces_left`, `status` (printed, in_stock, empty, void) |
+| `box_labels` | one row per printed box label: `code`, `pieces`, `pieces_left`, `status` (printed, in_stock, in_transit, empty, void) |
 | `product_batches` | batches (lots) per product and site. `expiry_date` is empty for pieces nobody has entered a date for yet |
 | `orders`, `order_items` | saved stock ins and stock outs, one line per lot (older rows can be transfers). `short_quantity`: pieces taken that Invex did not have |
 | `stock_reviews` | what an admin has to look at: write-offs, held records, and records that did not match the stock |
 | `stock_adjustments` | corrections, each with a reason code |
-| `location_transfer_logs` | transfers |
+| `transfers`, `transfer_items`, `transfer_lots` | transfers: who asked, sent, counted, cancelled and why; one row per product (requested, sent, received, what became of the missing ones); the lots and boxes that travel |
+| `location_transfer_logs` | transfers from before 025, only read |
 | `submissions` | one row per saved form or device record, so sending it twice moves the stock once. `result`: the first answer to a device record |
 | `activity_logs` | what people did, written by the API |
 | `audit_logs` | old and new row as JSON, written only by triggers |
-| `notifications`, `notification_reads` | low-stock, expiry, restock and wrong-PIN alerts, each for one site; who read which |
+| `notifications`, `notification_reads` | low-stock, expiry, restock, transfer and wrong-PIN alerts, each for one site; who read which |
 | `push_subscriptions` | browsers that want push messages, each tied to a session: it is deleted when the session ends |
 | `ask_history`, `forecast_summaries` | Ask Invex questions, saved summaries |
 
@@ -150,7 +153,7 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 
 ## 7. Business rules
 
-- **A deleted site stays empty.** Deleting is refused while accounts, shared devices, stock, open orders or records to review
+- **A deleted site stays empty.** Deleting is refused while accounts, shared devices, stock, open orders, open transfers or records to review
   belong to it. `trg_site_open` refuses whatever arrives after that (400 `INVALID_SITE`), at the same moment too.
 - **Stock never goes below zero.** The column has a CHECK, and stock rows are locked in product order before a change.
 - **One code per product**, the same at every site. Without one, a new product gets the next free `P-00001`.
@@ -172,13 +175,14 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Batches follow the stock.** Stock out takes the lot that expires first and never an expired one, unless the record was
   made offline: then it is saved and an admin looks at it. A product that does not track expiry is never blocked by a date.
 - **Another date is another lot**, called `<name> (<date>)` when the name is taken: in stock in and in `invex.fn_lot_for` (transfers).
-  An empty lot takes the new date. Expired lots do not travel. Every added piece of a product that tracks lots names its lot; when
+  The date of a lot stays: an empty one makes room (`fn_lot_make_room`: hidden as `<name> (<date>)`), and shows again when its pieces come
+  back by an undo or a transfer. Expired lots do not travel. Every added piece of a product that tracks lots names its lot; when
   tracking is switched on, what is in no lot goes to the lot `No date` (`invex.fn_undated_lots`).
 - **The date of a lot** is changed in one place: `PUT /api/batches/:id/expiry`, by an admin, with a reason, in the activity log.
   Pieces without a date can get it in parts; boxes with a label stay with the lot of their label. The page sends the date it showed, so
   nobody overwrites a date they have not seen, and offers to print the labels that show the old date.
 - **Today** is the date in Manila: `(now() AT TIME ZONE 'Asia/Manila')::date`, never `CURRENT_DATE`.
-- **Stock in and stock out** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,
+- **Stock in, stock out and both ends of a transfer** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,
   person and site from the session. `live` records can be refused; earlier ones are saved with a review, or held.
   One item that cannot be saved never holds up the others: only those items are held, in one review, and an admin applies them
   later (also of a deleted product), fills in a missing expiry date, or refuses them. At most 100,000 pieces in one record.
@@ -191,14 +195,29 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   Every page that saves a list does it through `useSaveList.ts`.
 - **Write-offs.** Pieces reported damaged or expired stay in stock until an admin approves; then a stock adjustment takes
   them out. An admin's own are approved at once.
-- **Transfers** happen two ways: `POST /api/transfers` and an adjustment of type TRANSFER.
-  Staff can send only from their own site.
+- **Transfers** (`backend/services/transferService.js`; `transferSend.js` and `transferReceive.js` in `services/records`): `requested` →
+  `in_transit` → `received`, or `short` until an admin decided about every missing piece (found, returned, lost). Also `declined`,
+  `cancelling` → `cancelled`, `reversed`. Sent pieces are at neither site: sender + on the way + receiver + lost is always what there was.
+  Lock order: review, transfer, sites, stock, lots, labels.
+- **The number sent is a secret** for people of the receiving site until their count is saved, also the number asked for and what is said
+  after a cancel. `show` in `transferService.js` hides it; whatever else reads `transfers` or `transfer_items` must do so too
+  (`transferBlind.test.js` walks every route). The count screen shows only the names of the products, to admins too, and asks about each one
+  that was not counted (`frontend/src/lib/transfers.ts`, test `deviceTransfers.test.js`). Admins can count at every site, so they see the
+  number only where they look it up: `GET /transfers/:id/sent` when they press the button, Records and its export, the movement log, the history
+  of a product, the audit log and Ask Invex. No other page may have it; the dashboard leaves it out of Activity (`uncounted`) and of the
+  chart until the count. The same test walks every route as an admin.
+- **Two people per transfer.** Who sent it does not receive it, nobody sends what they asked for, and somebody unknown (a shared device without
+  a PIN that fits) counts as the same person. Only an admin passes, with a reason. Two constraints on `transfers` say the same.
+- **A transfer made offline** is saved as far as it can be; what no longer fits (received or cancelled meanwhile, the same person) is held for
+  an admin. More counted than sent is not added to the stock: review `transfer_difference`.
+- **Stock in of a product that is on its way** asks first (409 `TRANSFER_ON_WAY`, or `comingWith` from the list on the device); a separate delivery gets a review, and refusing that undoes it.
 - **Adjustments** are for admins, and need a reason code whose type is `BOTH` or equals the adjustment type.
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
-  record, stock, lots. Refused when the pieces were used since, or are in another lot since (`LOT_MOVED`: they got a date), and for transfers. The record stays in the list as undone.
-- **Soft delete.** `DELETE` sets `is_deleted`. Deleting a transfer log entry does not move stock. A product is not deleted while a site
-  has pieces of it, an order for it is open, or a review of it waits. The other way round too: when an admin applies a late record,
-  or a record is undone, and a deleted product has pieces then, it is back in Products (`productModel.bringBack`, `RESTORE_PRODUCT` in
+  record, stock, lots. Refused when the pieces were used since, or are in another lot since (`LOT_MOVED`:
+  they got a date). The record stays in the list as undone. A transfer is taken back with `reverse` instead.
+- **Soft delete.** `DELETE` sets `is_deleted`. A product is not deleted while a site has pieces of it, an order for it or a transfer with it
+  is open, or a review of it waits. The other way round too: when an admin applies a late record, a record is undone, or pieces of a transfer
+  arrive or come back, and a deleted product has pieces then (or, after a late sending, on their way), it is back in Products (`productModel.bringBack`, `RESTORE_PRODUCT` in
   the activity log, `back` in the answer), or that is refused because another product has its name or its category is deleted.
 - **Low** means one thing: `fill_level` above 0, and stock minus expired lots at or below `low_level`. `invex.fn_restock` is the only
   place that says so; the restock list, the alerts, the reports and Ask Invex all read it.
@@ -222,8 +241,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   or a key. A message has a number and a link, never a product.
 - **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. A label for a box that is in stock already
   (`in_stock` when it is made) adds nothing, and is refused for more pieces than its lot has without a label. Its row is locked after
-  the stock rows. Taking pieces without scanning the box leaves `pieces_left` as it was. A label counts as the barcode of a
-  controlled product.
+  the stock rows. Taking pieces without scanning the box leaves `pieces_left` as it was, but never above what its lot has. A label counts as the barcode of a
+  controlled product. A box that is sent whole travels (`in_transit`) and works at no site until it is received; from part of a box the pieces
+  travel loose and the label stays.
 - **Alerts.** A scan runs every 15 minutes and after each stock write: what is low, and batches that expire within 7 days. Staff get
   the alerts of their own site. Reading one hides it for that person only.
 

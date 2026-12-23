@@ -103,12 +103,11 @@ test('a key belongs to the user who sent it', async () => {
 });
 
 test('transfers are covered too', async () => {
-  const start = await stockAt(ids.gadget, ids.storeA);
   const key = randomUUID();
-  const body = { product_id: ids.gadget, from_location_id: ids.storeA, to_location_id: ids.storeB, quantity: 1 };
-  assert.equal((await post('/transfers', body, key)).status, 201);
-  assert.equal((await post('/transfers', body, key)).body.duplicate, true);
-  assert.equal(await stockAt(ids.gadget, ids.storeA), start - 1);
+  const body = { from_location_id: ids.storeA, to_location_id: ids.storeB, items: [{ product_id: ids.gadget, quantity: 1 }] };
+  assert.equal((await post('/transfers/request', body, key)).status, 201);
+  assert.equal((await post('/transfers/request', body, key)).body.duplicate, true);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM invex.transfers')).rows[0].n, 1);
 });
 
 test('requests without a key work as before, and a malformed key is refused', async () => {

@@ -285,7 +285,7 @@ exports.deleteProduct = async (req, res, next) => {
   try {
     const id = requireId(req.params.id, 'product');
     // sp_soft_delete_product answers 404 (through the error handler) when the product is missing or already deleted, and 409
-    // while a site has pieces of it, an order is open or something waits to be reviewed.
+    // while a site has pieces of it, an order or a transfer is open or something waits to be reviewed.
     await callProcedure('sp_soft_delete_product', [id, req.user.id]);
 
     // Log activity (fire-and-forget)

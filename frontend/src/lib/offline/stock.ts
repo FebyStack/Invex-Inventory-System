@@ -1,4 +1,4 @@
-import type { Lot, OfflineRecord, RestockOrder, Snapshot, StockLabel, StockProduct } from './db';
+import type { Lot, OfflineRecord, OpenTransfer, RestockOrder, Snapshot, StockLabel, StockProduct } from './db';
 
 // The stock rules the device needs to show the right numbers before a record is sent. The server has the last word.
 
@@ -46,7 +46,7 @@ export function pickLots(product: StockProduct, quantity: number, reason: Reason
   return picked;
 }
 
-type Stock = Pick<Snapshot, 'products' | 'restock_orders' | 'labels'>;
+type Stock = Pick<Snapshot, 'products' | 'restock_orders' | 'labels' | 'transfers'>;
 
 /**
  * `stock` after `records`, in order. Records of a kind or shape this version does not know change nothing.
@@ -55,7 +55,9 @@ type Stock = Pick<Snapshot, 'products' | 'restock_orders' | 'labels'>;
 export function applyRecords<T extends Stock>(stock: T, records: OfflineRecord[], approves: boolean): T {
   const products = new Map<number, StockProduct>();
   const labels = new Map<string, StockLabel>();
+  const gone = new Set<string>(); // labels of boxes that were sent to another site
   let orders: RestockOrder[] | null = null;
+  let transfers: OpenTransfer[] | null = null;
   const productOf = (id: unknown) => {
     const found = products.get(id as number) ?? stock.products.find((p) => p.id === id);
     if (!found) return null;
@@ -80,17 +82,29 @@ export function applyRecords<T extends Stock>(stock: T, records: OfflineRecord[]
     });
   };
 
+  /** Takes a transfer off the list; false when it is not on it. */
+  const close = (id: number) => {
+    const open = transfers ?? stock.transfers;
+    if (!open.some((t) => t.id === id)) return false;
+    transfers = open.filter((t) => t.id !== id);
+    return true;
+  };
+
   for (const { kind, data, made_at } of records) {
     if (!Array.isArray(data?.items)) continue;
+    const counted = kind === 'transfer_receive';
+    if (counted && data.transfer_id && !close(data.transfer_id)) continue; // somebody else received it meanwhile
+    if (kind === 'transfer_send' && data.request_id) close(data.request_id);
     for (const item of data.items) {
       const label = item?.label_code ? labelOf(item.label_code) : null;
       if (item?.label_code && (!label || label.product_id !== item.product_id)) continue; // an admin looks at it
-      if (kind === 'stock_in') {
-        const quantity = label ? label.status === 'printed' && label.pieces : Number(item?.quantity); // a box counts once
+      if (kind === 'stock_in' || counted) {
+        const quantity = label && !counted ? label.status === 'printed' && label.pieces : Number(item?.quantity); // a box counts once
         const product = quantity && quantity > 0 && productOf(item.product_id);
         if (!product) continue;
         product.on_hand += quantity;
-        arrive(product.id, quantity, made_at);
+        if (!counted) arrive(product.id, quantity, made_at);
+        // The server knows the lots of a transfer; until it answers, only those of labelled boxes are known here.
         const expiry = label?.expiry ?? item.expiry;
         let name = expiry ? lotName(label?.lot ?? item.lot, expiry) : null;
         if (name) {
@@ -103,9 +117,9 @@ export function applyRecords<T extends Stock>(stock: T, records: OfflineRecord[]
           if (lot) Object.assign(lot, { expiry, quantity: lot.quantity + quantity });
           else product.lots.push({ id: null, lot: name, expiry, quantity });
         }
-        if (label) Object.assign(label, { status: 'in_stock', pieces_left: quantity, lot: name ?? label.lot, expiry: expiry ?? null });
-      } else if (kind === 'stock_out' && (approves || data.reason === 'used' || data.reason === 'other')) {
-        const quantity = label ? Math.min(Number(item.quantity), label.status === 'in_stock' ? label.pieces_left : 0) : Number(item?.quantity);
+        if (label) Object.assign(label, { status: 'in_stock', pieces: quantity, pieces_left: quantity, lot: name ?? label.lot, expiry: expiry ?? null });
+      } else if (kind === 'transfer_send' || (kind === 'stock_out' && (approves || data.reason === 'used' || data.reason === 'other'))) {
+        const quantity = label ? Math.min(Number(item.quantity), label.status === 'in_stock' ? label.pieces_left! : 0) : Number(item?.quantity);
         const product = quantity > 0 && productOf(item.product_id);
         if (!product) continue;
         product.on_hand = Math.max(0, product.on_hand - quantity);
@@ -113,7 +127,7 @@ export function applyRecords<T extends Stock>(stock: T, records: OfflineRecord[]
         const named = product.lots.find((l) => (item.batch_id ? l.id === item.batch_id : !!from && sameName(l.lot, from)));
         const first = named ? Math.min(named.quantity, quantity) : 0;
         if (named) named.quantity -= first;
-        for (const { lot, quantity: take } of pickLots(product, quantity - first, data.reason)) lot.quantity -= take;
+        for (const { lot, quantity: take } of pickLots(product, quantity - first, data.reason ?? 'used')) lot.quantity -= take;
         // More than that was taken: pieces in no lot, then whatever lots are left.
         let over = product.lots.reduce((sum, l) => sum + l.quantity, 0) - product.on_hand;
         for (const lot of [...product.lots].sort(byExpiry)) {
@@ -121,18 +135,26 @@ export function applyRecords<T extends Stock>(stock: T, records: OfflineRecord[]
           lot.quantity -= take;
           over -= take;
         }
-        if (label && !(label.pieces_left -= quantity)) label.status = 'empty';
+        if (label && !(label.pieces_left! -= quantity)) {
+          label.status = 'empty';
+          if (kind === 'transfer_send') gone.add(label.code); // the whole box travels, and its label with it
+        }
       }
     }
   }
-  if (!products.size) return stock;
+  if (!products.size && !transfers) return stock;
   return {
     ...stock,
     products: stock.products.map((p) => { const c = products.get(p.id); return c ? { ...c, lots: c.lots.filter((lot) => lot.quantity > 0) } : p; }),
-    labels: stock.labels.map((l) => labels.get(l.code) ?? l),
+    labels: stock.labels.filter((l) => !gone.has(l.code)).map((l) => labels.get(l.code) ?? l),
     restock_orders: orders ?? stock.restock_orders,
+    transfers: transfers ?? stock.transfers,
   };
 }
+
+/** The transfers on their way here with one of these products. */
+export const onItsWay = (transfers: OpenTransfer[], product_ids: number[]) =>
+  transfers.filter((t) => t.status === 'in_transit' && t.items.some((i) => product_ids.includes(i.product_id)));
 
 // ---- The restock list, as the server makes it (GET /api/restock) ----
 
@@ -145,6 +167,8 @@ export type RestockRow = Levels & {
   state: 'late' | 'to_order' | 'ordered';
   /** The open order that is expected last: `received` of the `ordered` pieces are here. */
   order_id: number | null; ordered: number | null; received: number | null; expected_date: string | null; ordered_by: string | null;
+  /** On their way here from another site; nobody here knows how much of it. */
+  transfers: Pick<OpenTransfer, 'id' | 'from' | 'sent_at'>[];
 };
 
 /** An order that is still to come, whether its item is on the list or not. */
@@ -162,7 +186,7 @@ export const openOrders = ({ products, restock_orders, site }: Pick<Snapshot, 'p
 export const isLow = ({ low_level, fill_level }: Levels, usable: number) => Number(fill_level) > 0 && usable <= Number(low_level);
 export const expiredOf = (product: StockProduct) => product.lots.filter(isExpired).reduce((sum, l) => sum + l.quantity, 0);
 
-export function restockList({ products, restock_orders, site }: Pick<Snapshot, 'products' | 'restock_orders' | 'site'>): RestockRow[] {
+export function restockList({ products, restock_orders, transfers, site }: Pick<Snapshot, 'products' | 'restock_orders' | 'transfers' | 'site'>): RestockRow[] {
   const order: RestockRow['state'][] = ['late', 'to_order', 'ordered'];
   return products.flatMap((product): RestockRow[] => {
     const expired = expiredOf(product);
@@ -176,12 +200,15 @@ export function restockList({ products, restock_orders, site }: Pick<Snapshot, '
       on_hand: product.on_hand, expired, on_order, amount: Math.max(0, product.fill_level - usable - on_order),
       state: !last ? 'to_order' : last.expected_date >= today() ? 'ordered' : 'late',
       order_id: last?.id ?? null, ordered: last?.quantity ?? null, received: last?.received ?? null, expected_date: last?.expected_date ?? null, ordered_by: null,
+      transfers: onItsWay(transfers, [product.id]).map(({ id, from, sent_at }) => ({ id, from, sent_at })),
     }];
   }).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.product.name.localeCompare(b.product.name));
 }
 
-/** The stock that Invex before labels and levels kept on this device, until the next sync replaces it. */
-export const fromOlder = ({ products, ...rest }: any): Snapshot => ({
-  ...rest, restock_orders: [], labels: [], etag: null,
-  products: products.map(({ low, ...p }: any) => ({ ...p, low_level: low ?? 0, fill_level: 2 * (low ?? 0) })),
-});
+/** The stock that an older Invex (`version` of its database, see db.ts) kept on this device, until the next sync replaces it. */
+export function fromOlder(stock: any, version: number): Snapshot {
+  const now = { ...stock, transfers: [], etag: null };
+  if (version >= 3) return now;
+  // Before labels and levels.
+  return { ...now, restock_orders: [], labels: [], products: stock.products.map(({ low, ...p }: any) => ({ ...p, low_level: low ?? 0, fill_level: 2 * (low ?? 0) })) };
+}

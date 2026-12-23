@@ -45,7 +45,7 @@ const refused = async (token, method, url, body, status = 400) => {
   return r;
 };
 const count = async () => (await t.db.query(`SELECT
-  (SELECT count(*) FROM invex.orders) + (SELECT count(*) FROM invex.stock_adjustments) + (SELECT count(*) FROM invex.location_transfer_logs)
+  (SELECT count(*) FROM invex.orders) + (SELECT count(*) FROM invex.stock_adjustments) + (SELECT count(*) FROM invex.transfers)
   + (SELECT count(*) FROM invex.products) + (SELECT count(*) FROM invex.product_batches) AS rows,
   (SELECT sum(quantity) FROM invex.product_stock) AS units`)).rows[0];
 
@@ -53,7 +53,7 @@ const bodies = () => {
   const { widget: product_id, storeA: a, storeB: b } = t.ids;
   return {
     '/adjustments': { product_id, location_id: a, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: found, batch_id: t.ids.batch },
-    '/transfers': { product_id, from_location_id: a, to_location_id: b, quantity: 1 },
+    '/transfers/request': { from_location_id: a, to_location_id: b, items: [{ product_id, quantity: 1 }] },
     '/products': { name: 'Gauze', category_id, unit_price: 1, photos: photos() },
   };
 };
@@ -69,14 +69,14 @@ test('bad ids and quantities are refused on every write, and nothing is saved', 
       await refused(admin, 'POST', url, body);
     }
   };
-  for (const url of ['/adjustments', '/transfers']) await each(url, (b, v) => { b.product_id = v; }, BAD_IDS);
+  await each('/adjustments', (b, v) => { b.product_id = v; }, BAD_IDS);
+  await each('/transfers/request', (b, v) => { b.items[0].product_id = v; }, BAD_IDS);
   await each('/adjustments', (b, v) => { b.location_id = v; }, BAD_IDS);
   await each('/adjustments', (b, v) => { b.reason_code_id = v; }, BAD_IDS);
   await each('/adjustments', (b, v) => { b.batch_id = v; }, BAD_IDS);
   await each('/adjustments', (b, v) => { b.quantity_change = v; }, [...BAD_QUANTITIES, 0]);
-  await each('/transfers', (b, v) => { b.from_location_id = v; }, BAD_IDS);
-  await each('/transfers', (b, v) => { b.batch_id = v; }, BAD_IDS);
-  await each('/transfers', (b, v) => { b.quantity = v; }, [...BAD_QUANTITIES, 0]);
+  for (const side of ['from', 'to']) await each('/transfers/request', (b, v) => { b[`${side}_location_id`] = v; }, BAD_IDS);
+  await each('/transfers/request', (b, v) => { b.items[0].quantity = v; }, [...BAD_QUANTITIES, 0]);
   await each('/products', (b, v) => { b.category_id = v; }, BAD_IDS);
   await each('/products', (b, v) => { b.supplier_id = v; }, BAD_IDS);
   await each('/products', (b, v) => { b.initial_quantity = v; }, BAD_QUANTITIES);
@@ -134,7 +134,6 @@ test('a batch of another site or another product is refused', async () => {
   const start = await count();
   for (const batch_id of [batchB, gadgetBatch, 999999]) {
     await refused(admin, 'POST', '/adjustments', { ...bodies()['/adjustments'], batch_id });
-    await refused(staff, 'POST', '/transfers', { ...bodies()['/transfers'], batch_id });
   }
   assert.deepEqual(await count(), start);
   const own = await t.call(admin, 'POST', '/adjustments', { ...bodies()['/adjustments'], batch_id: t.ids.batch });

@@ -3,12 +3,15 @@ const { query } = require('../src/config/db');
 // Things an admin has to look at (migration 020). `waiting` until one of these actions decides it:
 //   write_off  pieces reported damaged or expired, still in stock: approve takes them out, refuse leaves them
 //   held       a record that could not be saved: apply tries again, refuse drops it
-//   short, expired_lot, lot_changed, clock, person, no_barcode, other_product, label_used   already saved, with something odd: checked
+//   separate_delivery  a stock in of a product that was also on its way here: accept keeps it, refuse undoes it
+//   short, expired_lot, lot_changed, clock, person, no_barcode, other_product, label_used, transfer_difference   already saved, with
+//              something odd: checked
 //   pack_size  staff said how many are inside a barcode: checked, with another number when it was wrong
 // The record of a review can be undone (recordService): then what still waits becomes `undone`, except a pack_size: that number stays.
 const ACTIONS = {
   write_off: { approve: 'approved', refuse: 'refused' },
   held: { apply: 'approved', refuse: 'refused' },
+  separate_delivery: { accept: 'approved', refuse: 'refused' },
 };
 /** The status `action` gives a review of this kind, or undefined when it does not fit. */
 const statusAfter = (kind, action) => new Map(Object.entries(ACTIONS[kind] || { checked: 'checked' })).get(action);
@@ -16,31 +19,50 @@ const statusAfter = (kind, action) => new Map(Object.entries(ACTIONS[kind] || { 
 const insert = async (client, review) => {
   const { rows: [row] } = await client.query(
     `INSERT INTO invex.stock_reviews
-       (kind, location_id, product_id, batch_id, label_id, order_id, submission_id, quantity, reason, note, user_id, device_id, made_at, details)
-     VALUES ($1, (SELECT id FROM invex.locations WHERE id = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
-    [review.kind, review.location_id, review.product_id, review.batch_id, review.label_id, review.order_id, review.submission_id, review.quantity,
-      review.reason, review.note, review.user_id, review.device_id, review.made_at, JSON.stringify(review.details ?? {})]);
+       (kind, location_id, product_id, batch_id, label_id, order_id, transfer_id, submission_id, quantity, reason, note, user_id, device_id, made_at, details)
+     VALUES ($1, (SELECT id FROM invex.locations WHERE id = $2), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
+    [review.kind, review.location_id, review.product_id, review.batch_id, review.label_id, review.order_id, review.transfer_id, review.submission_id,
+      review.quantity, review.reason, review.note, review.user_id, review.device_id, review.made_at, JSON.stringify(review.details ?? {})]);
   return row;
 };
 
-const lock = async (client, id) =>
-  (await client.query('SELECT * FROM invex.stock_reviews WHERE id = $1 FOR UPDATE', [id])).rows[0];
+/** Locks a review until the transaction ends; the order it is about first, as undo does. */
+const lock = async (client, id) => {
+  await client.query('SELECT 1 FROM invex.orders WHERE id = (SELECT order_id FROM invex.stock_reviews WHERE id = $1) FOR UPDATE', [id]);
+  return (await client.query('SELECT * FROM invex.stock_reviews WHERE id = $1 FOR UPDATE', [id])).rows[0];
+};
+
+// What was done, as "<who> already …" goes on.
+const DID = {
+  write_off: { approved: 'approved this write-off', refused: 'refused this write-off' },
+  held: { approved: 'applied this record', refused: 'refused this record' },
+  separate_delivery: { approved: 'accepted this delivery', refused: 'refused this delivery' },
+};
+/** Who decided a review and how, in words, for `userId`, who came second. */
+const decision = async (client, { kind, status, decided_by, decision_note }, userId) => {
+  const { rows: [who] } = await client.query(`SELECT COALESCE(NULLIF(full_name, ''), username) AS name FROM invex.users WHERE id = $1`, [decided_by]);
+  const did = status === 'undone' ? 'undid this record' : DID[kind]?.[status] ?? 'marked this as checked';
+  return `${decided_by === userId ? 'You' : who?.name ?? 'Someone'} already ${did}.${decision_note ? ` ${status === 'checked' ? 'Note' : 'Reason'}: ${decision_note}` : ''}`;
+};
 
 /** `back`: the names of deleted products that this brought back (productModel.bringBack). */
-const decide = (client, id, { status, user_id, note = null, adjustment_id = null, order_id = null, back }) => client.query(
-  `UPDATE invex.stock_reviews SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4,
-          adjustment_id = COALESCE($5, adjustment_id), order_id = COALESCE($6, order_id), details = details || $7::jsonb WHERE id = $1`,
-  [id, status, user_id, note, adjustment_id, order_id, JSON.stringify(back ? { back } : {})]);
+const decide = (client, id, { status, user_id, note = null, adjustment_id = null, order_id = null, transfer_id = null, back }) => client.query(
+  `UPDATE invex.stock_reviews SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4, adjustment_id = COALESCE($5, adjustment_id),
+          order_id = COALESCE($6, order_id), transfer_id = COALESCE($7, transfer_id), details = details || $8::jsonb WHERE id = $1`,
+  [id, status, user_id, note, adjustment_id, order_id, transfer_id, JSON.stringify(back ? { back } : {})]);
 
-// The names of the deleted products of a held record that will have pieces once it is applied, so that they come back.
+// The names of the deleted products of a held record that will have pieces once it is applied, so that they come back: of a sending
+// all, because those are on their way, and of a count those that were sent.
 const COMES_BACK = `SELECT jsonb_agg(invex.fn_product_label(p.name, p.strength) ORDER BY p.id) FROM invex.products p
     JOIN (SELECT (i ->> 'product_id')::int AS id, sum((i ->> 'quantity')::bigint) AS asked FROM jsonb_array_elements(r.details -> 'items') i GROUP BY 1) t ON t.id = p.id
     LEFT JOIN invex.product_stock ps ON ps.product_id = p.id AND ps.location_id = r.location_id
-   WHERE p.is_deleted AND (r.details ->> 'kind' = 'stock_in' OR ps.quantity > t.asked)`;
+   WHERE p.is_deleted AND CASE r.details ->> 'kind' WHEN 'stock_in' THEN TRUE WHEN 'transfer_send' THEN TRUE
+     WHEN 'transfer_receive' THEN EXISTS (SELECT 1 FROM invex.transfer_items i WHERE i.transfer_id = r.transfer_id AND i.product_id = p.id AND i.sent > 0)
+     ELSE ps.quantity > t.asked END`;
 // `record` is what the device sent, unchecked: it never leaves the server. `pack_size` is the number the barcode has now.
 const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku,
          p.unit_of_measure, b.batch_no AS lot, b.expiry_date::text AS expiry, x.code AS label_code, r.quantity, r.reason, r.note, r.order_id,
-         o.reference_no, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, r.device_id, v.name AS device,
+         o.reference_no, r.transfer_id, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, r.device_id, v.name AS device,
          r.made_at, r.created_at, r.decided_by, COALESCE(NULLIF(d.full_name, ''), d.username) AS decided_by_name, r.decided_at,
          r.decision_note, c.pack_size, r.details - 'record' AS details,
          CASE WHEN r.kind = 'held' AND r.status = 'waiting' THEN (${COMES_BACK}) END AS comes_back
@@ -92,4 +114,4 @@ const leftBy = async ({ id, device }, records) => (await query(
             WHERE s.request_hash IS DISTINCT FROM r.hash AND (s.key IS NULL OR o.request_hash IS DISTINCT FROM r.hash)) AS new`,
   [id == null ? null : String(id), device?.name ?? null, ...['key', 'other', 'hash'].map((k) => records.map((r) => r[k]))])).rows[0];
 
-module.exports = { statusAfter, insert, lock, decide, get, count, list, refuseHeld, leftBy };
+module.exports = { statusAfter, insert, lock, decision, decide, get, count, list, refuseHeld, leftBy };

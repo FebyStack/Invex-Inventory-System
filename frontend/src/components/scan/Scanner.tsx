@@ -6,7 +6,7 @@ import type { Snapshot, StockLabel, StockProduct } from '@/lib/offline/db';
 import { getSync, syncNow } from '@/lib/offline/sync';
 import { isOnline } from '@/lib/online';
 import { pixelsOf, scanPhoto } from '@/lib/photo';
-import { boxOf, labelCode, makeLook, readOf, SAME_BOX_MS, type Box, type Read } from '@/lib/scan';
+import { boxOf, labelCode, makeLook, readOf, refusedLabel, SAME_BOX_MS, type Box, type Read } from '@/lib/scan';
 import { useHandScanner } from '@/lib/useHandScanner';
 import ItemSearch from '@/components/stock/ItemSearch';
 import Camera from './Camera';
@@ -28,6 +28,8 @@ type Props = {
   action?: ReactNode;
   /** The product somebody just took off the list: its box counts again at once. */
   removed: number;
+  /** A transfer is counted, and these products are in it: only they can be found by name, and nothing says how many there are. */
+  counting?: StockProduct[];
 };
 /** `sure`: one product, to confirm. Else a few to choose from. `boxes`: they have the barcode that was scanned. */
 type Card = { products: StockProduct[]; sure: boolean; read: Pick<Box, 'lot' | 'expiry'>; boxes?: Box[] };
@@ -53,7 +55,7 @@ const link = (code: string) => /^https?:/i.test(code);
  * Finds out which product somebody holds: the barcode in view, a photo to confirm, a hand scanner, or the name. Photos
  * and what was read from them are only in memory. For every page that scans.
  */
-export default function Scanner({ stock, onBox, refuse, paused, status, action, removed }: Props) {
+export default function Scanner({ stock, onBox, refuse, paused, status, action, removed, counting }: Props) {
   const { products } = stock;
   const [step, setStep] = useState<'box' | 'barcode'>('box');
   const [note, setNote] = useState('');
@@ -118,7 +120,7 @@ export default function Scanner({ stock, onBox, refuse, paused, status, action, 
     let why = trouble || (label ? 'This device does not know this label. It can be new, or the box is empty, cancelled or at another site. Search for the product by name, or scan the label again when there is a connection.' : undefined);
     if (isOnline()) {
       setBusy(`Asking Invex about this ${label ? 'label' : 'barcode'}…`);
-      const answer = await apiJson('/scan/code', { method: 'POST', body: JSON.stringify({ code: read.raw, location_id: stock.site.id }) }).catch((e: ApiError) => e);
+      const answer = await apiJson('/scan/code', { method: 'POST', body: JSON.stringify({ code: read.raw, location_id: stock.site.id, for: counting && 'receive' }) }).catch((e: ApiError) => e);
       const known = !(answer instanceof Error);
       if (known) await syncNow();
       if (mine !== turn.current) return;
@@ -126,7 +128,7 @@ export default function Scanner({ stock, onBox, refuse, paused, status, action, 
       const box = known && getSync().snapshot && boxOf(getSync().snapshot!, read);
       if (box) return found(box, !!label && isLast(box, at), true); // its barcode was readable first
       if (label && known) why = refuse(answer.label) || why;
-      else if (label && answer.status) why = `${answer.code === 'UNKNOWN_CODE' ? 'Invex does not know this label.' : answer.message} Search for the product by name if this box belongs here.`;
+      else if (label && answer.status) why = refusedLabel({ ...answer.data, code: answer.code, message: answer.message }, stock.site.name);
     }
     setMissing({ code: label ?? codeText(read.raw), why });
   }
@@ -221,7 +223,7 @@ export default function Scanner({ stock, onBox, refuse, paused, status, action, 
         {!busy && step === 'box' && !note && status && action}
       </div>
       <Camera onCodes={inView} onPicture={step === 'box' ? onPicture : undefined} />
-      <ItemSearch products={products} onPick={byName} onCode={typed} />
+      <ItemSearch products={counting ?? products} onHand={!counting} onPick={byName} onCode={typed} />
       {card && (card.sure
         ? <MatchCard product={card.products[0]} onYes={() => confirm(card.products[0])} onNo={() => start('barcode')} />
         : <ChooseCard products={card.products} shared={!!card.boxes} onNone={() => (card.boxes ? noneOf(card.boxes) : start('barcode'))}

@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { getSync } from '@/lib/offline/sync';
@@ -12,9 +13,9 @@ import { fieldError } from '@/lib/formErrors';
 
 // Field names follow GET /api/adjustments, /api/locations/inventory-matrix and /api/reason-codes
 // (same as frontend-legacy/js/adjustments.js).
-type AdjType = 'INCREASE' | 'DECREASE' | 'TRANSFER';
+type AdjType = 'INCREASE' | 'DECREASE';
 type Adjustment = {
-  id: number; adjustment_type: AdjType; quantity_change: number | null; adjustment_date: string | null;
+  id: number; adjustment_type: AdjType | 'TRANSFER'; /** only old ones */ quantity_change: number | null; adjustment_date: string | null;
   product_name: string | null; sku: string | null; location_name: string | null;
   reason_code: string | null; reason_description: string | null; adjusted_by: string | null;
 };
@@ -33,7 +34,7 @@ function fmtWhen(d: string | null) {
   return fmtDateTime(d);
 }
 
-// Decrease and transfer need stock at the chosen site; increase can add stock anywhere.
+// A decrease needs stock at the chosen site; an increase can add stock anywhere.
 const eligible = (catalog: CatalogItem[], type: AdjType, loc: string) =>
   type !== 'INCREASE' && loc ? catalog.filter((p) => Number(p.by_location[loc] || 0) > 0) : catalog;
 
@@ -93,12 +94,12 @@ export default function AdjustmentsPage() {
         <div className="header-title">
           <div className="header-eyebrow"><span>Movement &middot; Corrections</span></div>
           <h1>Adjustments</h1>
-          <p>Manual count corrections, transfers, and write-offs</p>
+          <p>Manual count corrections and write-offs. To move stock to another site, go to <Link to="/transfers" className="link">Transfers</Link>.</p>
         </div>
         <div className="header-actions">
-          {can('stock.move') && <button className="btn btn-accent" onClick={() => setCreating(true)} disabled={!lookups.data}>
+          {can('stock.correct') && <button className="btn btn-accent" onClick={() => setCreating(true)} disabled={!lookups.data}>
             <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-            {can('stock.correct') ? 'New adjustment' : 'New transfer'}
+            New adjustment
           </button>}
         </div>
       </header>
@@ -190,12 +191,10 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const corrects = can('stock.correct'); // others only send stock from their own site to another one
   const mySites = locations.filter((l) => canAtSite(l.id));
   // The only site, or the one this device works for.
   const [location, setLocation] = useState(() => String((mySites.length === 1 ? mySites[0] : mySites.find((l) => l.id === getSync().siteId))?.id ?? ''));
-  const [type, setType] = useState<AdjType>(corrects ? 'INCREASE' : 'TRANSFER');
-  const [toLocation, setToLocation] = useState('');
+  const [type, setType] = useState<AdjType>('INCREASE');
   const [quantity, setQuantity] = useState('');
   const [reasonId, setReasonId] = useState('');
   const [notes, setNotes] = useState('');
@@ -211,7 +210,6 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   // The server returns the codes allowed for this type (plus those allowing both).
   const reasons = useLoad(() => apiJson<{ data: ReasonCode[] }>(`/reason-codes?type=${type}`).then((r) => r.data || []), [type]);
 
-  const isTransfer = type === 'TRANSFER';
   const pool = eligible(catalog, type, location);
   const q = query.trim().toLowerCase();
   const shown = pool
@@ -225,7 +223,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   // Pieces of a product that tracks lots are in a lot. Added ones go to one that is there (with pieces first) or to a new one;
   // the others are taken from one that has pieces.
   const adds = type === 'INCREASE';
-  const needsLot = !isTransfer && !!product?.track_expiry && !!location;
+  const needsLot = !!product?.track_expiry && !!location;
   const lots = useLoad(() => (needsLot ? apiJson<{ data: Lot[] }>(`/batches?location_id=${location}`).then((r) => r.data || []) : Promise.resolve([])), [needsLot, location]);
   const here = (needsLot && lots.data || []).filter((l) => String(l.product_id) === productId && (adds || l.quantity > 0))
     .sort((a, b) => Number(b.quantity > 0) - Number(a.quantity > 0) || (a.expiry_date ?? '9').localeCompare(b.expiry_date ?? '9'));
@@ -263,7 +261,6 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   }
   function changeLocation(next: string) {
     setLocation(next);
-    if (toLocation === next) setToLocation(''); // source and destination must differ
     recheckProduct(type, next);
   }
 
@@ -292,15 +289,12 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
     if (!productId) return fieldError('product_search', 'Pick a product from the search list.');
     setSaving(true); setError('');
     try {
-      await apiJson(corrects ? '/adjustments' : '/transfers', {
+      await apiJson('/adjustments', {
         method: 'POST',
         headers: { 'Idempotency-Key': submitKey },
-        body: JSON.stringify(!corrects ? {
-          product_id: Number(productId), from_location_id: Number(location), to_location_id: Number(toLocation), quantity: Number(quantity),
-        } : {
+        body: JSON.stringify({
           product_id: Number(productId),
           location_id: Number(location),
-          to_location_id: isTransfer ? Number(toLocation) : null,
           adjustment_type: type,
           quantity_change: Number(quantity),
           reason_code_id: Number(reasonId),
@@ -308,13 +302,13 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
           ...(needsLot && (lot === NEW_LOT ? { lot: lotNo, expiry_date: expiry } : { batch_id: Number(lot) })),
         }),
       });
-      toast(corrects ? 'Adjustment recorded' : 'Transfer recorded. It is in Records.');
+      toast('Adjustment recorded');
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save the adjustment. Try again.'); setSaving(false); lots.reload(); }
   }
 
   return (
-    <Modal scope="adjustments-page" title={corrects ? 'New adjustment' : 'New transfer'} onClose={onClose}>
+    <Modal scope="adjustments-page" title="New adjustment" onClose={onClose}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error || reasons.error} />
@@ -358,24 +352,16 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
 
           <div className="form-row">
             <div className="form-group">
-              <label htmlFor="location_id">{isTransfer ? 'From site' : 'Site'}</label>
+              <label htmlFor="location_id">Site</label>
               <Select id="location_id" required value={location} onChange={(v) => changeLocation(v)}
                 placeholder="Choose a site" options={mySites.map((l) => ({ value: String(l.id), label: l.name }))} />
             </div>
-            {corrects && <div className="form-group">
+            <div className="form-group">
               <label htmlFor="adjustment_type">Type</label>
               <Select id="adjustment_type" required value={type} onChange={(v) => changeType(v as AdjType)}
-                options={[{ value: 'INCREASE', label: 'Increase (+)' }, { value: 'DECREASE', label: 'Decrease (−)' }, { value: 'TRANSFER', label: 'Transfer (↔)' }]} />
-            </div>}
-          </div>
-
-          {isTransfer && (
-            <div className="form-group" id="to-location-group">
-              <label htmlFor="to_location_id">To site</label>
-              <Select id="to_location_id" required value={toLocation} onChange={setToLocation}
-                placeholder="Choose a site" options={locations.filter((l) => String(l.id) !== location).map((l) => ({ value: String(l.id), label: l.name }))} />
+                options={[{ value: 'INCREASE', label: 'Increase (+)' }, { value: 'DECREASE', label: 'Decrease (−)' }]} />
             </div>
-          )}
+          </div>
 
           {needsLot && (
             <>
@@ -405,11 +391,11 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
               <label htmlFor="quantity_change">Quantity</label>
               <input type="number" id="quantity_change" className="form-control" min={1} required placeholder="10" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
             </div>
-            {corrects && <div className="form-group">
+            <div className="form-group">
               <label htmlFor="reason_code_id">Reason</label>
               <Select id="reason_code_id" required value={reasonId} onChange={setReasonId}
                 options={[{ value: '', label: 'Select a reason…' }, ...(reasons.data || []).map((r) => ({ value: String(r.id), label: `${r.code} — ${r.description}` }))]} />
-            </div>}
+            </div>
           </div>
 
           {needsNotes && (
@@ -421,7 +407,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : corrects ? 'Save adjustment' : 'Save transfer'}</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save adjustment'}</button>
         </div>
       </form>
     </Modal>

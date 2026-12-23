@@ -1,0 +1,95 @@
+// Receiving a transfer: somebody counts what came, without having been told how much was sent. What arrived, at most what was
+// sent, goes into the stock; the rest is missing until an admin says what became of it.
+const { HttpError } = require('../../src/utils/transaction');
+const { toId } = require('../../src/utils/ids');
+const { can } = require('../../src/utils/capabilities');
+const transferModel = require('../../models/transferModel');
+const labelModel = require('../../models/labelModel');
+const transferService = require('../transferService');
+const { readText, readItems, openStock, openLabels, readCodes, shown } = require('./stock');
+
+function validate(data) {
+  const transfer_id = toId(data?.transfer_id);
+  const send_id = typeof data?.send_id === 'string' && /^[\w-]{16,64}$/.test(data.send_id) ? data.send_id : null;
+  if (!transfer_id && !send_id) throw transferService.notFound();
+  return { transfer_id, send_id: transfer_id ? null : send_id, items: readItems(data, undefined, { none: true }), override_reason: readText(data.override_reason, 500, 'The reason') };
+}
+
+/** Who allows that one person sends and receives, or that nobody knows for sure: { override_by, override_reason }, or an error. Nothing when it is somebody else. */
+function requireTwoPeople(t, { user, who, record, mode, override_reason }) {
+  const unknown = user.id === null || t.sent_by === null;
+  if (!unknown && t.sent_by !== user.id) return {};
+  // On a held record the reason of the admin who decides counts, never the one that came with it.
+  const reason = mode === 'held' ? override_reason : record.data.override_reason;
+  if (reason && who.id !== null && can(who.role, 'transfers.manage')) return { override_by: who.id, override_reason: reason };
+  throw new HttpError(403, unknown ? 'Invex does not know who sent or who received this, so it can be one person. An admin has to allow it and say why.'
+    : 'The person who sent a transfer cannot receive it too. Ask a colleague, or an admin.', { code: 'SAME_PERSON' });
+}
+
+/**
+ * Spreads what was counted over the lots that were sent (sets `received`): first the lines with a label, then those that name a lot.
+ * Returns how many pieces are more than was sent.
+ */
+function countIn(rows, lines) {
+  for (const row of rows) row.received = 0;
+  const fill = (some, quantity) => {
+    for (const row of some) {
+      const pieces = Math.min(row.sent - row.received, quantity);
+      row.received += pieces;
+      quantity -= pieces;
+    }
+    return quantity;
+  };
+  const byLabel = (line) => rows.filter((row) => row.label_id && row.label_id === line.label?.id);
+  const byLot = (line) => rows.filter((row) => line.lot && row.lot?.toLowerCase() === line.lot.toLowerCase());
+  const left = lines.map((line) => ({ line, quantity: fill(byLabel(line), line.quantity) }));
+  for (const some of left) some.quantity = fill(byLot(some.line), some.quantity);
+  return left.reduce((extra, { quantity }) => extra + fill(rows, quantity), 0);
+}
+
+async function apply(client, { user, who, record, mode, override_reason }) {
+  const { transfer_id, send_id, items } = record.data;
+  const live = mode === 'live';
+  const t = await transferModel.lock(client, transfer_id, send_id);
+  if (!t || t.to_location_id !== record.location_id) throw transferService.notFound();
+  // An admin can still take the count of a transfer that was cancelled while it was made.
+  if (t.status !== 'in_transit' && !(mode === 'held' && t.status === 'cancelling')) throw transferService.wrongState(t);
+  const override = requireTwoPeople(t, { user, who, record, mode, override_reason });
+
+  const sent = await transferModel.sentItems(client, t.id);
+  // A product may have been deleted since it was sent: its pieces are here all the same.
+  const stock = await openStock(client, record.location_id, [...items, ...sent], 'held');
+  await openLabels(client, items);
+  const unknown = items.find((line) => !sent.some((i) => i.product_id === line.product_id));
+  if (live && unknown) {
+    throw new HttpError(409, `${stock.get(unknown.product_id).name} is not in this transfer. Take it off the list.`,
+      { code: 'NOT_IN_TRANSFER', item: unknown.item, product_id: unknown.product_id });
+  }
+  const reviews = await readCodes(client, items, stock, live, user);
+
+  const rows = await transferModel.lots(client, t.id);
+  const results = [];
+  for (const product_id of new Set([...items, ...sent].map((line) => line.product_id))) {
+    const lines = items.filter((line) => line.product_id === product_id);
+    const own = rows.filter((row) => row.product_id === product_id);
+    const { name, on_hand } = stock.get(product_id);
+    const was = sent.find((i) => i.product_id === product_id)?.sent ?? 0;
+    const quantity = lines.reduce((sum, line) => sum + line.quantity, 0);
+    const extra = countIn(own, lines);
+    const received = quantity - extra;
+    if (extra) reviews.push({ kind: 'transfer_difference', product_id, quantity: extra, details: { product_name: name, counted: quantity, sent: was } });
+    results.push({ product_id, name, quantity, sent: was, received, missing: was - received, extra, on_hand: on_hand + received,
+      lots: own.filter((row) => row.received).map((row) => shown({ ...row, quantity: row.received })) });
+  }
+
+  const parts = rows.filter((row) => row.received).map((row) => ({ row, pieces: row.received }));
+  const back = await transferService.bring(client, t.to_location_id, parts, 'to_batch_id', who.id);
+  await transferModel.noteArrived(client, rows);
+  await labelModel.arrive(client, transferService.boxes(parts, 'to_batch_id'), t.to_location_id);
+  await transferModel.saveReceived(client, t.id, sent.map((i) => ({ product_id: i.product_id, quantity: results.find((r) => r.product_id === i.product_id).received })));
+  const status = results.some((r) => r.missing) ? 'short' : 'received';
+  await transferModel.update(client, t.id, { status, received_by: user.id, received_device_id: user.device?.id ?? null, received_at: record.made_at, ...override });
+  return { transfer: { id: t.id }, log: 'RECEIVE_TRANSFER', reviews, back, result: { id: t.id, status, items: results } };
+}
+
+module.exports = { capability: 'transfers.move', validate, apply };

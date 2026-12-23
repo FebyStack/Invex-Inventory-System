@@ -2,8 +2,9 @@ const { query } = require('../src/config/db');
 
 // Everything that changed the stock, as one list. Each row comes from one place (`source`, `row_id`):
 //   orders                   stock in, stock out, older transfers
-//   stock_adjustments        corrections and transfers. One that an approved write-off made is part of that write-off.
-//   location_transfer_logs   transfers
+//   transfers                transfers, from the moment they are sent (migration 025); undone when cancelled or taken back
+//   stock_adjustments        corrections and older transfers. One that an approved write-off made is part of that write-off.
+//   location_transfer_logs   older transfers
 //   stock_reviews            a write-off: the lots reported in one record, whose id it has
 const KINDS = ['stock_in', 'stock_out', 'correction', 'transfer', 'write_off'];
 
@@ -30,6 +31,14 @@ const RECORDS = `
          CASE WHEN t.is_deleted THEN 'undone' ELSE 'saved' END, NULL, NULL, NULL
     FROM invex.location_transfer_logs t
   UNION ALL
+  SELECT 'transfer', 'transfer-' || t.id, 'transfers', t.id, t.sent_at, t.sent_at, t.from_location_id, t.to_location_id, t.sent_by, t.sent_device_id,
+         NULL, NULL, t.note, CASE WHEN x.at IS NULL THEN 'saved' ELSE 'undone' END, x.by, x.at, x.reason
+    FROM invex.transfers t LEFT JOIN invex.transfers v ON v.reversal_of = t.id
+   CROSS JOIN LATERAL (SELECT CASE t.status WHEN 'cancelled' THEN t.back_at WHEN 'reversed' THEN v.sent_at END AS at,
+                              CASE t.status WHEN 'cancelled' THEN t.stopped_by WHEN 'reversed' THEN v.sent_by END AS by,
+                              CASE t.status WHEN 'cancelled' THEN t.stop_reason WHEN 'reversed' THEN v.override_reason END AS reason) x
+   WHERE t.sent_at IS NOT NULL
+  UNION ALL
   SELECT 'write_off', r.submission_id, 'stock_reviews', min(r.id), min(r.made_at), min(r.created_at), min(r.location_id), NULL,
          min(r.user_id), min(r.device_id), NULL, min(r.reason), min(r.note),
          CASE WHEN bool_or(r.status = 'waiting') THEN 'waiting' WHEN bool_or(r.status = 'approved') THEN 'approved'
@@ -38,22 +47,27 @@ const RECORDS = `
          min(r.decision_note) FILTER (WHERE r.status = 'undone')
     FROM invex.stock_reviews r WHERE r.kind = 'write_off' GROUP BY r.submission_id`;
 
-// What was in record `r`. A correction shows what it added or took away; a write-off how far each lot is.
+// What was in record `r`. A correction shows what it added or took away; a write-off how far each lot is; a transfer what was
+// sent, by lot, and what of it arrived.
 const ITEMS = `
   SELECT COALESCE(jsonb_agg(jsonb_build_object('product_id', i.product_id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
                     'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date, 'label_code', x.code)
-                  || CASE WHEN i.status IS NULL THEN '{}' ELSE jsonb_build_object('status', i.status) END ORDER BY i.id), '[]') AS items
-    FROM (SELECT id, product_id, batch_id, label_id, quantity, short_quantity AS short, NULL AS status FROM invex.order_items
+                  || CASE WHEN i.status IS NULL THEN '{}' ELSE jsonb_build_object('status', i.status) END
+                  || CASE WHEN r.source = 'transfers' THEN jsonb_build_object('received', i.received) ELSE '{}' END ORDER BY i.id), '[]') AS items
+    FROM (SELECT id, product_id, batch_id, label_id, quantity, short_quantity AS short, NULL AS status, NULL::int AS received FROM invex.order_items
            WHERE r.source = 'orders' AND order_id = r.row_id
           UNION ALL
           SELECT id, product_id, COALESCE(batch_id, CASE jsonb_array_length(lots) WHEN 1 THEN (lots -> 0 ->> 'batch_id')::int END), NULL,
-                 CASE adjustment_type WHEN 'DECREASE' THEN -quantity_change ELSE quantity_change END, 0, NULL
+                 CASE adjustment_type WHEN 'DECREASE' THEN -quantity_change ELSE quantity_change END, 0, NULL, NULL
             FROM invex.stock_adjustments WHERE r.source = 'stock_adjustments' AND id = r.row_id
           UNION ALL
-          SELECT id, product_id, batch_id, NULL, quantity, 0, NULL FROM invex.location_transfer_logs
+          SELECT id, product_id, batch_id, NULL, quantity, 0, NULL, NULL FROM invex.location_transfer_logs
            WHERE r.source = 'location_transfer_logs' AND id = r.row_id
           UNION ALL
-          SELECT id, product_id, batch_id, label_id, quantity, 0, status FROM invex.stock_reviews
+          SELECT y.id, z.product_id, y.batch_id, y.label_id, y.sent, 0, NULL, y.received FROM invex.transfer_lots y JOIN invex.transfer_items z ON z.id = y.item_id
+           WHERE r.source = 'transfers' AND z.transfer_id = r.row_id
+          UNION ALL
+          SELECT id, product_id, batch_id, label_id, quantity, 0, status, NULL FROM invex.stock_reviews
            WHERE r.source = 'stock_reviews' AND submission_id = r.id AND kind = 'write_off') i
     JOIN invex.products p ON p.id = i.product_id
     LEFT JOIN invex.product_batches b ON b.id = i.batch_id
@@ -62,12 +76,14 @@ const ITEMS = `
 const ORDER = 'ORDER BY r.made_at DESC, r.at DESC, r.source, r.row_id DESC';
 const name = (table) => `COALESCE(NULLIF(${table}.full_name, ''), ${table}.username)`;
 // What of record `r` an admin has to look at first, so it is not saved, and what an admin saved of it later: records of their
-// own, which stay when `r` is undone (a write-off is one record with its rest). `rest_of` is the order that was saved first.
+// own, which stay when `r` is undone (a write-off is one record with its rest). `rest_of` is the order that was saved first. What is
+// saved later of a transfer is another transfer.
 const REST = `
   SELECT (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', i -> 'name', 'quantity', i -> 'quantity', 'lot', i -> 'lot', 'label_code', i -> 'label_code') ORDER BY h.id, n), '[]')
             FROM invex.stock_reviews h, jsonb_array_elements(h.details -> 'items') WITH ORDINALITY AS e(i, n)
            WHERE h.kind = 'held' AND h.status = 'waiting'
-             AND ((r.source = 'orders' AND h.details ->> 'rest_of' = r.row_id::text) OR (r.source = 'stock_reviews' AND h.submission_id = r.id))) AS not_saved,
+             AND ((r.source = 'orders' AND h.details ->> 'rest_of' = r.row_id::text) OR (r.source = 'stock_reviews' AND h.submission_id = r.id)
+               OR (r.source = 'transfers' AND h.transfer_id = r.row_id AND h.details ? 'partly' AND h.details ->> 'kind' = 'transfer_send'))) AS not_saved,
          (SELECT COALESCE(jsonb_agg(jsonb_build_object('kind', r.kind, 'id', o.id::text, 'reference_no', o.reference_no, 'items',
                     (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', invex.fn_product_label(p.name, p.strength), 'quantity', i.quantity) ORDER BY i.id), '[]')
                        FROM invex.order_items i JOIN invex.products p ON p.id = i.product_id WHERE i.order_id = o.id AND i.quantity > 0)) ORDER BY o.id), '[]')
@@ -75,14 +91,16 @@ const REST = `
            WHERE r.source = 'orders' AND h.kind = 'held' AND h.status = 'approved' AND h.details ->> 'rest_of' = r.row_id::text) AS saved_later`;
 
 /**
- * The records that match `where`, with names and items. `source` and `row_id` are for the server only. What its reviews know
- * about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed it over for them.
+ * The records that match `where`, with names and items. `source`, `row_id` and `uncounted` (sent, and not received) are for the server
+ * only. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
+ * it over for them.
  */
 const rowsOf = (where, page = '') => `
   SELECT r.kind, r.id, r.source, r.row_id, r.at, r.made_at, r.location_id, l.name AS location_name, r.to_location_id, tl.name AS to_location_name,
          ${name('u')} AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, k.not_saved, k.saved_later, r.status,
-         ${name('d')} AS undone_by, r.undone_at, r.undo_reason
+         ${name('d')} AS undone_by, r.undone_at, r.undo_reason, t.id AS transfer_id, t.id IS NOT NULL AND t.received_at IS NULL AS uncounted
     FROM (SELECT * FROM (${RECORDS}) r WHERE ${where} ${ORDER} ${page}) r
+    LEFT JOIN invex.transfers t ON r.source = 'transfers' AND t.id = r.row_id
     LEFT JOIN invex.locations l ON l.id = r.location_id
     LEFT JOIN invex.locations tl ON tl.id = r.to_location_id
     LEFT JOIN invex.users u ON u.id = r.by_id
@@ -90,7 +108,8 @@ const rowsOf = (where, page = '') => `
     LEFT JOIN invex.devices v ON v.id = r.device_id
    CROSS JOIN LATERAL (
      SELECT max(h.details ->> 'picked_name') AS picked_by, max(h.details ->> 'sent_by_name') AS sent_by FROM invex.stock_reviews h
-      WHERE h.kind IN ('person', 'held') AND ((r.source = 'orders' AND h.order_id = r.row_id) OR (r.source = 'stock_reviews' AND h.submission_id = r.id))) w
+      WHERE h.kind IN ('person', 'held') AND ((r.source = 'orders' AND h.order_id = r.row_id) OR (r.source = 'stock_reviews' AND h.submission_id = r.id)
+        OR (r.source = 'transfers' AND h.submission_id = t.submission_id))) w
    CROSS JOIN LATERAL (${ITEMS}) x
    CROSS JOIN LATERAL (${REST}) k ${ORDER}`;
 

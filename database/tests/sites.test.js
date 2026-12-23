@@ -101,7 +101,7 @@ test('nothing comes in at a site that is being deleted, whichever way it comes',
   const live = { v: 1, id: randomUUID(), kind: 'stock_in', live: true, data: { items: [{ product_id: t.ids.gadget, quantity: 5 }] } };
   const ways = {
     'an adjustment': () => t.call(admin, 'POST', '/adjustments', { product_id: t.ids.gadget, location_id: site, adjustment_type: 'INCREASE', quantity_change: 5, reason_code_id: reason }),
-    'a transfer': () => t.call(admin, 'POST', '/transfers', { product_id: t.ids.gadget, from_location_id: t.ids.storeA, to_location_id: site, quantity: 5 }),
+    'a transfer': () => t.call(admin, 'POST', '/transfers/request', { from_location_id: t.ids.storeA, to_location_id: site, items: [{ product_id: t.ids.gadget, quantity: 5 }] }),
     'a new person': () => t.call(admin, 'POST', '/users', { username: `new${n}`, full_name: 'New', password: 'Correct-Horse-1', location_id: site }),
     'a person who moves': () => t.call(admin, 'PUT', `/users/${person}`, { location_id: site }),
     'a device': () => t.call(own, 'POST', '/devices', { name: 'Late', location_id: site }),
@@ -130,29 +130,15 @@ test('a person whose site was deleted comes back only at another site; pieces le
   refused(await t.call(admin, 'PUT', `/users/${id}`, { disabled: false }));
   assert.equal((await t.call(admin, 'PUT', `/users/${id}`, { full_name: 'Same Person' })).status, 200);
   assert.equal((await t.call(admin, 'PUT', `/users/${id}`, { disabled: false, location_id: t.ids.storeB })).status, 200);
-  assert.equal((await t.call(admin, 'POST', '/transfers', { product_id: t.ids.widget, from_location_id: site, to_location_id: t.ids.storeA, quantity: 5 })).status, 201);
+  const { id: reason_code_id } = await one("INSERT INTO invex.reason_codes (code, description, adjustment_type) VALUES ($1, 'Moved out', 'BOTH') RETURNING id", [`OUT${n}`]);
+  assert.equal((await t.call(admin, 'POST', '/adjustments', { product_id: t.ids.widget, location_id: site, adjustment_type: 'DECREASE', quantity_change: 5, reason_code_id })).status, 201);
 });
 
-test('the migration can run again on a database in use', async () => {
+test('the last two migrations can run again, in order, on a database in use', async () => {
   const state = async () => (await t.db.query(`SELECT (SELECT json_agg(u ORDER BY id) FROM invex.users u) AS users, (SELECT json_agg(s ORDER BY id) FROM invex.product_stock s) AS stock,
-    (SELECT json_agg(tgname ORDER BY tgname) FROM pg_trigger WHERE NOT tgisinternal) AS triggers`)).rows[0];
+    (SELECT json_agg(tgname ORDER BY tgname) FROM pg_trigger WHERE NOT tgisinternal) AS triggers,
+    (SELECT json_agg(p.f::regprocedure::text || md5(p.prosrc) ORDER BY p.f::regprocedure::text) FROM (SELECT oid AS f, prosrc FROM pg_proc WHERE pronamespace = 'invex'::regnamespace) p) AS functions`)).rows[0];
   const before = await state();
-  applyMigration('024_what_if_fixes.sql');
-  applyMigration('024_what_if_fixes.sql');
+  for (const file of ['024_what_if_fixes.sql', '025_transfers.sql']) for (let i = 0; i < 2; i += 1) applyMigration(file);
   assert.deepEqual(await state(), before);
-});
-
-test('a transfer tells somebody how much a site has now only when they may see that site', async () => {
-  const made = await t.call(admin, 'POST', '/transfers', { product_id: t.ids.gadget, from_location_id: t.ids.storeA, to_location_id: t.ids.storeB, quantity: 2 });
-  const { id } = made.body.data;
-  const stock = async (token) => {
-    const [row] = (await t.call(token, 'GET', '/transfers')).body.data.filter((r) => r.id === id);
-    assert.deepEqual((await t.call(token, 'GET', `/transfers/${id}`)).body.data, row);
-    assert.equal(row.quantity, 2);
-    return Object.keys(row).filter((key) => key.startsWith('current_stock')).sort();
-  };
-  const [source, destination] = ['current_stock_at_source', 'current_stock_at_destination'];
-  assert.deepEqual(await stock(await signIn(t.db, await addUser(t.db, 'at-a', 'staff', t.ids.storeA))), [source]);
-  assert.deepEqual(await stock(await signIn(t.db, await addUser(t.db, 'at-b', 'staff', t.ids.storeB))), [destination]);
-  assert.deepEqual(await stock(admin), [destination, source]);
 });

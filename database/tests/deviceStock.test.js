@@ -12,7 +12,7 @@ before(async () => { ({ applyRecords, pickLots, restockList, openOrders, fromOld
 
 const P = (over = {}) => ({ id: 1, name: 'X', sku: 'X', unit_of_measure: null, track_expiry: true, low_level: 0, fill_level: 0, on_hand: 20, lots: [{ id: 1, lot: 'OLD', expiry: '2020-01-01', quantity: 6 }, { id: 2, lot: 'A', expiry: '2090-01-01', quantity: 5 }, { id: 3, lot: 'B', expiry: '2091-01-01', quantity: 5 }], ...over }); // 4 in no lot
 const rec = (kind, data) => ({ id: 'x', kind, location_id: 1, made_at: '2026-06-01T00:00:00Z', v: 1, data });
-const S = (p, over = {}) => ({ site: { id: 1, name: 'Site A' }, products: [p], restock_orders: [], labels: [], ...over });
+const S = (p, over = {}) => ({ site: { id: 1, name: 'Site A' }, products: [p], restock_orders: [], labels: [], transfers: [], ...over });
 const run = (p, ...r) => { const [x] = applyRecords(S(p), r, false).products; return [x.on_hand, x.lots.map((l) => `${l.lot}:${l.quantity}`).join(' ')]; };
 test('first to expire, never expired', () => assert.deepEqual(run(P(), rec('stock_out', { reason: 'used', items: [{ product_id: 1, quantity: 7 }] })), [13, 'OLD:6 B:3']));
 test('then pieces in no lot, then expired', () => { assert.deepEqual(run(P(), rec('stock_out', { reason: 'used', items: [{ product_id: 1, quantity: 14 }] })), [6, 'OLD:6']); assert.deepEqual(run(P(), rec('stock_out', { reason: 'used', items: [{ product_id: 1, quantity: 16 }] })), [4, 'OLD:4']); });
@@ -98,8 +98,13 @@ test('an order is over 14 days after its expected date', () => {
 test('what an older Invex kept on the device still opens', () => {
   const { low_level, fill_level, ...before } = P();
   const old = { site: { id: 1, name: 'Site A' }, products: [{ ...before, low: 5 }, { ...before, id: 2, low: null }], sites: [], etag: 'x', people: [{ id: 3 }] };
-  const now = fromOlder(old);
+  const now = fromOlder(old, 2);
   assert.deepEqual(now.products, [{ ...before, low_level: 5, fill_level: 10 }, { ...before, id: 2, low_level: 0, fill_level: 0 }]);
-  assert.deepEqual([now.restock_orders, now.labels, now.etag, now.people, now.site.name], [[], [], null, [{ id: 3 }], 'Site A']);
+  assert.deepEqual([now.restock_orders, now.labels, now.transfers, now.etag, now.people, now.site.name], [[], [], [], null, [{ id: 3 }], 'Site A']);
   assert.equal(applyRecords(now, [rec('stock_out', { reason: 'used', items: [{ product_id: 1, quantity: 4 }] })], false).products[0].on_hand, 16);
+});
+test('an Invex with labels and levels keeps them; only its transfers are fetched again', () => {
+  const order = { id: 1, product_id: 1, quantity: 9, received: 0, expected_date: '2090-01-01', ordered_at: '2026-01-01T00:00:00Z' };
+  const old = { ...S(P({ low_level: 5, fill_level: 30 }), { restock_orders: [order], labels: [L()] }), sites: [], etag: 'x' };
+  assert.deepEqual(fromOlder(old, 3), { ...old, transfers: [], etag: null });
 });

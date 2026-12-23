@@ -78,12 +78,12 @@ const requireBatch = async (client, batchId, productId, locationId, quantity = 0
   }
 };
 
-const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE', 'TRANSFER'];
+const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE'];
 
 /**
  * Batches of a tracked product (track_expiry) follow its stock: after every movement the non-deleted batches at a
  * location add up to product_stock.quantity there. The rules live in the database (migrations 015 and 024:
- * invex.fn_sync_batches / fn_move_batches), shared with the stored procedures; this is the app's way in.
+ * invex.fn_sync_batches), shared with the stored procedures; this is the app's way in.
  * Called inside the movement's transaction, after the stock UPDATE (which holds the product_stock row lock).
  * Never throws on a shortfall: a removal stops at 0.
  *

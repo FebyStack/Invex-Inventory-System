@@ -16,7 +16,7 @@ function Gate() {
   return (
     <section className="needs-internet">
       <h1>This page needs the internet</h1>
-      <p>It opens by itself when the connection is back. {needsHomeScreen() ? 'Stock and Restock can be read' : 'Stock, Restock, Stock out and Stock in work'} without it.</p>
+      <p>It opens by itself when the connection is back. {needsHomeScreen() ? 'Stock and Restock can be read' : 'Stock, Restock, Stock out, Stock in, Send and Receive work'} without it.</p>
       <Link to="/stock" className="btn btn-primary">Go to Stock</Link>
     </section>
   );

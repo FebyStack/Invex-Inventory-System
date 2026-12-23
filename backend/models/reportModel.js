@@ -3,6 +3,13 @@ const { manilaDate } = require('./askModel');
 
 // The dashboard numbers take a `locationId` that keeps them to one site; null means every site.
 const AT_SITE = (column) => `($1::int IS NULL OR ${column} = $1)`;
+// The status of the transfer that movement `sm` is of, while nobody has counted it. Who works at every site may count it
+// themselves, so for them (`blind`) the dashboard leaves its number out: they find it where they look it up.
+const UNCOUNTED = `(SELECT t.status FROM invex.transfers t
+         JOIN invex.transfer_items i ON i.transfer_id = t.id
+         JOIN invex.transfer_lots x ON x.item_id = i.id
+        WHERE sm.source_type IN ('TRANSFER_IN', 'TRANSFER_OUT') AND t.id = sm.source_id AND x.id = sm.movement_id AND t.received_at IS NULL
+          AND sm.movement_date IN (t.sent_at::timestamp, t.back_at::timestamp))`;
 
 /**
  * Active product count plus how many were added in the last 7 days. For one site: the products stocked there.
@@ -77,24 +84,26 @@ const getOrdersWeekComparison = async (locationId) => {
 /**
  * Latest stock movements (orders + adjustments + transfers), most recent first.
  */
-const getRecentActivity = async (locationId, limit) => {
+const getRecentActivity = async (locationId, limit, blind) => {
   const result = await query(
     `SELECT
        sm.movement_date,
        invex.fn_product_label(p.name, p.strength) AS product_name,
        p.sku,
-       sm.quantity_change,
+       CASE WHEN c.uncounted IS NULL THEN sm.quantity_change END AS quantity_change,
        sm.source_type,
+       c.uncounted,
        l.name AS location_name,
        COALESCE(NULLIF(u.full_name, ''), u.username) AS performed_by
      FROM invex.stock_movements sm
+     CROSS JOIN LATERAL (SELECT CASE WHEN $3 THEN ${UNCOUNTED} END AS uncounted) c
      JOIN invex.products p ON sm.product_id = p.id
      JOIN invex.locations l ON sm.location_id = l.id
      LEFT JOIN invex.users u ON sm.user_id = u.id
      WHERE ${AT_SITE('sm.location_id')}
      ORDER BY sm.movement_date DESC
      LIMIT $2`,
-    [locationId, limit]
+    [locationId, limit, blind]
   );
   return result.rows;
 };
@@ -122,7 +131,7 @@ const getStockByCategory = async (locationId) => {
  * Daily in/out stock-movement series for the last `days` days. Uses
  * generate_series so zero-activity days still appear with zeros.
  */
-const getStockMovementSeries = async (locationId, days) => {
+const getStockMovementSeries = async (locationId, days, blind) => {
   const result = await query(
     `
     WITH days AS (
@@ -140,6 +149,7 @@ const getStockMovementSeries = async (locationId, days) => {
       FROM invex.stock_movements sm
       WHERE ${manilaDate('sm.movement_date')} > (now() AT TIME ZONE 'Asia/Manila')::date - $2::int
         AND ${AT_SITE('sm.location_id')}
+        AND NOT ($3 AND ${UNCOUNTED} IS NOT NULL)
       GROUP BY 1
     )
     SELECT
@@ -150,7 +160,7 @@ const getStockMovementSeries = async (locationId, days) => {
     LEFT JOIN moves m ON m.day = d.day
     ORDER BY d.day ASC
   `,
-    [locationId, days]
+    [locationId, days, blind]
   );
   return result.rows;
 };

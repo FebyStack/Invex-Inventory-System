@@ -10,11 +10,12 @@ import WhoAreYou from '@/components/scan/WhoAreYou';
 /** Staff can undo their own record this long. The server decides. */
 const UNDO_MS = 5 * 60_000;
 
-/** What Done saved, and where: on the device or in Invex. `lines` are the items in words, for a record not sent yet. */
-export default function SavedSheet({ saved, lines, onAnother, onClose }: { saved: Saved; lines: string[]; onAnother: () => void; onClose: () => void }) {
+/** What Done saved, and where: on the device or in Invex. `lines` are the items in words, for a record not sent yet. `note`: what happens next. */
+export default function SavedSheet({ saved, lines, note, onAnother, onClose }: { saved: Saved; lines: string[]; note?: string; onAnother: () => void; onClose: () => void }) {
   const { sent, snapshot } = useSync();
   const later = saved.status === 'waiting' ? sent[saved.id] : undefined; // sent while this sheet is open
   const status = later?.status ?? saved.status;
+  const answer = later ?? saved;
   const leftOut = later && 'left_out' in later ? later.left_out : undefined;
   const [until] = useState(() => Date.now() + UNDO_MS);
   const [undoing, setUndoing] = useState(false);
@@ -65,7 +66,8 @@ export default function SavedSheet({ saved, lines, onAnother, onClose }: { saved
                 <li key={i}>{line}{leftOut?.some((l) => l.item === i) && <span className="sub">Not saved yet. An admin looks at it first.</span>}</li>
               ))}
             </ul>
-            {status !== 'held' && !('record' in saved && !saved.record.undo) && (
+            {note && status !== 'held' && <p>{note}</p>}
+            {status !== 'held' && !('record' in answer && !answer.record.undo) && (
               <div className="saved-undo">
                 <button type="button" className="btn btn-secondary btn-lg" onClick={() => undo()} disabled={undoing}>{undoing ? 'Undoing…' : 'Undo'}</button>
                 {!can('records.undo') && <span className="field-hint">You can undo this until {fmtTime(until)}.</span>}

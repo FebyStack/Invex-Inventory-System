@@ -5,7 +5,7 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash, randomBytes } = require('node:crypto');
-const { addUser, setStock } = require('./setup');
+const { addUser, setStock, signIn } = require('./setup');
 const { start } = require('./api');
 const { openBrowser } = require('./browser');
 const { shareDevice, setPin } = require('./pins');
@@ -50,12 +50,12 @@ const ipad = async (device) => {
 };
 
 /** `form` stands on the scan page, without the page itself. */
-const onScreen = ({ browser, page }, form) => {
+const onScreen = ({ browser, page }, form, kind) => {
   let change;
-  browser.show(() => { [, change] = page.drafts.useDraft(LIST(), form); return null; })();
+  browser.show(() => { [, change] = page.drafts.useDraft(LIST(kind), form); return null; })();
   change(() => form);
 };
-const LIST = () => `stock_out ${ids.storeA}`;
+const LIST = (kind = 'stock_out') => `${kind} ${ids.storeA}`;
 /** Done on the scan page: `quantity` pieces, by `name` with their PIN on a shared device. `sent`: the list was sent before and is still on the screen. */
 async function done({ sync }, quantity, { name, sent, left = new AbortController().signal } = {}) {
   const pin = name && { user_id: { ana, ben }[name], pin: PIN[name] };
@@ -124,15 +124,15 @@ test('refused after the person left the page: the message gives the reason', asy
   assert.deepEqual(await taken(), []);
 });
 
-/** The list on the screen as a page has it, with React and the app's own hook. `rows`: how many of which product. */
-function pageOf({ browser, page }) {
+/** The list on the screen as a page has it, with React and the app's own hook. `rows`: how many of which product. `about`: what else is sent. */
+function pageOf({ browser, page }, { kind = 'stock_out', title = 'Stock out', about = { reason: 'used' } } = {}) {
   const on = { said: [] };
   const drawn = () => new Promise((r) => { setTimeout(r, 20); });
-  const dataOf = (rows) => ({ reason: 'used', items: rows.map(([product_id, quantity]) => ({ product_id, quantity })) });
+  const dataOf = (rows) => ({ ...about, items: rows.map(([product_id, quantity]) => ({ product_id, quantity })) });
   on.close = browser.show(() => {
-    const [form, change] = page.drafts.useDraft(LIST(), NO_ROWS);
+    const [form, change] = page.drafts.useDraft(LIST(kind), NO_ROWS);
     Object.assign(on, { form, change }, page.saveList.useSaveList({
-      kind: 'stock_out', siteId: ids.storeA, sent: form.sent, change, now: () => ({ data: dataOf(on.form.rows), who: on.who }),
+      kind, siteId: ids.storeA, sent: form.sent, change, now: () => ({ data: dataOf(on.form.rows), who: on.who }),
       takeOff: () => change(null), say: (text) => on.said.push(text),
     }));
     return null;
@@ -142,7 +142,7 @@ function pageOf({ browser, page }) {
   on.done = async (name) => {
     const pin = name && { user_id: { ana, ben }[name], pin: PIN[name] };
     on.who = pin?.user_id;
-    const wrong = await on.send(dataOf(on.form.rows), { title: 'Stock out', lines: on.form.rows.map(([id, quantity]) => `${quantity} × ${id === ids.gadget ? 'Gadget' : 'Widget'}`) }, pin).then((r) => r?.message, (e) => e.message);
+    const wrong = await on.send(dataOf(on.form.rows), { title, lines: on.form.rows.map(([id, quantity]) => `${quantity} × ${id === ids.gadget ? 'Gadget' : 'Widget'}`) }, pin).then((r) => r?.message, (e) => e.message);
     await drawn();
     return wrong;
   };
@@ -439,6 +439,109 @@ for (const [name, open] of [['on their own phone', phone], ['on a shared iPad', 
     assert.deepEqual([page.waiting.notesOf(0), page.waiting.notesOf(ben), page.waiting.notesOf(owner).length], [[], [], 1]);
   });
 }
+
+for (const [kind, moved, title, text] of [
+  ['transfer_send', false, 'Your list to send was not saved', /signed out before/], ['transfer_receive', true, 'Your count of a transfer was not saved', /another site now/],
+  ['transfer_request', false, 'Your request for stock was not sent', /ask again/], ['transfer_request', true, 'Your request for stock was not sent', /someone there has to ask/],
+]) {
+  test(`${title}: said when they are ${moved ? 'moved' : 'signed out'}`, async () => {
+    const it = await phone('chrome');
+    const { session, waiting } = it.page;
+    onScreen(it, ROWS(), kind);
+    const owner = session.ownerId();
+    session.startsAgain(moved);
+    const [note, ...more] = waiting.notesOf(owner);
+    assert.deepEqual([more.length, note.title, note.lines], [0, title, ['GADGET: 2', 'GADGET: no amount']]);
+    assert.match(note.text, text);
+  });
+}
+
+// ---- sending to another site, and counting what came ----
+
+/** Somebody at Store B sends this many gadgets to Store A. Gives how a count of them is saved. */
+async function onItsWay(quantity) {
+  const cleo = await addUser(t.db, `cleo-${quantity}`, 'staff', ids.storeB);
+  await setStock(t.db, ids.gadget, ids.storeB, quantity);
+  const { body } = await t.call(await signIn(t.db, cleo), 'POST', '/sync', { records: [{ id: randomBytes(16).toString('hex'), v: 1, kind: 'transfer_send',
+    location_id: ids.storeB, made_at: new Date().toISOString(), live: true, data: { to_location_id: ids.storeA, items: [{ product_id: ids.gadget, quantity }] } }] });
+  assert.equal(body.results[0].status, 'saved', JSON.stringify(body));
+  const { id } = body.results[0].record;
+  return { id, count: { kind: 'transfer_receive', title: 'Receive from Store B', about: { transfer_id: id } } };
+}
+const statusOf = async (id) => (await rows('SELECT status FROM invex.transfers WHERE id = $1', [id]))[0].status;
+const loses = ({ browser }) => { browser.net.lose = 1; browser.net.meanwhile = () => setImmediate(() => { browser.net.down = true; }); };
+
+for (const [name, open, person, sent] of [['their own phone', phone, undefined, 9191], ['a shared iPad', ipad, 'ana', 9292]]) {
+  test(`${name}: a count without an answer is in the stock once, and nothing says how many were sent`, async () => {
+    const it = await open('safari');
+    const [first, second] = [await onItsWay(sent), await onItsWay(sent + 1)];
+    let on = pageOf(it, first.count);
+    const blind = () => assert.doesNotMatch(JSON.stringify([...it.browser.kept, on.said, on.form, on.error, notes(it.page)]), new RegExp(`\\b(${sent}|${sent - 5}|${sent - 7})\\b`));
+    await on.put([ids.gadget, 5]);
+    loses(it);
+    assert.match(await on.done(person), /did not answer/);
+    blind();
+    await on.put([ids.gadget, 7]);
+    assert.match(await on.done(person), /may be saved already/);
+    blind();
+    it.browser.net.down = false;
+    await on.done(person);
+    assert.deepEqual([on.saved, on.form.rows, await stock(), await statusOf(first.id)], [null, [], 105, 'short']);
+    const [note, ...more] = notes(it.page);
+    assert.deepEqual([more.length, note.lines], [0, ['5 × Gadget']]);
+    assert.match(note.text, /^Receive from Store B, .*If something was counted wrong, tell an admin\.$/);
+    blind();
+    on.close();
+
+    // Another transfer cannot be the same count, so nobody is asked.
+    on = pageOf(it, second.count);
+    await on.put([ids.gadget, 5]);
+    assert.equal(await on.done(person), undefined);
+    assert.deepEqual([on.twin, on.saved?.result.status, await stock()], [null, 'saved', 110]);
+    on.close();
+
+    // The same transfer again: is this the same list? "No" saves nothing either.
+    on = pageOf(it, first.count);
+    await on.put([ids.gadget, 5]);
+    await on.done(person);
+    assert.deepEqual([on.twin?.list.title, on.twin?.lines, on.saved], ['Receive from Store B', ['5 × Gadget'], null]);
+    on.answerTwin(false);
+    await on.drawn();
+    assert.match(await on.done(person), /received/);
+    assert.equal(await stock(), 110);
+    on.close();
+  });
+}
+
+test('a sending without an answer leaves the stock once: shown when it is what is on the screen, asked about when it is entered again', async () => {
+  const it = await phone('safari');
+  const on = pageOf(it, { kind: 'transfer_send', title: 'Send to Store B', about: { to_location_id: ids.storeB } });
+  await on.put([ids.gadget, 5]);
+  loses(it);
+  assert.match(await on.done(), /did not answer/);
+  it.browser.net.down = false;
+  await on.done();
+  assert.deepEqual([on.saved.lines, on.form.rows, notes(it.page), await stock()], [['5 × Gadget'], [], [], 95]);
+  on.closeSaved();
+  await on.drawn();
+
+  await on.put([ids.gadget, 3]);
+  loses(it);
+  await on.done();
+  on.close();
+  it.page.drafts.putDraft(LIST('transfer_send'), () => NO_ROWS); // they left the page
+  it.browser.net.down = false;
+  await it.page.sync.syncNow();
+  assert.deepEqual(notes(it.page).map((n) => [n.title, n.lines]), [['Your list is saved', ['3 × Gadget']]]);
+  const again = pageOf(it, { kind: 'transfer_send', title: 'Send to Store B', about: { to_location_id: ids.storeB } });
+  await again.put([ids.gadget, 3]);
+  await again.done();
+  assert.deepEqual([again.twin?.list.title, await stock()], ['Send to Store B', 92]);
+  again.answerTwin(true);
+  await again.drawn();
+  assert.deepEqual([again.form.rows, await stock(), notes(it.page)], [[], 92, []]);
+  again.close();
+});
 
 // ---- deleting what waits ----
 

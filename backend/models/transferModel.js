@@ -1,74 +1,121 @@
 const { query } = require('../src/config/db');
+const photoModel = require('./productPhotoModel');
 
-/**
- * List transfers from the transfer_log_details view, with optional filters. `location_id` matches either side.
- */
-const listTransfers = async ({ product_id, from_location_id, to_location_id, location_id, transferred_by, date_from, date_to } = {}) => {
-  let sql = `SELECT * FROM invex.transfer_log_details WHERE 1 = 1`;
-  const values = [];
-  let idx = 1;
+// Transfers between two sites (migration 025). requested → in_transit → received, or short while pieces are missing; the
+// other ends are declined, cancelled (by way of cancelling when it was sent) and reversed. The transfer row is locked before
+// anything else of it, and before any stock row.
+const STATUSES = ['requested', 'declined', 'in_transit', 'received', 'short', 'cancelling', 'cancelled', 'reversed'];
 
-  if (product_id) {
-    sql += ` AND product_id = $${idx++}`;
-    values.push(product_id);
-  }
-  if (from_location_id) {
-    sql += ` AND from_location_id = $${idx++}`;
-    values.push(from_location_id);
-  }
-  if (to_location_id) {
-    sql += ` AND to_location_id = $${idx++}`;
-    values.push(to_location_id);
-  }
-  if (location_id) {
-    sql += ` AND $${idx++} IN (from_location_id, to_location_id)`;
-    values.push(location_id);
-  }
-  if (transferred_by) {
-    sql += ` AND transferred_by_id = $${idx++}`;
-    values.push(transferred_by);
-  }
-  if (date_from) {
-    sql += ` AND transferred_at >= $${idx++}`;
-    values.push(date_from);
-  }
-  if (date_to) {
-    sql += ` AND transferred_at <= $${idx++}`;
-    values.push(date_to);
-  }
+const person = (id) => `(SELECT COALESCE(NULLIF(full_name, ''), username) FROM invex.users WHERE id = ${id})`;
+const device = (id) => `(SELECT name FROM invex.devices WHERE id = ${id})`;
+const site = (id) => `(SELECT json_build_object('id', id, 'name', name) FROM invex.locations WHERE id = ${id})`;
 
-  sql += ' ORDER BY transferred_at DESC';
+// Everything about a transfer, the numbers too: only services/transferService.show decides who sees what.
+const ROWS = `
+  SELECT t.id, t.status, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to", t.note,
+         ${person('t.requested_by')} AS requested_by, t.requested_by AS requested_by_id, t.requested_at, ${device('t.requested_device_id')} AS requested_device,
+         ${person('t.sent_by')} AS sent_by, t.sent_by AS sent_by_id, t.sent_at, ${device('t.sent_device_id')} AS sent_device,
+         ${person('t.received_by')} AS received_by, t.received_by AS received_by_id, t.received_at, ${device('t.received_device_id')} AS received_device,
+         t.override_reason, ${person('t.stopped_by')} AS stopped_by, t.stopped_at, t.stop_reason, ${device('t.stopped_device_id')} AS stopped_device,
+         ${person('t.back_by')} AS back_by, t.back_at, ${device('t.back_device_id')} AS back_device,
+         t.reversal_of, r.id AS reversed_by, r.sent_at AS reversed_at, ${person('r.sent_by')} AS reversed_name, r.override_reason AS reverse_reason,
+         ${device('r.sent_device_id')} AS reversed_device,
+         (SELECT COALESCE(json_agg(json_build_object('product_id', p.id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
+                   'unit_of_measure', p.unit_of_measure, 'photo_version', photo.version, 'requested', i.requested, 'sent', i.sent, 'received', i.received,
+                   'outcome', i.missing_outcome, 'resolved_by', ${person('i.resolved_by')}, 'resolved_at', i.resolved_at) ORDER BY p.name, p.strength, p.id), '[]')
+            FROM invex.transfer_items i JOIN invex.products p ON p.id = i.product_id ${photoModel.JOIN} WHERE i.transfer_id = t.id) AS items
+    FROM invex.transfers t LEFT JOIN invex.transfers r ON r.reversal_of = t.id`;
 
-  const result = await query(sql, values);
-  return result.rows;
+const get = async (id) => (await query(`${ROWS} WHERE t.id = $1`, [id])).rows[0];
+
+// A filter that is empty is left out.
+const FILTER = '($1::int IS NULL OR $1 IN (t.from_location_id, t.to_location_id)) AND ($2::text[] IS NULL OR t.status = ANY($2))';
+/** Newest first: { total, data }. */
+const list = async ({ locationId, statuses }, { limit, offset }) => {
+  const { rows: [{ total }] } = await query(`SELECT count(*)::int AS total FROM invex.transfers t WHERE ${FILTER}`, [locationId, statuses]);
+  const { rows: data } = await query(`${ROWS} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $3 OFFSET $4::bigint`, [locationId, statuses, limit, offset]);
+  return { total, data };
 };
 
-/**
- * Fetch a single transfer log row by ID.
- */
-const getTransferById = async (id) => {
-  const result = await query(
-    `SELECT * FROM invex.transfer_log_details WHERE id = $1`,
-    [id]
-  );
-  return result.rows[0] || null;
+/** Transfers that wait for somebody at this site: asked of it, coming to it, or coming back to it. */
+const waitingAt = async (locationId) => (await query(
+  `SELECT count(*)::int AS n FROM invex.transfers
+    WHERE (status IN ('requested', 'cancelling') AND from_location_id = $1) OR (status = 'in_transit' AND to_location_id = $1)`, [locationId])).rows[0].n;
+/** Transfers with missing pieces that an admin has to decide, at one site or (null) all of them. */
+const waitingForAdmin = async (locationId) => (await query(
+  `SELECT count(*)::int AS n FROM invex.transfers t WHERE status = 'short' AND ($1::int IS NULL OR $1 IN (from_location_id, to_location_id))`, [locationId])).rows[0].n;
+
+/** Locks a transfer until the transaction ends: its row with `from` and `to`, or undefined. With `sendId` the one that this record sent. */
+const lock = async (client, id, sendId = null) => (await client.query(
+  `SELECT t.*, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to"
+     FROM invex.transfers t WHERE t.id = $1 OR t.submission_id = $2 ORDER BY t.id LIMIT 1 FOR UPDATE`, [id, sendId])).rows[0];
+
+/** The transfer a record is about, when this site is part of it: for the review that keeps the record. */
+const idFor = async (client, { transfer_id, send_id, location_id }) => (await client.query(
+  'SELECT id FROM invex.transfers WHERE (id = $1 OR submission_id = $2) AND $3 IN (from_location_id, to_location_id) ORDER BY id LIMIT 1', [transfer_id, send_id, location_id])).rows[0]?.id;
+
+/** Saves a new transfer from its columns and returns its id. The names come from the code, never from a request. */
+const insert = async (client, row) => {
+  const columns = Object.keys(row);
+  return (await client.query(
+    `INSERT INTO invex.transfers (${columns}) VALUES (${columns.map((_, i) => `$${i + 1}`)}) RETURNING id`, Object.values(row))).rows[0].id;
 };
+const update = (client, id, row) => client.query(
+  `UPDATE invex.transfers SET ${Object.keys(row).map((column, i) => `${column} = $${i + 2}`)} WHERE id = $1`, [id, ...Object.values(row)]);
+
+/** Saves how many of each product were asked for or sent (`column`). `items`: [{ product_id, quantity }]. */
+const saveItems = (client, id, column, items) => client.query(
+  `INSERT INTO invex.transfer_items (transfer_id, product_id, ${column})
+   SELECT $1, product_id, quantity FROM jsonb_to_recordset($2::jsonb) AS x(product_id int, quantity int) ORDER BY product_id
+   ON CONFLICT (transfer_id, product_id) DO UPDATE SET ${column} = EXCLUDED.${column}`, [id, JSON.stringify(items)]);
+
+/** Saves how many of each product arrived. */
+const saveReceived = (client, id, items) => client.query(
+  `UPDATE invex.transfer_items i SET received = x.quantity FROM jsonb_to_recordset($2::jsonb) AS x(product_id int, quantity int)
+    WHERE i.transfer_id = $1 AND i.product_id = x.product_id`, [id, JSON.stringify(items)]);
+
+/** What was sent of each product: [{ id, product_id, name, track_expiry, sent, received, missing_outcome }]. */
+const sentItems = async (client, id) => (await client.query(
+  `SELECT i.id, i.product_id, invex.fn_product_label(p.name, p.strength) AS name, p.track_expiry, i.sent, i.received, i.missing_outcome
+     FROM invex.transfer_items i JOIN invex.products p ON p.id = i.product_id WHERE i.transfer_id = $1 AND i.sent IS NOT NULL ORDER BY i.id`, [id])).rows;
+
+/** The lots that travel; those in no box first, then first-expiring first. */
+const lots = async (client, id) => (await client.query(
+  `SELECT x.id, i.product_id, p.track_expiry, x.batch_id, x.to_batch_id, x.lot, x.expiry::text AS expiry, x.label_id, x.sent, x.received
+     FROM invex.transfer_lots x JOIN invex.transfer_items i ON i.id = x.item_id JOIN invex.products p ON p.id = i.product_id
+    WHERE i.transfer_id = $1 ORDER BY x.label_id IS NOT NULL, x.expiry, x.id`, [id])).rows;
+
+/** Saves what travels: [{ product_id, batch_id, to_batch_id, lot, expiry, label_id, sent, received }]. */
+const saveLots = (client, id, rows) => client.query(
+  `INSERT INTO invex.transfer_lots (item_id, batch_id, to_batch_id, lot, expiry, label_id, sent, received)
+   SELECT i.id, x.batch_id, x.to_batch_id, x.lot, x.expiry, x.label_id, x.sent, x.received
+     FROM jsonb_to_recordset($2::jsonb) AS x(product_id int, batch_id int, to_batch_id int, lot text, expiry date, label_id int, sent int, received int)
+     JOIN invex.transfer_items i ON i.transfer_id = $1 AND i.product_id = x.product_id`, [id, JSON.stringify(rows)]);
+
+/** Notes which lots at the receiving site the pieces went into, and how many arrived. */
+const noteArrived = (client, rows) => client.query(
+  `UPDATE invex.transfer_lots t SET to_batch_id = x.to_batch_id, received = x.received
+     FROM jsonb_to_recordset($1::jsonb) AS x(id int, to_batch_id int, received int) WHERE t.id = x.id`, [JSON.stringify(rows)]);
+
+const resolveItem = (client, itemId, outcome, userId) => client.query(
+  'UPDATE invex.transfer_items SET missing_outcome = $2, resolved_by = $3, resolved_at = now() WHERE id = $1', [itemId, outcome, userId]);
+
+/** Transfers that were on their way to a site at `at` and still are, by product: [{ product_id, id, from, sent_at }]. Never how many. */
+const comingTo = async (client, locationId, productIds, at) => (await client.query(
+  `SELECT i.product_id, t.id, ${site('t.from_location_id')} AS "from", t.sent_at FROM invex.transfers t JOIN invex.transfer_items i ON i.transfer_id = t.id
+    WHERE t.status = 'in_transit' AND t.to_location_id = $1 AND t.sent_at <= $3 AND i.product_id = ANY($2::int[]) AND i.sent IS NOT NULL ORDER BY t.id`,
+  [locationId, productIds, at])).rows;
 
 /**
- * The transfer log row sp_transfer_stock just wrote, read inside its transaction.
+ * Claims the transfers that were sent a day or more before `now` and are not received, and that nobody was reminded of for a
+ * day: [{ id, from, to }]. Two servers never get the same one.
  */
-const getTransferLog = async (client, id) => {
-  const result = await client.query(
-    `SELECT id, from_location_id, to_location_id, product_id, batch_id, quantity, transferred_by, notes, transferred_at
-     FROM invex.location_transfer_logs
-     WHERE id = $1`,
-    [id]
-  );
-  return result.rows[0];
-};
+const claimLate = async (client, now) => (await client.query(
+  `UPDATE invex.transfers t SET reminded_at = $1 WHERE t.status = 'in_transit' AND t.sent_at <= $1::timestamptz - INTERVAL '24 hours'
+      AND (t.reminded_at IS NULL OR t.reminded_at <= $1::timestamptz - INTERVAL '24 hours')
+   RETURNING t.id, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to"`, [now])).rows;
 
 module.exports = {
-  listTransfers,
-  getTransferById,
-  getTransferLog,
+  STATUSES, get, list, waitingAt, waitingForAdmin, lock, idFor, insert, update, saveItems, saveReceived, sentItems, lots, saveLots, noteArrived, resolveItem,
+  comingTo, claimLate,
 };

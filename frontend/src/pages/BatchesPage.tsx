@@ -93,7 +93,7 @@ export default function BatchesPage() {
                   {shown.map((b) => (
                     <tr key={b.id}>
                       <td data-label="Batch" className="mono" style={{ fontSize: 12, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
-                      <td data-label="Product"><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></td>
+                      <td data-label="Product"><div><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></div></td>
                       <td data-label="Qty" className="num">{b.quantity ?? 0}</td>
                       <td data-label="Made" className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
                       <td data-label="Expires" className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>

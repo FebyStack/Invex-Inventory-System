@@ -4,7 +4,7 @@ import type { Pin } from '@/lib/pin';
 import { isLeaving } from '@/lib/session';
 import { playSaved } from '@/lib/sound';
 import type { Entry } from './db';
-import { beforeSaving, saveRecord, tell, useSync, type Refused, type Saved } from './sync';
+import { beforeSaving, saveRecord, tell, transferOf, useSync, type Refused, type Saved } from './sync';
 import { forget, type Sent } from './unanswered';
 import { tickNote, type Note } from './waiting';
 
@@ -58,7 +58,7 @@ export function useSaveList<F extends { sent?: Sent }>({ kind, siteId, sent, cha
     setSaving(true);
     const { signal } = leaving.current = new AbortController();
     try {
-      const before = await beforeSaving(kind, siteId, pin?.user_id, list);
+      const before = await beforeSaving(kind, siteId, pin?.user_id, list, transferOf(data));
       if (signal.aborted || isLeaving() || before === 'known') return null; // known: the effect above says it
       if (before) { say(''); setTwin(before); return null; }
       change((f) => ({ ...f, sent: true }));

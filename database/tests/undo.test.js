@@ -400,7 +400,7 @@ test('the list: every kind, newest first, with who, where, what and on which dev
   assert.ok(Date.parse(at) && Date.parse(made_at) && /^OUT-/.test(reference_no));
   assert.deepEqual(row, {
     kind: 'stock_out', id: String(used.record.id), location_id: ids.storeA, location_name: 'Store A', to_location_id: null, to_location_name: null,
-    by: 'ana', by_id: staffId, device: null, reason: 'other', note: 'Training',
+    by: 'ana', by_id: staffId, picked_by: null, sent_by: null, device: null, reason: 'other', note: 'Training',
     items: [{ product_id: id, product_name: `${name} 5 mg`, sku, quantity: 2, short: 0, lot: 'A', expiry, label_code: null }],
     status: 'saved', undone_by: null, undone_at: null, undo_reason: null, can_undo: true });
   assert.deepEqual([data[0].to_location_name, data[0].items[0].quantity, data[0].can_undo, data[1].to_location_id], ['Store B', 5, false, ids.storeB]);
@@ -469,11 +469,11 @@ test('on a shared device the PIN says who undoes', async () => {
   const before = await state(id);
   const save = async (userId, pin, extra = {}) => {
     const rec = { id: randomUUID(), kind: 'stock_out', location_id: ids.storeA, made_at: new Date().toISOString(), live: true, data: { reason: 'used', items: [{ product_id: id, quantity: 2 }] }, ...extra };
-    rec.who = await ipad.who(userId, rec.id, pin);
+    rec.who = await ipad.sign(rec, userId, pin);
     const { body: { results: [r] } } = await t.call(ipad.token, 'POST', '/sync', { device_time: new Date().toISOString(), records: [rec] });
     return r.record.undo;
   };
-  const press = async (what, userId, pin, about = `undo:${what.kind}:${what.id}`) => undo(what, ipad.token, { ...(userId && { who: await ipad.who(userId, about, pin) }) });
+  const press = async (what, userId, pin, about = `undo:${what.kind}:${what.id}`) => undo(what, ipad.token, { ...(userId && { who: await ipad.who(userId, about, pin, [null]) }) });
   const what = await save(staffId, '4821');
   const row = await find(what, ipad.token);
   assert.deepEqual([row.by, row.device, row.can_undo], ['ana', 'Front desk', true]);

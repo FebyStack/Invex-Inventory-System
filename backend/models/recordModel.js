@@ -61,10 +61,13 @@ const ITEMS = `
 
 const ORDER = 'ORDER BY r.made_at DESC, r.at DESC, r.source, r.row_id DESC';
 const name = (table) => `COALESCE(NULLIF(${table}.full_name, ''), ${table}.username)`;
-/** The records that match `where`, with names and items. `source` and `row_id` are for the server only. */
+/**
+ * The records that match `where`, with names and items. `source` and `row_id` are for the server only. What its reviews know
+ * about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed it over for them.
+ */
 const rowsOf = (where, page = '') => `
   SELECT r.kind, r.id, r.source, r.row_id, r.at, r.made_at, r.location_id, l.name AS location_name, r.to_location_id, tl.name AS to_location_name,
-         ${name('u')} AS by, r.by_id, v.name AS device, r.reference_no, r.reason, r.note, x.items, r.status,
+         ${name('u')} AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, r.status,
          ${name('d')} AS undone_by, r.undone_at, r.undo_reason
     FROM (SELECT * FROM (${RECORDS}) r WHERE ${where} ${ORDER} ${page}) r
     LEFT JOIN invex.locations l ON l.id = r.location_id
@@ -72,6 +75,9 @@ const rowsOf = (where, page = '') => `
     LEFT JOIN invex.users u ON u.id = r.by_id
     LEFT JOIN invex.users d ON d.id = r.undone_by
     LEFT JOIN invex.devices v ON v.id = r.device_id
+   CROSS JOIN LATERAL (
+     SELECT max(h.details ->> 'picked_name') AS picked_by, max(h.details ->> 'sent_by_name') AS sent_by FROM invex.stock_reviews h
+      WHERE h.kind IN ('person', 'held') AND ((r.source = 'orders' AND h.order_id = r.row_id) OR (r.source = 'stock_reviews' AND h.submission_id = r.id))) w
    CROSS JOIN LATERAL (${ITEMS}) x ${ORDER}`;
 
 // A filter that is empty is left out. `from` and `to` are days in Manila, both included.

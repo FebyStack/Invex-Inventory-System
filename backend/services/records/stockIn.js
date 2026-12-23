@@ -3,7 +3,7 @@ const { isDate } = require('../../src/utils/input');
 const labelModel = require('../../models/labelModel');
 const restockModel = require('../../models/restockModel');
 const { manilaToday } = require('../askTime');
-const { invalid, readItems, openStock, openLabels, labelError, readCodes, lotsNamed, saveOrder, showDate } = require('./stock');
+const { MAX_QUANTITY, invalid, tooMany, readItems, openStock, openLabels, labelError, readCodes, lotsNamed, saveOrder, showDate } = require('./stock');
 
 const validate = (data) => ({
   items: readItems(data, ({ expiry = null }, item) => {
@@ -39,11 +39,12 @@ async function addLot(client, product, locationId, lot, expiry) {
 async function apply(client, { user, record, mode, now }) {
   const { items } = record.data;
   const live = mode === 'live';
-  const today = manilaToday(live ? now : record.made_at);
-  const stock = await openStock(client, record.location_id, items);
+  const today = manilaToday(now); // when it arrives, whatever time the record gives
+  const stock = await openStock(client, record.location_id, items, mode);
   await openLabels(client, items);
   const reviews = await readCodes(client, items, stock, live);
 
+  let total = items.reduce((sum, line) => sum + line.quantity, 0);
   for (const line of items) {
     const { label } = line;
     if (label && label.status !== 'printed') {
@@ -53,6 +54,8 @@ async function apply(client, { user, record, mode, now }) {
     if (label) {
       Object.assign(line, { quantity: label.pieces, lot: label.lot || line.lot, expiry: label.expiry || line.expiry });
       Object.assign(label, { status: 'in_stock', received_at: record.made_at });
+      total += label.pieces;
+      if (total > MAX_QUANTITY) throw tooMany(line.item);
     }
     const { product_id, expiry, quantity, item } = line;
     const product = stock.get(product_id);

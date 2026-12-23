@@ -257,10 +257,11 @@ export function syncNow(): Promise<void> {
 export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal, pin?: Pin): Promise<Saved> {
   void navigator.storage?.persist?.(); // so the browser does not clear records to free space
   const id = newSubmitKey();
-  const who = pin && await sealPin(state.snapshot?.pin_key, pin, id);
+  const made_at = new Date().toISOString();
+  const who = pin && await sealPin(state.snapshot?.pin_key, pin, id, [kind, location_id, made_at, data]); // good for exactly this
   const online = isOnline();
   const seq = await addEntry({
-    user_id: ownerId(), record: { id, kind, location_id, made_at: new Date().toISOString(), v: 1, data, who }, label,
+    user_id: ownerId(), record: { id, kind, location_id, made_at, v: 1, data, who }, label,
     tries: 0, message: null, live_until: online ? Date.now() + LIVE_MS : 0,
   });
   await deviceChanged();
@@ -301,7 +302,7 @@ export async function takeBack(id: string): Promise<Undo | null> {
 
 /** `pin`: on a shared device, who undoes it. */
 export async function undoRecord({ kind, id }: Undo, { reason, pin }: { reason?: string; pin?: Pin }) {
-  const who = pin && await sealPin(state.snapshot?.pin_key, pin, `undo:${kind}:${id}`);
+  const who = pin && await sealPin(state.snapshot?.pin_key, pin, `undo:${kind}:${id}`, [reason]);
   await apiJson(`/records/${kind}/${id}/undo`, { method: 'POST', body: JSON.stringify({ reason, who }) })
     .catch((e) => { if (e.code !== 'ALREADY_UNDONE') throw e; }); // the answer to an earlier try got lost, or somebody was first
   void syncNow();

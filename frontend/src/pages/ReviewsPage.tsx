@@ -16,8 +16,9 @@ type Review = {
   product_name: string | null; sku: string | null; lot: string | null; expiry: string | null; quantity: number | null;
   reason: string | null; note: string | null; made_by: string | null; made_at: string | null; created_at: string;
   decided_by_name: string | null; decided_at: string | null; decision_note: string | null; details: any;
-  label_code: string | null;
+  label_code: string | null; user_id: number | null; device_id: number | null;
 };
+type LeftOut = { item: number; code: string; message: string };
 type Action = 'approve' | 'apply' | 'checked' | 'refuse';
 
 const PAGE = 50;
@@ -32,11 +33,14 @@ const lotParts = (lots?: LotPart[]) => (lots ?? []).map((l) => `${l.quantity} fr
 /** Why Invex does not know who made a record on a shared device. */
 const UNSURE: Record<string, string> = {
   wrong: 'but the PIN was wrong', locked: 'but the PIN was locked after too many wrong tries', unreadable: 'but the PIN could not be read', unknown: 'but cannot use this device',
+  changed: 'but the PIN was changed before the record arrived', old_app: 'but the device sent it from an older version of Invex',
 };
+
+const maker = (r: Review) => r.made_by ?? (r.device ? `Someone on ${r.device}` : 'Someone');
 
 /** What happened and what to do about it, in one or two plain sentences. */
 function sentence(r: Review) {
-  const who = r.made_by ?? (r.device ? `Someone on ${r.device}` : 'Someone');
+  const who = maker(r);
   const d = r.details ?? {};
   switch (r.kind) {
     case 'short': return `${who} took ${d.asked}, Invex had ${d.had}. Count this item.`;
@@ -52,29 +56,42 @@ function sentence(r: Review) {
     case 'no_barcode': return `${who} recorded ${pieces(r.quantity)} of this controlled product without scanning its barcode. Check the shelf.`;
     case 'label_used': return d.status === 'void' ? `${who} received a box with a label that was cancelled. Nothing was added. Print a new label for the box, then record it as stock in.`
       : `${who} received a box that Invex already had${d.received_at ? `, since ${fmtDate(d.received_at)}` : ''}${d.location_name ? ` at ${d.location_name}` : ''}. Nothing was added. Check that the box was counted once.`;
-    case 'held': return `A record of ${who} was not applied${d.sent_by_name ? `, sent by ${d.sent_by_name}` : ''}. ${d.message ?? ''}`;
+    case 'held': return `${d.partly ? `These items of a record of ${who} are not saved yet` : `A record of ${who} was not applied`}${d.sent_by_name ? `, sent by ${d.sent_by_name}` : ''}. ${d.partly ? 'The rest is saved.' : d.items?.some((i: any) => i.code) ? '' : d.message ?? ''}`;
     default: return `${who} made a record that needs a look.`;
   }
 }
+
+/** What an admin can do about an item that could not be saved. */
+const WHAT_NOW: Record<string, string> = {
+  PRODUCT_NOT_FOUND: 'This product was deleted. If the pieces were really moved, apply it: they are counted.',
+  EXPIRY_REQUIRED: 'The expiry date is missing. Read it on the box and enter it here.',
+};
 
 export default function ReviewsPage() {
   const [status, setStatus] = useState<string>('waiting');
   const [page, setPage] = useState(0);
   const [refusing, setRefusing] = useState<Review | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const [failed, setFailed] = useState<{ id: number; text: string } | null>(null);
+  const [failed, setFailed] = useState<{ id: number; text: string; left_out?: LeftOut[] } | null>(null);
+  const [dates, setDates] = useState<Record<string, string>>({}); // `review id-item`: expiry dates filled in
   const { data, error, reload } = useLoad(() => apiJson<{ total: number; data: Review[] }>(`/reviews?status=${status}&limit=${PAGE}&offset=${page * PAGE}`), [status, page]);
 
   async function decide(r: Review, action: Action, note?: string) {
-    const { result } = await apiJson<{ result?: { reviews: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, note }) });
+    const items = action !== 'apply' ? [] : (r.details?.items ?? []).map((_: unknown, item: number) => ({ item, expiry: dates[`${r.id}-${item}`] })).filter((i: { expiry?: string }) => i.expiry);
+    const { result } = await apiJson<{ result?: { reviews: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, note, ...(items.length && { items }) }) });
     toast(result?.reviews.length ? 'Applied, with something new to check' : DONE[action]);
+    changed();
+  }
+  async function refuseAll(r: Review, upTo: number, note: string) {
+    const { data: done } = await apiJson<{ data: { refused: number } }>('/reviews/refuse-held', { method: 'POST', body: JSON.stringify({ ...from(r), up_to: upTo, note }) });
+    toast(`Refused ${done.refused} records`);
     changed();
   }
   const changed = () => { reload(); window.dispatchEvent(new Event(REVIEWS_EVENT)); };
   async function press(r: Review, action: Action) {
     setBusy(r.id); setFailed(null);
     try { await decide(r, action); } catch (e: any) {
-      setFailed({ id: r.id, text: e.message });
+      setFailed({ id: r.id, text: e.message, left_out: e.data?.left_out });
       if (e.code === 'ALREADY_DECIDED') changed();
     }
     setBusy(null);
@@ -107,7 +124,20 @@ export default function ReviewsPage() {
               {r.note && <p>Note: {r.note}</p>}
               {r.kind === 'held' && r.details?.items?.length > 0 && (
                 <ul className="lots">
-                  {r.details.items.map((i: any, n: number) => <li key={n}><b>{i.quantity}</b> × {i.name ?? 'Unknown product'}{i.lot && `, lot ${i.lot}`}{i.label_code && `, label ${i.label_code}`}</li>)}
+                  {r.details.items.map((i: any, n: number) => {
+                    const { code, message } = (failed?.id === r.id && failed.left_out?.find((l) => l.item === n)) || i;
+                    const key = `${r.id}-${n}`;
+                    return (
+                      <li key={n}>
+                        <b>{i.quantity}</b> × {i.name ?? 'Unknown product'}{i.lot && `, lot ${i.lot}`}{i.label_code && `, label ${i.label_code}`}
+                        {code && <div className="sub" id={`why-${key}`}>{WHAT_NOW[code] ?? message}</div>}
+                        {code === 'EXPIRY_REQUIRED' && r.status === 'waiting' && can('reviews.decide') && (
+                          <label className="review-date">Expiry date <input type="date" className="form-control" aria-label={`Expiry date of ${i.name}`} aria-describedby={`why-${key}`}
+                            value={dates[key] ?? ''} onChange={(e) => setDates({ ...dates, [key]: e.target.value })} /></label>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               <p className="sub">{[r.location_name, r.device, r.sku, r.label_code && `Label ${r.label_code}`, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>
@@ -128,27 +158,39 @@ export default function ReviewsPage() {
         </ul>
         <Pager page={page} total={data?.total ?? 0} size={PAGE} onPage={setPage} />
       </section>
-      {refusing && <RefuseDialog review={refusing} onRefuse={(note) => decide(refusing, 'refuse', note)} onClose={() => setRefusing(null)} />}
+      {refusing && <RefuseDialog review={refusing} onRefuse={(note, upTo) => (upTo ? refuseAll(refusing, upTo, note) : decide(refusing, 'refuse', note))} onClose={() => setRefusing(null)} />}
     </>
   );
 }
 
-function RefuseDialog({ review, onRefuse, onClose }: { review: Review; onRefuse: (note: string) => Promise<void>; onClose: () => void }) {
+/** Whose held records go together: the person's, or the device's when nobody is known. */
+const from = (r: Review) => (r.user_id ? { user_id: r.user_id } : { device_id: r.device_id });
+
+/** `onRefuse` gets `upTo` when all waiting records of the same person or device are refused: the newest one counted here. */
+function RefuseDialog({ review, onRefuse, onClose }: { review: Review; onRefuse: (note: string, upTo?: number) => Promise<void>; onClose: () => void }) {
   const held = review.kind === 'held';
+  const same = useLoad(() => (held
+    ? apiJson<{ total: number; data: Review[] }>(`/reviews?status=waiting&kind=held&limit=1&${new URLSearchParams(Object.entries(from(review)).map(([k, v]) => [k, String(v)]))}`)
+    : Promise.resolve(null)), [review.id]);
+  const total = same.data?.total ?? 0;
+  const [all, setAll] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true); setError('');
-    try { await onRefuse(note.trim()); onClose(); } catch (err: any) { setError(err.message); setBusy(false); }
+    try { await onRefuse(note.trim(), all ? same.data?.data[0].id : undefined); onClose(); } catch (err: any) { setError(err.message); setBusy(false); }
   }
   return (
-    <Modal title={held ? 'Refuse this record' : 'Refuse this write-off'} onClose={onClose} width={440}>
+    <Modal title={all ? `Refuse ${total} records` : held ? 'Refuse this record' : 'Refuse this write-off'} onClose={onClose} width={440}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error} />
-          <p style={{ marginBottom: 12 }}>{held ? 'The stock stays as it is. The record is kept here with your reason.' : 'The pieces stay in stock.'}</p>
+          <p style={{ marginBottom: 12 }}>{!held ? 'The pieces stay in stock.' : all ? 'The stock stays as it is. The records are kept here with your reason.' : 'The stock stays as it is. The record is kept here with your reason.'}</p>
+          {total > 1 && (
+            <label className="refuse-all"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Refuse all {total} records of {review.made_by ?? review.device} that were not applied</label>
+          )}
           <div className="form-group">
             <label htmlFor="refuse-note">Reason{held ? '' : ' (optional)'}</label>
             <textarea id="refuse-note" className="form-control" rows={3} maxLength={500} required={held} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -156,7 +198,7 @@ function RefuseDialog({ review, onRefuse, onClose }: { review: Review; onRefuse:
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Refuse'}</button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : all ? `Refuse ${total} records` : 'Refuse'}</button>
         </div>
       </form>
     </Modal>

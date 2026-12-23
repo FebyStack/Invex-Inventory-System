@@ -281,3 +281,6 @@ body:has(.done-bar):has(.plus-button) .toast-region { bottom: 168px; }
 .review-list > li { display: flex; flex-direction: column; gap: 6px; max-width: 760px; padding: 16px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .review-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .review-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.review-date { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; color: var(--fg-3); }
+.review-date input { width: 170px; }
+.refuse-all { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }

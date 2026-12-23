@@ -62,7 +62,7 @@ const send = async (records, token = ipad.token) => {
 /** One record from the shared device, with the PIN `pin` typed for `name`. */
 const save = async (name, pin = PIN[name], extra = {}) => {
   const rec = record(extra);
-  if (name) rec.who = await ipad.who(people[name], rec.id, pin);
+  if (name) rec.who = await ipad.sign(rec, people[name], pin);
   const [result] = await send([rec]);
   return { ...result, sent: rec };
 };
@@ -173,7 +173,7 @@ test('the right PIN: the record is that person\'s, on that device, in the order,
   assert.deepEqual(await one(`SELECT user_id, device_id FROM invex.activity_logs WHERE entity_type = 'orders' AND entity_id = $1`, [r.record.id]),
     { user_id: people.ana, device_id: ipad.id });
   // Sent again without a PIN, or with a wrong one: the first answer, and no try is counted.
-  const [again] = await send([{ ...r.sent, who: await ipad.who(people.ana, r.sent.id, '1112') }]);
+  const [again] = await send([{ ...r.sent, who: await ipad.sign(r.sent, people.ana, '1112') }]);
   assert.deepEqual([again.status, again.duplicate, again.record.id], ['saved', true, r.record.id]);
   assert.equal(await failed('ana'), 0);
   assert.equal(await stock(ids.gadget), 99);
@@ -183,7 +183,7 @@ test('online, a record without a confirmed person is refused and nothing is save
   const n = (await one('SELECT count(*)::int AS n FROM invex.orders')).n;
   const sendAs = async (make, code) => {
     const rec = record();
-    rec.who = await make(rec.id);
+    rec.who = await make(rec);
     const [r] = await send([rec]);
     assert.deepEqual([r.status, r.code], ['refused', code], JSON.stringify(r));
     return r;
@@ -191,15 +191,15 @@ test('online, a record without a confirmed person is refused and nothing is save
   await sendAs(() => undefined, 'WHO_REQUIRED');
   await sendAs(() => null, 'WHO_REQUIRED');
   await sendAs(() => 'ana', 'WHO_UNKNOWN');
-  await sendAs((id) => ipad.who(999999, id, PIN.ana), 'WHO_UNKNOWN');
-  await sendAs((id) => ipad.who(people.far, id, PIN.far), 'WHO_UNKNOWN'); // works at another site
-  await sendAs((id) => ipad.who(ids.user, id, '4821'), 'WHO_UNKNOWN'); // moves no stock
-  await sendAs(() => ipad.who(people.ana, randomUUID(), PIN.ana), 'PIN_UNREADABLE'); // made for another record
-  await sendAs(async (id) => ({ ...(await ipad.who(people.ben, id, PIN.ben)), user_id: people.ana }), 'PIN_UNREADABLE');
+  await sendAs((rec) => ipad.sign(rec, 999999, PIN.ana), 'WHO_UNKNOWN');
+  await sendAs((rec) => ipad.sign(rec, people.far, PIN.far), 'WHO_UNKNOWN'); // works at another site
+  await sendAs((rec) => ipad.sign(rec, ids.user, '4821'), 'WHO_UNKNOWN'); // moves no stock
+  await sendAs((rec) => ipad.sign({ ...rec, id: randomUUID() }, people.ana, PIN.ana), 'PIN_UNREADABLE'); // made for another record
+  await sendAs(async (rec) => ({ ...(await ipad.sign(rec, people.ben, PIN.ben)), user_id: people.ana }), 'PIN_UNREADABLE');
   await t.db.query('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [people.ben]);
-  await sendAs((id) => ipad.who(people.ben, id, PIN.ben), 'WHO_UNKNOWN');
+  await sendAs((rec) => ipad.sign(rec, people.ben, PIN.ben), 'WHO_UNKNOWN');
   assert.deepEqual([await failed('ana'), await failed('ben')], [0, 0], 'none of these is a guess');
-  assert.equal((await sendAs((id) => ipad.who(people.ana, id, PIN.ben), 'PIN_WRONG')).tries_left, 4);
+  assert.equal((await sendAs((rec) => ipad.sign(rec, people.ana, PIN.ben), 'PIN_WRONG')).tries_left, 4);
   assert.equal((await one('SELECT count(*)::int AS n FROM invex.orders')).n, n);
   assert.equal(await stock(ids.gadget), 100);
 });
@@ -221,6 +221,79 @@ test('five wrong PINs in a row lock the person for 15 minutes, a right one start
   assert.deepEqual(await one('SELECT pin_failed, pin_locked_until FROM invex.users WHERE id = $1', [people.ana]), { pin_failed: 0, pin_locked_until: null });
 });
 
+test('every wrong PIN is in the activity log: whose, and on which device', async () => {
+  const logged = () => rows(`SELECT user_id, device_id, entity_type, entity_id, location_id, details FROM invex.activity_logs WHERE action = 'PIN_WRONG' ORDER BY id`);
+  const before = (await logged()).length;
+  await save('ana');
+  assert.equal((await logged()).length, before);
+  await save('ana', '1112');
+  await save('ben', '1113', { live: false });
+  const what = (name) => ({ user_id: null, device_id: ipad.id, entity_type: 'users', entity_id: people[name], location_id: ids.storeA, details: JSON.stringify({ full_name: name, device: 'Front desk' }) });
+  assert.deepEqual((await logged()).slice(before), [what('ana'), what('ben')]);
+  const { data } = (await t.call(admin, 'GET', '/activity-logs?action=PIN_WRONG')).body;
+  assert.deepEqual([data[0].device_name, data[0].full_name], ['Front desk', null]);
+});
+
+test('ten wrong PINs for one person within 24 hours: the admins of that site hear it, once a day', async () => {
+  const cy = await addUser(t.db, 'cy', 'staff', ids.storeA);
+  await setPin(t, cy, '6093');
+  const socket = await t.openSocket(admin);
+  const other = await t.openSocket(await signIn(t.db, people.ben));
+  const bell = async (token = admin) => (await t.call(token, 'GET', '/notifications')).body.data.filter((n) => n.type === 'WRONG_PINS' && n.title.endsWith(' cy'));
+  const type = async (pin) => { const rec = record(); return (await send([{ ...rec, who: await ipad.sign(rec, cy, pin) }]))[0]; };
+  const wrong = async (n) => { for (let i = 0; i < n; i += 1) { assert.equal((await type('1112')).code, 'PIN_WRONG'); if (i % 3 === 2) assert.equal((await type('6093')).status, 'saved'); } };
+  await wrong(9);
+  assert.deepEqual(await bell(), []);
+  await wrong(1);
+  const [alert, ...more] = await bell();
+  assert.deepEqual([more.length, alert.location_id, alert.link, alert.title], [0, ids.storeA, '/users', 'Wrong PINs for cy']);
+  assert.match(alert.body, /^10 in 24 hours, the last one on Front desk at Store A\./);
+  assert.doesNotMatch(JSON.stringify(alert), /1112|6093/);
+  assert.equal((await bell(await signIn(t.db, ids.user))).length, 1);
+  assert.deepEqual([await bell(await signIn(t.db, people.ben)), (await t.call(await signIn(t.db, people.ben), 'POST', '/notifications/read-all')).status], [[], 200]);
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  const heard = (s) => s.messages.filter((m) => m.type === 'notification:new' && m.data[0].type === 'WRONG_PINS' && m.data[0].title.endsWith(' cy')).length;
+  assert.deepEqual([heard(socket), heard(other)], [1, 0]);
+
+  // It stays while the stock is looked at, is read once, and comes again only a day later.
+  assert.equal((await t.call(await signIn(t.db, ids.user), 'POST', '/notifications/scan')).status, 200);
+  assert.equal((await bell()).length, 1);
+  await t.call(admin, 'POST', `/notifications/${alert.id}/read`);
+  await type('6093');
+  await wrong(3);
+  assert.deepEqual(await bell(), []);
+  await t.db.query(`UPDATE invex.notifications SET created_at = created_at - INTERVAL '25 hours' WHERE id = $1`, [alert.id]);
+  await wrong(1);
+  assert.match((await bell())[0].body, /^14 in/);
+  await t.db.query(`UPDATE invex.notifications SET created_at = created_at - INTERVAL '25 hours' WHERE id = $1`, [alert.id]);
+  await t.call(admin, 'POST', `/notifications/${alert.id}/read`);
+  await t.db.query(`UPDATE invex.activity_logs SET created_at = created_at - INTERVAL '25 hours' WHERE action = 'PIN_WRONG'`);
+  await type('6093');
+  await wrong(4);
+  assert.deepEqual(await bell(), [], 'older ones do not count');
+});
+
+test('a PIN changed after a record was made: the record is not a try, and an admin looks at it', async () => {
+  const dan = await addUser(t.db, 'dan', 'staff', ids.storeA);
+  await setPin(t, dan, '6093');
+  const wait = [];
+  const before = new Date(Date.now() - 60_000).toISOString();
+  for (let i = 0; i < 6; i += 1) { const rec = record({ live: false, made_at: before }); wait.push({ ...rec, who: await ipad.sign(rec, dan, i % 2 ? '6093' : '1112') }); }
+  await setPin(t, dan, '7185');
+  const answers = await send(wait);
+  assert.ok(answers.every((r) => r.status === 'review' && r.reviews.join() === 'person'), JSON.stringify(answers));
+  assert.deepEqual((await reviewsOf(wait[0].id))[0].details, { picked: dan, picked_name: 'dan', why: 'changed' });
+  assert.deepEqual(await one('SELECT pin_failed, pin_locked_until FROM invex.users WHERE id = $1', [dan]), { pin_failed: 0, pin_locked_until: null });
+  // The new PIN says no more about it than the old one, so nobody can try PINs this way.
+  const old = record({ live: false, made_at: before });
+  assert.equal((await send([{ ...old, who: await ipad.sign(old, dan, '7185') }]))[0].status, 'review');
+  const rec = record({ live: false });
+  assert.equal((await send([{ ...rec, who: await ipad.sign(rec, dan, '7185') }]))[0].status, 'saved');
+  const guess = record({ live: false });
+  await send([{ ...guess, who: await ipad.sign(guess, dan, '6093') }]);
+  assert.equal((await one('SELECT pin_failed AS n FROM invex.users WHERE id = $1', [dan])).n, 1);
+});
+
 test('guesses sent at the same moment cannot slip past the lock', async () => {
   const results = await Promise.all(Array.from({ length: 25 }, (_, i) => save('ana', String(2000 + i))));
   const codes = results.map((r) => r.code);
@@ -233,15 +306,15 @@ test('guesses sent at the same moment cannot slip past the lock', async () => {
 
 test('made offline: never lost, saved as made by the device and shown to an admin', async () => {
   const cases = [
-    ['missing', () => undefined, null], ['unknown', (id) => ipad.who(people.far, id, PIN.far), 'far'], ['wrong', (id) => ipad.who(people.ana, id, '1112'), 'ana'],
-    ['unreadable', () => ipad.who(people.ana, 'something-else', PIN.ana), 'ana'],
-    ['locked', (id) => ipad.who(people.ben, id, PIN.ben), 'ben'],
+    ['missing', () => undefined, null], ['unknown', (rec) => ipad.sign(rec, people.far, PIN.far), null], ['wrong', (rec) => ipad.sign(rec, people.ana, '1112'), 'ana'],
+    ['unreadable', (rec) => ipad.sign({ ...rec, id: 'something-else' }, people.ana, PIN.ana), 'ana'],
+    ['locked', (rec) => ipad.sign(rec, people.ben, PIN.ben), 'ben'],
   ];
   await t.db.query(`UPDATE invex.users SET pin_failed = 5, pin_locked_until = now() + INTERVAL '9 minutes' WHERE id = $1`, [people.ben]);
   let gone = 0;
   for (const [why, make, name] of cases) {
     const rec = record({ live: false });
-    rec.who = await make(rec.id);
+    rec.who = await make(rec);
     const [r] = await send([rec]);
     gone += 1;
     assert.deepEqual([r.status, r.reviews], ['review', ['person']], `${why}: ${JSON.stringify(r)}`);
@@ -260,6 +333,22 @@ test('made offline: never lost, saved as made by the device and shown to an admi
   // Disabled meanwhile: kept as well.
   await t.db.query('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [people.ana]);
   assert.deepEqual((await save('ana', PIN.ana, { live: false })).reviews, ['person']);
+});
+
+test('a review names who was picked only when they belong to the site of the device', async () => {
+  const gone = await addUser(t.db, 'left-us', 'staff', ids.storeA);
+  await t.db.query('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [gone]);
+  for (const [userId, name] of [[people.far, null], [ids.user, null], [999999, null], [people.ben, 'ben'], [ids.admin, 'manager'], [gone, 'left-us']]) {
+    const rec = record({ live: false });
+    rec.who = await ipad.sign(rec, userId, '1112');
+    await send([rec]);
+    const left = record({ live: false, who: rec.who });
+    assert.equal((await t.call(admin, 'POST', '/sync/handover', { from_device_id: ipad.id, records: [left] })).status, 200);
+    for (const { id } of [rec, left]) {
+      const [{ details }] = await reviewsOf(id);
+      assert.deepEqual([details.picked, details.picked_name], [name && userId, name]);
+    }
+  }
 });
 
 test('made offline with the right PIN: that person\'s, without a review', async () => {
@@ -296,7 +385,7 @@ test('an admin on a shared device keeps their rights, at this site only', async 
   const { id } = await one(`SELECT id FROM invex.stock_reviews WHERE submission_id = $1`, [waiting.sent.id]);
 
   const decide = async (name, pin = PIN[name], about = `decide:${id}`, review = id) => t.call(ipad.token, 'POST', `/reviews/${review}/decide`,
-    { action: 'approve', ...(name && { who: await ipad.who(people[name], about, pin) }) });
+    { action: 'approve', ...(name && { who: await ipad.who(people[name], about, pin, ['approve', null, null]) }) });
   assert.deepEqual((await decide(null)).body.code, 'WHO_REQUIRED');
   assert.deepEqual((await decide('manager', '1112')).body.tries_left, 4);
   assert.deepEqual((await decide('manager', PIN.manager, 'decide:1')).body.code, 'PIN_UNREADABLE');
@@ -321,7 +410,8 @@ test('a pack size from a shared device needs a person too', async () => {
   const { id } = await one(`INSERT INTO invex.product_barcodes (product_id, code) VALUES ($1, 'BOX-1') RETURNING id`, [ids.widget]);
   const put = (body) => t.call(ipad.token, 'PUT', `/products/${ids.widget}/barcodes/${id}/pack-size`, body);
   assert.equal((await put({ pack_size: 10 })).body.code, 'WHO_REQUIRED');
-  const r = await put({ pack_size: 10, who: await ipad.who(people.ana, `pack:${id}`, PIN.ana) });
+  const once = randomUUID();
+  const r = await put({ pack_size: 10, once, who: await ipad.who(people.ana, `pack:${id}`, PIN.ana, [ipad.id, 10, once]) });
   assert.deepEqual([r.status, r.body.data?.pack_size], [200, 10], r.text);
   assert.deepEqual(await one(`SELECT changed_by, device_id FROM invex.audit_logs WHERE table_name = 'product_barcodes' ORDER BY id DESC LIMIT 1`),
     { changed_by: people.ana, device_id: ipad.id });
@@ -330,7 +420,7 @@ test('a pack size from a shared device needs a person too', async () => {
 test('a personal phone never sends a PIN', async () => {
   const ana = await signIn(t.db, people.ana);
   const rec = record();
-  rec.who = await ipad.who(people.ben, rec.id, PIN.ben);
+  rec.who = await ipad.sign(rec, people.ben, PIN.ben);
   assert.deepEqual((await send([rec], ana)).map((r) => [r.status, r.code]), [['refused', 'WHO_NOT_ALLOWED']]);
   assert.deepEqual((await send([{ ...rec, live: false }], ana)).map((r) => [r.status, r.code]), [['held', 'WHO_NOT_ALLOWED']]);
   const { id } = await one(`INSERT INTO invex.stock_reviews (kind, location_id, user_id) VALUES ('clock', $1, $2) RETURNING id`, [ids.storeA, people.ana]);
@@ -369,13 +459,110 @@ test('no PIN and no envelope is written down anywhere, and none is printed', asy
   }
 });
 
+// ---- what a PIN was given for
+
+test('a PIN counts only for the record as the person saw it', async () => {
+  const seen = record({ live: false });
+  const who = await ipad.sign(seen, people.ana, PIN.ana);
+  const gadgets = (quantity) => ({ reason: 'used', items: [{ product_id: ids.gadget, quantity }] });
+  const changes = [{ data: gadgets(50) }, { data: { ...gadgets(1), note: 'x' } }, { kind: 'stock_in' }, { location_id: ids.storeB }, { made_at: new Date(Date.now() - 60_000).toISOString() }];
+  for (const change of changes) {
+    const [live] = await send([{ ...seen, ...change, live: true, who }]);
+    assert.deepEqual([live.status, live.code], ['refused', 'PIN_UNREADABLE'], JSON.stringify(change));
+  }
+  assert.equal(await failed('ana'), 0);
+  const [changed] = await send([{ ...seen, data: gadgets(3), who }]);
+  assert.deepEqual([changed.status, changed.reviews], ['review', ['person']]);
+  assert.deepEqual(await orderOf(changed.record.id), { user_id: null, device_id: ipad.id });
+  assert.equal((await reviewsOf(seen.id))[0].details.why, 'unreadable');
+  // The same contents with the keys in another order are the same contents.
+  const rec = record({ live: false, data: { reason: 'used', note: 'Café 😀 \ud83d', items: [{ product_id: ids.gadget, quantity: 1 }] } });
+  rec.who = await ipad.sign(rec, people.ana, PIN.ana);
+  const [r] = await send([{ ...rec, data: { items: [{ quantity: 1, product_id: ids.gadget }], note: rec.data.note, reason: 'used' } }]);
+  assert.equal(r.status, 'saved', JSON.stringify(r));
+});
+
+test('a record that the app before 024 sealed still arrives; once the device has the new app, an admin looks at it', async () => {
+  const old = await shareDevice(t, { name: 'Room 3 iPad' });
+  const post = async (rec) => (await t.call(old.token, 'POST', '/sync', { device_time: new Date().toISOString(), records: [rec] })).body.results[0];
+  const before = async (extra) => { const rec = record(extra); return { ...rec, who: await old.who(people.ana, rec.id, PIN.ana) }; };
+  for (const live of [false, true]) {
+    const r = await post(await before({ live }));
+    assert.equal(r.status, 'saved', JSON.stringify(r));
+    assert.equal((await orderOf(r.record.id)).user_id, people.ana);
+  }
+  const fresh = record({ live: false });
+  assert.equal((await post({ ...fresh, who: await old.sign(fresh, people.ben, PIN.ben) })).status, 'saved');
+  // From now on.
+  assert.deepEqual(await post(await before({ live: true })).then((r) => [r.status, r.code]), ['refused', 'PIN_OLD_APP']);
+  const rec = await before({ live: false });
+  const r = await post(rec);
+  assert.deepEqual([r.status, r.reviews], ['review', ['person']]);
+  assert.deepEqual((await reviewsOf(rec.id))[0].details, { picked: people.ana, picked_name: 'ana', why: 'old_app' });
+  assert.equal((await orderOf(r.record.id)).user_id, null);
+  assert.equal(await failed('ana'), 0);
+  assert.equal((await post(await before({ live: false }))).status, 'review');
+  assert.equal((await save('ana')).status, 'saved', 'another device is not touched by it');
+});
+
+test('a PIN for a decision or an undo counts only for that decision, with its note, and never sealed the old way', async () => {
+  const waiting = async () => {
+    const { sent } = await save('ana', PIN.ana, { data: { reason: 'damaged', items: [{ product_id: ids.widget, quantity: 1 }] } });
+    return (await one('SELECT id FROM invex.stock_reviews WHERE submission_id = $1', [sent.id])).id;
+  };
+  const id = await waiting();
+  const decide = (body, who) => t.call(ipad.token, 'POST', `/reviews/${id}/decide`, { ...body, who });
+  const who = await ipad.who(ids.admin, `decide:${id}`, PIN.manager, ['refuse', 'Counted twice', null]);
+  for (const body of [{ action: 'approve' }, { action: 'approve', note: 'Counted twice' }, { action: 'refuse' }, { action: 'refuse', note: 'x' }]) {
+    const r = await decide(body, who);
+    assert.deepEqual([r.status, r.body.code], [400, 'PIN_UNREADABLE'], JSON.stringify(body));
+  }
+  const early = await decide({ action: 'refuse', note: 'Counted twice' }, await ipad.who(ids.admin, `decide:${id}`, PIN.manager));
+  assert.deepEqual([early.status, early.body.code], [409, 'PIN_OLD_APP']);
+  assert.match(early.body.message, /open it again/);
+  assert.equal((await decide({ action: 'refuse', note: 'Counted twice' }, who)).status, 200);
+
+  const { record: { undo } } = await save('ana');
+  const undoIt = (reason, sealed) => t.call(ipad.token, 'POST', `/records/${undo.kind}/${undo.id}/undo`, { reason, who: sealed });
+  const about = `undo:${undo.kind}:${undo.id}`;
+  const sealed = await ipad.who(people.ana, about, PIN.ana, ['Wrong box']);
+  assert.equal((await undoIt('Something else', sealed)).body.code, 'PIN_UNREADABLE');
+  assert.equal((await undoIt('Wrong box', await ipad.who(people.ana, about, PIN.ana))).body.code, 'PIN_OLD_APP');
+  assert.equal((await undoIt('Wrong box', sealed)).status, 200);
+});
+
+test('a PIN for a pack size counts for that number, on that device, once', async () => {
+  const { id } = await one(`INSERT INTO invex.product_barcodes (product_id, code) VALUES ($1, 'BOX-2') RETURNING id`, [ids.widget]);
+  const put = (body, token = ipad.token) => t.call(token, 'PUT', `/products/${ids.widget}/barcodes/${id}/pack-size`, body);
+  const size = async () => (await one('SELECT pack_size FROM invex.product_barcodes WHERE id = $1', [id])).pack_size;
+  const sealed = (n, once, device = ipad) => device.who(ids.admin, `pack:${id}`, PIN.manager, [device.id, n, once]);
+  const once = randomUUID();
+  const who = await sealed(10, once);
+  assert.equal((await put({ pack_size: 99, once, who })).body.code, 'PIN_UNREADABLE');
+  assert.equal((await put({ pack_size: 10, once: randomUUID(), who })).body.code, 'PIN_UNREADABLE');
+  assert.equal((await put({ pack_size: 10, once, who })).status, 200);
+  const next = randomUUID();
+  assert.equal((await put({ pack_size: 12, once: next, who: await sealed(12, next) })).status, 200);
+  const again = await put({ pack_size: 10, once, who });
+  assert.deepEqual([again.status, again.body.duplicate, await size()], [200, true, 12]);
+  const other = await shareDevice(t, { name: 'Room 4 iPad' });
+  assert.equal((await put({ pack_size: 10, once, who }, other.token)).body.code, 'PIN_UNREADABLE');
+  for (const bad of [undefined, null, 'short', 5]) {
+    assert.deepEqual(await put({ pack_size: 5, once: bad, who: await sealed(5, bad ?? null) }).then((r) => [r.status, r.body.code]), [400, 'INVALID_REQUEST']);
+  }
+  assert.equal((await put({ pack_size: 5, who: await ipad.who(ids.admin, `pack:${id}`, PIN.manager) })).body.code, 'PIN_OLD_APP');
+  assert.equal(await size(), 12);
+  // Someone's own device sends neither.
+  assert.equal((await put({ pack_size: 11 }, admin)).status, 200);
+});
+
 // ---- the end of a shared device
 
 test('removing a device cuts it off at once; what it still held goes to an admin', async () => {
   const old = await shareDevice(t, { name: 'Old iPad' });
   const socket = await t.openSocket(old.token);
   const rec = record({ live: false });
-  rec.who = await old.who(people.ana, rec.id, PIN.ana);
+  rec.who = await old.sign(rec, people.ana, PIN.ana);
 
   assert.equal((await t.call(await signIn(t.db, people.ana), 'DELETE', `/devices/${old.id}`)).status, 403);
   assert.equal((await t.call(admin, 'DELETE', `/devices/${old.id}`)).status, 200);
@@ -394,10 +581,42 @@ test('removing a device cuts it off at once; what it still held goes to an admin
   assert.equal('who' in held.details.record, false);
   assert.equal(await stock(ids.gadget), 100);
 
-  // The cookie is gone too, and someone else is signed in now.
+  // Applied, it keeps who was picked, as not confirmed.
+  const apply = async (id, action = 'apply') => {
+    const review = await one(`SELECT id FROM invex.stock_reviews WHERE submission_id = $1 AND status = 'waiting'`, [id]);
+    const r = await t.call(admin, 'POST', `/reviews/${review.id}/decide`, { action });
+    assert.equal(r.status, 200, r.text);
+    return r.body.result.record;
+  };
+  const seen = async (kind, id) => {
+    const row = (await t.call(admin, 'GET', `/records?kind=${kind}&limit=200`)).body.data.find((r) => r.id === String(id));
+    return [row.by, row.device, row.picked_by, row.sent_by];
+  };
+  assert.deepEqual(await seen('stock_out', (await apply(rec.id)).id), [null, 'Old iPad', 'ana', null]);
+
+  // The cookie is gone too, and someone else is signed in now: they are named as well, in every kind of record.
   const left = record({ live: false });
-  const later = await t.call(admin, 'POST', '/sync/handover', { from_device_id: old.id, device_time: new Date().toISOString(), records: [left] });
+  left.who = await old.sign(left, people.ana, PIN.ana);
+  const damaged = record({ live: false, data: { reason: 'damaged', items: [{ product_id: ids.widget, quantity: 1 }] } });
+  const later = await t.call(admin, 'POST', '/sync/handover', { from_device_id: old.id, device_time: new Date().toISOString(), records: [left, damaged] });
   assert.equal(later.status, 200, later.text);
   assert.equal((await reviewsOf(left.id))[0].device_id, old.id);
+  assert.deepEqual(await seen('stock_out', (await apply(left.id)).id), [null, 'Old iPad', 'ana', 'manager']);
+  await apply(damaged.id);
+  assert.deepEqual(await seen('write_off', damaged.id), [null, 'Old iPad', null, 'manager']);
+  const own = record({ live: false });
+  await t.call(admin, 'POST', '/sync/handover', { from_user_id: people.ben, device_time: new Date().toISOString(), records: [own] });
+  assert.deepEqual(await seen('stock_out', (await apply(own.id)).id), ['ben', null, null, 'manager']);
+  // Applied in two parts, both name them.
+  const tracked = (await one(`INSERT INTO invex.products (name, sku, category_id, unit_price, track_expiry) VALUES ('DATED', 'DATED', (SELECT min(id) FROM invex.categories), 1, TRUE) RETURNING id`)).id;
+  const parts = { ...record({ live: false, data: { items: [{ product_id: ids.widget, quantity: 1, expiry: '2030-01-31' }, { product_id: tracked, quantity: 1 }] } }), kind: 'stock_in' };
+  parts.who = await old.sign(parts, people.ana, PIN.ana);
+  await t.call(admin, 'POST', '/sync/handover', { from_device_id: old.id, device_time: new Date().toISOString(), records: [parts] });
+  assert.deepEqual(await seen('stock_in', (await apply(parts.id)).id), [null, 'Old iPad', 'ana', 'manager']);
+  await t.db.query('UPDATE invex.products SET track_expiry = FALSE WHERE id = $1', [tracked]);
+  assert.deepEqual(await seen('stock_in', (await apply(parts.id)).id), [null, 'Old iPad', 'ana', 'manager']);
+  // A confirmed one, and one that was saved at once without a confirmed person.
+  assert.deepEqual(await seen('stock_out', (await save('ana')).record.id), ['ana', 'Front desk', null, null]);
+  assert.deepEqual(await seen('stock_out', (await save('ben', '1112', { live: false })).record.id), [null, 'Front desk', 'ben', null]);
   assert.equal((await t.call(admin, 'POST', '/sync/handover', { from_device_id: 999999, records: [left] })).status, 400);
 });

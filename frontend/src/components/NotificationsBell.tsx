@@ -17,6 +17,7 @@ const TYPE_LABEL: Record<string, string> = {
   EXPIRING_BATCH: 'Expiring batch',
   EXPIRED_BATCH: 'Expired batch',
   RESTOCK: 'Restock',
+  WRONG_PINS: 'Wrong PINs',
 };
 
 // Alerts from before the app's own routes still link to /reports.html#low-stock; the extension is dropped.

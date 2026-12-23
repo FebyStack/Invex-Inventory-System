@@ -178,13 +178,18 @@ test('the label and the maker\'s barcode of one box count once', () => {
   assert.deepEqual(seen(look, [EAN], 6000), ['barcode false']); // another box, later
 });
 
-test('a PIN sealed by the app opens on the server, for that person and that record only', async () => {
+test('a PIN sealed by the app opens on the server, for that person and that record as it was only', async () => {
   const about = '3f2b8c1e0d4a4c579a6b1e2d3c4b5a69';
-  const who = await app.sealPin(pinKey, { user_id: 12, pin: '0407' }, about);
+  const contents = ['stock_out', 1, '2026-01-02T03:04:05.000Z', { reason: 'used', note: undefined, items: [{ quantity: 2, product_id: 5 }] }];
+  const who = await app.sealPin(pinKey, { user_id: 12, pin: '0407' }, about, contents);
   assert.deepEqual(Object.keys(who), ['user_id', 'epk', 'iv', 'ct']);
-  assert.equal(openPin(who, { userId: 12, about }), '0407');
-  assert.equal(openPin(who, { userId: 13, about }), null);
-  assert.equal(openPin(who, { userId: 12, about: 'undo:stock_out:1' }), null);
-  assert.notEqual((await app.sealPin(pinKey, { user_id: 12, pin: '0407' }, about)).ct, who.ct);
-  await assert.rejects(app.sealPin(undefined, { user_id: 12, pin: '0407' }, about), /Connect to the internet once/);
+  // As it arrives: without what was undefined, and the keys may be in another order.
+  const sent = ['stock_out', 1, '2026-01-02T03:04:05.000Z', { items: [{ product_id: 5, quantity: 2 }], reason: 'used' }];
+  assert.equal(openPin(who, { userId: 12, about, contents: sent }), '0407');
+  assert.equal(openPin(who, { userId: 13, about, contents: sent }), null);
+  assert.equal(openPin(who, { userId: 12, about: 'undo:stock_out:1', contents: sent }), null);
+  assert.equal(openPin(who, { userId: 12, about, contents: [...sent.slice(0, 3), { ...sent[3], reason: 'expired' }] }), null);
+  assert.equal(openPin(who, { userId: 12, about }), null);
+  assert.notEqual((await app.sealPin(pinKey, { user_id: 12, pin: '0407' }, about, contents)).ct, who.ct);
+  await assert.rejects(app.sealPin(undefined, { user_id: 12, pin: '0407' }, about, contents), /Connect to the internet once/);
 });

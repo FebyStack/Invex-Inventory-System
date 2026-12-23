@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { authenticate } = require('../middleware/authMiddleware');
 const { requireAssignedLocation } = require('../middleware/roleMiddleware');
-const { submitOnce } = require('../middleware/submitOnce');
+const { submitOnce, confirmedOnce } = require('../middleware/submitOnce');
 const { asPerson } = require('../middleware/asPerson');
 const { requireCan } = require('../src/utils/capabilities');
 const productController = require('../controllers/productController');
@@ -43,7 +43,9 @@ router.post('/', requireCan('products.edit'), readPhotos, submitOnce, asyncHandl
 router.put('/:id', requireCan('products.edit'), readPhotos, asyncHandler(productController.updateProduct));
 
 // PUT    /api/products/:id/barcodes/:barcodeId/pack-size  (how many are inside; staff only while nobody has said)
-router.put('/:id/barcodes/:barcodeId/pack-size', express.json(), asPerson((req) => `pack:${req.params.barcodeId}`), requireCan('stock.move'), asyncHandler(productController.setPackSize));
+router.put('/:id/barcodes/:barcodeId/pack-size', express.json(),
+  asPerson((req) => `pack:${req.params.barcodeId}`, ({ user, body }) => [user.device?.id, body?.pack_size, body?.once]),
+  requireCan('stock.move'), confirmedOnce, asyncHandler(productController.setPackSize));
 
 // DELETE /api/products/:id
 router.delete('/:id', requireCan('products.edit'), asyncHandler(productController.deleteProduct));

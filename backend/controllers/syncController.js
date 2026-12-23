@@ -52,18 +52,28 @@ const CLOSED = {
   SESSION_OPEN: [409, 'You are still signed in on this device.'],
 };
 
-/** Records of a session that someone ended, with that session's cookie. Nothing is applied. */
+const closed = (code) => new HttpError(CLOSED[code][0], CLOSED[code][1], { code });
+
+/** Records of a session that someone ended, with that session's cookie. Nothing is applied. It is over once the device says so (`more`). */
 async function handOverEnded(req, res) {
-  const { code, userId, deviceId } = await sessionModel.whyClosed(cookieToken(req));
-  if (code !== 'SESSION_ENDED') {
-    const [status, message] = CLOSED[code || 'SESSION_OPEN'];
-    throw new HttpError(status, message, { code: code || 'SESSION_OPEN' });
-  }
+  const { code, id, userId, deviceId } = await sessionModel.whyClosed(cookieToken(req));
+  if (code !== 'SESSION_ENDED') throw closed(code || 'SESSION_OPEN');
   const records = readRecords(req, 200);
+  // Too many: the rest stays on the device and is sent when someone signs in there.
+  if (!await sessionModel.handsOver(id, records.length)) throw closed('SESSION_EXPIRED');
   const from = { id: userId, ...(deviceId && { device: { id: deviceId } }) };
-  const results = await actor.run({ user_id: userId, device_id: deviceId }, () => syncService.holdAll(from, records, req.body.device_time,
-    { code: 'SESSION_ENDED', message: 'The device was signed out before this record was sent.' }));
-  if (req.body.more !== true) clearSession(req, res);
+  let results = [];
+  try {
+    results = await actor.run({ user_id: userId, device_id: deviceId }, () => syncService.holdAll(from, records, req.body.device_time,
+      { code: 'SESSION_ENDED', message: 'The device was signed out before this record was sent.' }));
+  } finally { // only what is held now counts, or all of it when the database is away now too
+    const held = results.filter((r) => r.status === 'held' && !r.duplicate).length;
+    if (held < records.length) await sessionModel.handsOver(id, held - records.length).catch(() => {});
+  }
+  if (req.body.more !== true && !results.some((r) => r.code === 'TRY_LATER')) {
+    await sessionModel.finish(id);
+    clearSession(req, res);
+  }
   return answer(res, results);
 }
 

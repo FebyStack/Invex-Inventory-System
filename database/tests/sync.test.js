@@ -131,17 +131,39 @@ test('a refused record leaves nothing behind, so it can still be saved later', a
   assert.equal(await stock(id), 0);
 });
 
-test('the same id with other contents, or from another person, is not saved again', async () => {
+test('the same record from another person is not saved again', async () => {
   const id = await product([['L1', day(30), 10]]);
   const rec = used([{ product_id: id, quantity: 2 }], later);
   await save(rec);
+  const r = await save(rec, admin);
+  assert.deepEqual([r.status, r.code, r.record], ['refused', 'ALREADY_SAVED', undefined]);
+  assert.deepEqual([await stock(id), await reviewsOf(rec.id)], [8, []]);
+});
+
+test('a number that something else has already: refused live, held under a new number when made earlier', async () => {
+  const id = await product([['L1', day(30), 10]]);
+  const rec = used([{ product_id: id, quantity: 2 }], later);
+  await save(rec);
+  let more = 0;
   for (const [other, token] of [[{ ...rec, data: { ...rec.data, items: [{ product_id: id, quantity: 5 }] } }, staff],
-    [{ ...rec, kind: 'stock_in' }, staff], [{ ...rec, made_at: ago(HOUR) }, staff], [rec, admin]]) {
-    const r = await save(other, token);
-    assert.deepEqual([r.status, r.code], ['refused', 'ALREADY_SAVED']);
-    assert.ok(!r.record);
+    [{ ...rec, kind: 'stock_in' }, staff], [{ ...rec, made_at: ago(HOUR) }, staff], [{ ...rec, data: { ...rec.data, items: [{ product_id: id, quantity: 3 }] } }, admin]]) {
+    await refused({ ...other, live: true }, 'ID_TAKEN', token);
+    const held = await save(other, token);
+    more += 1;
+    assert.deepEqual([held.id, held.status, held.code, held.reviews], [rec.id, 'held', 'ID_TAKEN', ['held']]);
+    assert.equal((await save(other, token)).duplicate, true, 'sent again: the same answer');
+    const waiting = await rows(`SELECT * FROM invex.stock_reviews WHERE reason = 'id_taken' ORDER BY id`);
+    assert.equal(waiting.length, more);
+    const review = waiting.at(-1);
+    assert.notEqual(review.submission_id, rec.id);
+    assert.deepEqual([review.kind, review.user_id, review.details.record.data], ['held', token === admin ? ids.admin : staffId, other.data]);
   }
   assert.equal(await stock(id), 8);
+  // It is a record like any other: an admin can apply it.
+  const last = await one(`SELECT id FROM invex.stock_reviews WHERE reason = 'id_taken' ORDER BY id DESC LIMIT 1`);
+  const applied = await t.call(admin, 'POST', `/reviews/${last.id}/decide`, { action: 'apply' });
+  assert.equal(applied.status, 200, applied.text);
+  assert.equal(await stock(id), 5);
 });
 
 test('one record sent ten times at the same moment is saved once', async () => {
@@ -209,18 +231,48 @@ test('an error nobody expected holds a later record and never saves half of it; 
   assert.ok(!live.text.includes('SECRET'));
 });
 
-test('a database that is too busy is not a reason to hold a record: the device sends it again', async (ctx) => {
+test('a database that is too busy, or a cancelled query, is not a reason to hold a record: the device sends it again', async (ctx) => {
   const records = require('../../backend/services/records');
   ctx.mock.method(console, 'error', () => {});
-  let tries = 0;
+  const id = await product([['L1', day(30), 5]]);
+  let failure;
   records.register('busy', { capability: 'stock.move', validate: (data) => data, apply: async () => {
-    tries += 1;
-    if (tries === 1) throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    if (failure) throw Object.assign(new Error('no'), failure);
     return { result: { kind: 'busy', id: null, items: [] }, reviews: [] };
   } });
-  const rec = record('busy', {}, later);
-  assert.equal((await send(staff, [rec])).status, 503);
-  assert.equal((await save(rec)).status, 'saved');
+  for (const code of ['40P01', '40001', '55P03', '57014']) {
+    failure = { code };
+    const [rec, next] = [record('busy', {}, later), used([{ product_id: id, quantity: 1 }], later)];
+    const { status, body } = await send(staff, [rec, next]);
+    assert.equal(status, 200, code);
+    assert.deepEqual(body.results.map((r) => [r.id, r.status, r.code]), [[rec.id, 'refused', 'TRY_LATER'], [next.id, 'saved', undefined]], code);
+    assert.deepEqual(await reviewsOf(rec.id), []);
+    failure = undefined;
+    assert.equal((await save(rec)).status, 'saved');
+  }
+  // The database is not there: that is not about one record.
+  for (const gone of [{ code: '57P01' }, { code: '08006' }, { code: '53300' }, { code: 'ECONNRESET' }, { code: '25P03', severity: 'FATAL' }, { message: 'Connection terminated unexpectedly' }]) {
+    failure = gone;
+    const rec = record('busy', {}, later);
+    const r = await send(staff, [rec]);
+    assert.deepEqual([r.status, r.body.code], [503, 'TRY_AGAIN'], JSON.stringify(gone));
+    assert.deepEqual(await reviewsOf(rec.id), []);
+  }
+});
+
+test('a record the server can neither save nor hold is to be sent again later, and does not stop the ones after it', async (ctx) => {
+  const reviewModel = require('../../backend/models/reviewModel');
+  ctx.mock.method(console, 'error', () => {});
+  const id = await product([['L1', day(30), 5]]);
+  const insert = ctx.mock.method(reviewModel, 'insert', async () => { throw new TypeError('no'); });
+  const [bad, good] = [used([{ product_id: id, quantity: 0 }], later), used([{ product_id: id, quantity: 1 }], later)];
+  const { status, body } = await send(staff, [bad, good]);
+  assert.equal(status, 200);
+  assert.deepEqual(body.results.map((r) => [r.id, r.status, r.code]), [[bad.id, 'refused', 'TRY_LATER'], [good.id, 'saved', undefined]]);
+  assert.match(body.results[0].message, /sent again/);
+  insert.mock.restore();
+  assert.equal((await save(bad)).status, 'held');
+  assert.equal(await stock(id), 4);
 });
 
 // ---- who, where, what ----
@@ -339,17 +391,18 @@ test('a request that is not a list of at most 50 records and 500 KB is refused w
   assert.equal((await send(null, [])).status, 401);
 });
 
-test('a deleted product: refused live with the item, held when it was made earlier', async () => {
+test('a deleted product: refused live with the item; made earlier, only that item is held', async () => {
   const [good, gone] = [await product([['L1', day(30), 5]]), await product([['L1', day(30), 5]])];
   await t.db.query('UPDATE invex.products SET is_deleted = TRUE WHERE id = $1', [gone]);
   const items = [{ product_id: good, quantity: 1 }, { product_id: gone, quantity: 1 }];
   const r = await refused(used(items), 'PRODUCT_NOT_FOUND');
   assert.deepEqual([r.item, r.product_id], [1, gone]);
-  const rec = used(items, later);
-  assert.equal((await save(rec)).status, 'held');
   assert.equal(await stock(good), 5); // all or nothing
+  const rec = used(items, later);
+  assert.deepEqual(await save(rec).then((x) => [x.status, x.reviews]), ['review', ['held']]);
+  assert.equal(await stock(good), 4);
   const [review] = await reviewsOf(rec.id);
-  assert.deepEqual(review.details.items.map((i) => [i.product_id, i.quantity, Boolean(i.name)]), [[good, 1, true], [gone, 1, true]]);
+  assert.deepEqual(review.details.items.map((i) => [i.product_id, i.quantity, Boolean(i.name)]), [[gone, 1, true]]);
   await refused(used([{ product_id: 999999, quantity: 1 }]), 'PRODUCT_NOT_FOUND');
 });
 
@@ -400,10 +453,29 @@ test('a product that does not track expiry is never blocked by an old date: such
   assert.deepEqual([await stock(id), await lots(id)], [0, { OLD: 0, NEW: 0 }]);
 });
 
-test('a record made while the lot was still good is not called expired', async () => {
-  const id = await product([['L1', day(-1), 5]]);
-  const r = await save(used([{ product_id: id, quantity: 1, lot: 'L1' }], { ...later, made_at: ago(50 * HOUR) }));
-  assert.deepEqual([r.status, r.reviews], ['review', ['clock']]);
+test('a lot that is expired when the record arrives is always looked at, whatever time the record gives', async () => {
+  const id = await product([['L1', day(-1), 5], ['L2', day(30), 5]]);
+  const rec = used([{ product_id: id, quantity: 1 }], { ...later, made_at: ago(50 * HOUR) });
+  const r = await save(rec);
+  // The lot that was good then is still the one it was taken from.
+  assert.deepEqual([r.status, r.reviews, r.record.items[0].lots.map((l) => l.lot)], ['review', ['expired_lot', 'clock'], ['L1']]);
+  assert.deepEqual((await reviewsOf(rec.id))[0].details, { lots: [{ lot: 'L1', expiry: day(-1), quantity: 1 }] });
+
+  const box = received([{ product_id: id, quantity: 2, lot: 'L3', expiry: day(-1) }], { ...later, made_at: ago(50 * HOUR) });
+  assert.deepEqual((await save(box)).reviews, ['expired_lot', 'clock']);
+  assert.deepEqual((await save(used([{ product_id: id, quantity: 1, lot: 'L2' }], { ...later, made_at: ago(2 * HOUR) }))).reviews, []);
+});
+
+test('the pieces of one record together are at most 100,000', async () => {
+  const id = await product([]);
+  const some = (extra) => received(Array.from({ length: 3 }, (_, i) => ({ product_id: id, quantity: 40_000, lot: `T${i}`, expiry: day(90) })), extra);
+  const r = await refused(some(), 'INVALID_RECORD');
+  assert.equal(r.item, 2);
+  assert.match(r.message, /100,000/);
+  const rec = some(later);
+  const late = await save(rec);
+  assert.deepEqual([late.reviews, late.left_out.map((l) => l.item), await stock(id)], [['held'], [2], 80_000]);
+  assert.equal((await save(received([{ product_id: id, quantity: 100_000, lot: 'T9', expiry: day(90) }]))).status, 'saved');
 });
 
 test('a lot chosen by the person: only that lot live; when it is used up, later takes the next ones and says so', async () => {
@@ -724,6 +796,72 @@ test('records of an ended session are held for its person, once, and nothing is 
 
   const last = await handover(s.headers, []);
   assert.deepEqual([last.status, cleared(last), last.body.results], [200, true, []]);
+});
+
+test('handing over ends when the device says it is done', async (ctx) => {
+  ctx.mock.method(console, 'error', () => {});
+  const ended = async () => {
+    const s = await cookieFor(staffId);
+    await t.db.query('UPDATE invex.sessions SET ended_at = now() WHERE id = $1', [s.id]);
+    return s;
+  };
+  const over = async (s) => {
+    const rec = used([], later);
+    const r = await handover(s.headers, [rec], { more: true });
+    assert.deepEqual([r.status, r.body.code, await reviewsOf(rec.id)], [401, 'SESSION_EXPIRED', []]);
+    assert.equal((await t.call(null, 'POST', '/auth/refresh', undefined, s.headers)).body.code, 'SESSION_EXPIRED');
+  };
+  const s = await ended();
+  assert.equal((await handover(s.headers, [used([], later)], { more: true })).status, 200);
+  assert.equal((await handover(s.headers, [used([], later)])).status, 200);
+  await over(s);
+
+  // Not while the server still has to take one of them.
+  const again = await ended();
+  const rec = used([], later);
+  const insert = ctx.mock.method(require('../../backend/models/reviewModel'), 'insert', async () => { throw new TypeError('no'); });
+  const later1 = await handover(again.headers, [rec]);
+  assert.deepEqual([later1.status, cleared(later1), later1.body.results], [200, false, [{ id: rec.id, status: 'refused', code: 'TRY_LATER' }]]);
+  insert.mock.restore();
+  assert.deepEqual((await handover(again.headers, [rec])).body.results, [{ id: rec.id, status: 'held' }]);
+  await over(again);
+
+  // And 14 days after the session ended.
+  const old = await cookieFor(staffId);
+  await t.db.query(`UPDATE invex.sessions SET ended_at = now() - INTERVAL '13 days 23 hours' WHERE id = $1`, [old.id]);
+  assert.equal((await handover(old.headers, [], { more: true })).status, 200);
+  await t.db.query(`UPDATE invex.sessions SET ended_at = now() - INTERVAL '14 days 1 minute' WHERE id = $1`, [old.id]);
+  await over(old);
+});
+
+test('one ended session hands over at most 1,000 records; the same one sent again does not count', async () => {
+  const s = await cookieFor(staffId);
+  await t.db.query('UPDATE invex.sessions SET ended_at = now() WHERE id = $1', [s.id]);
+  const many = (n) => Array.from({ length: n }, () => ({ id: randomUUID(), kind: 'stock_out', live: false }));
+  const held = async () => (await one(`SELECT count(*)::int AS n FROM invex.stock_reviews WHERE reason = 'session_ended'`)).n;
+  const before = await held();
+  const first = many(200);
+  for (let i = 0; i < 3; i += 1) assert.equal((await handover(s.headers, first, { more: true })).status, 200);
+  const rest = await Promise.all(Array.from({ length: 8 }, () => handover(s.headers, many(200), { more: true })));
+  assert.deepEqual(rest.map((r) => r.status).sort(), [200, 200, 200, 200, 401, 401, 401, 401]);
+  assert.ok(rest.filter((r) => r.status === 401).every((r) => r.body.code === 'SESSION_EXPIRED'));
+  assert.equal(await held() - before, 1000);
+  assert.equal((await handover(s.headers, first, { more: true })).status, 401);
+  // The records are not lost: whoever signs in next sends them.
+  const left = used([], later);
+  assert.deepEqual((await handover({}, [left], { from_user_id: staffId }, staff)).body.results, [{ id: left.id, status: 'held' }]);
+});
+
+test('a hand-over that failed because the database was away does not count', async (ctx) => {
+  const reviewModel = require('../../backend/models/reviewModel');
+  ctx.mock.method(console, 'error', () => {});
+  const s = await cookieFor(staffId);
+  await t.db.query('UPDATE invex.sessions SET ended_at = now() WHERE id = $1', [s.id]);
+  const records = Array.from({ length: 200 }, () => ({ id: randomUUID(), kind: 'stock_out', live: false }));
+  const insert = ctx.mock.method(reviewModel, 'insert', async () => { throw Object.assign(new Error('no'), { code: '57P01' }); });
+  for (let i = 0; i < 6; i += 1) assert.equal((await handover(s.headers, records, { more: true })).status, 503);
+  insert.mock.restore();
+  assert.equal((await handover(s.headers, records)).status, 200);
 });
 
 test('handing over needs an ended session: no cookie, a made-up one and an expired one are refused', async () => {

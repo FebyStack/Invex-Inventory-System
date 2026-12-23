@@ -222,6 +222,7 @@ req('Reviews', 'List waiting write-offs', 'GET', '/reviews', 200, query={'status
     save={'reviewId': f'{J}.data[0].id'})
 req('Reviews', 'Decide – staff token (403)', 'POST', '/reviews/{{reviewId}}/decide', 403, {'action': 'approve'}, token='staffToken')
 req('Reviews', 'Approve the write-off', 'POST', '/reviews/{{reviewId}}/decide', 200, {'action': 'approve'})
+req('Reviews', 'Refuse all held records of one person', 'POST', '/reviews/refuse-held', 200, {'user_id': 1, 'up_to': 1, 'note': 'Entered twice'})
 req('Reviews', 'Approve again (409)', 'POST', '/reviews/{{reviewId}}/decide', 409, {'action': 'approve'})
 
 # ── Orders: the saved stock ins and stock outs ──

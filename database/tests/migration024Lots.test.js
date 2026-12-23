@@ -3,7 +3,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { rebuild, connect, seed, applyMigration, setStock } = require('./setup');
 
-const FILE = '024_lots.sql';
+const FILE = '024_what_if_fixes.sql';
 let db;
 let ids;
 let drift; // product → pieces in no lot, before

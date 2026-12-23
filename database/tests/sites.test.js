@@ -137,8 +137,8 @@ test('the migration can run again on a database in use', async () => {
   const state = async () => (await t.db.query(`SELECT (SELECT json_agg(u ORDER BY id) FROM invex.users u) AS users, (SELECT json_agg(s ORDER BY id) FROM invex.product_stock s) AS stock,
     (SELECT json_agg(tgname ORDER BY tgname) FROM pg_trigger WHERE NOT tgisinternal) AS triggers`)).rows[0];
   const before = await state();
-  applyMigration('024_people.sql');
-  applyMigration('024_people.sql');
+  applyMigration('024_what_if_fixes.sql');
+  applyMigration('024_what_if_fixes.sql');
   assert.deepEqual(await state(), before);
 });
 

@@ -3,7 +3,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { rebuild, connect, seed, applyMigration } = require('./setup');
 
-const FILE = '024_codes.sql';
+const FILE = '024_what_if_fixes.sql';
 let db;
 let ids;
 let before024;

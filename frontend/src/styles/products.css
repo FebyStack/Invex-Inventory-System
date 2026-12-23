@@ -92,6 +92,8 @@ a.name:hover, a.product-name:hover { text-decoration: underline; }
 .barcode-list .form-control { width: 110px; }
 .barcode-list li > p { grid-column: 1 / -1; margin: 0; }
 .field-error a, .done-bar [role="alert"] a { display: block; padding-block: 14px; color: inherit; text-decoration: underline; }
+.barcode-list .both-have { grid-column: 1 / -1; justify-self: start; white-space: normal; }
+.also-on a { display: inline-block; padding-block: 14px; color: inherit; text-decoration: underline; }
 .barcodes > .btn { width: 100%; height: 48px; margin: 12px 0 16px; }
 .barcode-typed { margin: 0; }
 .barcode-typed > div { display: flex; gap: 8px; }

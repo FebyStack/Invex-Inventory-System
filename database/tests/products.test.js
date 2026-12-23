@@ -125,6 +125,28 @@ test('one barcode belongs to one product, in every form it can be sent', async (
   assert.equal((await put(second.id, { barcodes: [{ code: EAN }] })).status, 200); // free again
 });
 
+test('a barcode is on a second product only when an admin says that both have it', async () => {
+  const first = await made({ name: 'Dermavex', strength: '250 mg', barcodes: [{ code: EAN, pack_size: 10 }] });
+  const strong = (more) => ({ name: 'Dermavex', strength: '500 mg', barcodes: [{ code: EAN, pack_size: 30, ...more }] });
+  for (const shared of [undefined, false]) refused(await post(strong({ shared })), 409, 'BARCODE_TAKEN', { product_id: first.id, strength: '250 mg' });
+  refused(await post(strong({ shared: 'yes' })), 400, 'INVALID_BARCODE', { item: 0 });
+  const second = await made(strong({ shared: true }));
+  const packs = async (p) => (await get(p.id)).barcodes.map((b) => [b.code, b.pack_size]);
+  assert.deepEqual([await packs(first), await packs(second)], [[[GTIN, 10]], [[GTIN, 30]]]); // each its own amount inside
+  assert.deepEqual((await get(first.id)).shared_barcodes, [{ code: GTIN, id: second.id, name: 'Dermavex', strength: '500 mg' }]);
+  assert.deepEqual((await get(second.id)).shared_barcodes, [{ code: GTIN, id: first.id, name: 'Dermavex', strength: '250 mg' }]);
+
+  assert.equal((await put(second.id, { barcodes: [{ code: EAN }, { code: 'MORE' }] })).status, 200); // was said once
+  const third = { name: 'Dermavex', strength: '1 g', barcodes: [{ code: EAN }] };
+  const r = await post(third);
+  refused(r, 409, 'BARCODE_TAKEN');
+  assert.match(r.body.message, /Dermavex 250 mg and Dermavex 500 mg/);
+  assert.equal((await put(second.id, { barcodes: [] })).status, 200);
+  assert.deepEqual([await packs(first), (await get(first.id)).shared_barcodes], [[[GTIN, 10]], []]);
+  refused(await put(second.id, { barcodes: [{ code: EAN }] }), 409, 'BARCODE_TAKEN'); // taken off: asked again
+  assert.equal((await t.call(tokens.staff, 'PUT', `/products/${second.id}`, { barcodes: [{ code: EAN, shared: true }] })).status, 403);
+});
+
 test('at the same moment only one gets the barcode, and only one the product', async () => {
   const codes = await Promise.all([1, 2, 3, 4].map(() => post({ barcodes: [{ code: EAN }] })));
   assert.deepEqual(codes.map((r) => r.body.code ?? r.status).sort(), [201, 'BARCODE_TAKEN', 'BARCODE_TAKEN', 'BARCODE_TAKEN']);

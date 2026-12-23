@@ -39,8 +39,10 @@ function readItems(data, more, { boxes = false } = {}) {
     if (pack_size !== null && !(raw.code && Number.isInteger(pack_size) && pack_size > 0 && pack_size <= MAX_QUANTITY)) {
       throw invalid('How many are in the pack must be a whole number from 1 to 100,000, with the code of the pack.', item);
     }
+    const chosen = raw.chosen ?? false;
+    if (typeof chosen !== 'boolean') throw invalid('Whether the product was chosen must be true or false.', item);
     const line = {
-      product_id, lot: readText(raw.lot, 50, 'The lot', item), code: readText(raw.code, 500, 'The code', item), pack_size, label_code, ...more(raw, item),
+      product_id, lot: readText(raw.lot, 50, 'The lot', item), code: readText(raw.code, 500, 'The code', item), pack_size, chosen, label_code, ...more(raw, item),
     };
     const key = JSON.stringify({ ...line, lot: line.lot?.toLowerCase(), box: box && item });
     if (items.has(key)) items.get(key).quantity += quantity;
@@ -84,26 +86,40 @@ async function openLabels(client, items) {
 }
 const labelError = ({ item, product_id, label_code }, code, message, extra) => new HttpError(409, message, { code, item, product_id, label_code, ...extra });
 
+/** Somebody said how many are inside this barcode: an admin compares it with the box. */
+const packSizeReview = (product_id, { id, code }, pack_size) => ({ kind: 'pack_size', product_id, details: { barcode_id: id, code, pack_size } });
+
 /**
  * What the scanned codes say about these items. A controlled product needs one of its own, or a label: `live` it is refused without,
- * later it is asked about (the reviews returned). And how many are in a pack is saved, if nobody had said so yet.
+ * later it is asked about (the reviews returned). A code that is on several products is its own only when somebody `chosen` it. A code
+ * that is only on another product is asked about too. And how many are in a pack is saved, if nobody had said so yet.
  */
 async function readCodes(client, items, stock, live) {
   const codes = new Map(items.filter((line) => line.code).map((line) => [line, parseCode(line.code).code]));
   const { rows } = codes.size ? await client.query(
-    'SELECT id, code, product_id, pack_size FROM invex.product_barcodes WHERE code = ANY($1::text[]) ORDER BY id', [[...codes.values()]]) : { rows: [] };
+    `SELECT b.id, b.code, b.product_id, b.pack_size, invex.fn_product_label(p.name, p.strength) AS name
+       FROM invex.product_barcodes b JOIN invex.products p ON p.id = b.product_id WHERE b.code = ANY($1::text[]) ORDER BY b.id`, [[...codes.values()]]) : { rows: [] };
   const own = (line) => rows.find((b) => b.code === codes.get(line) && b.product_id === line.product_id);
+  /** The names of the other products with the code of this line. */
+  const others = (line) => rows.filter((b) => b.code === codes.get(line) && b.product_id !== line.product_id).map((b) => b.name);
 
-  const missing = items.filter((line) => stock.get(line.product_id).is_controlled && !line.label && !own(line));
+  const missing = items.filter((line) => stock.get(line.product_id).is_controlled && !line.label && !(own(line) && (line.chosen || !others(line).length)));
   if (live && missing.length) {
-    const [{ item, product_id }] = missing;
-    throw new HttpError(409, `Scan the barcode of ${stock.get(product_id).name}.`, { code: 'BARCODE_REQUIRED', item, product_id });
+    const [line] = missing;
+    const { name } = stock.get(line.product_id);
+    throw new HttpError(409, own(line) ? `The barcode of ${name} is also on ${others(line).join(' and ')}. Take ${name} off the list, scan it again and choose which one it is.`
+      : `Scan the barcode of ${name}.`, { code: 'BARCODE_REQUIRED', item: line.item, product_id: line.product_id });
   }
+  const reviews = items.filter((line) => missing.includes(line) || (!own(line) && others(line).length)).map((line) => ({
+    kind: !own(line) && others(line).length ? 'other_product' : 'no_barcode', product_id: line.product_id, quantity: line.quantity,
+    ...(others(line).length && { details: { products: others(line) } }),
+  }));
   for (const barcode of rows) {
     const size = barcode.pack_size === null && items.find((line) => line.pack_size && own(line) === barcode)?.pack_size;
-    if (size) await client.query('UPDATE invex.product_barcodes SET pack_size = $2 WHERE id = $1 AND pack_size IS NULL', [barcode.id, size]);
+    const { rowCount } = size ? await client.query('UPDATE invex.product_barcodes SET pack_size = $2 WHERE id = $1 AND pack_size IS NULL', [barcode.id, size]) : {};
+    if (rowCount) reviews.push(packSizeReview(barcode.product_id, barcode, size));
   }
-  return missing.map(({ product_id, quantity }) => ({ kind: 'no_barcode', product_id, quantity }));
+  return reviews;
 }
 
 const pieces = (lots) => lots.reduce((sum, lot) => sum + lot.quantity, 0);
@@ -156,4 +172,4 @@ const showDate = (ymd) => (ymd ? new Date(`${ymd}T00:00:00Z`)
 
 const shown = ({ lot, expiry, quantity }) => ({ lot, expiry, quantity });
 
-module.exports = { MAX_QUANTITY, invalid, readText, readItems, openStock, openLabels, labelError, readCodes, pieces, lotsNamed, saveOrder, showDate, shown };
+module.exports = { MAX_QUANTITY, invalid, readText, readItems, openStock, openLabels, labelError, packSizeReview, readCodes, pieces, lotsNamed, saveOrder, showDate, shown };

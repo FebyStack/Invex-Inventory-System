@@ -1,13 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
-import { fmtDay } from '@/lib/format';
+import { fmtDate, fmtDay } from '@/lib/format';
 import type { StockLabel } from '@/lib/offline/db';
 import { today } from '@/lib/offline/stock';
 import { syncNow } from '@/lib/offline/sync';
 import { useOnline } from '@/lib/online';
 import { useLoad } from '@/lib/useLoad';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import Select from '@/components/Select';
 import { Skeleton } from '@/components/Skeleton';
 import StatusBadge, { type Tone } from '@/components/StatusBadge';
 import { toast } from '@/components/Toast';
@@ -15,7 +16,9 @@ import type { ProductDetails } from '@/pages/ProductPage';
 
 /** GET /api/labels */
 type Label = StockLabel & { id: number; location_name: string | null };
-type Product = Pick<ProductDetails, 'id' | 'track_expiry' | 'barcodes'>;
+type Product = Pick<ProductDetails, 'id' | 'track_expiry' | 'barcodes'> & Partial<Pick<ProductDetails, 'levels'>>;
+/** GET /api/batches */
+type Lot = { id: number; product_id: number; batch_no: string; quantity: number; expiry_date: string | null };
 
 const SHOWN = 10;
 const PER_PDF = 100;
@@ -34,9 +37,9 @@ export default function ProductLabels({ product }: { product: Product }) {
   const changed = () => { reload(); void syncNow(); }; // this device knows them too, for scanning without a connection
   const unused = data?.filter((l) => l.status === 'printed').slice(0, PER_PDF) ?? [];
 
-  async function printAgain() {
+  async function printAgain(labels: Label[]) {
     setBusy(true); setPdfError('');
-    try { await openPdf(unused.map((l) => l.id)); } catch (e: any) { setPdfError(e.message); }
+    try { await openPdf(labels.map((l) => l.id)); } catch (e: any) { setPdfError(e.message); }
     setBusy(false);
   }
   return (
@@ -45,7 +48,7 @@ export default function ProductLabels({ product }: { product: Product }) {
       <p className="field-hint">A sticker with a QR code for one box. A scan of it fills in the lot, the expiry date and the pieces, and Invex knows what is left in that box.</p>
       <div className="label-actions">
         <button type="button" className="btn btn-secondary" disabled={!online} onClick={() => setPrinting(true)}>Print labels</button>
-        {unused.length > 0 && <button type="button" className="btn btn-ghost" disabled={!online || busy} onClick={printAgain}>{busy ? 'Making the PDF…' : `Print again: ${unused.length} not received yet`}</button>}
+        {unused.length > 0 && <button type="button" className="btn btn-ghost" disabled={!online || busy} onClick={() => printAgain(unused)}>{busy ? 'Making the PDF…' : `Print again: ${unused.length} not received yet`}</button>}
       </div>
       {!online && <p className="field-hint" role="status">Labels need the internet. Scanning them does not.</p>}
       <ErrorText message={pdfError} />
@@ -60,6 +63,7 @@ export default function ProductLabels({ product }: { product: Product }) {
               <div className="sub">{[l.status === 'in_stock' || l.status === 'empty' ? `${l.pieces_left} of ${l.pieces} left` : `${l.pieces} pieces`, l.location_name, l.lot && `lot ${l.lot}`, l.expiry && `expires ${fmtDay(l.expiry)}`].filter(Boolean).join(' · ')}</div>
             </div>
             <StatusBadge tone={STATE[l.status][1]}>{STATE[l.status][0]}</StatusBadge>
+            {l.status === 'in_stock' && <button type="button" className="btn btn-ghost" disabled={!online || busy} aria-label={`Print label ${l.code} again`} onClick={() => printAgain([l])}>Print</button>}
             {(l.status === 'printed' || l.status === 'in_stock') && <button type="button" className="btn btn-ghost" disabled={!online} aria-label={`Void label ${l.code}`} onClick={() => setVoiding(l)}>Void</button>}
           </li>
         ))}
@@ -79,11 +83,13 @@ export default function ProductLabels({ product }: { product: Product }) {
 }
 
 function PrintDialog({ product, onMade, onClose }: { product: Product; onMade: () => void; onClose: () => void }) {
-  const [f, setF] = useState({ count: '1', pieces: String(product.barcodes.find((b) => b.pack_size)?.pack_size ?? ''), lot: '', expiry: '' });
+  const [f, setF] = useState({ count: '1', pieces: String(product.barcodes.find((b) => b.pack_size)?.pack_size ?? ''), lot: '', expiry: '', here: '', site: product.levels?.length === 1 ? String(product.levels[0].location_id) : '', batch: '' });
   const [sent, setSent] = useState({ body: '', key: '' });
   const [made, setMade] = useState<number[] | null>(null); // the labels exist; only their PDF is missing
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const lots = useLoad(() => (f.site ? apiJson<{ data: Lot[] }>(`/batches?location_id=${f.site}`).then((r) => ({ site: f.site, list: r.data.filter((l) => l.product_id === product.id && l.quantity > 0) })) : Promise.resolve(null)), [f.site]);
+  const there = lots.data?.site === f.site ? lots.data.list : null; // the lots of this product at the chosen site
   const field = (key: keyof typeof f) => ({ id: `label-${key}`, className: 'form-control', value: f[key], onChange: (e: { target: { value: string } }) => setF({ ...f, [key]: e.target.value }) });
 
   async function submit(e: FormEvent) {
@@ -92,7 +98,8 @@ function PrintDialog({ product, onMade, onClose }: { product: Product; onMade: (
     let ids = made;
     try {
       if (!ids) {
-        const body = JSON.stringify({ product_id: product.id, count: Number(f.count), pieces: Number(f.pieces), lot: f.lot.trim() || null, expiry: f.expiry || null });
+        const body = JSON.stringify({ product_id: product.id, count: Number(f.count), pieces: Number(f.pieces),
+          ...(f.here ? { in_stock: { location_id: Number(f.site), batch_id: Number(f.batch) || null } } : { lot: f.lot.trim() || null, expiry: f.expiry || null }) });
         const key = sent.body === body ? sent.key : newSubmitKey(); // the same again after a lost answer makes no second set
         setSent({ body, key });
         const { data } = await apiJson<{ data?: { id: number }[] }>('/labels', { method: 'POST', headers: { 'Idempotency-Key': key }, body });
@@ -112,18 +119,39 @@ function PrintDialog({ product, onMade, onClose }: { product: Product; onMade: (
         <div className="modal-body">
           <ErrorText message={error} />
           <fieldset disabled={!!made} style={{ border: 0, minWidth: 0 }}>
+            <fieldset className="reasons" style={{ border: 0, padding: 0 }}>
+              <legend>These boxes are</legend>
+              {[['', 'Still to arrive'], ['yes', 'Already in stock']].map(([value, label]) => (
+                <label key={value}><input type="radio" name="label-here" value={value} checked={f.here === value} onChange={() => setF({ ...f, here: value })} /><span>{label}</span></label>
+              ))}
+            </fieldset>
             <div className="form-row">
               <div className="form-group"><label htmlFor="label-count">How many labels</label><input autoFocus type="number" inputMode="numeric" required min={1} max={PER_PDF} step={1} {...field('count')} /></div>
               <div className="form-group"><label htmlFor="label-pieces">Pieces in each box</label><input type="number" inputMode="numeric" required min={1} max={100000} step={1} {...field('pieces')} /></div>
             </div>
-            {product.track_expiry && (
+            {f.here && (
+              <div className="form-row">
+                <div className="form-group"><label htmlFor="label-site">Site</label>
+                  <Select id="label-site" required value={f.site} placeholder="Choose a site" disabled={!!made} onChange={(site) => setF({ ...f, site, batch: '' })}
+                    options={(product.levels ?? []).map((l) => ({ value: String(l.location_id), label: l.location_name }))} /></div>
+                {f.site && (product.track_expiry || !!there?.length) && (
+                  <div className="form-group"><label htmlFor="label-batch">Lot</label>
+                    <Select id="label-batch" required={product.track_expiry} value={f.batch} placeholder={there ? 'Choose a lot' : 'Loading…'} disabled={!!made || !there} onChange={(batch) => setF({ ...f, batch })}
+                      options={[...(product.track_expiry ? [] : [{ value: '', label: 'No lot' }]),
+                        ...(there ?? []).map((l) => ({ value: String(l.id), label: [l.batch_no, l.expiry_date && fmtDate(l.expiry_date), `${l.quantity} pieces`].filter(Boolean).join(' · ') }))]} />
+                    {product.track_expiry && there?.length === 0 && <p className="field-hint warn">No pieces of this product at this site. Record them as stock in first.</p>}</div>
+                )}
+              </div>
+            )}
+            {f.here && <ErrorText message={lots.error} onRetry={lots.reload} />}
+            {product.track_expiry && !f.here && (
               <div className="form-row">
                 <div className="form-group"><label htmlFor="label-lot">Lot (optional)</label><input type="text" maxLength={50} autoComplete="off" {...field('lot')} /></div>
                 <div className="form-group"><label htmlFor="label-expiry">Expiry date (optional)</label><input type="date" min={today()} {...field('expiry')} /></div>
               </div>
             )}
           </fieldset>
-          <p className="field-hint">{product.track_expiry && 'All these labels get the same lot and date. Without a date, stock in asks for it. '}The PDF has 24 stickers of 70 × 37 mm on an A4 page. Print it at 100%.</p>
+          <p className="field-hint">{f.here ? 'The stock stays as it is. For an open box, enter the pieces that are still in it. ' : product.track_expiry && 'All these labels get the same lot and date. Without a date, stock in asks for it. '}The PDF has 24 stickers of 70 × 37 mm on an A4 page. Print it at 100%.</p>
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>{made ? 'Close' : 'Cancel'}</button>

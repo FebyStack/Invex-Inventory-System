@@ -126,7 +126,7 @@ const markUndone = async (client, { source, row_id, id }, userId, reason) => {
   if (source === 'stock_adjustments') return;
   await client.query(
     `UPDATE invex.stock_reviews SET status = 'undone', decided_by = $2, decided_at = now(), decision_note = $3
-      WHERE ${source === 'orders' ? 'order_id' : 'submission_id'} = $1 AND (status = 'waiting' OR (kind = 'write_off' AND status = 'approved'))`,
+      WHERE ${source === 'orders' ? 'order_id' : 'submission_id'} = $1 AND ((status = 'waiting' AND kind <> 'pack_size') OR (kind = 'write_off' AND status = 'approved'))`,
     [source === 'orders' ? row_id : id, userId, reason]);
 };
 

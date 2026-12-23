@@ -1,11 +1,11 @@
 import { useOnline } from '@/lib/online';
 import { Modal } from '@/components/Modal';
 
-/** The barcode did not help either: nothing was read (no `code`), or Invex does not know it. `why`: it is an Invex label that cannot be used here. */
-export default function NotFoundDialog({ code, why, onRetry, onSearch }: { code?: string; why?: string; onRetry: () => void; onSearch: () => void }) {
+/** The barcode did not help either: nothing was read (no `code`), or Invex does not know it. `why`: Invex knows it, and it cannot be used here: a label, or with a `title` something else. */
+export default function NotFoundDialog({ code, why, title, onRetry, onSearch }: { code?: string; why?: string; title?: string; onRetry: () => void; onSearch: () => void }) {
   const online = useOnline();
   return (
-    <Modal title={why ? 'This label cannot be used' : code ? 'Invex does not know this barcode' : 'No barcode found'} onClose={onRetry} width={420}>
+    <Modal title={title ?? (why ? 'This label cannot be used' : code ? 'Invex does not know this barcode' : 'No barcode found')} onClose={onRetry} width={420}>
       <div className="modal-body">
         {code ? (
           <>

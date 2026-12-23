@@ -5,7 +5,11 @@ import { today } from './offline/stock.ts';
 // What a scanned box does to the list of a record being made. No screen and no camera in here.
 
 /** A box somebody showed to Invex. `raw` is the code as scanned; null when it was known by its photo or its name. */
-export type Box = Pick<Parsed, 'lot' | 'expiry' | 'count'> & { product: StockProduct; raw: string | null; barcode: Barcode | null; /** Its Invex label. */ label?: StockLabel };
+export type Box = Pick<Parsed, 'lot' | 'expiry' | 'count'> & { product: StockProduct; raw: string | null; barcode: Barcode | null; /** Its Invex label. */ label?: StockLabel;
+  /** Several products have this barcode: the box as each of them. `chosen`: somebody said that it is this one. */
+  choices?: Box[]; chosen?: boolean;
+  /** Its lot and date were read from a photo. */
+  photo?: boolean };
 export type Read = Parsed & { raw: string; code: string };
 export const readOf = (raw: string): Read | null => { const read = parseCode(raw); return read.code ? { ...read, raw, code: read.code } : null; };
 /** `again`: the box that was counted a moment ago, now with its lot or expiry date readable too. */
@@ -53,17 +57,18 @@ export function makeSightings() {
 }
 
 type Stock = Pick<Snapshot, 'products' | 'labels'>;
-/** The product a code belongs to, from the stock on this device. */
+/** The product a code belongs to, from the stock on this device; with `choices` when there are several. */
 export function boxOf({ products, labels }: Stock, { raw, code, lot, expiry, count }: Read): Box | null {
   const label = labels.find((l) => l.code === labelCode(raw));
   const labelled = label && products.find((p) => p.id === label.product_id);
   if (labelled) return { product: labelled, barcode: null, raw, lot: label.lot, expiry: label.expiry, count: null, label };
-  for (const product of products) {
+  const boxes = products.flatMap((product): Box[] => {
     const barcode = product.barcodes.find((b) => b.code === code);
-    if (barcode) return { product, barcode, raw, lot, expiry, count };
-  }
-  return null;
+    return barcode ? [{ product, barcode, raw, lot, expiry, count }] : [];
+  });
+  return boxes.length > 1 ? { ...boxes[0], choices: boxes } : boxes[0] ?? null;
 }
+const productsOf = (box: Box) => (box.choices ?? [box]).map((b) => b.product.id);
 
 export type Seen = { read: Read; box: Box | null; again: boolean };
 /**
@@ -83,14 +88,14 @@ export function makeLook() {
       const box = read && boxOf(stock, read);
       if (!box) { if (labelCode(raw)) strange = now; }
       else if (box.label) labelled.set(box.product.id, now);
-      else if (since(counted.get(box.product.id), now) < AWAY_MS) counted.set(box.product.id, now);
+      else for (const id of productsOf(box)) if (since(counted.get(id), now) < AWAY_MS) counted.set(id, now);
     }
     return seen.flatMap((s) => {
       if (!s.box) return [s];
-      const { id } = s.box.product;
-      if (s.box.label) return [{ ...s, again: since(counted.get(id), now) < AWAY_MS }];
-      if (since(strange, now) < AWAY_MS || since(labelled.get(id), now) < SAME_BOX_MS) return [];
-      counted.set(id, now);
+      const ids = productsOf(s.box);
+      if (s.box.label) return [{ ...s, again: since(counted.get(ids[0]), now) < AWAY_MS }];
+      if (since(strange, now) < AWAY_MS || ids.some((id) => since(labelled.get(id), now) < SAME_BOX_MS)) return [];
+      for (const id of ids) counted.set(id, now);
       return [s];
     });
   };
@@ -100,7 +105,7 @@ export function makeLook() {
 export function labelTrouble({ status, pieces_left }: Pick<StockLabel, 'status' | 'pieces_left'>, out: boolean): string {
   if (status === 'void') return 'This label was cancelled. Print a new one for this box, or search for the product by name.';
   if (!out) return status === 'printed' ? '' : 'This box was already received. If it is another box, it needs its own label.';
-  if (status === 'printed') return 'This box was not received yet. Record it as stock in first.';
+  if (status === 'printed') return 'This box was not received yet. Record it as stock in first. If it was here already, ask an admin to print a label for it with “Already in stock”.';
   return pieces_left > 0 ? '' : 'Invex has nothing left in this box. If there is more in it, search for the product by name.';
 }
 
@@ -109,8 +114,10 @@ export type Row = {
   key: number; product_id: number; quantity: string; error?: string; raw: string | null; pack_size: number | null;
   /** Stock out: the lot somebody chose, and what is printed on the box last shown. */
   lot: Lot | null; box: Pick<Box, 'lot' | 'expiry'> | null;
-  /** Stock in: what is written on the box. */
-  lotNo: string; expiry: string;
+  /** Stock in: what is written on the box. `photo`: as read from a photo, and not looked at since. */
+  lotNo: string; expiry: string; photo?: boolean;
+  /** Somebody chose this product among those with its barcode. */
+  chosen?: boolean;
   /** This line is this one box: all of it comes in, and no more than `pieces_left` goes out. */
   label?: StockLabel;
 };
@@ -118,19 +125,31 @@ let lastKey = 0;
 const sameName = (a: string | null, b: string | null) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
 
 /** How many pieces one scan of this barcode stands for; null when nobody has said so yet, here or in a waiting record. */
-export function packOf(barcode: Barcode, rows: Row[], waiting: OfflineRecord[]): number | null {
-  const answers = [...rows, ...waiting.flatMap((r) => (Array.isArray(r.data?.items) ? r.data.items.map((i: any) => ({ raw: i?.code, pack_size: i?.pack_size })) : []))];
-  return barcode.pack_size ?? answers.find((a) => a.pack_size && a.raw && parseCode(a.raw).code === barcode.code)?.pack_size ?? null;
+export function packOf({ product, barcode }: Pick<Box, 'product' | 'barcode'>, rows: Row[], waiting: OfflineRecord[]): number | null {
+  const answers = [...rows, ...waiting.flatMap((r) => (Array.isArray(r.data?.items) ? r.data.items.map((i: any) => ({ product_id: i?.product_id, raw: i?.code, pack_size: i?.pack_size })) : []))];
+  return barcode!.pack_size ?? answers.find((a) => a.pack_size && a.raw && a.product_id === product.id && parseCode(a.raw).code === barcode!.code)?.pack_size ?? null;
 }
+
+const linesOf = (rows: Row[], product: StockProduct) => rows.filter((r) => r.product_id === product.id && !r.label);
+/** Stock in: the line whose date this box probably has too, when its own code has none. */
+export function datedLine(rows: Row[], { product, raw, lot, expiry, label }: Box): Row | null {
+  if (!product.track_expiry || !raw || expiry || label) return null;
+  const mine = linesOf(rows, product);
+  const line = mine.find((r) => lot && sameName(r.lotNo, lot)) ?? mine[0];
+  return line?.expiry ? line : null;
+}
+/** The box with the date of that line. */
+export const withDate = (box: Box, line: Pick<Row, 'expiry' | 'lotNo' | 'photo'>): Box => ({ ...box, expiry: line.expiry, lot: box.lot ?? (line.lotNo.trim() || null), photo: line.photo });
 
 /**
  * The list with this box on it: one more (or one pack more) of an item that is there, else a new line on top. What comes
- * in with another expiry date is another line. `asked`: somebody just said how many are inside.
+ * in with another expiry date is another line. `asked`: somebody just said how many are inside. `apart`: somebody said that
+ * its date is not the one on the list.
  */
-export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false }: { out: boolean; pack?: number; asked?: boolean }): Row[] {
+export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, apart = false }: { out: boolean; pack?: number; asked?: boolean; apart?: boolean }): Row[] {
   const { product, raw, lot, expiry, label } = box;
   const pieces = raw ? pack * (box.count || 1) : 1;
-  const mine = label ? [] : rows.filter((r) => r.product_id === product.id && !r.label);
+  const mine = label || apart ? [] : linesOf(rows, product);
   const same = out ? mine.find((r) => r.lot && lot && sameName(r.lot.lot, lot)) ?? mine.find((r) => !r.lot) ?? (lot ? undefined : mine[0])
     : !product.track_expiry ? mine[0]
     : expiry ? mine.find((r) => r.expiry === expiry && sameName(r.lotNo, lot))
@@ -140,11 +159,11 @@ export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false }: 
     const dated = !out && product.track_expiry;
     return [{
       key: ++lastKey, product_id: product.id, quantity: String(label && !out ? label.pieces : pieces), raw, label, pack_size: asked ? pack : null, lot: null, box: label ? null : onBox,
-      lotNo: (dated && lot) || '', expiry: (dated && expiry) || '',
+      lotNo: (dated && lot) || '', expiry: (dated && expiry) || '', photo: dated && (box.photo ?? (!raw && !!(lot || expiry))), chosen: box.chosen,
     }, ...rows];
   }
   return rows.map((r) => (r !== same ? r : {
-    ...r, quantity: String((Math.floor(Number(r.quantity)) || 0) + pieces), error: undefined, box: onBox ?? r.box,
+    ...r, quantity: String((Math.floor(Number(r.quantity)) || 0) + pieces), error: undefined, box: onBox ?? r.box, chosen: r.chosen || box.chosen,
     ...(asked ? { raw, pack_size: pack } : { raw: r.raw ?? raw }),
   }));
 }

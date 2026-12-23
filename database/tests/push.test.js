@@ -53,7 +53,7 @@ test('only a real subscription at a public https address is taken', async () => 
   const at = (endpoint) => ({ ...good, endpoint });
   const keys = (more) => ({ ...good, keys: { ...good.keys, ...more } });
   for (const wrong of [{}, { endpoint: good.endpoint }, keys({ auth: undefined }), keys({ auth: 'x' }), keys({ p256dh: 5 }), keys({ p256dh: good.keys.p256dh.slice(0, 40) }),
-    keys({ p256dh: `BB${good.keys.p256dh.slice(2)}` }), at('http://push.example.com/x'), at('https://127.0.0.1/x'), at('https://2130706433/x'), at('https://0x7f.1/x'), at('https://[::1]/x'),
+    keys({ p256dh: `B${'A'.repeat(86)}` }), at('http://push.example.com/x'), at('https://127.0.0.1/x'), at('https://2130706433/x'), at('https://0x7f.1/x'), at('https://[::1]/x'),
     at('https://[2606:4700::1111]/x'), at('https://8.8.8.8/x'), at('https://localhost/x'), at('https://push.example.com:8443/x'), at('https://me:secret@push.example.com/x'), at('ftp://push.example.com'),
     at('/x'), at(5), at(`https://push.example.com/${'x'.repeat(2000)}`)]) {
     const r = await subscribe(staff, wrong);

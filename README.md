@@ -103,15 +103,14 @@ after it, in name order.
 | 021 | Products: strength, form, maker, photos (`product_photos`), barcodes (`product_barcodes`), the count of photo readings (`photo_reads`). `fn_product_label`: name and strength together. New products track expiry unless told otherwise |
 | 022 | Undo (who, when, why), shared devices (`devices`), PINs (`users.pin_hash`), which device made a record, the reviews `person` and `no_barcode` |
 | 023 | Stock levels per site (`low_level`, `fill_level`) instead of `products.reorder_level`; the restock list (`fn_restock`, `restock_orders`), opening hours, `restock_sends`, notifications read per person, `push_subscriptions`, `box_labels` |
-| 024 | What can be used (`vw_usable_stock`) behind the restock list, forecast and Ask Invex; orders stay open until all of it came (`open_restock_orders`); a product in use cannot be deleted |
-| 024 | Another date is another lot (`fn_lot_for`), also in a transfer; lots without a date yet (`fn_undated_lots`); "today" is the date in Manila |
+| 024 | What can be used (`vw_usable_stock`) behind the restock list, forecast and Ask Invex; orders stay open until all of it came (`open_restock_orders`); a product in use cannot be deleted; another date is another lot (`fn_lot_for`), also in a transfer; lots without a date yet (`fn_undated_lots`); "today" is the date in Manila; barcodes on more than one product; more kinds of review |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
 
 **019, 020 and 023 each go live together with the code that uses them**: older code reads columns 019 and 023 remove, and calls
 the procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
-**021 and 022 go first, then their code**, which reads the new columns. So does 024, right before its code. Products from before it have no photos until an admin adds them.
+**021, 022 and 024 go first, then their code**, which needs them. Products from before it have no photos until an admin adds them.
 
 ### Stored procedures
 
@@ -139,8 +138,10 @@ writes a row to `audit_logs` with the old and new values and who did it. The aut
   same, `250` and `250 mg` do not. `backend/src/utils/strength.js` decides, and says "not the same" when it is not sure.
 - **Photos.** A new product needs a photo of the front and the back, as JPEG: at most 1280 px and 1.5 MB, with a small copy.
   They are kept in `product_photos` only. The server takes out everything a phone adds, such as the place and the time.
-- **Barcodes.** One code belongs to one product. EAN-8, UPC, EAN-13 and ITF-14 forms of one number are the same code, and the
-  product number is taken out of a GS1 code. How many are inside a pack is asked at its first scan.
+- **Barcodes.** One code belongs to one product, until an admin says that another one has it too (`shared`): some makers use one
+  code for two strengths. A scan then asks which one it is. EAN-8, UPC, EAN-13 and ITF-14 forms of one number are the same code,
+  and the product number is taken out of a GS1 code. How many are inside a pack is asked at its first scan; an admin sees what
+  staff answered under To review and can correct it.
 - **Reading the box.** `POST /api/products/read-photos` sends the photos to Groq and answers with what is printed, for
   someone to check. It saves neither the photos nor the answer, only that a reading happened: at most `PHOTO_READS_PER_DAY`.
   When it fails or takes over 8 seconds, the form is filled in by hand.
@@ -164,9 +165,10 @@ of record is a file in `backend/services/records` with `capability`, `validate` 
 
 ## Finding a product, undo and shared iPads
 
-- **Scan.** `POST /api/scan/code` finds the product of a barcode. `POST /api/scan/photo` has Groq read a photo of the box and
+- **Scan.** `POST /api/scan/code` finds the product of a barcode, or all products that have it. `POST /api/scan/photo` has Groq read a photo of the box and
   compares name and strength with the products (`backend/services/matchService.js`). It names one product only when both are
-  certainly the same; otherwise it gives up to three to pick from, or none. For a controlled product only the barcode counts.
+  certainly the same; otherwise it gives up to three to pick from, or none. For a controlled product only the barcode counts,
+  and when other products have it too, only after somebody chose (`chosen` in the record).
   Neither the photo nor what was read is kept.
 - **Undo.** `GET /api/records` lists everything that moved stock. `POST /api/records/:kind/:id/undo` puts the pieces back into
   the lots they came from, once. Staff undo their own for 5 minutes, admins anything. What has been used since cannot be

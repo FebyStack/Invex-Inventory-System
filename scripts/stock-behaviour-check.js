@@ -53,7 +53,6 @@ async function login(username) {
   const A = staffLoc;
   const B = Number(sql(`select id from active_locations where id<>${A} order by id limit 1`));
   const reason = Number(sql("select id from reason_codes where adjustment_type='BOTH' and is_deleted=false order by id limit 1"));
-  const reasonT = Number(sql("select id from reason_codes where code='TRANSFER' and is_deleted=false limit 1")) || reason;
 
   const stock = () => {
     const a = Number(sql(`select coalesce((select quantity from product_stock where product_id=${P} and location_id=${A}),0)`));
@@ -78,24 +77,21 @@ async function login(username) {
     return r.json && r.json.data;
   };
 
-  const adj = (type, qty, extra = {}) => ({ product_id: P, location_id: A, adjustment_type: type, quantity_change: qty, reason_code_id: type === 'TRANSFER' ? reasonT : reason, ...extra });
+  const adj = (type, qty, extra = {}) => ({ product_id: P, location_id: A, adjustment_type: type, quantity_change: qty, reason_code_id: reason, ...extra });
 
   // --- adjustments ---
   const a1 = await step('adj INCREASE 3', admin, 'POST', '/api/adjustments', adj('INCREASE', 3));
   const a2 = await step('adj DECREASE 2', admin, 'POST', '/api/adjustments', adj('DECREASE', 2));
-  const a3 = await step('adj TRANSFER 1', admin, 'POST', '/api/adjustments', adj('TRANSFER', 1, { to_location_id: B }));
+  await step('adj TRANSFER (refused)', admin, 'POST', '/api/adjustments', adj('TRANSFER', 1, { to_location_id: B }));
   await step('adj DECREASE too much', admin, 'POST', '/api/adjustments', adj('DECREASE', 99999999));
-  await step('adj TRANSFER too much', admin, 'POST', '/api/adjustments', adj('TRANSFER', 99999999, { to_location_id: B }));
   await step('adj bad type', admin, 'POST', '/api/adjustments', adj('FOO', 1));
   await step('adj missing fields', admin, 'POST', '/api/adjustments', { product_id: P });
-  await step('adj same location transfer', admin, 'POST', '/api/adjustments', adj('TRANSFER', 1, { to_location_id: A }));
   await step('adj bad reason', admin, 'POST', '/api/adjustments', { ...adj('INCREASE', 1), reason_code_id: 99999999 });
   await step('adj fractional qty', admin, 'POST', '/api/adjustments', adj('INCREASE', 1.5));
   await step('adj staff other location', staff, 'POST', '/api/adjustments', { ...adj('INCREASE', 1), location_id: B });
   await step('adj staff own location (refused)', staff, 'POST', '/api/adjustments', adj('INCREASE', 1));
   await step('adj undo INCREASE', admin, 'POST', `/api/records/correction/${a1 && a1.id}/undo`, {});
   await step('adj undo DECREASE', admin, 'POST', `/api/records/correction/${a2 && a2.id}/undo`, {});
-  await step('adj undo TRANSFER (refused)', admin, 'POST', `/api/records/transfer/adjustment-${a3 && a3.id}/undo`, {});
   await step('adj undo missing', admin, 'POST', '/api/records/correction/99999999/undo', {});
 
   // --- stock in and stock out ---
@@ -123,12 +119,21 @@ async function login(username) {
 
   // --- transfers ---
   const [curA, curB] = stock();
-  await step('transfer 1', admin, 'POST', '/api/transfers', { from_location_id: A, to_location_id: B, product_id: P, quantity: 1 });
-  await step('transfer back 1', admin, 'POST', '/api/transfers', { from_location_id: B, to_location_id: A, product_id: P, quantity: 1 });
-  await step('transfer too much', admin, 'POST', '/api/transfers', { from_location_id: A, to_location_id: B, product_id: P, quantity: 99999999 });
-  await step('transfer same location', admin, 'POST', '/api/transfers', { from_location_id: A, to_location_id: A, product_id: P, quantity: 1 });
-  await step('transfer bad batch', admin, 'POST', '/api/transfers', { from_location_id: A, to_location_id: B, product_id: P, quantity: 1, batch_id: 99999999 });
-  await step('transfer zero qty', admin, 'POST', '/api/transfers', { from_location_id: A, to_location_id: B, product_id: P, quantity: 0 });
+  const sent = await move('transfer send 1', admin, 'transfer_send', A, { to_location_id: B, items: item(1) });
+  await move('transfer send too much', admin, 'transfer_send', A, { to_location_id: B, items: item(99999) });
+  await move('transfer send same site', admin, 'transfer_send', A, { to_location_id: A, items: item(1) });
+  await move('transfer send bad lot', admin, 'transfer_send', A, { to_location_id: B, items: [{ product_id: P, quantity: 1, batch_id: 99999999 }] });
+  await move('transfer send zero', admin, 'transfer_send', A, { to_location_id: B, items: item(0) });
+  await move('transfer send staff other site', staff, 'transfer_send', B, { to_location_id: A, items: item(1) });
+  await move('transfer receive same person', admin, 'transfer_receive', B, { transfer_id: sent, items: item(1) });
+  await move('transfer receive with a reason', admin, 'transfer_receive', B, { transfer_id: sent, items: item(1), override_reason: 'Check' });
+  await move('transfer receive twice', admin, 'transfer_receive', B, { transfer_id: sent, items: item(1), override_reason: 'Check' });
+  await step('transfer reverse', admin, 'POST', `/api/transfers/${sent}/reverse`, { reason: 'Check' });
+  await step('transfer reverse twice', admin, 'POST', `/api/transfers/${sent}/reverse`, { reason: 'Check' });
+  const back = await move('transfer send 1 again', admin, 'transfer_send', A, { to_location_id: B, items: item(1) });
+  await step('transfer cancel staff (refused)', staff, 'POST', `/api/transfers/${back}/cancel`, { reason: 'Check' });
+  await step('transfer cancel', admin, 'POST', `/api/transfers/${back}/cancel`, { reason: 'Check' });
+  await step('transfer confirm back', staff, 'POST', `/api/transfers/${back}/confirm-back`, {});
 
   // --- products create ---
   const cat = Number(sql('select id from active_categories order by id limit 1'));

@@ -149,6 +149,7 @@ for path in \
   "/api/records" \
   "/api/adjustments" \
   "/api/transfers" \
+  "/api/transfers/count" \
   "/api/reason-codes" \
   "/api/reports/dashboard" \
   "/api/reports/low-stock" \

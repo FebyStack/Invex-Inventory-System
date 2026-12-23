@@ -45,18 +45,28 @@ function readItems(data, more) {
 /**
  * Locks the stock of these items at one site and reads it: a Map of product id → { id, name, sku, track_expiry, is_controlled, on_hand,
  * taken: 0, reported: 0, lots }. `lots` is first-expiring first and ends with the pieces that are in no lot (id null).
+ * In a `held` record that an admin applies, a product may be deleted: what was moved then still counts.
  */
-async function openStock(client, locationId, items) {
+async function openStock(client, locationId, items, mode) {
   const ids = [...new Set(items.map((line) => line.product_id))];
-  const { rows: products } = await client.query(
-    'SELECT id, invex.fn_product_label(name, strength) AS name, sku, track_expiry, is_controlled FROM invex.active_products WHERE id = ANY($1::int[])', [ids]);
-  const stock = new Map(products.map((p) => [p.id, { ...p, on_hand: 0, taken: 0, reported: 0, lots: [] }]));
-  const gone = items.find((line) => !stock.has(line.product_id));
-  if (gone) {
-    throw new HttpError(409, 'This product was deleted. Take it off the list.',
-      { code: 'PRODUCT_NOT_FOUND', item: gone.item, product_id: gone.product_id });
-  }
-  for (const row of await stockModel.lockStock(client, ids, [locationId])) stock.get(row.product_id).on_hand = row.quantity;
+  const read = async () => {
+    const { rows: products } = await client.query(
+      `SELECT id, invex.fn_product_label(name, strength) AS name, sku, track_expiry, is_controlled, is_deleted FROM invex.products
+        WHERE id = ANY($1::int[]) AND (NOT is_deleted OR $2)`, [ids, mode === 'held']);
+    const gone = items.find((line) => !products.some((p) => p.id === line.product_id));
+    if (gone) {
+      throw new HttpError(409, 'This product was deleted. Take it off the list.',
+        { code: 'PRODUCT_NOT_FOUND', item: gone.item, product_id: gone.product_id });
+    }
+    return products;
+  };
+  // A deleted product gets no stock row by itself, and this site may never have had it.
+  await client.query('INSERT INTO invex.product_stock (product_id, location_id, quantity) SELECT id, $2, 0 FROM unnest($1::int[]) AS id ORDER BY id ON CONFLICT DO NOTHING',
+    [(await read()).filter((p) => p.is_deleted).map((p) => p.id), locationId]);
+  const rows = await stockModel.lockStock(client, ids, [locationId]);
+  // Again: while this waited for the stock, somebody may have deleted or changed a product.
+  const stock = new Map((await read()).map((p) => [p.id, { ...p, on_hand: 0, taken: 0, reported: 0, lots: [] }]));
+  for (const row of rows) stock.get(row.product_id).on_hand = row.quantity;
   const { rows: lots } = await client.query(
     `SELECT id, product_id, batch_no AS lot, expiry_date::text AS expiry, quantity FROM invex.product_batches
       WHERE product_id = ANY($1::int[]) AND location_id = $2 AND NOT is_deleted ORDER BY expiry_date, id FOR UPDATE`, [ids, locationId]);
@@ -108,7 +118,7 @@ async function saveOrder(client, type, { user, record, mode, stock, lines }) {
     `INSERT INTO invex.orders (id, order_type, source_location_id, destination_location_id, user_id, device_id, reference_no, reason, notes,
                                order_date, made_at, saved_offline)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz::timestamp, $10::timestamptz, $11)`,
-    [id, type, ...sites, user.id, user.device?.id, reference_no, record.data.reason, record.data.note, record.made_at, mode === 'later']);
+    [id, type, ...sites, user.id, user.device?.id, reference_no, record.data.reason, record.data.note, record.made_at, mode !== 'live']);
 
   const json = JSON.stringify(lines);
   await client.query(

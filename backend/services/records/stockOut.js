@@ -81,7 +81,7 @@ async function apply(client, { user, record, mode, now, approver }) {
   const moves = MOVES.includes(reason);
   const today = manilaToday(live ? now : record.made_at);
   const expired = (lot) => Boolean(lot.expiry) && lot.expiry < today;
-  const stock = await openStock(client, record.location_id, items);
+  const stock = await openStock(client, record.location_id, items, mode);
   if (!moves) await leaveOutReported(client, record.location_id, stock);
 
   const reviews = await readCodes(client, items, stock, live);

@@ -183,11 +183,9 @@ test('applying held damaged pieces writes them off at once: the admin is looking
 
 test('a held record that still cannot be applied stays; refusing it needs a reason', async () => {
   const id = await product([['L1', day(30), 5]]);
-  await t.db.query('UPDATE invex.products SET is_deleted = TRUE WHERE id = $1', [id]);
-  const review = await reviewOf(await sync(out('used', id, 1)));
+  const review = await reviewOf(await sync({ items: [{ product_id: id, quantity: 1 }] }, { kind: 'stock_in' }));
   const tried = await decide(review, 'apply');
-  assert.deepEqual([tried.status, tried.body.code], [409, 'PRODUCT_NOT_FOUND']);
-  await t.db.query('UPDATE invex.products SET is_deleted = FALSE WHERE id = $1', [id]);
+  assert.deepEqual([tried.status, tried.body.code], [409, 'EXPIRY_REQUIRED']);
 
   for (const note of [undefined, '', '   ']) assert.deepEqual(await decide(review, 'refuse', note).then((r) => [r.status, r.body.code]), [400, 'NOTE_REQUIRED']);
   assert.equal((await decide(review, 'refuse', 'Entered twice')).body.data.status, 'refused');

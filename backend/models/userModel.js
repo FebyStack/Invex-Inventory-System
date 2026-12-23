@@ -41,19 +41,26 @@ const emailTaken = async (email, exceptId = null) => (await query(
   `SELECT 1 FROM invex.users WHERE LOWER(email) = LOWER($1) AND is_deleted = FALSE AND id IS DISTINCT FROM $2`,
   [email, exceptId])).rows.length > 0;
 
+/** Takes a moment on purpose: hash before a transaction starts, so that no row stays locked meanwhile. */
+const hashPassword = (password) => bcrypt.hash(password, SALT_ROUNDS);
+
 /** Hashes the password before storing it. Returns the new id. */
 const createUser = async ({ username, full_name, email, password, role, location_id }) => (await query(
   `INSERT INTO invex.users (username, full_name, email, password, role, location_id)
    VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
   [username, full_name, email, await bcrypt.hash(password, SALT_ROUNDS), role, location_id])).rows[0].id;
 
+/** These accounts as they are now, locked in one order until the transaction ends: a Map of id → account. */
+const lockAccounts = async (client, ids) => new Map((await client.query(
+  `SELECT id, username, role, location_id, disabled_at FROM invex.users
+    WHERE id = ANY($1::int[]) AND is_deleted = FALSE ORDER BY id FOR NO KEY UPDATE`, [ids])).rows.map((user) => [user.id, user]));
+
 /**
  * Changes the given fields inside the caller's transaction; an undefined one is left alone.
- * @param {object} data - any of { username, full_name, email, role, location_id, password, disabled_at }
+ * @param {object} data - any of { username, full_name, email, role, location_id, password (from hashPassword), disabled_at }
  */
-const updateUser = async (client, id, { password, ...data }) => {
-  const columns = { ...data, ...(password && { password: await bcrypt.hash(password, SALT_ROUNDS) }) };
-  const changes = Object.entries(columns).filter(([, value]) => value !== undefined);
+const updateUser = async (client, id, data) => {
+  const changes = Object.entries(data).filter(([, value]) => value !== undefined);
   if (!changes.length) return;
   await client.query(
     `UPDATE invex.users SET ${changes.map(([column], i) => `${column} = $${i + 2}`).join(', ')} WHERE id = $1`,
@@ -84,4 +91,4 @@ const deleteNewUser = async (id) => {
   await query('DELETE FROM invex.users WHERE id = $1', [id]);
 };
 
-module.exports = { getAllUsers, getUserById, findForSignIn, usernameTaken, emailTaken, createUser, updateUser, deleteNewUser, peopleAt, lockPersonAt, setPin };
+module.exports = { getAllUsers, getUserById, findForSignIn, usernameTaken, emailTaken, hashPassword, createUser, lockAccounts, updateUser, deleteNewUser, peopleAt, lockPersonAt, setPin };

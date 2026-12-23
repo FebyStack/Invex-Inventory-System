@@ -153,6 +153,12 @@ exports.logout = async (req, res) => {
 
 exports.getMe = async (req, res) => res.json({ success: true, user: req.user });
 
+const stillSignedIn = async (client, req, user) => {
+  if (!await sessionModel.stillValid(client, user, req.sessionId)) {
+    throw new HttpError(401, 'Your password or your sign-in just changed. Sign in again.', { code: 'AUTH_FAILED' });
+  }
+};
+
 exports.changePassword = async (req, res) => {
   const { current_password, new_password } = req.body;
   if (typeof current_password !== 'string' || !current_password || !new_password) {
@@ -170,9 +176,7 @@ exports.changePassword = async (req, res) => {
   // Kept in both modes, so switching modes never strands a user. The person's other devices are signed out.
   const ended = await withTransaction(async (client) => {
     // A reset by an admin, or a sign-out, at the same moment comes first: then nothing changes here.
-    if (!await sessionModel.stillValid(client, user, req.sessionId)) {
-      throw new HttpError(401, 'Your password or your sign-in just changed. Sign in again.', { code: 'AUTH_FAILED' });
-    }
+    await stillSignedIn(client, req, user);
     if (supabaseAuth.isSupabaseAuthConfigured()) {
       const account = await supabaseAuth.findByInvexId(user.id);
       await supabaseAuth.updateUser(account.id, { password: new_password });
@@ -188,7 +192,7 @@ exports.changePassword = async (req, res) => {
 
 /** PUT /api/auth/pin { pin }: my own, for shared devices. */
 exports.setPin = async (req, res) => {
-  await pinService.setPin(req.user, req.body.pin ?? undefined);
+  await pinService.setPin(req.user, req.body.pin ?? undefined, (client) => stillSignedIn(client, req, req.user));
   void logActivity(req.user.id, 'SET_PIN', 'users', req.user.id);
   return res.json({ success: true, message: 'PIN saved.' });
 };

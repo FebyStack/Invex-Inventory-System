@@ -241,6 +241,10 @@ test('a reset by an admin wins from a password change that was on its way', asyn
     () => t.call(d.token, 'PUT', '/auth/change-password', { current_password: PASSWORD, new_password: 'Mine-Again-3' }));
   assert.deepEqual([change.status, change.body.code], [401, 'AUTH_FAILED'], change.text);
   assert.equal((await t.db.query('SELECT password FROM invex.users WHERE id = $1', [userId])).rows[0].password, reset);
+
+  const pin = await t.during('UPDATE invex.sessions SET ended_at = now() WHERE user_id = $1', [userId], () => t.call(d.token, 'PUT', '/auth/pin', { pin: '4821' }));
+  assert.equal(pin.status, 401, pin.text);
+  assert.equal((await t.db.query('SELECT pin_hash FROM invex.users WHERE id = $1', [userId])).rows[0].pin_hash, null);
 });
 
 test('who becomes an admin signs in again, and nobody else sets their PIN at that moment', async () => {

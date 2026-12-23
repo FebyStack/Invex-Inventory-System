@@ -12,7 +12,7 @@
 --   5. A box never holds more than its lot, whatever took the pieces (a correction, an undo, a stock out without its label).
 -- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
 -- Run it together with deploying the code that uses it: the older code calls the procedure this one removes.
--- Tests: database/tests/migration024.test.js, transfers.test.js, transferBlind.test.js, transferReminder.test.js (pnpm test).
+-- Tests: database/tests/migration025.test.js, transfers.test.js, transferBlind.test.js, transferReminder.test.js (pnpm test).
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';

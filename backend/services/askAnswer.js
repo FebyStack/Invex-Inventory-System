@@ -9,13 +9,17 @@ const date = (v) => new Date(v).toLocaleDateString('en-US', { month: 'short', da
 const day = (v) => new Date(`${String(v).slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const rate = (v) => Math.round(Number(v) * 10) / 10;
 
+// As on the restock list: expired pieces are there, but nobody can use them.
+const usable = (row) => int(row.on_hand) - int(row.expired ?? 0);
+const notCounted = (rows, ceb) => {
+  const x = rows.reduce((sum, row) => sum + int(row.expired ?? 0), 0);
+  return !x ? '' : ceb ? ` Wala maapil ang ${x} nga expired na.` : ` ${x} expired ${x === 1 ? 'piece is' : 'pieces are'} not counted.`;
+};
+
 const SENTENCES = {
   stock_of_product: ({ rows, ceb, m }) => {
     const p = rows[0].product_name;
-    // As on the restock list: expired pieces are there, but nobody can use them.
-    const usable = (row) => int(row.on_hand) - int(row.expired ?? 0);
-    const x = rows.reduce((sum, row) => sum + int(row.expired ?? 0), 0);
-    const expired = !x ? '' : ceb ? ` Wala maapil ang ${x} nga expired na.` : ` ${x} expired ${x === 1 ? 'piece is' : 'pieces are'} not counted.`;
+    const expired = notCounted(rows, ceb);
     if (rows.length === 1) {
       const [{ location_name: loc }] = rows;
       const q = usable(rows[0]);
@@ -156,12 +160,12 @@ const SENTENCES = {
         : `${p} has no recent use to forecast from${where}, so there is no run-out date.`;
     }
     if (sorted.length === 1) {
-      const q = int(first.on_hand);
+      const q = usable(first);
       const u = rate(first.avg_daily_usage);
       const sr = int(first.suggested_reorder);
       const rest = sr > 0 ? reorder(sr) : (ceb ? `Igo pa para sa ${h} ka adlaw.` : `Enough for the next ${h} days.`);
-      return ceb ? `Mahurot ang ${p}${own(first)} ${when(first)}: ${q} pa ang nabilin, mga ${u} ang magamit kada adlaw. ${rest}`
-        : `${p}${own(first)} runs out ${when(first)}: ${q} on hand, about ${u} used a day. ${rest}`;
+      return (ceb ? `Mahurot ang ${p}${own(first)} ${when(first)}: ${q} pa ang nabilin, mga ${u} ang magamit kada adlaw. ${rest}`
+        : `${p}${own(first)} runs out ${when(first)}: ${q} on hand, about ${u} used a day. ${rest}`) + notCounted(rows, ceb);
     }
     // Only locations that need a reorder are counted; the soonest always needs one when any does.
     const short = sorted.filter((r) => int(r.suggested_reorder ?? 0) > 0);
@@ -169,10 +173,10 @@ const SENTENCES = {
     const n = short.length;
     if (ceb) {
       const order = n === 1 ? `Order og ${total} didto para sa ${h} ka adlaw.` : `Order og ${total} sa ${n} ka site para sa ${h} ka adlaw.`;
-      return `Pinakauna mahurot ang ${p}${own(first)}, ${when(first)}. ${n > 0 ? order : `Igo pa sa tanang site para sa ${h} ka adlaw.`}`;
+      return `Pinakauna mahurot ang ${p}${own(first)}, ${when(first)}. ${n > 0 ? order : `Igo pa sa tanang site para sa ${h} ka adlaw.`}${notCounted(rows, ceb)}`;
     }
     const order = n === 1 ? `Reorder ${total} there to cover ${h} days.` : `Reorder ${total} across ${n} sites to cover ${h} days.`;
-    return `${p} runs out first${own(first)}, ${when(first)}. ${n > 0 ? order : `Enough at every site for the next ${h} days.`}`;
+    return `${p} runs out first${own(first)}, ${when(first)}. ${n > 0 ? order : `Enough at every site for the next ${h} days.`}${notCounted(rows, ceb)}`;
   },
 };
 

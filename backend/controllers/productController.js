@@ -287,7 +287,8 @@ exports.setPackSize = async (req, res) => {
  */
 exports.deleteProduct = async (req, res, next) => {
   try {
-    // sp_soft_delete_product answers 404 (through the error handler) when the product is missing or already deleted.
+    // sp_soft_delete_product answers 404 (through the error handler) when the product is missing or already deleted, and 409
+    // while a site has pieces of it, an order is open or something waits to be reviewed.
     await callProcedure('sp_soft_delete_product', [req.params.id, req.user.id]);
 
     // Log activity (fire-and-forget)

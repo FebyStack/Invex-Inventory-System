@@ -120,7 +120,7 @@ add('Auth', '/auth/sessions', 'get', 'List the devices I am signed in on', devic
 add('Auth', '/auth/sessions/{id}', 'delete', 'Sign out one of my devices', { failures: [404] });
 
 // The standard resources all have list, detail, create and delete routes. Some also have an update route.
-function resource(tag, path, label, { needs, fields, required, updateFields, listParameters }) {
+function resource(tag, path, label, { needs, fields, required, updateFields, listParameters, onDelete }) {
   add(tag, path, 'get', `List ${tag.toLowerCase()}`, { parameters: listParameters });
   add(tag, `${path}/{id}`, 'get', `Get a ${label}`, { failures: [404] });
   add(tag, path, 'post', `Create a ${label}`, {
@@ -131,7 +131,7 @@ function resource(tag, path, label, { needs, fields, required, updateFields, lis
       needs, requestBody: body(object(updateFields)), failures: [400, 404, 409],
     });
   }
-  add(tag, `${path}/{id}`, 'delete', `Delete a ${label}`, { needs, failures: [404] });
+  add(tag, `${path}/{id}`, 'delete', `Delete a ${label}`, { needs, failures: [404], ...onDelete });
 }
 
 const category = { name: text, description: text, color: { ...text, example: '#336699' } };
@@ -184,6 +184,7 @@ resource('Products', '/products', 'product', {
   fields: { ...stockedProduct, ...productOptions, sku: productCode }, required: ['name', 'category_id', 'photos'],
   updateFields: { ...productDetails, ...productOptions, sku: productCode },
   listParameters: [query('search'), query('category_id', id), query('supplier_id', id), location],
+  onDelete: { failures: [404, 409], description: '409 PRODUCT_IN_USE while a site has pieces of it, an order for it is open or a record with it waits to be reviewed; message says where and how many.' },
 });
 add('Products', '/products/next-sku', 'get', 'Preview the next free product code');
 add('Products', '/products/read-photos', 'post', 'Read what is printed on a box from its photos', {
@@ -354,7 +355,10 @@ add('Reports', '/reports/stock-summary', 'get', 'Get the stock summary', { needs
 add('Reports', '/reports/movement-log', 'get', 'List stock movements', { needs: 'analytics.view', parameters: [location, ...pagination] });
 add('Reports', '/dashboard/urgent-batches', 'get', 'List urgent batches for the dashboard', { parameters: [days] });
 
-add('Forecast', '/forecast', 'get', 'Get stock run-out and reorder estimates', { needs: 'analytics.view', parameters: forecastQuery, failures: [400, 503] });
+add('Forecast', '/forecast', 'get', 'Get stock run-out and reorder estimates', {
+  needs: 'analytics.view', parameters: forecastQuery, failures: [400, 503],
+  description: 'days_left, runs_out_on and suggested_reorder count from usable: on_hand without the expired pieces.',
+});
 add('Forecast', '/forecast/summary', 'get', 'Get a saved forecast summary', { needs: 'analytics.view', parameters: forecastQuery, failures: [400, 503] });
 add('Forecast', '/forecast/summary', 'post', 'Generate a forecast summary', {
   needs: 'analytics.view',
@@ -367,10 +371,15 @@ add('Import and export', '/import/products', 'post', 'Upload a CSV or Excel file
     content: { 'multipart/form-data': { schema: object({ file: binary }, ['file']) } },
   },
   failures: [400],
+  description: 'Saves nothing. data has the rows as read, each with its row in the file and its errors; unknown names the columns that are not read; warnings are to be looked at before saving; file is sent back with the commit. Dates are YYYY-MM-DD or date cells of Excel. At most 2000 rows, here and in the commit.',
 });
 add('Import and export', '/import/products/commit', 'post', 'Commit the reviewed product import rows', {
   needs: 'products.edit', status: 201, failures: [400, 409],
-  requestBody: body(object({ rows: list(object({ ...stockedProduct, ...siteLevels }, ['name', 'location_id', 'category_id', 'unit_price'])) }, ['rows'])),
+  description: 'All rows or none. 400: errors has the position of each row that needs a change. 409 CHECK_ROWS: warnings has what a person has to look at; send all of them back in checked to import it as it is. The levels are those of the site of the row.',
+  requestBody: body(object({
+    rows: list(object({ ...stockedProduct, ...siteLevels }, ['name', 'location_id', 'category_id', 'unit_price'])),
+    file: { ...text, description: 'From the upload: tells when the same file was imported before.' }, checked: list(text),
+  }, ['rows'])),
 });
 const download = {
   description: 'CSV or Excel file.',
@@ -392,7 +401,7 @@ for (const [path, label] of Object.entries({
 const pdf = { description: 'A4.', content: { 'application/pdf': { schema: binary } } };
 add('Restock', '/restock', 'get', 'List what is low, how much to order and what is ordered already', {
   needs: 'records.view', parameters: [location],
-  description: 'On the list: fill_level above 0 and what can still be used at or below low_level. state: to_order, ordered (until its expected date) or late.',
+  description: 'On the list: fill_level above 0 and what can still be used at or below low_level. state: to_order, ordered (until its expected date) or late; received of ordered pieces arrived. orders: every open order, also of items that are not low.',
 });
 add('Restock', '/restock.pdf', 'get', 'The same list on paper', { needs: 'records.view', parameters: [location], response: pdf });
 add('Restock', '/restock/ordered', 'post', 'Say that an item on the list was ordered', {
@@ -400,8 +409,14 @@ add('Restock', '/restock/ordered', 'post', 'Say that an item on the list was ord
   description: '409 ALREADY_ORDERED when somebody was first, NOT_ON_LIST when it is not low any more.',
   requestBody: body(object({ product_id: id, location_id: id, quantity: id, expected_date: date }, ['product_id', 'location_id', 'quantity', 'expected_date'])),
 });
-add('Restock', '/restock/orders/{id}/cancel', 'post', 'Cancel an order that will not come', { needs: 'restock.order', failures: [404, 409] });
-add('Restock', '/restock/suggestions', 'get', 'Suggest levels from what was used in the last 28 days', { needs: 'products.edit', parameters: [location] });
+add('Restock', '/restock/orders/{id}/cancel', 'post', 'Close an order: it, or the rest of it, will not come', {
+  needs: 'restock.order', failures: [404, 409],
+  description: 'Without this an order is open until all of it arrived, or until 14 days after its expected date.',
+});
+add('Restock', '/restock/suggestions', 'get', 'Suggest levels from what was used in the last 28 days', {
+  needs: 'products.edit', parameters: [location],
+  description: 'Use per day counts from the first stock in or out at the site, at most 28 days. waiting: used for less than 14 days, with ready_on, the day a suggestion can be made.',
+});
 add('Restock', '/restock/levels', 'post', 'Set the levels of one product at one site', {
   needs: 'products.edit', failures: [400, 404],
   requestBody: body(object({ product_id: id, location_id: id, ...siteLevels }, ['product_id', 'location_id', 'low_level', 'fill_level'])),

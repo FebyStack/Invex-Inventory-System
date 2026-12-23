@@ -85,7 +85,7 @@ const TOOLS = [
     description: 'Products that sell out fastest or slowest. Bisaya: kusog mahalin, hinay mahalin, dili mahalin.',
     parameters: { direction: { type: 'string', enum: ['fast', 'slow'] }, days: int('Look-back in days.', 7, 365, 30), location, limit: int('How many rows.', 1, 20, 10) },
     required: ['direction'], migration: '011_ask.sql',
-    columns: [...stockColumns, col('units_out', 'Units out'), col('on_hand', 'On hand')],
+    columns: [...stockColumns, col('units_out', 'Units out'), col('on_hand', 'Can be used')],
     link: () => '/reports#movement-log',
     run: ({ args, locationId }) => askModel.topMovers({ direction: args.direction, days: args.days, locationId, limit: args.limit }),
   }),
@@ -98,7 +98,7 @@ const TOOLS = [
       horizon: { ...int('Days the suggested reorder should cover.', 7, 90, 30), enum: HORIZONS },
     },
     migration: '010_forecast.sql',
-    columns: [...stockColumns, col('on_hand', 'On hand'), col('avg_daily_usage', 'Used per day'), col('days_left', 'Days left'),
+    columns: [...stockColumns, col('on_hand', 'On hand'), col('expired', 'Expired'), col('avg_daily_usage', 'Used per day'), col('days_left', 'Days left'),
       col('runs_out_on', 'Runs out on'), col('suggested_reorder', 'Suggested reorder')],
     link: () => '/forecast',
     // One product: its every location. Otherwise only what runs out within the horizon (a reorder is suggested).

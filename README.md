@@ -103,6 +103,7 @@ after it, in name order.
 | 021 | Products: strength, form, maker, photos (`product_photos`), barcodes (`product_barcodes`), the count of photo readings (`photo_reads`). `fn_product_label`: name and strength together. New products track expiry unless told otherwise |
 | 022 | Undo (who, when, why), shared devices (`devices`), PINs (`users.pin_hash`), which device made a record, the reviews `person` and `no_barcode` |
 | 023 | Stock levels per site (`low_level`, `fill_level`) instead of `products.reorder_level`; the restock list (`fn_restock`, `restock_orders`), opening hours, `restock_sends`, notifications read per person, `push_subscriptions`, `box_labels` |
+| 024 | What can be used (`vw_usable_stock`) behind the restock list, forecast and Ask Invex; orders stay open until all of it came (`open_restock_orders`); a product in use cannot be deleted |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
@@ -142,7 +143,8 @@ writes a row to `audit_logs` with the old and new values and who did it. The aut
 - **Reading the box.** `POST /api/products/read-photos` sends the photos to Groq and answers with what is printed, for
   someone to check. It saves neither the photos nor the answer, only that a reading happened: at most `PHOTO_READS_PER_DAY`.
   When it fails or takes over 8 seconds, the form is filled in by hand.
-- The CSV import makes products without photos. A row goes to an existing product only when name and strength agree.
+- The import (CSV or Excel) makes products without photos. A row goes to an existing product only when name and strength agree.
+  Dates are `YYYY-MM-DD` or date cells; what cannot be read or looks wrong is named by row before anything is saved. At most 2,000 rows at a time.
 
 ## Records from devices
 

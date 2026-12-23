@@ -325,6 +325,15 @@ req('Activity Logs', 'Activity logs – staff token (403)', 'GET', '/activity-lo
 req('Clean-up', 'Delete product – staff token (403)', 'DELETE', '/products/{{productId}}', 403, token='staffToken')
 req('Clean-up', 'Delete transfer', 'DELETE', '/transfers/{{transferId}}', 200)
 req('Clean-up', 'Delete batch', 'DELETE', '/batches/{{batchId}}', 200)
+req('Clean-up', 'Delete product while sites have pieces of it (409)', 'DELETE', '/products/{{productId}}', 409,
+    script="pm.test('PRODUCT_IN_USE', () => pm.expect(pm.response.json().code).to.eql('PRODUCT_IN_USE'));")
+left = "({J}.data.find(s => s.location_id == pm.environment.get('{site}')) || {{}}).quantity"
+req('Clean-up', 'What is left of it', 'GET', '/products/{{productId}}/stock', 200,
+    save={'leftA': left.format(J=J, site='locationId'), 'leftB': left.format(J=J, site='locationId2')})
+for site, left in (('locationId', 'leftA'), ('locationId2', 'leftB')):
+    req('Clean-up', f'Take out the pieces at site {left[-1]}', 'POST', '/adjustments', 201,
+        {'product_id': '{{productId}}', 'location_id': '{{' + site + '}}', 'adjustment_type': 'DECREASE',
+         'quantity_change': '{{' + left + '}}', 'reason_code_id': '{{reasonCodeId}}', 'notes': 'Postman clean-up'})
 req('Clean-up', 'Delete product', 'DELETE', '/products/{{productId}}', 200)
 req('Clean-up', 'Delete reason code', 'DELETE', '/reason-codes/{{reasonCodeId}}', 200, token=BOSS)
 req('Clean-up', 'Delete supplier', 'DELETE', '/suppliers/{{supplierId}}', 200)

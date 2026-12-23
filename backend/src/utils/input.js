@@ -57,7 +57,10 @@ function checkText(body, limits) {
 const isDate = (value) => typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value)
   && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
 
+/** Text without the characters no file may hold: Excel cannot open one that has them. A line break and a tab stay. */
+const printable = (text) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|\p{Cs}/gu, '');
+
 /** Text for a LIKE pattern: its own % and _ are ordinary characters. */
 const escapeLike = (text) => text.replace(/[\\%_]/g, '\\$&');
 
-module.exports = { escapeLike, isDate, MAX_INT, MAX_PRICE, empty, requireId, optionalId, wholeNumber, price, yesNo, checkText };
+module.exports = { printable, escapeLike, isDate, MAX_INT, MAX_PRICE, empty, requireId, optionalId, wholeNumber, price, yesNo, checkText };

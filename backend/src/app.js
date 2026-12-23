@@ -28,6 +28,7 @@ const { errorHandler } = require('../middleware/errorMiddleware');
 const { authenticate } = require('../middleware/authMiddleware');
 const { requireAssignedLocation } = require('../middleware/roleMiddleware');
 const { submitOnce } = require('../middleware/submitOnce');
+const { requireCan } = require('./utils/capabilities');
 
 const app = express();
 
@@ -54,6 +55,8 @@ app.use('/api', (req, res, next) => {
 app.use('/api/sync', require('../routes/syncRoute'));
 app.use('/api/products', require('../routes/productRoute'));
 app.use('/api/scan', require('../routes/scanRoute'));
+// The rows of the largest import (MAX_ROWS in importExportController.js) fit in 3 MB.
+app.use('/api/import/products/commit', authenticate, requireCan('products.edit'), express.json({ limit: '3mb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

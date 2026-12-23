@@ -385,6 +385,173 @@ test('an Excel file is read as it looks: 5%, dates, formulas and links', async (
   const file = new FormData();
   file.append('file', new Blob([await book.xlsx.writeBuffer()]), 'p.xlsx');
   const { data } = await (await t.page('/api/import/products', { method: 'POST', headers: { Authorization: `Bearer ${tokens.admin}` }, body: file })).json();
-  assert.deepEqual(data.map((r) => [r.name, r.strength, r.initial_quantity, r.expiry_date, r.errors ?? []]),
+  assert.deepEqual(data.map((r) => [r.name, r.strength, r.initial_quantity, r.expiry_date, r.errors]),
     [['Lidoplex', '5%', 5, '2030-01-31', []], ['Vitavex', '12.5%', 1, '2030-02-28', []]]);
+});
+
+const upload = async (text, name = 'p.csv') => {
+  const file = new FormData();
+  file.append('file', new Blob([text]), name);
+  return (await t.page('/api/import/products', { method: 'POST', headers: { Authorization: `Bearer ${tokens.admin}` }, body: file })).json();
+};
+const commit = (rows, more) => t.call(tokens.admin, 'POST', '/import/products/commit', { rows: rows.map((r) => ({ category_id, location_id: t.ids.storeA, ...r })), ...more });
+const piecesOf = async (name) => (await t.db.query('SELECT COALESCE(SUM(s.quantity), 0)::int AS n FROM invex.products p JOIN invex.product_stock s ON s.product_id = p.id WHERE p.name = $1', [name])).rows[0].n;
+
+test('a file has dates as year-month-day only; any other is named with its row, before and at the import', async () => {
+  const dates = ['03/04/2027', '31/12/2027', '2027-02-30', '2026', '5', '03/27', 'soon', '2027-3-4', '1999-01-01'];
+  const { success, data } = await upload(`name,unit_price,expiry_date\nRight,1,2027-12-31\n\nNone,1,\n${dates.map((d) => `Wrong,1,${d}\n`).join('')}`);
+  assert.equal(success, true);
+  assert.deepEqual(data.slice(0, 2).map((r) => [r.row, r.expiry_date, r.errors]), [[2, '2027-12-31', []], [4, null, []]], 'an empty line keeps its number');
+  data.slice(2).forEach((r, i) => assert.deepEqual([r.row, r.expiry_date, r.errors],
+    [5 + i, dates[i], [`expiry_date "${dates[i]}" is not read. Write it as year-month-day, like 2027-12-31.`]]));
+  for (const row of data.slice(2)) {
+    const r = await commit([data[0], row]);
+    assert.deepEqual([r.status, r.body.errors], [400, [{ row: 2, errors: row.errors }]], r.text);
+  }
+  assert.equal(await piecesOf('Right'), 0);
+});
+
+test('text in a file stays as it is written; a number is only digits', async () => {
+  const { data } = await upload('Name , strength,unit_of_measure,initial_quantity,unit_price\n00123,0.50,1e3 box,7,0.50\n1e3,,pcs,1e3,1\ntrue,,pcs,0x10,2\nx,,pcs,1,abc\n');
+  assert.deepEqual(data.map((r) => [r.name, r.strength, r.unit_of_measure]), [['00123', '0.50', '1e3 box'], ['1e3', null, 'pcs'], ['true', null, 'pcs'], ['x', null, 'pcs']]);
+  assert.deepEqual([data[0].initial_quantity, data[0].unit_price, data[0].errors], [7, 0.5, []]);
+  assert.deepEqual(data.slice(1).map((r) => [r.initial_quantity, r.unit_price, r.errors]), [
+    ['1e3', 1, ['initial_quantity "1e3" must be a whole number, 0 or more']],
+    ['0x10', 2, ['initial_quantity "0x10" must be a whole number, 0 or more']],
+    [1, 'abc', ['unit_price "abc" must be a number, 0 or more']]]);
+  assert.equal((await commit([data[1]])).status, 400, 'and is refused when nobody changed it');
+});
+
+test('a column that is not read is named', async () => {
+  const { unknown } = await upload('name,quantity,unit_price,Batch\nGauze roll,5,1,B1\n');
+  assert.deepEqual(unknown, ['quantity', 'Batch']);
+  assert.deepEqual((await upload('NAME,unit_price,reorder_level\nGauze roll,1,3\n')).unknown, []);
+  assert.deepEqual((await upload('name,unit_price,\nGauze roll,1,\nGauze, big,1,\n')).unknown, ['(no name)']);
+});
+
+test('a past date, a row twice and a file twice need a yes', async () => {
+  const file = 'name,strength,initial_quantity,unit_price,expiry_date\nTwicex,5 mg,3,1,2030-01-31\nTWICEX,5MG,4,1,2030-01-31\nTwicex,10 mg,1,1,2030-01-31\nTwicex,5 mg,1,1,2020-01-31\nPlainex,,2,1,\nPlainex,,2,1,\n';
+  const first = await upload(file);
+  assert.deepEqual(first.warnings, ['Row 5: the expiry date 2020-01-31 has passed.', 'Rows 2 and 3: the same product with the same expiry date.', 'Rows 6 and 7: the same product twice.']);
+  const rows = first.data.filter((r) => r.row !== 5);
+  const without = await commit(rows, { file: first.file });
+  assert.deepEqual([without.status, without.body.code, without.body.warnings], [409, 'CHECK_ROWS', first.warnings.slice(1)], without.text);
+  const half = await commit(rows, { file: first.file, checked: [first.warnings[1]] });
+  assert.deepEqual([half.status, half.body.warnings], [409, first.warnings.slice(1)]);
+  const past = await commit([first.data[3]]);
+  assert.deepEqual([past.status, past.body.warnings], [409, [first.warnings[0]]]);
+  assert.deepEqual([await piecesOf('Twicex'), await piecesOf('Plainex')], [0, 0]);
+
+  // The same row for another site is no mistake.
+  const sites = await commit([{ ...rows[0], name: 'Sitex' }, { ...rows[1], name: 'Sitex', location_id: t.ids.storeB }]);
+  assert.equal(sites.status, 201, sites.text);
+
+  const yes = await commit(rows, { file: first.file, checked: first.warnings });
+  assert.equal(yes.status, 201, yes.text);
+  assert.deepEqual([await piecesOf('Twicex'), await piecesOf('Plainex')], [8, 4]);
+  assert.equal((await t.db.query('SELECT count(*)::int AS n FROM invex.vw_batch_drift')).rows[0].n, 0);
+
+  const again = await upload(file);
+  assert.match(again.warnings[0], /^This file was imported already, on 20\d\d-\d\d-\d\d\. Its pieces are added again\.$/);
+  const refused = await commit(rows, { file: again.file, checked: first.warnings });
+  assert.deepEqual([refused.status, refused.body.warnings], [409, [again.warnings[0], ...first.warnings.slice(1)]]);
+  assert.equal((await commit(rows, { file: again.file, checked: again.warnings })).status, 201);
+  assert.equal(await piecesOf('Twicex'), 16);
+
+  const other = await commit([{ ...rows[0], expiry_date: '2031-01-31' }]);
+  assert.equal(other.status, 409);
+  assert.match(other.body.message, /already has its first expiry date/);
+});
+
+test('a row holds at most as many pieces as a record', async () => {
+  const { data } = await upload('name,initial_quantity,unit_price\nMany,100001,1\nMost,100000,1\n');
+  assert.deepEqual(data.map((r) => r.errors), [['initial_quantity can be at most 100000'], []]);
+  assert.equal((await commit([data[0]])).status, 400);
+  assert.equal((await commit([data[1]])).status, 201);
+});
+
+test('what an export puts in front of a text is taken off again', async () => {
+  const { toCSV } = require('../../backend/src/utils/csvHelper');
+  const made = await commit([{ name: '=Alpha', strength: '-5', unit_price: 1 }]);
+  assert.equal(made.status, 201, made.text);
+  const { data } = await upload(toCSV([{ name: '=Alpha', strength: '-5', unit_price: 1 }, { name: "'Quoted'", strength: '', unit_price: 1 }]));
+  assert.deepEqual(data.map((r) => [r.name, r.strength]), [['=Alpha', '-5'], ["'Quoted'", null]]);
+  assert.equal((await commit([data[0]])).body.data[0].id, made.body.data[0].id);
+});
+
+const lines = (n) => `name,initial_quantity,unit_price\n${Array.from({ length: n }, (_, i) => `Lineful item number ${i},1,1`).join('\n')}\n`;
+test('a file that is read is not too long to be saved; one that is longer says so at once', async () => {
+  const { data, file } = await upload(lines(2000));
+  assert.equal(data.length, 2000);
+  const read = await commit([...data.slice(1), { ...data[0], name: 'x'.repeat(101) }], { file });
+  assert.deepEqual([read.status, read.body.errors], [400, [{ row: 2000, errors: ['name can have at most 100 characters'] }]], 'read to the last row');
+
+  const long = await upload(lines(2001));
+  assert.deepEqual([long.success, long.data], [false, undefined]);
+  assert.match(long.message, /has 2001 rows.*at most 2000 at a time.*Split it/);
+  const straight = await commit([...data, data[0]]);
+  assert.deepEqual([straight.status, straight.body.message], [400, long.message]);
+});
+
+test('only somebody who may import can send that much', async () => {
+  const rows = Array.from({ length: 2000 }, () => ({ name: 'x'.repeat(100) }));
+  assert.equal((await t.call(null, 'POST', '/import/products/commit', { rows })).status, 401);
+  assert.equal((await t.call(tokens.staff, 'POST', '/import/products/commit', { rows })).status, 403);
+});
+
+/** The workbook with something changed in its first sheet. */
+const repack = async (book, from, to) => {
+  const zip = await require(require.resolve('jszip', { paths: [require.resolve('exceljs')] })).loadAsync(book);
+  const sheet = 'xl/worksheets/sheet1.xml';
+  zip.file(sheet, (await zip.file(sheet).async('string')).replace(from, to));
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+};
+const workbook = async (fill) => {
+  const ExcelJS = require('exceljs');
+  const book = new ExcelJS.Workbook();
+  fill(book.addWorksheet('Data'));
+  return Buffer.from(await book.xlsx.writeBuffer());
+};
+test('a formula in an Excel file is its result; without one, or with an error, the cell is named', async () => {
+  const { data } = await upload(await workbook((sheet) => {
+    sheet.addRow(['name', 'strength', 'initial_quantity', 'unit_price', 'expiry_date']);
+    sheet.addRow([{ formula: 'A9&"x"', result: 'Formulax' }, { formula: 'B9', result: 0.05 }, { formula: '2*3', result: 6 }, 2, { formula: 'E9', result: new Date('2030-01-31T00:00:00Z') }]);
+    sheet.addRow([{ formula: 'A9' }, { formula: 'B9', result: { error: '#N/A' } }, { formula: 'C9' }, { error: '#REF!' }, { formula: 'E9' }]);
+  }), 'p.xlsx');
+  assert.deepEqual([data[0].name, data[0].strength, data[0].initial_quantity, data[0].expiry_date, data[0].errors], ['Formulax', '0.05', 6, '2030-01-31', []]);
+  assert.deepEqual(data[1].errors.map((e) => e.split(' ').slice(0, 2)), [['name', '"#FORMULA!"'], ['strength', '"#N/A"'],
+    ['initial_quantity', '"#FORMULA!"'], ['unit_price', '"#REF!"'], ['expiry_date', '"#FORMULA!"']]);
+  assert.equal((await commit([data[1]])).status, 400, 'not saved as it is');
+});
+
+test('a small Excel file that grows without end is refused, and the server goes on', async () => {
+  const two = (more) => workbook((s) => { s.addRow(['name', 'unit_price']); s.addRow(['Item', 1]); more(s); });
+  const grown = await two((s) => s.addRow(['x'.repeat(30e6), 1]));
+  assert.ok(grown.length < 1e6);
+  const merged = await repack(await two((s) => s.mergeCells('A3:B4')), 'A3:B4', 'A3:XFD1048576');
+  for (const book of [grown, merged]) assert.match((await upload(book, 'p.xlsx')).message, /too large to read.*new file/);
+
+  const rule = await repack(await two((s) => { s.getCell('A2').dataValidation = { type: 'whole', operator: 'greaterThan', formulae: [0] }; }), 'sqref="A2"', 'sqref="A1:XFD1048576"');
+  assert.deepEqual((await upload(rule, 'p.xlsx')).data.map((r) => r.name), ['Item'], 'a rule for the whole sheet is nothing to read');
+  assert.equal((await upload(Buffer.from('no workbook'), 'p.xlsx')).success, false);
+});
+
+test('a file that is downloaded can be opened, whatever characters a name has', async () => {
+  const ExcelJS = require('exceljs');
+  const odd = 'A\u000bB\uFFFEC\uFFFFD\u0001E\ud800F\nG';
+  await t.db.query('UPDATE invex.products SET name = $1 WHERE id = $2', [odd.replace('\ud800', ''), t.ids.gadget]);
+  for (const url of ['products', 'stock-report', 'forecast']) {
+    const book = new ExcelJS.Workbook();
+    const res = await t.page(`/api/export/${url}?format=xlsx`, { headers: { Authorization: `Bearer ${tokens.admin}` } });
+    await book.xlsx.load(await res.arrayBuffer());
+    const cells = [];
+    book.worksheets[0].eachRow((row) => row.eachCell((cell) => cells.push(cell.value)));
+    assert.ok(cells.some((v) => /^ABCDEF\nG/.test(v)), url);
+    const csv = (await t.call(tokens.admin, 'GET', `/export/${url}`)).text;
+    assert.match(csv, /ABCDEF\nG/, url);
+    assert.doesNotMatch(csv, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/, url);
+  }
+  // Without it, what comes first in the cell is a formula again.
+  await t.db.query("UPDATE invex.products SET name = E'\\x01=1+1' WHERE id = $1", [t.ids.gadget]);
+  assert.match((await t.call(tokens.admin, 'GET', '/export/products')).text, /"'=1\+1"/);
 });

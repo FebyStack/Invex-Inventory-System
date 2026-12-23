@@ -1233,10 +1233,10 @@ test('run_out: "when will WIDGET run out?" answers from the forecast by rule, in
   assert.deepEqual(r.source.params, { product: 'WIDGET', horizon: 30 });
   assert.equal(r.locationId, ids.storeA);
   assert.deepEqual(r.columns.map((c) => c.key),
-    ['product_name', 'sku', 'location_name', 'on_hand', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder']);
+    ['product_name', 'sku', 'location_name', 'on_hand', 'expired', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder']);
   assert.equal(r.rows.length, 1);
   assert.deepEqual({ ...r.rows[0], runs_out_on: undefined }, {
-    product_name: 'WIDGET', sku: 'W-1', location_name: 'Store A', on_hand: 10, avg_daily_usage: 2, days_left: 5,
+    product_name: 'WIDGET', sku: 'W-1', location_name: 'Store A', on_hand: 10, expired: 0, avg_daily_usage: 2, days_left: 5,
     runs_out_on: undefined, suggested_reorder: 50,
   });
   runOutAnswer(r, /^WIDGET at Store A runs out in 5 days \(DATE\): 10 on hand, about 2 used a day\. Reorder 50 to cover 30 days\.$/);

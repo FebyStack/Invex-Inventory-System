@@ -19,16 +19,16 @@ const getTotalProducts = async (locationId) => {
 };
 
 /**
- * How many are low (on the restock list with some left) and out (nothing to use), one per product and site. An empty shelf
+ * How many are low (on the restock list with some left) and out (nothing to use), one per product and site. Nothing to use
  * is out even where the product has no levels. Keeps to `locationId` when given.
  */
 const getStockStatusCounts = async (locationId) => {
   const result = await query(`
     SELECT
-      COUNT(*) FILTER (WHERE r.usable > 0)::int                      AS low_stock,
-      COUNT(*) FILTER (WHERE ps.quantity = 0 OR r.usable = 0)::int   AS out_of_stock
+      COUNT(*) FILTER (WHERE r.usable > 0)::int    AS low_stock,
+      COUNT(*) FILTER (WHERE ps.usable = 0)::int   AS out_of_stock
     FROM invex.active_products p
-    JOIN invex.product_stock ps ON p.id = ps.product_id
+    JOIN invex.vw_usable_stock ps ON p.id = ps.product_id
     JOIN invex.active_locations l ON l.id = ps.location_id
     LEFT JOIN invex.fn_restock($1) r ON r.product_id = ps.product_id AND r.location_id = ps.location_id
     WHERE ${AT_SITE('ps.location_id')}
@@ -99,17 +99,17 @@ const getRecentActivity = async (locationId, limit) => {
 };
 
 /**
- * Stock totals grouped by category — only categories with non-zero stock.
+ * Pieces that can be used, by category.
  */
 const getStockByCategory = async (locationId) => {
   const result = await query(`
     SELECT
       c.name AS category_name,
       c.color AS category_color,
-      COALESCE(SUM(ps.quantity), 0)::bigint AS total_quantity
+      COALESCE(SUM(ps.usable), 0)::bigint AS total_quantity
     FROM invex.categories c
     LEFT JOIN invex.products p ON c.id = p.category_id AND p.is_deleted = FALSE
-    LEFT JOIN invex.product_stock ps ON p.id = ps.product_id AND ${AT_SITE('ps.location_id')}
+    LEFT JOIN invex.vw_usable_stock ps ON p.id = ps.product_id AND ${AT_SITE('ps.location_id')}
     WHERE c.is_deleted = FALSE
     GROUP BY c.id, c.name, c.color
     ORDER BY total_quantity DESC, c.name ASC
@@ -143,8 +143,8 @@ const getStockMovementSeries = async (locationId, days) => {
     )
     SELECT
       d.day,
-      COALESCE(m.in_qty, 0)::int  AS in_qty,
-      COALESCE(m.out_qty, 0)::int AS out_qty
+      COALESCE(m.in_qty, 0)::float8  AS in_qty,
+      COALESCE(m.out_qty, 0)::float8 AS out_qty
     FROM days d
     LEFT JOIN moves m ON m.day = d.day
     ORDER BY d.day ASC
@@ -240,7 +240,7 @@ const getMovementLog = async ({ limit = 100, offset = 0, location_id } = {}) => 
 
 /**
  * Wide product export: every product, or those with a stock row at one site. The levels are the site's; for all sites only
- * where they are the same everywhere, because an import gives every site the same ones (an empty cell changes nothing).
+ * where they are the same everywhere, so an import cannot give one site the levels of another (an empty cell changes nothing).
  */
 const exportProducts = async ({ location_id } = {}) => {
   const result = await query(`

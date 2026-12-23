@@ -2,25 +2,12 @@ const fs = require('fs');
 const Papa = require('papaparse');
 
 /**
- * Parse a CSV file into an array of objects
- * @param {string} filePath - Path to the CSV file
- * @returns {Promise<Array>} Array of parsed objects
+ * Reads a CSV file: { headers, rows: [{ row, cells: { header: text } }] }. `row` is its number in the file. Every cell stays the
+ * text it is: 00123 is no number here. Cells beyond the last column are in `__parsed_extra`.
  */
 const parseCSV = (filePath) => {
-  return new Promise((resolve, reject) => {
-    const fileContent = fs.readFileSync(filePath, 'utf8');
-    Papa.parse(fileContent, {
-      header: true,
-      skipEmptyLines: true,
-      dynamicTyping: true, // Automatically converts numbers/booleans
-      complete: (results) => {
-        resolve(results.data);
-      },
-      error: (error) => {
-        reject(error);
-      },
-    });
-  });
+  const { data, meta } = Papa.parse(fs.readFileSync(filePath, 'utf8'), { header: true, transformHeader: (header) => header.trim() });
+  return { headers: meta.fields ?? [], rows: data.map((cells, i) => ({ row: i + 2, cells })) };
 };
 
 /**

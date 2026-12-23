@@ -104,7 +104,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 | `product_barcodes` | `code` (unique; 14 digits for a product number), `pack_size` (NULL: not asked yet) |
 | `photo_reads` | one row per photo reading, for the daily limit: who, when, how it ended. Nothing of the photo |
 | `product_stock` | quantity of one product at one site, never below 0, with that site's `low_level` and `fill_level`. No row: never stocked there |
-| `restock_orders`, `restock_receipts` | what an admin marked as ordered, and which stock in brought how much of it |
+| `restock_orders`, `restock_receipts` | what an admin marked as ordered, and which stock in brought how much of it. `open_restock_orders` (a view) is what is still waited for |
 | `restock_sends` | one row per site and hour: the hourly message was sent, or there was nothing to say |
 | `box_labels` | one row per printed box label: `code`, `pieces`, `pieces_left`, `status` (printed, in_stock, empty, void) |
 | `product_batches` | batches with an expiry date, per product and site |
@@ -144,11 +144,19 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Adjustments** are for admins, and need a reason code whose type is `BOTH` or equals the adjustment type.
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
   record, stock, lots. Refused when the pieces were used since, and for transfers. The record stays in the list as undone.
-- **Soft delete.** `DELETE` sets `is_deleted`. Deleting a transfer log entry does not move stock.
+- **Soft delete.** `DELETE` sets `is_deleted`. Deleting a transfer log entry does not move stock. A product is not deleted while a site
+  has pieces of it, an order for it is open, or a review of it waits.
 - **Low** means one thing: `fill_level` above 0, and stock minus expired lots at or below `low_level`. `invex.fn_restock` is the only
   place that says so; the restock list, the alerts, the reports and Ask Invex all read it.
-- **Restock.** Ordered items are quiet until the day they are expected, then `late`. Stock in fills open orders oldest first; an item
-  above its low level closes them (a trigger at the end of each transaction). Undoing that stock in opens them again.
+- **What can be used** is stock minus expired lots: `invex.vw_usable_stock`, the one definition behind `fn_restock`, the forecast, the
+  dashboard and Ask Invex. Expired pieces are named apart.
+- **Restock.** Ordered items are quiet until the day they are expected, then `late`. Stock in made after an order fills it, oldest order
+  first. An order is open until all of it arrived, an admin closes it, or its expected date is more than 14 days past; what is still to
+  come counts as ordered. Undoing a stock in opens it again.
+- **Suggested levels** divide what was used by the days the item is in use at that site, at most 28; under 14 days there is none.
+- **Import.** At most 2,000 rows. An Excel file is read in a thread of its own, with a limit on what it unpacks to. The upload
+  saves nothing and names what it cannot read (row and column) and what looks wrong. Text cells stay text, dates are YYYY-MM-DD or
+  date cells. What looks wrong (`warnings`) is saved only when the person ticked it. The levels go to the site of the row.
 - **The hourly message** (`backend/services/restockService.js`, looked at every minute): whoever inserts the row of a site and hour in
   `restock_sends` sends it, so two servers send once, and a server that stops half way does not repeat it.
 - **Push** (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address

@@ -4,7 +4,7 @@ import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { fmtDay, fullName } from '@/lib/format';
 import type { Site } from '@/lib/offline/db';
-import { today, type RestockRow } from '@/lib/offline/stock';
+import { today, type OpenOrder, type RestockRow } from '@/lib/offline/stock';
 import { syncNow, useSync } from '@/lib/offline/sync';
 import { useOnline } from '@/lib/online';
 import { RESTOCK_EVENT, useRestock } from '@/lib/restock';
@@ -28,12 +28,12 @@ export default function RestockPage() {
   const online = useOnline();
   const shared = isShared();
   const { snapshot, error: syncError } = useSync();
-  const { rows, fromDevice, error, reload } = useRestock();
+  const { rows, orders, fromDevice, error, reload } = useRestock();
   const allSites = can('sites.all');
   const [site, setSite] = useState('');
   const sites = useLoad(() => (allSites && online ? apiJson<{ data: Site[] }>('/locations').then((r) => r.data) : Promise.resolve(null)), [online]);
   const [ordering, setOrdering] = useState<RestockRow | null>(null);
-  const [cancelling, setCancelling] = useState<RestockRow | null>(null);
+  const [closing, setClosing] = useState<OpenOrder | null>(null);
   const [printing, setPrinting] = useState(false);
   const [pdfError, setPdfError] = useState('');
   // The button that was pressed goes when the new list comes, so the keyboard goes on from its row.
@@ -46,8 +46,14 @@ export default function RestockPage() {
 
   const at = fromDevice ? '' : site; // the device keeps one site
   const shown = rows?.filter((r) => !at || r.location_id === Number(at));
+  const otherOrders = orders.filter((o) => (!at || o.location_id === Number(at)) && !rows?.some((r) => r.order_id === o.id));
   const actions = can('restock.order') && !shared;
   const severalSites = !fromDevice && allSites && !at;
+
+  const closeButton = (o: OpenOrder) => (
+    <button type="button" className="btn btn-ghost" disabled={!online} aria-label={`${o.received ? 'The rest will not come' : 'Cancel the order'}: ${fullName(o.product)}${severalSites ? ` at ${o.location_name}` : ''}`}
+      onClick={() => setClosing(o)}>{o.received ? 'The rest will not come' : 'Cancel order'}</button>
+  );
 
   async function print() {
     setPrinting(true); setPdfError('');
@@ -100,10 +106,11 @@ export default function RestockPage() {
                     <td data-label="State"><div className="restock-state">
                       <StatusBadge tone={STATE[r.state][1]}>{STATE[r.state][0]}</StatusBadge>
                       {r.expected_date && <div className="sub">Expected {fmtDay(r.expected_date)}{r.state === 'late' && ', not here yet'}{r.ordered_by && `. Ordered by ${r.ordered_by}`}</div>}
+                      {!!r.received && <div className="sub">{r.received} of {r.ordered} arrived</div>}
                     </div></td>
                     {actions && (
                       <td className="restock-actions" onClick={(e) => { lastRow.current = e.currentTarget.closest('tr'); }}>
-                        {r.order_id !== null && <button type="button" className="btn btn-ghost" disabled={!online} aria-label={`Cancel the order of ${which}`} onClick={() => setCancelling(r)}>Cancel order</button>}
+                        {r.order_id !== null && closeButton({ ...r, id: r.order_id, quantity: r.ordered!, received: r.received!, expected_date: r.expected_date! })}
                         {r.state !== 'ordered' && <button type="button" className="btn btn-primary" disabled={!online} aria-label={`Mark ${which} as ordered`} onClick={() => setOrdering(r)}>Mark as ordered</button>}
                       </td>
                     )}
@@ -113,15 +120,32 @@ export default function RestockPage() {
             </tbody>
           </table>
         )}
+        {otherOrders.length > 0 && (
+          <section className="suggestions">
+            <h2>{shown?.length ? 'Also on the way' : 'On the way'}</h2>
+            <ul>
+              {otherOrders.map((o) => (
+                <li key={o.id}>
+                  <div>
+                    <Link to={`/products/${o.product.id}`} className="name">{fullName(o.product)}</Link>
+                    <div>{o.received ? `${o.received} of ${o.quantity} arrived` : `${o.quantity} ordered`}</div>
+                    <div className="sub">{severalSites && `${o.location_name} · `}Expected {fmtDay(o.expected_date)}{o.expected_date < today() && ', not here yet'}</div>
+                  </div>
+                  {actions && closeButton(o)}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {can('products.edit') && !shared && online && <Suggestions site={at} severalSites={severalSites} />}
       </section>
       {ordering && <OrderedDialog row={ordering} onClose={() => setOrdering(null)} />}
-      {cancelling && (
-        <ConfirmDialog title="Cancel this order?" confirmLabel="Yes, cancel the order" closeLabel="Keep the order" danger onClose={() => setCancelling(null)}
-          text={<>{fullName(cancelling.product)} for {cancelling.location_name}, expected {fmtDay(cancelling.expected_date)}. This changes the list in Invex only: tell the supplier yourself.</>}
+      {closing && (
+        <ConfirmDialog title={closing.received ? 'Will the rest not come?' : 'Cancel this order?'} confirmLabel={closing.received ? 'Yes, close the order' : 'Yes, cancel the order'} closeLabel="Keep the order" danger onClose={() => setClosing(null)}
+          text={<>{fullName(closing.product)} for {closing.location_name}, expected {fmtDay(closing.expected_date)}. {closing.received > 0 && `${closing.received} of ${closing.quantity} arrived; the other ${closing.quantity - closing.received} are not waited for any more. `}This changes the list in Invex only: tell the supplier yourself.</>}
           onConfirm={async () => {
-            try { await apiJson(`/restock/orders/${cancelling.order_id}/cancel`, { method: 'POST', headers: { 'Idempotency-Key': newSubmitKey() } }); } finally { changed(); }
-            toast('Order cancelled. The item is to order again.');
+            try { await apiJson(`/restock/orders/${closing.id}/cancel`, { method: 'POST', headers: { 'Idempotency-Key': newSubmitKey() } }); } finally { changed(); }
+            toast(closing.received ? 'Order closed. The rest is not waited for any more.' : 'Order cancelled.');
           }} />
       )}
     </>
@@ -156,6 +180,7 @@ function OrderedDialog({ row, onClose }: { row: RestockRow; onClose: () => void 
         <div className="modal-body">
           <ErrorText message={error} />
           <p style={{ marginBottom: 12 }}><b>{fullName(row.product)}</b> for {row.location_name}. The item stays quiet until the day you expect it.
+            What has not come 14 days after that day is not waited for any more.
             {row.state === 'late' && ` The order expected on ${fmtDay(row.expected_date)} stays open too: cancel it if it will not come.`}</p>
           <div className="form-group">
             <label htmlFor="order-quantity">How many{row.product.unit_of_measure && ` (${row.product.unit_of_measure})`}</label>
@@ -176,10 +201,12 @@ function OrderedDialog({ row, onClose }: { row: RestockRow; onClose: () => void 
 }
 
 type Suggestion = Pick<RestockRow, 'product' | 'location_id' | 'location_name' | 'low_level' | 'fill_level'> & { suggested_low: number; suggested_fill: number; used: number };
+/** In use at that site for less than two weeks: the suggestion comes on `ready_on`. */
+type Early = Pick<RestockRow, 'product' | 'location_id' | 'location_name'> & { ready_on: string };
 
 /** Levels that fit what was really used. Nothing changes until someone accepts one. */
 function Suggestions({ site, severalSites }: { site: string; severalSites: boolean }) {
-  const { data, setData, error, reload } = useLoad(() => apiJson<{ days: number; data: Suggestion[] }>(`/restock/suggestions${site && `?location_id=${site}`}`), [site]);
+  const { data, setData, error, reload } = useLoad(() => apiJson<{ days: number; data: Suggestion[]; waiting: Early[] }>(`/restock/suggestions${site && `?location_id=${site}`}`), [site]);
   const [busy, setBusy] = useState<Suggestion | null>(null);
   const [failed, setFailed] = useState('');
   async function accept(s: Suggestion) {
@@ -202,7 +229,7 @@ function Suggestions({ site, severalSites }: { site: string; severalSites: boole
       <ErrorText message={error} onRetry={reload} />
       <ErrorText message={failed} />
       {!data && !error && <Skeleton height={72} radius={8} />}
-      {data?.data.length === 0 && <p>No suggestions now. They come when a site has two weeks of records and the use does not fit the levels.</p>}
+      {data?.data.length === 0 && <p>No suggestions now. They come when a product is in use at a site for two weeks and the use does not fit the levels.</p>}
       <ul>
         {data?.data.map((s) => (
           <li key={`${s.location_id} ${s.product.id}`}>
@@ -215,6 +242,22 @@ function Suggestions({ site, severalSites }: { site: string; severalSites: boole
           </li>
         ))}
       </ul>
+      {!!data?.waiting.length && (
+        <details>
+          <summary>Too new for a suggestion ({data.waiting.length})</summary>
+          <ul>
+            {data.waiting.map((w) => (
+              <li key={`${w.location_id} ${w.product.id}`}>
+                <div>
+                  <Link to={`/products/${w.product.id}`} className="name">{fullName(w.product)}</Link>
+                  <div>The suggestion comes on {fmtDay(w.ready_on)}, after two weeks of use.</div>
+                  {severalSites && <div className="sub">{w.location_name}</div>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }

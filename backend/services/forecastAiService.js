@@ -13,7 +13,7 @@ function buildMessages(rows, horizon, location, today) {
       name: row.product_name,
       sku: row.sku,
       unit: row.unit_of_measure,
-      on_hand: row.on_hand,
+      on_hand: row.usable,
       used_per_day: row.avg_daily_usage,
       days_left: row.days_left,
       runs_out_on: row.runs_out_on,

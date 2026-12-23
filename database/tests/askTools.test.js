@@ -154,7 +154,7 @@ test('run_out: every role, optional product and location, a horizon snapped to t
   assert.equal(t.private, false);
   assert.equal(t.needsProduct, false);
   assert.deepEqual(t.columns.map((c) => c.key),
-    ['product_name', 'sku', 'location_name', 'on_hand', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder']);
+    ['product_name', 'sku', 'location_name', 'on_hand', 'expired', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder']);
   assert.deepEqual(validateArgs(t, {}), { ok: true, args: { horizon: 30 } });
   assert.deepEqual(validateArgs(t, { product: 'Hotdog', location: null, horizon: null }), { ok: true, args: { product: 'Hotdog', horizon: 30 } });
   for (const [given, want] of [[7, 7], [10, 7], [11, 14], [20, 14], [45, 30], [75, 60], [500, 90], [-3, 7], ['60', 60]]) {

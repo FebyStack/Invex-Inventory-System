@@ -87,14 +87,10 @@ const findProducts = async (text, locationId) => {
 
 const stockOfProduct = (productId, locationId) => rowsOf(
   `SELECT ${LABEL} AS product_name, p.sku, l.name AS location_name,
-          ps.quantity AS on_hand, LEAST(lots.expired, ps.quantity)::int AS expired, ps.low_level
-     FROM invex.product_stock ps
+          ps.on_hand, ps.expired, ps.low_level
+     FROM invex.vw_usable_stock ps
      JOIN invex.products p ON p.id = ps.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = ps.location_id AND l.is_deleted = FALSE
-    CROSS JOIN LATERAL (
-          SELECT COALESCE(SUM(b.quantity), 0) AS expired FROM invex.product_batches b
-           WHERE b.product_id = ps.product_id AND b.location_id = ps.location_id AND NOT b.is_deleted
-             AND b.expiry_date < (now() AT TIME ZONE 'Asia/Manila')::date) lots
     WHERE ps.product_id = $1 AND ($2::int IS NULL OR ps.location_id = $2)
     ORDER BY l.name LIMIT ${MAX_ROWS}`, [productId, locationId]);
 
@@ -135,7 +131,7 @@ const productMovements = ({ productId, days, from = null, to = null, locationId 
 const orders = ({ type, days, from = null, to = null, locationId }) => rowsOf(
   `SELECT o.order_date, o.order_type, o.reference_no,
           sl.name AS source_location_name, dl.name AS destination_location_name,
-          COUNT(oi.id)::int AS item_count, COALESCE(SUM(oi.quantity), 0)::int AS total_quantity
+          COUNT(oi.id)::int AS item_count, COALESCE(SUM(oi.quantity), 0)::float8 AS total_quantity
      FROM invex.orders o
      LEFT JOIN invex.locations sl ON sl.id = o.source_location_id
      LEFT JOIN invex.locations dl ON dl.id = o.destination_location_id
@@ -150,7 +146,7 @@ const orders = ({ type, days, from = null, to = null, locationId }) => rowsOf(
 
 // Fast movers leave out products that sold nothing; slow movers keep them.
 const topMovers = ({ direction, days, locationId, limit = 10 }) => rowsOf(
-  `SELECT product_name, sku, location_name, units_out::int AS units_out, on_hand
+  `SELECT product_name, sku, location_name, units_out::float8 AS units_out, on_hand
      FROM invex.fn_top_movers($1::int, $2::int, ${MAX_ROWS}, $4::boolean)
     WHERE $4::boolean OR units_out > 0
     ORDER BY CASE WHEN $4::boolean THEN units_out ELSE -units_out END, product_name, location_name

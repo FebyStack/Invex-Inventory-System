@@ -4,10 +4,12 @@ import { apiJson, NO_LOCATION_EVENT, REVIEWS_EVENT } from '@/lib/api';
 import { useOnline } from '@/lib/online';
 import { Restock, useLoadRestock } from '@/lib/restock';
 import { useLoad } from '@/lib/useLoad';
+import { guideDue, guideSeen, tellGuideSeen } from '@/lib/guideSeen';
 import { roleLabel } from '@/lib/format';
 import { useSync } from '@/lib/offline/sync';
 import { TRANSFERS_EVENT } from '@/lib/transfers';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import Guide from '@/components/Guide';
 import HomeScreenNotice from '@/components/HomeScreenNotice';
 import NoLocationDialog from '@/components/NoLocationDialog';
 import PageNotes from '@/components/PageNotes';
@@ -43,6 +45,9 @@ const icons = {
   devices: <><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M12 18h.01"/></>,
   users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></>,
   logs: <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"/>,
+  links: <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>,
+  system: <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>,
+  guide: <><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></>,
   profile: <><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></>,
   moon: <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>,
   sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></>,
@@ -58,7 +63,7 @@ const navGroups = (): { label?: string; items: NavItem[] }[] => [
   { label: 'Operations', items: [['Records', '/records', 'records'], ['Suppliers', '/suppliers', 'suppliers'], ['Sites', '/locations', 'locations', 'sites.all']] },
   { label: 'Insights', items: [['Reports', '/reports', 'reports', 'analytics.view'], ['Forecast', '/forecast', 'forecast', 'analytics.view']] },
   { label: 'Data', items: [[can('products.edit') ? 'Import/Export' : 'Export', '/import-export', 'importExport']] },
-  { label: 'Admin', items: [[can('users.admins') ? 'Accounts' : 'Staff', '/users', 'users', 'users.staff'], ['Shared iPads', '/devices', 'devices', 'devices.manage'], ['Logs', '/logs', 'logs', 'logs.view']] },
+  { label: 'Admin', items: [[can('users.admins') ? 'Accounts' : 'Staff', '/users', 'users', 'users.staff'], ['Shared iPads', '/devices', 'devices', 'devices.manage'], ['Cabinet links', '/cabinet-links', 'links', 'products.edit'], ['Logs', '/logs', 'logs', 'logs.view'], ['System', '/system', 'system', 'system.view']] },
 ];
 /** All there is on a shared device; the server refuses the rest there. */
 const SHARED_LINKS = ['/stock', '/restock', '/scan/out', '/scan/in', '/counts', '/transfers', '/records'];
@@ -77,6 +82,8 @@ export default function AppLayout() {
   const [askOpen, setAskOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [guide, setGuide] = useState(guideDue);
+  useEffect(tellGuideSeen, []);
   const online = useOnline();
   const reviews = useLoad(() => (can('sites.all') && online ? apiJson('/reviews/count').then((r) => r.data.waiting as number) : Promise.resolve(null)), [pathname, online]);
   const recount = reviews.reload;
@@ -159,6 +166,7 @@ export default function AppLayout() {
           {menuOpen && (
             <div className="user-menu" role="menu" aria-label="Account">
               {!shared && <NavLink to="/profile" role="menuitem" className="user-menu-item" onClick={() => setMobileOpen(false)}><Icon>{icons.profile}</Icon><span>Profile</span></NavLink>}
+              <button role="menuitem" className="user-menu-item" onClick={() => { setMenuOpen(false); setMobileOpen(false); setGuide(true); }}><Icon>{icons.guide}</Icon><span>Guide</span></button>
               <button role="menuitem" className="user-menu-item" onClick={() => setThemeState(theme === 'dark' ? 'light' : 'dark')}>
                 <Icon>{theme === 'dark' ? icons.sun : icons.moon}</Icon><span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
               </button>
@@ -180,6 +188,7 @@ export default function AppLayout() {
       <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<PageNotes /><HomeScreenNotice /><Restock value={restock}><Outlet /></Restock></>}</main>
     </div>
     <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
+    {guide && !noLocation && <Guide onClose={() => { setGuide(false); guideSeen(); }} />}
     {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}
     {noLocation && !signingOut && <NoLocationDialog onSignOut={() => setSigningOut(true)} />}
     {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}

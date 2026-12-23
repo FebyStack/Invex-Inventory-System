@@ -6,7 +6,7 @@ import { labelText } from '@/lib/format';
  * `invalid` on each field; we replace its tooltip with a message under the field, a red outline, focus on the first
  * one. `fieldError()` does the same for checks the browser can't express.
  */
-type Flag = { el: HTMLElement; anchor: HTMLElement; msg: HTMLElement; custom: boolean; at: number };
+type Flag = { el: HTMLElement; anchor: HTMLElement; msg: HTMLElement; custom: boolean; at: number; /** What the field showed then. */ was: string };
 const flags = new Map<HTMLElement, Flag>();
 let first: HTMLElement | null = null;
 
@@ -35,6 +35,8 @@ function messageFor(el: HTMLInputElement, a: HTMLElement, label: string) {
   return el.validationMessage;
 }
 
+const shown = (a: HTMLElement) => (a instanceof HTMLInputElement ? a.value : a.textContent ?? '');
+
 function show(el: HTMLElement, text: string, custom: boolean) {
   clear(el);
   const anchor = anchorOf(el);
@@ -45,7 +47,7 @@ function show(el: HTMLElement, text: string, custom: boolean) {
   (anchor.closest('.form-group, .auth-field') || anchor.parentElement)!.append(msg);
   anchor.setAttribute('aria-invalid', 'true');
   anchor.setAttribute('aria-describedby', `${anchor.getAttribute('aria-describedby') || ''} ${msg.id}`.trim());
-  flags.set(el, { el, anchor, msg, custom, at: performance.now() });
+  flags.set(el, { el, anchor, msg, custom, at: performance.now(), was: shown(anchor) });
   return anchor;
 }
 
@@ -102,7 +104,8 @@ export function installFormErrors() {
       if (f.custom) {
         if (e.timeStamp < f.at) continue; // an edit made before this message was shown
         const group = f.anchor.closest('.form-group, .auth-field') || f.anchor;
-        if (!['click', 'pointerup', 'focusin'].includes(e.type) && e.target instanceof Node && group.contains(e.target)) clear(f.el);
+        const edited = !['click', 'pointerup', 'focusin'].includes(e.type) && e.target instanceof Node && group.contains(e.target);
+        if (edited || shown(f.anchor) !== f.was) clear(f.el); // a pick from a list changes the field without an edit
       } else if ((f.el as HTMLInputElement).validity?.valid) clear(f.el);
     }
   });

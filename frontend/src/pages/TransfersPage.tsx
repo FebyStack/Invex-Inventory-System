@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
+import { transfersFile } from '@/lib/exports';
 import { fmtDateTime } from '@/lib/format';
-import { can } from '@/lib/session';
+import { can, isShared } from '@/lib/session';
 import { amountOf, isToDo, stateOf, TRANSFERS_EVENT, type Action, type Transfer } from '@/lib/transfers';
 import { useLoad } from '@/lib/useLoad';
+import ExportButtons from '@/components/ExportButtons';
 import { ErrorText } from '@/components/Modal';
 import Pager from '@/components/Pager';
 import Select from '@/components/Select';
@@ -71,6 +73,7 @@ function List({ tab, site }: { tab: Tab; site: string }) {
   const others = tab === 'todo' ? data?.data.filter((t) => t.status === 'requested' && !isToDo(t)) ?? [] : [];
   return (
     <>
+      {!isShared() && <ExportButtons path={transfersFile({ status: TABS[tab][1], location_id: site })} name="transfers" empty={data?.total === 0}>{tab !== 'done' && 'The number sent is left out until the other site has counted.'}</ExportButtons>}
       <ErrorText message={error} onRetry={reload} />
       {rows?.length === 0 ? (
         <div className="list-empty">

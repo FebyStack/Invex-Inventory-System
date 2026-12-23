@@ -213,6 +213,8 @@ button { cursor: pointer; }
   letter-spacing: -0.005em;
 }
 .btn:focus-visible { outline: 1px solid var(--fg-2); outline-offset: 1px; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+fieldset:disabled .btn { opacity: 1; } /* the whole form is dimmed already */
 
 .btn-primary {
   background: var(--fg-1);
@@ -944,17 +946,6 @@ body.light .modal { background: rgba(0,0,0,0.25); }
 
 /* Generic responsive guards */
 img, svg, video, canvas { max-width: 100%; height: auto; }
-.audit-filters { min-width: 0; }
-@media (max-width: 1024px) {
-  .audit-filters { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
-}
-@media (max-width: 768px) {
-  .audit-filters { grid-template-columns: 1fr 1fr !important; }
-  .audit-filters > div[style] { grid-column: 1 / -1; }
-}
-@media (max-width: 480px) {
-  .audit-filters { grid-template-columns: 1fr !important; }
-}
 .list-wrap, .table-container, .chart-card { max-width: 100%; overflow-x: auto; }
 @media (max-width: 640px) {
   .modal-content { width: min(100%, 96vw); margin: 8px; }

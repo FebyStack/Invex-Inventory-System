@@ -84,7 +84,7 @@ export default function LoginPage() {
         </p>
 
         {notice && <p role="status" className="login-notice">{notice}</p>}
-        {needsHomeScreen() && <p className="login-notice">Use Invex from the Home Screen: press Share, then "Add to Home Screen", and sign in there.</p>}
+        {needsHomeScreen() && <p className="login-notice">This is the browser. Is Invex on your Home Screen? Then open it from there. If not: press Share, then "Add to Home Screen", and sign in there.</p>}
         <form onSubmit={submit}>
           <div className={`auth-field${identifier ? " has-value" : ""}`}>
             <input

@@ -19,6 +19,7 @@ const TYPE_LABEL: Record<string, string> = {
   RESTOCK: 'Restock',
   WRONG_PINS: 'Wrong PINs',
   TRANSFER: 'Transfer',
+  BACKUP: 'Backup',
 };
 
 // Alerts from before the app's own routes still link to /reports.html#low-stock; the extension is dropped.
@@ -128,7 +129,7 @@ export default function NotificationsBell() {
           <div className="notif-list">
             {!items && failed ? <div className="notif-loading" role="alert">Couldn't load alerts. <button type="button" className="btn btn-ghost btn-sm" onClick={refresh}>Try again</button></div>
               : !items ? <div className="notif-loading">Loading…</div>
-              : items.length === 0 ? <div className="notif-empty">No alerts. Stock levels look healthy.</div>
+              : items.length === 0 ? <div className="notif-empty">No alerts.</div>
               : items.map((n) => (
                 <div key={n.id} className={`notif-item severity-${n.severity || 'warning'}`} role="button" tabIndex={0}
                   onClick={() => openItem(n)} onKeyDown={(e) => { if (e.key === 'Enter') openItem(n); }}>

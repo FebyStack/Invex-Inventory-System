@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { ApiError, apiJson } from '@/lib/api';
-import { downloadFile } from '@/lib/download';
 import { useLoad } from '@/lib/useLoad';
 import { can, getUser } from '@/lib/session';
 import Select from '@/components/Select';
@@ -8,7 +7,7 @@ import { Skeleton } from '@/components/Skeleton';
 import { ErrorText } from '@/components/Modal';
 import StatusBadge, { type Tone } from '@/components/StatusBadge';
 import '@/styles/forecast.css';
-import ExportButton from '@/components/ExportButton';
+import ExportButtons from '@/components/ExportButtons';
 
 const FORECAST_TONE: Record<string, Tone> = { ok: 'ok', soon: 'warn', urgent: 'danger', neutral: 'neutral' };
 
@@ -83,15 +82,6 @@ function ForecastResults({ query, horizon, showSite }: { query: string; horizon:
     }
   }
 
-  async function exportForecast(format: 'csv' | 'xlsx') {
-    setActionError('');
-    try {
-      await downloadFile(`/export/forecast?${query}&format=${format}`, `forecast.${format}`);
-    } catch (error) {
-      setActionError((error as Error).message);
-    }
-  }
-
   if (loadError) return <div className="page-pad"><ErrorText message={`Couldn't load the forecast. ${loadError}`} onRetry={() => setAttempt((a) => a + 1)} /></div>;
 
   return (
@@ -111,7 +101,7 @@ function ForecastResults({ query, horizon, showSite }: { query: string; horizon:
           <div>
             <h2>AI summary</h2>
             <p aria-live="polite">{data.entry?.summary ?? (data.enabled ? 'Generate a summary of stock risks and reorder priorities.' : 'AI summary is off.')}</p>
-            {data.enabled && <small>Product names and sales figures are sent to Groq when you ask for a summary.</small>}
+            {data.enabled && <small>Product names and how much was used are sent to Groq when you ask for a summary.</small>}
           </div>
           {data.enabled && (
             <button className="btn" type="button" disabled={generating || !data.rows.some(row => row.avg_daily_usage !== null)} onClick={() => void generate()}>
@@ -154,11 +144,8 @@ function ForecastResults({ query, horizon, showSite }: { query: string; horizon:
       </div>
       {data && (
         <div className="forecast-footer">
-          <p>Suggested reorder quantities cover the next {horizon} days based on outbound order history.</p>
-          <div className="forecast-actions forecast-export-actions">
-            <ExportButton format="csv" onClick={() => void exportForecast('csv')} />
-            <ExportButton format="xlsx" onClick={() => void exportForecast('xlsx')} />
-          </div>
+          <p>Suggested reorder quantities cover the next {horizon} days from what was used before.</p>
+          <ExportButtons path={`/export/forecast?${query}`} name="forecast" />
         </div>
       )}
     </>

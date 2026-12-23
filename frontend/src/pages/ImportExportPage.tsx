@@ -1,7 +1,7 @@
 import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
-import { downloadFile } from '@/lib/download';
+import { downloadFile, saveFile } from '@/lib/download';
 import { humanize } from '@/lib/format';
 import { PICK, stillWrong } from '@/lib/importRows';
 import { can } from '@/lib/session';
@@ -49,12 +49,7 @@ const DownloadIcon = () => (
 function downloadTemplate(e: MouseEvent) {
   e.preventDefault();
   const csv = [TEMPLATE_FIELDS, ...TEMPLATE_ROWS].map((r) => r.join(',')).join('\n');
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'invex_product_template.csv';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void saveFile(new File([csv], 'invex_product_template.csv', { type: 'text/csv' }));
 }
 
 /** Two-step product import (upload, review, commit) and bulk exports. */

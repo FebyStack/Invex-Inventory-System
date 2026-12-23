@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
+import { recordsFile } from '@/lib/exports';
 import { fmtDateTime, fmtDay } from '@/lib/format';
 import { itemText, type HeldItem, type SavedLater } from '@/lib/records';
-import { can } from '@/lib/session';
+import { can, isShared } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
+import ExportButtons from '@/components/ExportButtons';
 import { ErrorText } from '@/components/Modal';
 import Pager from '@/components/Pager';
 import Select from '@/components/Select';
@@ -45,6 +47,7 @@ export default function RecordsPage() {
   const people = useLoad(() => (can('users.staff') ? apiJson<{ data: { id: number; full_name: string }[] }>('/users').then((r) => r.data) : Promise.resolve(null)), []);
   const filter = (next: Partial<Filters>) => { setFilters({ ...filters, ...next }); setPage(0); };
   const filtered = Object.values(filters).some(Boolean);
+  const file = recordsFile(filters);
 
   return (
     <>
@@ -63,6 +66,9 @@ export default function RecordsPage() {
           <label>To <input type="date" className="form-control" min={filters.from || undefined} value={filters.to} onChange={(e) => filter({ to: e.target.value })} /></label>
           {filtered && <button type="button" className="btn btn-ghost" onClick={() => filter(NO_FILTERS)}>Clear</button>}
         </div>
+        {!isShared() && (file
+          ? <ExportButtons path={file} name="records" empty={data?.total === 0}>{!filters.kind && 'Transfers have a file of their own: choose the kind Transfer.'}</ExportButtons>
+          : <p className="export field-hint">The file of transfers has no period and no person. Clear those to export it.</p>)}
         <ErrorText message={error} onRetry={reload} />
         {(data || !error) && (
           <table className="list-table stack-table record-list">

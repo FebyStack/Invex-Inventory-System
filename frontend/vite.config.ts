@@ -19,7 +19,7 @@ function serviceWorker(): Plugin {
     configResolved(config) { dist = path.resolve(config.root, config.build.outDir) },
     closeBundle() {
       const files = fs.readdirSync(dist, { recursive: true, encoding: 'utf8' })
-        .filter((f) => f !== 'sw.js' && f !== 'robots.txt' && fs.statSync(path.join(dist, f)).isFile()).sort()
+        .filter((f) => f !== 'sw.js' && f !== 'robots.txt' && !f.includes('zxing_writer') /* half a MB for one page that needs the internet (lib/qr.ts) */ && fs.statSync(path.join(dist, f)).isFile()).sort()
       const hash = createHash('sha256')
       const known: Record<string, string> = {}
       for (const f of files) {

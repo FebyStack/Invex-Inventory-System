@@ -1,0 +1,58 @@
+/* ============================================
+   SYSTEM, CABINET LINKS, EXPORT BUTTONS, GUIDE
+   ============================================ */
+
+.system-summary { margin-bottom: 16px; font-size: 14px; color: var(--fg-3); }
+.system-summary b { color: var(--fg-1); font-weight: 600; }
+.system-grid { columns: 340px; column-gap: 16px; }
+.system-grid .system-card { break-inside: avoid; margin-bottom: 16px; }
+.system-card { min-width: 0; padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--fg-2); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.system-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.system-head h2 { font-size: 16px; }
+.system-card h3 { margin-top: 16px; font-size: 14px; }
+.system-card > * + p, .system-card > * + ul, .system-card > .btn { margin-top: 8px; }
+.system-card b { color: var(--fg-1); font-weight: 600; }
+.system-card .sub { display: block; color: var(--fg-3); font-size: 12px; }
+.system-card .warn { color: var(--warning); }
+.system-card .good { color: var(--success); }
+.system-card .btn { min-height: 44px; }
+.system-card ul { list-style: none; }
+.system-card ul:not(.plain) > li { display: flex; justify-content: space-between; gap: 4px 16px; padding: 8px 0; border-top: 1px solid var(--border); }
+.system-card ul:not(.plain) > li > :last-child:not(:first-child) { text-align: right; color: var(--fg-1); }
+.system-card li > * { min-width: 0; }
+.system-card ul.plain, .system-card ol { padding-left: 20px; list-style: disc; }
+.system-card ol { list-style: decimal; }
+.system-card :is(.plain, ol) > li + li { margin-top: 6px; }
+.system-card .why { display: block; }
+.system-card summary { display: flex; align-items: center; min-height: 44px; color: var(--fg-1); cursor: pointer; text-decoration: underline; }
+.system-locked { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--warning); border-radius: 8px; }
+
+.cabinet-link { padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--fg-1); font-family: 'IBM Plex Mono', ui-monospace, monospace; user-select: all; }
+.cabinet-code { width: 200px; padding: 12px; border-radius: 8px; background: #fff; color: #000; text-align: center; font-weight: 600; }
+.cabinet-code img { display: block; width: 100%; }
+.cabinet-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+@media print { /* only the code, as big as a hand, on one page */
+  html:has(.cabinet-code), html:has(.cabinet-code) body { height: 100vh; overflow: hidden; background: #fff !important; }
+  body:has(.cabinet-code) * { visibility: hidden; transition: none !important; }
+  .cabinet-code, .cabinet-code * { visibility: visible !important; }
+  .cabinet-code { position: fixed; top: 15mm; left: 15mm; width: 80mm; font-size: 24pt; }
+}
+
+.export { margin-bottom: 16px; }
+.export-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-3); }
+.export .field-hint.warn { color: var(--warning); }
+
+.guide { min-height: 240px; font-size: 15px; line-height: 1.5; color: var(--fg-2); }
+.guide .sub { font-size: 12px; color: var(--fg-3); }
+.guide h3 { margin: 2px 0 12px; font-size: 18px; outline: none; }
+.guide ul { padding-left: 20px; list-style: disc; }
+.guide li + li { margin-top: 8px; }
+
+/* ---------- Logs ---------- */
+.log-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); align-items: end; gap: 12px; margin-bottom: 16px; }
+.log-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--fg-3); }
+.log-table { font-size: 13px; }
+.log-table .sub { color: var(--fg-3); font-size: 12px; white-space: normal; }
+.log-table .name { font-weight: 500; color: var(--fg-1); }
+.log-table td, .change-table td { overflow-wrap: anywhere; white-space: normal; }
+.log-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; font-size: 13px; color: var(--fg-3); }

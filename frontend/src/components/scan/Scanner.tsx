@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiJson, type ApiError } from '@/lib/api';
 import { codeText, readCodes } from '@/lib/barcode';
+import { clearFieldErrors } from '@/lib/formErrors';
 import { fullName } from '@/lib/format';
 import type { Snapshot, StockLabel, StockProduct } from '@/lib/offline/db';
 import { getSync, syncNow } from '@/lib/offline/sync';
@@ -91,6 +92,7 @@ export default function Scanner({ stock, onBox, refuse, paused, status, action, 
     if (why) return isOnline() && !asked ? void ask(readOf(box.label!.code)!, why) : setMissing({ code: box.label!.code, why });
     last.current = { product: box.product.id, photo: !box.raw, at: clock() };
     onBox(box, again);
+    clearFieldErrors(document.getElementById('item-search')!.parentElement!); // "Add an item first": scanned, so no field was edited
   }
   /** One of the same product came a moment ago. */
   const isLast = (box: Box, now: number) => last.current.product === box.product.id && now - last.current.at < SAME_BOX_MS && removed !== box.product.id;

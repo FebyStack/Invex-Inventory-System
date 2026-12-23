@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { apiJson } from '@/lib/api';
 import DeviceList from '@/components/DeviceList';
+import { getsPush } from '@/lib/push';
 import Notifications from '@/components/Notifications';
 import PasswordField from '@/components/PasswordField';
 import PinForm from '@/components/PinForm';
@@ -105,7 +106,7 @@ export default function ProfilePage() {
             </div>
           )}
 
-          {can('restock.alerts') && <div style={card}><h2 style={cardTitle}>Notifications</h2><Notifications /></div>}
+          {getsPush() && <div style={card}><h2 style={cardTitle}>Notifications</h2><Notifications /></div>}
 
           <div style={card}>
             <h2 style={cardTitle}>Signed-in devices</h2>

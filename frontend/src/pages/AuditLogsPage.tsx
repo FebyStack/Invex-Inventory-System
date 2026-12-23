@@ -1,147 +1,90 @@
 import { useState } from 'react';
+import { changesOf } from '@/lib/activity';
 import { apiJson } from '@/lib/api';
+import { fmtDateTime } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
+import Pager from '@/components/Pager';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
-import { humanize } from '@/lib/format';
+import StatusBadge from '@/components/StatusBadge';
 
-type Audit = {
-  id: number; table_name: string; record_id: number | string | null; action: 'INSERT' | 'UPDATE' | 'DELETE';
-  old_data: Record<string, unknown> | null; new_data: Record<string, unknown> | null;
-  changed_by: number | null; changed_by_name: string | null; changed_at: string;
+type Change = {
+  id: number; table_name: string; table_label: string; record_id: number | string | null; action: 'INSERT' | 'UPDATE' | 'DELETE'; action_label: string;
+  old_data: Record<string, unknown> | null; new_data: Record<string, unknown> | null; changed_by_name: string | null; changed_at: string;
 };
 type Filters = { table_name: string; action: string; start_date: string; end_date: string };
 
 const PAGE_SIZE = 25;
 const noFilters: Filters = { table_name: '', action: '', start_date: '', end_date: '' };
-const TABLES = ['products', 'product_stock', 'orders', 'stock_adjustments', 'users'];
-const ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
-const TONE = { INSERT: 'tone-ok', UPDATE: 'tone-warn', DELETE: 'tone-danger' };
-const muted = { color: 'var(--fg-4)' };
-const pre = {
-  margin: 0, padding: 12, maxHeight: '50vh', overflow: 'auto', fontSize: 12, lineHeight: 1.5,
-  fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", background: 'var(--bg-2, rgba(127,127,127,.08))', borderRadius: 6,
-  whiteSpace: 'pre-wrap' as const, wordBreak: 'break-word' as const,
-};
+const TONE = { INSERT: 'ok', UPDATE: 'warn', DELETE: 'danger' } as const;
 
-const when = (d: string) => new Date(d).toLocaleString('en-US', {
-  year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-});
-
-const state = (data: Audit['old_data'], empty: string) =>
-  data && Object.keys(data).length > 0 ? JSON.stringify(data, null, 2) : empty;
-
-/** The row-level audit trail (`GET /audit-logs`): who changed which row, with before and after. */
+/** What changed in the data itself, line by line, with before and after (`GET /audit-logs`). */
 export default function AuditLogsPage() {
-  const [draft, setDraft] = useState<Filters>(noFilters);
   const [filters, setFilters] = useState<Filters>(noFilters);
   const [page, setPage] = useState(0);
-  const [inspect, setInspect] = useState<Audit | null>(null);
+  const [seeing, setSeeing] = useState<Change | null>(null);
 
-  const logs = useLoad(() => {
+  const { data, error, loading, reload } = useLoad(() => {
     const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) });
     Object.entries(filters).forEach(([k, v]) => { if (v) qs.set(k, v); });
-    return apiJson<any>(`/audit-logs?${qs}`).then((r) => ({ rows: (r.data ?? []) as Audit[], total: (r.count ?? 0) as number }));
+    return apiJson<{ data: Change[]; count: number; table_labels: Record<string, string> }>(`/audit-logs?${qs}`);
   }, [filters, page]);
-
-  const set = (k: keyof Filters) => (e: { target: { value: string } }) => setDraft((f) => ({ ...f, [k]: e.target.value }));
-  const apply = () => { setFilters(draft); setPage(0); };
-  const reset = () => { setDraft(noFilters); setFilters(noFilters); setPage(0); };
-
-  const rows = logs.data?.rows ?? [];
-  const total = logs.data?.total ?? 0;
-  const last = Math.min((page + 1) * PAGE_SIZE, total);
-  const count = logs.loading ? 'Loading' : logs.error ? '' : `Showing ${total === 0 ? 0 : page * PAGE_SIZE + 1}-${last} of ${total} logs`;
+  const setFilter = (k: keyof Filters) => (value: string) => { setFilters((f) => ({ ...f, [k]: value })); setPage(0); };
 
   return (
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Audit &middot; Trail</span></div>
-          <h1>Audit Logs</h1>
-          <p>Immutable record of every insert, update and delete, with the row before and after</p>
+          <h1>Data changes</h1>
+          <p>What was added, changed or deleted, with before and after</p>
         </div>
-        <div className="header-actions">
-          <button className="btn btn-ghost" onClick={logs.reload}>Refresh</button>
-        </div>
+        <div className="header-actions"><button type="button" className="btn btn-ghost" onClick={reload}>Refresh</button></div>
       </header>
 
-      <section className="page-shell" style={{ paddingTop: 32 }}>
-        <div className="list-toolbar audit-filters" style={{ padding: 0, marginBottom: 16, display: 'grid', gridTemplateColumns: 'minmax(180px, 220px) minmax(180px, 220px) minmax(160px, 200px) minmax(160px, 200px) auto', gap: 12, alignItems: 'end', justifyContent: 'start' }}>
-          <Select ariaLabel="Table" value={draft.table_name} onChange={(v) => setDraft((f) => ({ ...f, table_name: v }))}
-            options={[{ value: '', label: 'All tables' }, ...TABLES.map((t) => ({ value: t, label: humanize(t) }))]} />
-          <Select ariaLabel="Action" value={draft.action} onChange={(v) => setDraft((f) => ({ ...f, action: v }))}
-            options={[{ value: '', label: 'All actions' }, ...ACTIONS.map((a) => ({ value: a, label: humanize(a) }))]} />
-          <input type="date" className="form-control" title="Start date" aria-label="Start date" value={draft.start_date} onChange={set('start_date')} />
-          <input type="date" className="form-control" title="End date" aria-label="End date" value={draft.end_date} onChange={set('end_date')} />
-          <div style={{ display: 'flex', gap: 8, justifySelf: 'start' }}>
-            <button className="btn btn-primary" onClick={apply}>Apply filters</button>
-            <button className="btn btn-ghost" onClick={reset}>Reset</button>
-          </div>
+      <section className="page-shell page-pad">
+        <div className="log-filters">
+          <Select ariaLabel="What" value={filters.table_name} onChange={setFilter('table_name')}
+            options={[{ value: '', label: 'Everything' }, ...Object.entries(data?.table_labels ?? {}).map(([value, label]) => ({ value, label }))]} />
+          <Select ariaLabel="Change" value={filters.action} onChange={setFilter('action')}
+            options={[{ value: '', label: 'All changes' }, { value: 'INSERT', label: 'Added' }, { value: 'UPDATE', label: 'Changed' }, { value: 'DELETE', label: 'Deleted' }]} />
+          <label>From <input type="date" className="form-control" value={filters.start_date} onChange={(e) => setFilter('start_date')(e.target.value)} /></label>
+          <label>To <input type="date" className="form-control" value={filters.end_date} onChange={(e) => setFilter('end_date')(e.target.value)} /></label>
         </div>
+        <ErrorText message={error} onRetry={reload} />
 
-        <div className="section-head" style={{ padding: '0 0 14px' }}>
-          <div><div className="title">Row changes</div><div className="sub">{count}</div></div>
-        </div>
-
-        <div className="list-wrap" style={{ padding: 0 }}>
-          <div className="table-container">
-            <table className="list-table stack-table">
-              <thead>
-                <tr>
-                  <th style={{ width: 170 }}>Timestamp</th><th style={{ width: 160 }}>Target table</th><th style={{ width: 100 }}>Record ID</th>
-                  <th style={{ width: 110 }}>Action</th><th>Changed by</th><th style={{ width: 130, textAlign: 'right' }}>State inspector</th>
-                </tr>
-              </thead>
-              <tbody>
-                {logs.loading ? <TableSkeletonRows rows={8} cols={[{w:'55%'},{w:70,pill:70},{w:40},{w:'45%'},{w:'75%'},{w:64,right:true}]} />
-                  : logs.error ? <tr><td colSpan={6}><ErrorText message={logs.error} onRetry={logs.reload} /></td></tr>
-                  : rows.length === 0 ? <tr><td colSpan={6} className="list-loading">No audit records found matching criteria.</td></tr>
-                  : rows.map((r) => (
-                    <tr key={r.id}>
-                      <td className="mono" style={{ color: 'var(--fg-3)', fontSize: 12 }}>{r.changed_at ? when(r.changed_at) : '—'}</td>
-                      <td className="mono" data-label="Table" style={{ fontSize: 12 }}>{r.table_name}</td>
-                      <td data-label="Record" style={{ color: 'var(--fg-1)' }}>{r.record_id ?? '—'}</td>
-                      <td data-label="Action"><span className={`status-badge ${TONE[r.action] ?? 'tone-neutral'}`}>{r.action}</span></td>
-                      <td data-label="Changed by"><div>
-                        <div style={{ fontSize: 13, color: 'var(--fg-1)' }}>{r.changed_by_name || 'System / Batch'}</div>
-                        {r.changed_by && <div style={{ fontSize: 12, ...muted }}>User ID: {r.changed_by}</div>}
-                      </div></td>
-                      <td style={{ textAlign: 'right' }} data-label="Details">
-                        <button className="btn btn-ghost" onClick={() => setInspect(r)}>Inspect diff</button>
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div style={{ margin: '16px 0 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ fontSize: 12, ...muted }}>Page {page + 1}</div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn btn-ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>&larr; Previous</button>
-            <button className="btn btn-ghost" disabled={last >= total} onClick={() => setPage((p) => p + 1)}>Next &rarr;</button>
-          </div>
-        </div>
+        {(data || !error) && (
+          <table className="list-table stack-table log-table">
+            <thead><tr><th>When</th><th>What</th><th>Change</th><th>By</th><th className="right">Before and after</th></tr></thead>
+            <tbody>
+              {loading ? <TableSkeletonRows rows={8} cols={[{ w: '55%' }, { w: '50%' }, { w: 70, pill: 70 }, { w: '45%' }, { w: 64, right: true }]} />
+                : data?.data.map((r) => (
+                  <tr key={r.id}>
+                    <td>{fmtDateTime(r.changed_at)}</td>
+                    <td data-label="What"><div><div className="name">{r.table_label}</div>{r.record_id && <div className="sub">no. {r.record_id}</div>}</div></td>
+                    <td data-label="Change"><StatusBadge tone={TONE[r.action]}>{r.action_label}</StatusBadge></td>
+                    <td data-label="By">{r.changed_by_name || 'Invex itself'}</td>
+                    <td className="right" data-label="Before and after"><button type="button" className="btn btn-sm btn-ghost" aria-label={`See the change of ${r.table_label} no. ${r.record_id}`} onClick={() => setSeeing(r)}>See</button></td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        )}
+        {!loading && data?.data.length === 0 && <div className="list-empty"><div className="title">{Object.values(filters).some(Boolean) ? 'Nothing matches these filters' : 'Nothing yet'}</div></div>}
+        <Pager page={page} total={data?.count ?? 0} size={PAGE_SIZE} onPage={setPage} />
       </section>
 
-      {inspect && (
-        <Modal title={`Record mutation: ${inspect.table_name} (ID: ${inspect.record_id ?? 'N/A'}) - ${inspect.action}`} onClose={() => setInspect(null)} width={900}>
-          <div className="modal-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
-            <div>
-              <div style={{ marginBottom: 6, fontSize: 12, fontWeight: 600, color: 'var(--danger)' }}>Before (old_data)</div>
-              <pre style={pre}>{state(inspect.old_data, '// Prior state was NULL (Record was created via INSERT)')}</pre>
-            </div>
-            <div>
-              <div style={{ marginBottom: 6, fontSize: 12, fontWeight: 600, color: 'var(--success, #34d399)' }}>After (new_data)</div>
-              <pre style={pre}>{state(inspect.new_data, '// New state is NULL (Record was removed via DELETE)')}</pre>
-            </div>
+      {seeing && (
+        <Modal title={`${seeing.table_label} no. ${seeing.record_id}: ${seeing.action_label.toLowerCase()}`} onClose={() => setSeeing(null)} width={720}>
+          <div className="modal-body">
+            <table className="list-table stack-table change-table">
+              <thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+              <tbody>{changesOf(seeing.old_data, seeing.new_data).map(([field, before, after]) => (
+                <tr key={field}><td className="name">{field}</td><td data-label="Before">{before}</td><td data-label="After">{after}</td></tr>
+              ))}</tbody>
+            </table>
           </div>
-          <div className="modal-footer">
-            <button type="button" className="btn btn-ghost" onClick={() => setInspect(null)} autoFocus>Close</button>
-          </div>
+          <div className="modal-footer"><button type="button" className="btn btn-ghost" onClick={() => setSeeing(null)}>Close</button></div>
         </Modal>
       )}
     </>

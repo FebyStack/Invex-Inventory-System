@@ -300,6 +300,22 @@ test('no rows for a product uses its database name', async () => {
   assert.equal(r.answer, 'No stock movement for WIDGET PRO today.');
 });
 
+test('the low-stock answer counts every product, also those after the 50 that are shown', async () => {
+  try {
+    await db.query(`WITH p AS (INSERT INTO invex.products (name, sku, category_id, unit_price) SELECT 'Bulk low ' || n, 'BULKLOW-' || n, (SELECT min(id) FROM invex.categories), 1 FROM generate_series(1, 60) n RETURNING id)
+                    INSERT INTO invex.product_stock (product_id, location_id, quantity, low_level, fill_level) SELECT id, $1, 0, 5, 10 FROM p`, [ids.storeA]);
+    groq(...agreed('low_stock', {}));
+    const r = await run(boss(), 'which goods are nearly gone?');
+    const { rows: [{ n }] } = await db.query('SELECT count(*)::int AS n FROM invex.fn_get_low_stock()');
+    assert.ok(n >= 60);
+    assert.equal(r.rows.length, MAX_ROWS);
+    assert.match(r.answer, new RegExp(`^${n} products are below low level`));
+  } finally {
+    await db.query(`DELETE FROM invex.product_stock USING invex.products p WHERE p.id = product_id AND p.sku LIKE 'BULKLOW-%'`);
+    await db.query(`DELETE FROM invex.products WHERE sku LIKE 'BULKLOW-%'`);
+  }
+});
+
 test('more than 50 rows are cut and flagged', async () => {
   try {
     for (let n = 0; n < 60; n++) {

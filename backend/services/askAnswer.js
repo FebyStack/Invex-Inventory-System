@@ -12,23 +12,27 @@ const rate = (v) => Math.round(Number(v) * 10) / 10;
 const SENTENCES = {
   stock_of_product: ({ rows, ceb, m }) => {
     const p = rows[0].product_name;
+    // As on the restock list: expired pieces are there, but nobody can use them.
+    const usable = (row) => int(row.on_hand) - int(row.expired ?? 0);
+    const x = rows.reduce((sum, row) => sum + int(row.expired ?? 0), 0);
+    const expired = !x ? '' : ceb ? ` Wala maapil ang ${x} nga expired na.` : ` ${x} expired ${x === 1 ? 'piece is' : 'pieces are'} not counted.`;
     if (rows.length === 1) {
       const [{ location_name: loc }] = rows;
-      const q = int(rows[0].on_hand);
+      const q = usable(rows[0]);
       const r = int(rows[0].low_level);
-      if (q === 0) return ceb ? `Wala nay ${p} sa ${loc}. Order na bay.` : `${p} is out of stock at ${loc}. Order na bay.`;
+      if (q === 0) return (ceb ? `Wala nay ${p} sa ${loc}. Order na bay.` : `${p} is out of stock at ${loc}. Order na bay.`) + expired;
       if (q <= r) {
-        return ceb ? `Naa pay ${q} ka ${p} sa ${loc}, ubos na sa low level nga ${r}. Order na bay.`
-          : `There are ${q} ${p} left at ${loc}, below the low level of ${r}. Order na bay.`;
+        return (ceb ? `Naa pay ${q} ka ${p} sa ${loc}, ubos na sa low level nga ${r}. Order na bay.`
+          : `There are ${q} ${p} left at ${loc}, below the low level of ${r}. Order na bay.`) + expired;
       }
-      return ceb ? `Naa pay ${q} ka ${p} sa ${loc}. Okay pa, low level kay ${r}.`
-        : `There are ${q} ${p} at ${loc}. Still fine, the low level is ${r}.`;
+      return (ceb ? `Naa pay ${q} ka ${p} sa ${loc}. Okay pa, low level kay ${r}.`
+        : `There are ${q} ${p} at ${loc}. Still fine, the low level is ${r}.`) + expired;
     }
-    const total = rows.reduce((sum, row) => sum + int(row.on_hand), 0);
-    const [most] = [...rows].sort((a, b) => int(b.on_hand) - int(a.on_hand) || byText(a.location_name, b.location_name));
-    const q = int(most.on_hand);
-    return ceb ? `Naa pay ${total} ka ${p} sa ${m} ka site. Pinakadaghan sa ${most.location_name}, ${q}.`
-      : `There are ${total} ${p} across ${m} sites. Most at ${most.location_name}, with ${q}.`;
+    const total = rows.reduce((sum, row) => sum + usable(row), 0);
+    const [most] = [...rows].sort((a, b) => usable(b) - usable(a) || byText(a.location_name, b.location_name));
+    const q = usable(most);
+    return (ceb ? `Naa pay ${total} ka ${p} sa ${m} ka site. Pinakadaghan sa ${most.location_name}, ${q}.`
+      : `There are ${total} ${p} across ${m} sites. Most at ${most.location_name}, with ${q}.`) + expired;
   },
 
   low_stock: ({ rows, ceb, m, lead, at }) => {

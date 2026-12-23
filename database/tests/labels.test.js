@@ -98,6 +98,8 @@ test('the same box received by two devices at the same moment: one gets it', asy
     const both = await Promise.all([receive(label, first), receive(label, second)]);
     assert.equal(both.filter((r) => r.status === 'saved').length, 1, JSON.stringify(both));
     assert.equal(await stock(label.product_id) + await stock(label.product_id, ids.storeB), 30);
+    const refused = both.find((r) => r.code === 'LABEL_USED');
+    if (refused) assert.match(refused.message, /^This box was already received on .+ at .+\.$/);
   }
 });
 

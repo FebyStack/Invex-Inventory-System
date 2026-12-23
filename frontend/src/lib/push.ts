@@ -34,7 +34,7 @@ async function subscribe() {
     if (e.name !== 'InvalidStateError') throw e;
     await (await pushManager.getSubscription())?.unsubscribe(); // made with an older key of the server
     return pushManager.subscribe(options);
-  });
+  }).catch(() => { throw new Error('This device could not turn on notifications. Check the internet, then try once more.'); });
   await apiJson('/push/subscribe', { method: 'POST', body: JSON.stringify(subscription) });
 }
 

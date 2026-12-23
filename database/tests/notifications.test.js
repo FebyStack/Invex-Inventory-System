@@ -51,6 +51,23 @@ test('restocking clears an unread alert from the bell and keeps it in the record
   assert.equal((await db.query('SELECT count(*)::int AS n FROM invex.notifications WHERE id = $1', [id])).rows[0].n, 1);
 });
 
+test('an ordered item is quiet until the day it is expected', async () => {
+  await stockA(2);
+  await scan();
+  assert.equal((await unreadLow()).length, 1);
+  const { rows: [{ id }] } = await db.query(
+    `INSERT INTO invex.restock_orders (product_id, location_id, quantity, expected_date, ordered_by)
+     VALUES ($1, $2, 10, (now() AT TIME ZONE 'Asia/Manila')::date, $3) RETURNING id`, [ids.gadget, ids.storeA, ids.admin]);
+  await scan();
+  assert.equal((await unreadLow()).length, 0);
+
+  await db.query('UPDATE invex.restock_orders SET expected_date = expected_date - 1 WHERE id = $1', [id]); // it did not come
+  assert.equal((await scan()).newlyCreated.filter(isLow).length, 1);
+  await db.query('DELETE FROM invex.restock_orders WHERE id = $1', [id]);
+  await stockA(50);
+  await scan();
+});
+
 test('an expiry alert comes back when the batch is refilled', async () => {
   const setBatch = (quantity) => db.query(
     'UPDATE invex.product_batches SET quantity = $1, expiry_date = CURRENT_DATE + 3 WHERE id = $2', [quantity, ids.batch]);

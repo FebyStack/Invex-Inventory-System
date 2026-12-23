@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
@@ -36,6 +36,13 @@ export default function RestockPage() {
   const [cancelling, setCancelling] = useState<RestockRow | null>(null);
   const [printing, setPrinting] = useState(false);
   const [pdfError, setPdfError] = useState('');
+  // The button that was pressed goes when the new list comes, so the keyboard goes on from its row.
+  const lastRow = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (document.activeElement !== document.body || !lastRow.current) return;
+    lastRow.current.focus({ preventScroll: true });
+    lastRow.current = null;
+  }, [rows]);
 
   const at = fromDevice ? '' : site; // the device keeps one site
   const shown = rows?.filter((r) => !at || r.location_id === Number(at));
@@ -55,7 +62,7 @@ export default function RestockPage() {
         {!shared && <div className="header-actions"><button type="button" className="btn btn-secondary" disabled={!online || printing} onClick={print}>{printing ? 'Making the PDF…' : 'PDF'}</button></div>}
       </header>
       <section className="page-shell page-pad restock-page">
-        {!online && !shared && <p className="offline-note" role="status">This is the list on this device. {actions ? '"Ordered", the PDF and suggestions need' : 'The PDF needs'} the internet.</p>}
+        {!online && !shared && <p className="offline-note" role="status">This is the list on this device. {actions ? 'Marking as ordered, the PDF and suggestions need' : 'The PDF needs'} the internet.</p>}
         <ErrorText message={pdfError} />
         <ErrorText message={error} onRetry={reload} />
         {can('restock.alerts') && !shared && <section className="notification-card"><h2>Notifications</h2><Notifications /></section>}
@@ -82,7 +89,7 @@ export default function RestockPage() {
                 const name = fullName(r.product);
                 const which = severalSites ? `${name} at ${r.location_name}` : name;
                 return (
-                  <tr key={`${r.location_id} ${r.product.id}`}>
+                  <tr key={`${r.location_id} ${r.product.id}`} tabIndex={-1}>
                     <td><div className="with-photo"><ProductPhoto product={r.product} /><div>
                       <Link to={`/products/${r.product.id}`} className="name">{name}</Link>
                       <div className="sub">{[r.product.sku, severalSites && r.location_name].filter(Boolean).join(' · ')}</div>
@@ -95,9 +102,9 @@ export default function RestockPage() {
                       {r.expected_date && <div className="sub">Expected {fmtDay(r.expected_date)}{r.state === 'late' && ', not here yet'}{r.ordered_by && `. Ordered by ${r.ordered_by}`}</div>}
                     </div></td>
                     {actions && (
-                      <td className="restock-actions">
+                      <td className="restock-actions" onClick={(e) => { lastRow.current = e.currentTarget.closest('tr'); }}>
                         {r.order_id !== null && <button type="button" className="btn btn-ghost" disabled={!online} aria-label={`Cancel the order of ${which}`} onClick={() => setCancelling(r)}>Cancel order</button>}
-                        {r.state !== 'ordered' && <button type="button" className="btn btn-primary" disabled={!online} aria-label={`Mark ${which} as ordered`} onClick={() => setOrdering(r)}>Ordered</button>}
+                        {r.state !== 'ordered' && <button type="button" className="btn btn-primary" disabled={!online} aria-label={`Mark ${which} as ordered`} onClick={() => setOrdering(r)}>Mark as ordered</button>}
                       </td>
                     )}
                   </tr>
@@ -144,11 +151,11 @@ function OrderedDialog({ row, onClose }: { row: RestockRow; onClose: () => void 
     }
   }
   return (
-    <Modal title={`Ordered: ${fullName(row.product)}`} onClose={onClose} width={440}>
+    <Modal title="Mark as ordered" onClose={onClose} width={440}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error} />
-          <p style={{ marginBottom: 12 }}>For {row.location_name}. The item stays quiet until the day you expect it.
+          <p style={{ marginBottom: 12 }}><b>{fullName(row.product)}</b> for {row.location_name}. The item stays quiet until the day you expect it.
             {row.state === 'late' && ` The order expected on ${fmtDay(row.expected_date)} stays open too: cancel it if it will not come.`}</p>
           <div className="form-group">
             <label htmlFor="order-quantity">How many{row.product.unit_of_measure && ` (${row.product.unit_of_measure})`}</label>

@@ -34,9 +34,13 @@ const forPrint = async (ids) => (await query(
   `${LABEL}, p.name, p.strength ${FROM} JOIN invex.products p ON p.id = b.product_id WHERE b.id = ANY($1::int[]) AND b.status <> 'void' ORDER BY b.id`, [ids])).rows;
 
 /** Locks labels, always in the same order and after the stock rows: [label with batch_id and product_name]. */
-const lock = async (client, codes) => (await client.query(
-  `${LABEL}, b.batch_id, invex.fn_product_label(p.name, p.strength) AS product_name
-     ${FROM} JOIN invex.products p ON p.id = b.product_id WHERE b.code = ANY($1::text[]) ORDER BY b.id FOR UPDATE OF b`, [codes])).rows;
+async function lock(client, codes) {
+  // First only the lock: who waited here for somebody else reads what that one has just saved, the site included.
+  await client.query('SELECT 1 FROM invex.box_labels WHERE code = ANY($1::text[]) ORDER BY id FOR UPDATE', [codes]);
+  return (await client.query(
+    `${LABEL}, b.batch_id, invex.fn_product_label(p.name, p.strength) AS product_name
+       ${FROM} JOIN invex.products p ON p.id = b.product_id WHERE b.code = ANY($1::text[]) ORDER BY b.id`, [codes])).rows;
+}
 
 /** A box is in stock now: `boxes` [{ id, batch_id }]. */
 const receive = (client, boxes, locationId, madeAt) => client.query(

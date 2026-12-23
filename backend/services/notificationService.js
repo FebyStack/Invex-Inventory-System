@@ -67,6 +67,7 @@ async function scanLowStock() {
     FROM invex.fn_restock() r
     JOIN invex.products p ON p.id = r.product_id
     JOIN invex.locations l ON l.id = r.location_id
+    WHERE r.state <> 'ordered' -- quiet until the day it is expected
   `);
 
   return rows.map((r) => {

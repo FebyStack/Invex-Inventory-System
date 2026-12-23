@@ -35,6 +35,19 @@ test('stock: one location, above low level', () => both(
   'Naa pay 28 ka Keyboard sa Laboratory 1. Okay pa, low level kay 10.',
   'There are 28 Keyboard at Laboratory 1. Still fine, the low level is 10.'));
 
+test('stock: expired pieces do not count, and the answer says so', () => {
+  const some = (...args) => ({ ...stock(...args), expired: 4 });
+  both({ tool: 'stock_of_product', args: {}, rows: [some('Site A', 9, 5)] },
+    'Naa pay 5 ka Hotdog sa Site A, ubos na sa low level nga 5. Order na bay. Wala maapil ang 4 nga expired na.',
+    'There are 5 Hotdog left at Site A, below the low level of 5. Order na bay. 4 expired pieces are not counted.');
+  both({ tool: 'stock_of_product', args: {}, rows: [some('Site A', 4, 5)] },
+    'Wala nay Hotdog sa Site A. Order na bay. Wala maapil ang 4 nga expired na.',
+    'Hotdog is out of stock at Site A. Order na bay. 4 expired pieces are not counted.');
+  both({ tool: 'stock_of_product', args: {}, rows: [some('Site A', 9, 5), stock('Site B', 6, 5)] },
+    'Naa pay 11 ka Hotdog sa 2 ka site. Pinakadaghan sa Site B, 6. Wala maapil ang 4 nga expired na.',
+    'There are 11 Hotdog across 2 sites. Most at Site B, with 6. 4 expired pieces are not counted.');
+});
+
 test('stock: several locations give the total and the biggest, ties by location name', () => {
   both({ tool: 'stock_of_product', args: {}, rows: [stock('Laboratory 1', 1, 10), stock('Cafeteria', 6, 10), stock('Laboratory 2', 3, 10)] },
     'Naa pay 10 ka Hotdog sa 3 ka site. Pinakadaghan sa Cafeteria, 6.',

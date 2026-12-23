@@ -18,6 +18,7 @@ export default function OnItsWay({ arrivals, nameOf, reason: before, stays, onRe
   const t = arrivals.find((a) => a.key === picked)!;
   function submit(e: FormEvent) {
     e.preventDefault();
+    e.stopPropagation(); // this form is inside the one of the page, whose Done would ask about the transfer again
     onSeparate(reason.trim());
   }
   if (separate) {

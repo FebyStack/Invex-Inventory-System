@@ -122,6 +122,46 @@ test('stock in whose pieces were used is refused, whole', async () => {
   await refused(r.record.undo, 409, 'ALREADY_USED');
 });
 
+test('pieces that are in another lot since, by their date, are not said to be used', async () => {
+  const moved = async (what) => assert.equal((await refused(what, 409, 'LOT_MOVED', admin)).message, 'Some of it was put in another lot since, by its expiry date. Count it instead.');
+  const change = async (lot, quantity, expiry) => {
+    const r = await t.call(admin, 'PUT', `/batches/${lot}/expiry`, { expiry_date: day(expiry), reason: 'Read on the box', quantity });
+    assert.equal(r.status, 200, r.text);
+  };
+  const undated = async (pieces) => {
+    const id = await product([['A', 10, 30]]);
+    await setStock(t.db, id, ids.storeA, 30 + pieces);
+    const lot = (await one(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity) VALUES ($1, $2, 'No date', $3) RETURNING id`, [id, ids.storeA, pieces])).id;
+    return [id, lot, () => adjust({ product_id: id, adjustment_type: 'INCREASE', quantity_change: 6, batch_id: lot })];
+  };
+  const [id, lot, add] = await undated(4);
+  const up = await add();
+  await change(lot, 7, 100);
+  const now = await state(id);
+  await moved(up);
+  assert.deepEqual(await state(id), now);
+  // The rest too: they join a lot that has this date.
+  await change(lot, 3, 100);
+  await moved(up);
+  // The date came before these pieces, or the whole lot got it and stayed one: then they were used.
+  const more = await add();
+  await out([{ product_id: id, quantity: 3, lot: 'No date' }]);
+  await refused(more, 409, 'ALREADY_USED', admin);
+  const [other, whole, fill] = await undated(0);
+  const all = await fill();
+  await change(whole, 6, 100);
+  await out([{ product_id: other, quantity: 1, lot: `EXP ${day(100)}` }]);
+  await refused(all, 409, 'ALREADY_USED', admin);
+
+  // Came in while the product had no lots.
+  const loose = await product(null, { loose: 1 });
+  const came = await into([{ product_id: loose, quantity: 4 }]);
+  assert.equal((await t.call(admin, 'PUT', `/products/${loose}`, { track_expiry: true })).status, 200);
+  await moved(came.record.undo);
+  await out([{ product_id: loose, quantity: 2 }]);
+  await refused(came.record.undo, 409, 'ALREADY_USED', admin);
+});
+
 test('pieces that were reported and still wait are not taken back either', async () => {
   const id = await product([['A', 10, 3]]);
   const r = await into([{ product_id: id, quantity: 6, lot: 'NEW', expiry: day(300) }]);

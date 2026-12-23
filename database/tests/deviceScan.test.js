@@ -152,6 +152,20 @@ test('stock in: a box that was counted under a date it does not have goes to a l
   assert.deepEqual(app.takeOff(three, -1, 10), three);
 });
 
+test('stock in: a number that somebody typed goes along to the line of its own', () => {
+  const own = box();
+  const add = (list, b, more) => app.addBox(list, b, { out: false, pack: 30, ...more });
+  const [line] = add([], box(GS1));
+  // [typed, boxes of 30 in one scan] → what stays on the line, what is on the new one
+  for (const [typed, count, stays, moves] of [['20', 1, null, '20'], ['30', 1, null, '30'], ['45', 1, '15', '30'], ['45', 2, null, '45'], ['', 1, null, '30'], ['0', 1, null, '30'], ['x', 1, null, '30']]) {
+    const list = [{ ...line, quantity: typed }];
+    const pieces = app.piecesApart(list, line.key, 30 * count);
+    const after = add(app.takeOff(list, line.key, 30 * count), { ...own, count }, { apart: true, pieces });
+    assert.deepEqual(rows(after), [moves, ...(stays ? [`${stays} LX2027A 2028-03-31`] : [])], `${typed} typed, ${count} scanned`);
+  }
+  assert.equal(app.piecesApart([line], -1, 30), 30, 'its line is gone');
+});
+
 test('stock in: a line says when its lot or date was read from a photo', () => {
   const photo = (lot, expiry) => app.addBox([], { ...box(), raw: null, barcode: null, lot, expiry }, { out: false })[0].photo;
   assert.deepEqual([photo('LX2027A', '2028-03-31'), photo(null, '2028-03-31'), photo('LX2027A', null), photo(null, null)], [true, true, true, false]);

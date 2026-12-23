@@ -8,7 +8,7 @@ import { finishedList, isLeft, touchList, useLeftList } from '@/lib/offline/left
 import { isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
 import { getSync, mayBeSaved, saveRecord, syncNow, type Saved } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
-import { addBox, datedLine, isPast, labelTrouble, lotOf, packOf, takeOff, withDate, type Box, type Row } from '@/lib/scan';
+import { addBox, datedLine, isPast, labelTrouble, lotOf, packOf, piecesApart, takeOff, withDate, type Box, type Row } from '@/lib/scan';
 import { can, isShared } from '@/lib/session';
 import { playSaved, wakeSound } from '@/lib/sound';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -72,7 +72,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<{ result: Saved; lines: string[] } | null>(null);
   const [taken, setTaken] = useState<Taken | null>(null);
-  const last = useRef<{ before: Row[]; after: Row[]; product: number; apart: boolean }>(null); // so that a box read better a moment later is not counted twice
+  const last = useRef<{ before: Row[]; after: Row[]; product: number; apart: boolean; pieces?: number }>(null); // so that a box read better a moment later is not counted twice
   const busy = useRef(false); // a double tap comes before React has disabled the button
   const leaving = useRef<AbortController | null>(null);
   useEffect(() => () => leaving.current?.abort(), []);
@@ -112,9 +112,10 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
       const before = from ? takeOff(f.rows, from, pack * (box.count || 1)) : again && f.rows === last.current?.after && last.current.product === box.product.id ? last.current.before : f.rows;
       if (again && before === f.rows && !box.label) return f; // counted already, and changed by hand since
       const alone = apart || (again && !box.expiry && !!last.current?.apart); // read better, it still has another date
-      const after = addBox(before, box, { out, pack, asked, apart: alone });
+      const pieces = from ? piecesApart(f.rows, from, pack * (box.count || 1)) : again && before !== f.rows ? last.current?.pieces : undefined; // what somebody typed
+      const after = addBox(before, box, { out, pack, asked, apart: alone, pieces });
       if (after.length > MAX_ITEMS) { setError(`One record holds up to ${MAX_ITEMS} items. Press Done, then add the rest.`); return f; }
-      last.current = { before, after, product: box.product.id, apart: alone };
+      last.current = { before, after, product: box.product.id, apart: alone, pieces };
       const row = after.find((r) => !before.includes(r))!;
       const now = box.label ? `${out ? `the box with ${box.label.pieces_left} left` : `a box of ${box.label.pieces}`} is on the list` : countText(row);
       setStatus(`${fullName(box.product)}: ${now}.${!out && !box.label && box.product.track_expiry && !row.expiry ? ' Enter the expiry date.' : ''}`);

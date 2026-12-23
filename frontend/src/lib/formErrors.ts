@@ -1,4 +1,5 @@
 import { toast } from '@/components/Toast';
+import { labelText } from '@/lib/format';
 
 /**
  * App-wide form feedback. When Save/Submit is pressed with a field missing or invalid, the browser's own check fires
@@ -17,7 +18,7 @@ function labelOf(a: HTMLElement) {
   const l = (a.id && document.querySelector(`label[for="${CSS.escape(a.id)}"]`))
     || document.getElementById(a.getAttribute('aria-labelledby') || '');
   const t = l?.childNodes[0]?.textContent || a.getAttribute('aria-label') || a.getAttribute('placeholder') || '';
-  return t.replace(/\s*\(.*\)\s*$/, '').replace(/[*:]\s*$/, '').trim(); // "Unit price (₱)" → "Unit price"
+  return labelText(t);
 }
 const lc = (s: string) => (/^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
 

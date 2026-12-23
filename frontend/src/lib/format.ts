@@ -15,5 +15,7 @@ export const timeAgo = (date?: string | number | Date | null) => {
 export const roleLabel = (role?: string | null) => (role ? humanize(role) : '—');
 /** "ADJUST_STOCK_BATCH" / "stock_adjustments" → "Adjust stock batch" / "Stock adjustments", for filter labels. */
 export const humanize = (code: string) => { const s = code.replace(/_/g, ' ').toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
+/** The name of a field as it stands in a sentence: "Unit price (₱)" → "Unit price", "How many inside?" → "How many inside". */
+export const labelText = (label: string) => label.replace(/\s*\(.*\)\s*$/, '').replace(/[*:?]\s*$/, '').trim();
 /** "Dermavex 250 mg": two strengths are two products, so the strength always stands with the name. */
 export const fullName = (p: { name: string; strength?: string | null }) => (p.strength ? `${p.name} ${p.strength}` : p.name);

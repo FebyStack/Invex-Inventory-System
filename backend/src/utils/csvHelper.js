@@ -1,7 +1,10 @@
 const Papa = require('papaparse');
 const { rowKeeper, header, checkColumns } = require('./importLimits');
 
-/** The text of a file and whether it was saved as Windows once did, where one byte is one letter: then it is only a guess which. */
+/**
+ * The text of a file and whether it was saved as Windows once did, where one byte is one letter: then it is only a guess which. A
+ * UTF-8 file with a few broken letters stays one: each of those is \ufffd, which no row may have (validateRow).
+ */
 const decode = (file) => {
   const mark = file.toString('hex', 0, 2);
   if (mark === 'fffe') return [new TextDecoder('utf-16le').decode(file)];
@@ -9,6 +12,14 @@ const decode = (file) => {
   try {
     return [new TextDecoder('utf-8', { fatal: true }).decode(file)];
   } catch {
+    const text = new TextDecoder().decode(file);
+    let good = 0;
+    let broken = 0;
+    for (const letter of text) {
+      if (letter === '\ufffd') broken += 1;
+      else if (letter > '\x7f') good += 1;
+    }
+    if (good >= broken) return [text];
     return [new TextDecoder('windows-1252').decode(file), true];
   }
 };
@@ -22,14 +33,12 @@ const parseCSV = (file) => {
   const { data: [first = []], meta: { delimiter } } = Papa.parse(text, { preview: 1 });
   checkColumns(first.length);
   const { kept, add } = rowKeeper();
-  let headers = first.map(header);
   let row = 1;
-  Papa.parse(text, { header: true, delimiter, transformHeader: header, step: ({ data: { __parsed_extra: extra, ...cells }, meta }) => {
-    headers = meta.fields;
+  Papa.parse(text, { header: true, delimiter, transformHeader: header, step: ({ data: { __parsed_extra: extra, ...cells } }) => {
     row += 1;
     add(row, extra ? { ...cells, __parsed_extra: extra.join('') } : cells);
   } });
-  return { headers, older, ...kept };
+  return { headers: first.map(header), older, ...kept };
 };
 
 /**

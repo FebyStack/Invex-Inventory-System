@@ -45,11 +45,22 @@ const cameIn = (type) => ['IN', 'INCREASE'].includes(type);
 const used = () => new HttpError(409, 'Some of it has been used. Count it instead.', { code: 'ALREADY_USED' });
 
 /**
+ * Are the pieces that are missing at these places ("lot 5", "none 7", see putBack) only in another lot? Since then (`since`) an admin
+ * gave some of the lot a date, which leaves the lot itself without one, or the product began to keep lots.
+ */
+const movedSince = async (client, places, since) => (await client.query(
+  `SELECT bool_and(CASE split_part(place, ' ', 1)
+            WHEN 'lot' THEN EXISTS (SELECT 1 FROM invex.activity_logs l JOIN invex.product_batches b ON b.id = l.entity_id AND b.expiry_date IS NULL
+              WHERE l.action = 'CHANGE_LOT_DATE' AND l.entity_id = split_part(place, ' ', 2)::int AND l.created_at::timestamptz >= $2)
+            WHEN 'none' THEN EXISTS (SELECT 1 FROM invex.products WHERE id = split_part(place, ' ', 2)::int AND track_expiry)
+            ELSE FALSE END) AS moved FROM unnest($1::text[]) AS place`, [places, since])).rows[0].moved;
+
+/**
  * Does the opposite of `moves` (recordModel.movesOf) at one site, lot by lot, or refuses all of it: pieces that are used,
  * or reported and waiting to be written off, cannot be taken back. A lot that was deleted meanwhile comes back with only
  * these pieces.
  */
-async function putBack(client, locationId, moves) {
+async function putBack(client, { location_id: locationId, at }, moves) {
   if (!moves.length) return;
   const ids = [...new Set(moves.map((move) => move.product_id))];
   const stock = await stockModel.lockStock(client, ids, [locationId]);
@@ -76,7 +87,11 @@ async function putBack(client, locationId, moves) {
     change.add(`none ${product_id}`, back + moved.reduce((sum, lot) => sum + lot.quantity, 0));
     for (const lot of moved) change.add(`lot ${lot.batch_id}`, -lot.quantity);
   }
-  for (const [place, pieces] of change.map) if (pieces < 0 && (free.map.get(place) ?? 0) + pieces < 0) throw used();
+  const short = [...change.map].filter(([place, pieces]) => pieces < 0 && (free.map.get(place) ?? 0) + pieces < 0).map(([place]) => place);
+  if (short.length && await movedSince(client, short, at)) {
+    throw new HttpError(409, 'Some of it was put in another lot since, by its expiry date. Count it instead.', { code: 'LOT_MOVED' });
+  }
+  if (short.length) throw used();
 
   const of = (what) => JSON.stringify([...change.map].filter(([place, pieces]) => pieces && place.startsWith(`${what} `))
     .map(([place, pieces]) => ({ id: Number(place.split(' ')[1]), pieces })));
@@ -114,7 +129,7 @@ async function undo(user, kind, id, reason) {
     const boxes = await recordModel.boxesOf(client, found);
     await recordModel.markUndone(client, found, user.id, why);
     await productModel.lockIfDeleted(client, moves.map((move) => move.product_id));
-    await putBack(client, found.location_id, moves);
+    await putBack(client, found, moves);
     const names = await productModel.bringBack(client, moves, found.location_id, user.id);
     if (kind === 'stock_in') await restockModel.giveBack(client, found.row_id);
     if (boxes.length && kind !== 'stock_in') await labelModel.putBack(client, boxes);

@@ -158,7 +158,8 @@ writes a row to `audit_logs` with the old and new values and who did it. The aut
 - **Reading the box.** `POST /api/products/read-photos` sends the photos to Groq and answers with what is printed, for
   someone to check. It saves neither the photos nor the answer, only that a reading happened: at most `PHOTO_READS_PER_DAY`.
   When it fails or takes over 8 seconds, the form is filled in by hand.
-- The import (CSV or Excel) makes products without photos. A row goes to an existing product only when name and strength agree.
+- The import (CSV or Excel) makes products without photos. A row goes to an existing product when name and strength
+  agree, however they are spelled; the review says when the spelling differs.
   Dates are `YYYY-MM-DD` or date cells; what cannot be read or looks wrong is named by row before anything is saved. At most 2,000 rows at a time.
 
 ## Records from devices

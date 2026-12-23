@@ -335,8 +335,7 @@ test('an imported row goes to a product only when the strength agrees too', asyn
   assert.equal((await commit(row({ strength: 'x'.repeat(61) }))).status, 400);
   await made({ name: 'Dermavex', strength: '250 mg', maker: 'Summit Labs' });
   const unclear = await commit(row({ name: 'Other' }), row({ strength: '250 mg' }));
-  assert.equal(unclear.status, 409, unclear.text);
-  assert.match(unclear.body.message, /Dermavex 250 mg/i);
+  assert.deepEqual([unclear.status, unclear.body.errors], [400, [{ row: 2, errors: ['name "Dermavex 250 mg" is there more than once. Take this row out of the file and use Stock in.'] }]], unclear.text);
   assert.equal((await t.db.query(`SELECT 1 FROM invex.products WHERE name = 'Other'`)).rows.length, 0);
   const file = new FormData();
   file.append('file', new Blob(['name,strength,initial_quantity,unit_of_measure,low_level,fill_level,unit_price\nDermavex,250 mg,1,pcs,3,9,2\n']), 'p.csv');
@@ -397,7 +396,7 @@ test('imported pieces are always in a lot, or in a product that keeps none', asy
   assert.deepEqual(tracked, [false, true, true]);
   for (const name of ['Dated', 'No pieces yet']) {
     const again = await commit({ name: 'Another' }, { name });
-    assert.deepEqual([again.status, again.body.message], [409, `Nothing was imported: ${name} needs an expiry date. Add it to that row, or use Stock in.`]);
+    assert.deepEqual([again.status, again.body.errors], [400, [{ row: 2, errors: [`expiry_date is missing: ${name} needs one`] }]]);
   }
   assert.equal((await commit({ name: 'Undated' })).status, 201);
   assert.equal((await t.db.query('SELECT count(*)::int AS n FROM invex.vw_batch_drift')).rows[0].n, 0);
@@ -659,8 +658,126 @@ test('a product that is in a file more than once takes its rows one after the ot
   const { rows: [level] } = await t.db.query('SELECT low_level, fill_level FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [id, t.ids.storeA]);
   assert.deepEqual(level, { low_level: 2, fill_level: 4 });
   const back = await commit([row({ name: 'Later', expiry_date: '2030-01-31' }), row({ name: 'Later' })]);
-  assert.match(back.body.message, /Later needs an expiry date/);
+  assert.deepEqual(back.body.errors, [{ row: 2, errors: ['expiry_date is missing: Later needs one'] }], back.text);
   assert.equal((await t.db.query('SELECT count(*)::int AS n FROM invex.vw_batch_drift')).rows[0].n, 0);
+});
+
+test('an import finds a product as the product form does, however its name is written, and says so first', async () => {
+  const { id } = await made({ name: 'Vitamin C Señor', strength: '5 mg', track_expiry: false });
+  const spelled = ['Vitamin  C Señor', 'Vitamin-C Señor', 'vitamin c senor'];
+  refused(await post({ name: spelled[1], strength: '5MG' }), 409, 'SAME_PRODUCT');
+  const file = `name,strength,initial_quantity,unit_price\nVitamin C Señor,5mg,1,1\n${spelled.map((name) => `${name},5 MG,1,1\n`).join('')}Vitamin-C Señor,10 mg,1,1\nVitamin C Señor,10mg,1,1\n`;
+  const { data, warnings } = await upload(file);
+  assert.deepEqual(data.map((r) => r.errors), Array(6).fill([]));
+  const said = [...spelled.map((name, i) => `Row ${i + 3}: "${name} 5 MG" is added to "Vitamin C Señor 5 mg", which is in Products already.`), 'Row 7: "Vitamin C Señor 10mg" is added to "Vitamin-C Señor 10 mg" of row 6.',
+    'Rows 2, 3, 4 and 5: the same product twice.', 'Rows 6 and 7: the same product twice.'];
+  assert.deepEqual(warnings, said);
+  const asked = await commit(data);
+  assert.deepEqual([asked.status, asked.body.code, asked.body.warnings], [409, 'CHECK_ROWS', said]);
+  assert.equal(await piecesOf('Vitamin C Señor'), 0);
+  const done = await commit(data, { checked: warnings });
+  assert.equal(done.status, 201, done.text);
+  const ids = done.body.data.map((p) => p.id);
+  assert.deepEqual([ids.slice(0, 4), ids[4] === id, ids[4] === ids[5]], [[id, id, id, id], false, true]);
+  assert.deepEqual([(await get(id)).name, await piecesOf('Vitamin C Señor'), await piecesOf('Vitamin-C Señor')], ['Vitamin C Señor', 4, 2]);
+});
+
+test('a row that can be several products is one to correct; the one that is written the same is meant', async () => {
+  const [a, b] = [await made({ name: 'Zinc-Plus', maker: 'Harbor Pharma', track_expiry: false }), await made({ name: 'Zinc Plus', track_expiry: false })];
+  const { data, warnings } = await upload('name,initial_quantity,unit_price\nZincPlus,1,1\nzinc plus ,1,1\nZINC-PLUS,1,1\n');
+  const wrong = 'name "ZincPlus" can be "Zinc-Plus" or "Zinc Plus". Write it like the one you mean.';
+  assert.deepEqual([data.map((r) => r.errors), warnings], [[[wrong], [], []], []]);
+  const no = await commit(data);
+  assert.deepEqual([no.status, no.body.errors], [400, [{ row: 1, errors: [wrong] }]], no.text);
+  const yes = await commit([{ ...data[0], name: 'Zinc-Plus', initial_quantity: 0 }, ...data.slice(1)], { checked: ['Rows 2 and 4: the same product twice.'] });
+  assert.deepEqual([yes.status, yes.body.data?.map((p) => p.id)], [201, [a.id, b.id, a.id]], yes.text);
+});
+
+test('a product that was deleted while an import looked for it is not filled', async () => {
+  const { id } = await made({ name: 'Goner', track_expiry: false });
+  await t.db.query('BEGIN');
+  await t.db.query('UPDATE invex.products SET is_deleted = TRUE WHERE id = $1', [id]);
+  const waits = commit([{ name: 'Goner', unit_price: 1, initial_quantity: 1 }]);
+  await new Promise((done) => setTimeout(done, 300));
+  await t.db.query('COMMIT');
+  const r = await waits;
+  assert.deepEqual([r.status, r.body.message], [409, 'A product of this file was deleted just now. Nothing was imported. Press Import again.'], r.text);
+});
+
+test('the order of the rows does not decide whether a file is accepted', async () => {
+  let n = 0;
+  const lots = async (id) => (await t.db.query(`SELECT expiry_date::text AS date, quantity::int AS n FROM invex.product_batches WHERE product_id = $1 AND quantity > 0 ORDER BY 1 NULLS FIRST`, [id])).rows.map(Object.values);
+  const import_ = async (rows, both) => {
+    n += 1;
+    const name = `Order ${n}`;
+    if (both) await made({ name, ...both });
+    const r = await commit(rows.map((row) => ({ name, unit_price: 1, ...row })), { checked: ['Rows 1 and 2: the same product twice.'] });
+    assert.equal(r.status, 201, r.text);
+    const { id } = r.body.data[0];
+    return [(await get(id)).track_expiry, await piecesOf(name), await lots(id)];
+  };
+  const [none, some, dated] = [{ initial_quantity: 0 }, { initial_quantity: 5 }, { initial_quantity: 3, expiry_date: '2030-01-31' }];
+  for (const known of [undefined, { track_expiry: false }]) {
+    for (const [rows, is] of [[[none, some], [false, 5, []]], [[dated, some], [true, 8, [[null, 5], ['2030-01-31', 3]]]], [[none, dated], [true, 3, [['2030-01-31', 3]]]]]) {
+      assert.deepEqual(await import_(rows, known), is);
+      assert.deepEqual(await import_([...rows].reverse(), known), is, 'the other way round');
+    }
+  }
+  assert.equal((await import_([none, none]))[0], true, 'nobody knows yet');
+  assert.equal((await t.db.query('SELECT count(*)::int AS n FROM invex.vw_batch_drift')).rows[0].n, 0);
+});
+
+test('one broken letter in a file does not change the others: its row is one to correct', async () => {
+  const text = 'name,strength,initial_quantity,unit_price\nSeñor,,4,1\nCrème,5 µg,1,1\nNiño,,1,1\n';
+  const bytes = Buffer.from(text);
+  const broken = Buffer.concat([bytes.subarray(0, bytes.indexOf('è')), Buffer.from([0xe8]), bytes.subarray(bytes.indexOf('è') + 2)]);
+  const { note, data } = await upload(broken);
+  const wrong = 'name "Cr\ufffdme" has a letter that cannot be read. Type it again.';
+  assert.deepEqual([note, data.map((r) => [r.name, r.strength, r.errors])], [null, [['Señor', null, []], ['Cr\ufffdme', '5 µg', [wrong]], ['Niño', null, []]]]);
+  const kept = await commit(data);
+  assert.deepEqual([kept.status, kept.body.errors], [400, [{ row: 2, errors: [wrong] }]]);
+  assert.equal((await commit([data[0], { ...data[1], name: 'Crème' }, data[2]])).status, 201);
+  for (const field of ['strength', 'unit_of_measure']) assert.match((await commit([{ name: 'Fine', unit_price: 1, [field]: 'm\ufffd' }])).body.errors[0].errors.join(), /cannot be read/, field);
+  // One accent, and not of UTF-8: that is how the older format looks.
+  const older = await upload(Buffer.from('name,unit_price\nSeñor,1\n', 'latin1'));
+  assert.deepEqual([older.data[0].name, older.note], ['Señor', 'This file was saved in an older format. Check names with accents.']);
+});
+
+test('two columns with one name are refused, with their names', async () => {
+  const ExcelJS = require('exceljs');
+  const says = (names) => `These columns are the same: ${names}. Keep one of them, then upload the file again.`;
+  for (const [head, names] of [['Name,unit_price,name', 'Name, name'], ['name,initial_quantity,unit_price, initial_quantity ', 'initial_quantity, initial_quantity'], ['name,Batch,unit_price,BATCH', 'Batch, BATCH'],
+    ['name,unit_price,reorder_level,low_level', 'reorder_level, low_level']]) {
+    assert.equal((await upload(`${head}\nGauze,1,2,3\n`)).message, says(names));
+    const book = new ExcelJS.Workbook();
+    book.addWorksheet('Data').addRows([head.split(','), ['Gauze', 1, 2, 3]]);
+    assert.equal((await upload(await book.xlsx.writeBuffer(), 'p.xlsx')).message, says(names));
+  }
+  assert.equal((await upload('name,unit_price,,\nGauze,1,,\n')).success, true, 'columns without a name');
+});
+
+test('an import counts products, not rows', async () => {
+  const row = (name, more) => ({ name, unit_price: 1, initial_quantity: 1, ...more });
+  const one = await commit([row('Counted 1')]);
+  assert.equal(one.body.message, 'Successfully imported 1 product.');
+  const { body } = await commit([row('Counted 1'), row('Counted 2', { expiry_date: '2030-01-31' }), row('Counted 2', { expiry_date: '2031-01-31' }), row('Counted 2', { expiry_date: '2032-01-31' })]);
+  assert.deepEqual([body.message, body.data.length], ['Successfully imported 2 products from 4 rows.', 4]);
+  const { details } = (await t.db.query(`SELECT details FROM invex.activity_logs WHERE action = 'IMPORT_PRODUCTS' ORDER BY id DESC LIMIT 1`)).rows[0];
+  assert.deepEqual(JSON.parse(details), { count: 2, rows: 4, message: 'Imported 2 products from 4 rows via file' });
+});
+
+test('what was wrong in a row is no longer said once it is changed, one by one or for all', async () => {
+  const { PICK, stillWrong } = await import('../../frontend/src/lib/importRows.ts');
+  const row = { name: 'Gauze', low_level: 5, fill_level: 1, location_id: '', category_id: '', supplier_id: '' };
+  const left = (errors, change) => stillWrong({ 0: errors, 2: [PICK] }, [row, row, row], [{ ...row, ...change }, row, row]);
+  const levels = 'fill_level must be at least low_level';
+  assert.deepEqual(left([PICK, levels], { location_id: '1', category_id: '2' }), { 0: [levels], 2: [PICK] });
+  assert.deepEqual(left([PICK], { location_id: '1', category_id: '2' }), { 2: [PICK] });
+  assert.deepEqual(left([PICK], { location_id: '1' }), { 0: [PICK], 2: [PICK] }, 'one of the two is still missing');
+  assert.deepEqual(left([levels, 'name is required'], { low_level: '1' }), { 0: ['name is required'], 2: [PICK] });
+  const site = 'location_id is required and must reference an active site';
+  assert.deepEqual([left([site], { location_id: '1' }), left([site], { supplier_id: '1' })], [{ 2: [PICK] }, { 0: [site], 2: [PICK] }]);
+  assert.deepEqual(stillWrong({ 0: [PICK], 1: [PICK] }, [row, row], [row, row].map((r) => ({ ...r, location_id: '1', category_id: '2' }))), {});
 });
 
 test('a file that is downloaded can be opened, whatever characters a name has', async () => {

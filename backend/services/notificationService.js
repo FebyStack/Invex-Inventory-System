@@ -154,6 +154,8 @@ async function scanExpiring(daysAhead = 7) {
 
 // ── Email composition ───────────────────────────────────────────────────
 
+const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 function composeDigest(items) {
   const groupBy = (list, key) => list.reduce((acc, x) => {
     const k = key(x);
@@ -165,8 +167,8 @@ function composeDigest(items) {
   const heading = (label, count) =>
     `<h3 style="font:500 14px/1.4 sans-serif;color:#0a0a0b;margin:18px 0 8px;">${label} <span style="color:#888;font-weight:400;">(${count})</span></h3>`;
   const rowFor = (i) =>
-    `<tr><td style="padding:6px 12px 6px 0;font:13px/1.5 sans-serif;color:#0a0a0b;">${i.title}</td>` +
-    `<td style="padding:6px 0;font:12px/1.5 sans-serif;color:#555;">${i.body}</td></tr>`;
+    `<tr><td style="padding:6px 12px 6px 0;font:13px/1.5 sans-serif;color:#0a0a0b;">${escapeHtml(i.title)}</td>` +
+    `<td style="padding:6px 0;font:12px/1.5 sans-serif;color:#555;">${escapeHtml(i.body)}</td></tr>`;
 
   let html = `<div style="font:14px/1.5 sans-serif;color:#0a0a0b;">` +
     `<p>The Invex inventory scanner flagged the following issues:</p>`;
@@ -209,6 +211,10 @@ async function scan({ silent = false } = {}) {
       console.error('[notifications] upsert failed for', n.dedup_key, err.message);
     }
   }
+
+  // Restocked items and used-up batches leave the bell, and alert again if the problem returns.
+  const cleared = await notificationModel.resolveMissing(findings.map((n) => n.dedup_key));
+  if (cleared.length > 0) realtimeService.broadcast({ type: 'notification:read', data: { ids: cleared } });
 
   // Push new notifications to every connected bell so it lights up
   // immediately instead of waiting for the next poll.
@@ -297,4 +303,4 @@ function stop() {
   }
 }
 
-module.exports = { runScan, requestScan, start, stop };
+module.exports = { runScan, requestScan, start, stop, composeDigest };

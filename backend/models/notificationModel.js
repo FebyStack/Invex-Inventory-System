@@ -26,6 +26,27 @@ async function upsertNotification(n) {
   return { row, created: row.inserted === true };
 }
 
+/**
+ * Close every alert whose problem is gone (`activeKeys` = the dedup keys the scan just found): it leaves the bell, the
+ * row stays as history, and its dedup_key is freed so the same problem coming back is a new alert.
+ * Returns the ids that were still unread.
+ */
+async function resolveMissing(activeKeys) {
+  const result = await query(
+    `WITH gone AS (
+       SELECT id, is_read FROM invex.notifications
+        WHERE dedup_key <> ALL($1::text[]) AND dedup_key NOT LIKE 'resolved:%'
+          FOR UPDATE
+     )
+     UPDATE invex.notifications n
+        SET is_read = TRUE, dedup_key = 'resolved:' || n.id, updated_at = CURRENT_TIMESTAMP
+       FROM gone WHERE n.id = gone.id
+     RETURNING n.id, gone.is_read AS was_read`,
+    [activeKeys]
+  );
+  return result.rows.filter((r) => !r.was_read).map((r) => r.id);
+}
+
 async function listActive(limit = 50) {
   const result = await query(
     `SELECT id, type, severity, dedup_key, title, body, link, is_read,
@@ -74,6 +95,7 @@ async function getAdminEmails() {
 
 module.exports = {
   upsertNotification,
+  resolveMissing,
   listActive,
   markRead,
   markAllRead,

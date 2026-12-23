@@ -7,6 +7,7 @@ const { scopeLocation } = require('../src/utils/locationScope');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { callProcedure, call } = require('../src/utils/callProcedure');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
+const notificationService = require('../services/notificationService');
 
 // Reason code recorded when stock is edited from the Products page. Created on first use so a
 // fresh install doesn't fail.
@@ -179,6 +180,7 @@ exports.createProduct = async (req, res, next) => {
       initial_quantity: initQty,
     }, locationId);
 
+    notificationService.requestScan();
     return res.status(201).json({ success: true, data: product });
   } catch (err) {
     // Handle unique constraint violation (duplicate SKU)
@@ -268,6 +270,7 @@ exports.updateProduct = async (req, res, next) => {
       updatedFields: Object.keys(req.body),
     });
 
+    notificationService.requestScan();
     return res.json({ success: true, data: updated });
   } catch (err) {
     if (err.code === '23505') {
@@ -298,6 +301,7 @@ exports.deleteProduct = async (req, res, next) => {
     // Log activity (fire-and-forget)
     void logActivity(req.user.id, 'DELETE_PRODUCT', 'products', Number(req.params.id));
 
+    notificationService.requestScan();
     return res.json({ success: true, message: 'Product deleted successfully.' });
   } catch (err) {
     return next(err);
@@ -403,6 +407,7 @@ exports.setStock = async (req, res, next) => {
       delta,
       location_id: locationId,
     }, locationId);
+    notificationService.requestScan();
 
     return res.json({
       success: true,
@@ -514,6 +519,7 @@ exports.adjustStock = async (req, res, next) => {
         via: 'products-page',
         applied,
       });
+      notificationService.requestScan();
     }
 
     return res.json({ success: true, data: { product_id: productId, applied } });

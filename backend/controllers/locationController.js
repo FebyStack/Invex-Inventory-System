@@ -5,6 +5,7 @@ const stockModel = require('../src/models/stockModel');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction } = require('../src/utils/transaction');
 const { call } = require('../src/utils/callProcedure');
+const notificationService = require('../services/notificationService');
 
 const normalizeLocationType = (type) => {
   if (type === undefined || type === null) return type;
@@ -227,6 +228,7 @@ exports.importStock = async (req, res, next) => {
       total_units: total,
       location_count: valid.length
     });
+    notificationService.requestScan();
 
     return res.status(201).json({
       success: true,

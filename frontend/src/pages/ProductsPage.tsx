@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { apiJson } from '@/lib/api';
+import { apiJson, newSubmitKey } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { getUser, isAdminTier, isSuperAdmin } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -194,9 +194,9 @@ export default function ProductsPage() {
         {products.data?.length === 0 && <div style={stateText}>No products found.</div>}
 
         {editing && <ProductDialog product={editing === 'new' ? null : editing} refs={refs.data ?? NO_REFS}
-          onClose={() => setEditing(null)} onSaved={() => { setEditing(null); products.reload(); }} />}
+          onClose={() => { setEditing(null); products.reload(); }} onSaved={() => { setEditing(null); products.reload(); }} />}
         {adjusting && <StockDialog product={adjusting} locations={refs.data?.locations ?? []}
-          onClose={() => setAdjusting(null)} onSaved={() => { setAdjusting(null); products.reload(); }} />}
+          onClose={() => { setAdjusting(null); products.reload(); }} onSaved={() => { setAdjusting(null); products.reload(); }} />}
         {deleting && <ConfirmDialog title="Delete product" text={`Are you sure you want to delete ${deleting.name}?`} confirmLabel="Delete" danger
           onConfirm={() => apiJson(`/products/${deleting.id}`, { method: 'DELETE' }).then(() => { toast(`Product “${deleting.name}” deleted`); products.reload(); })} onClose={() => setDeleting(null)} />}
       </section>
@@ -230,6 +230,7 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
   const [unitOpen, setUnitOpen] = useState(false);
   const [unitActive, setUnitActive] = useState(0);
   const [error, setError] = useState('');
+  const [submitKey] = useState(newSubmitKey);
   const [saving, setSaving] = useState(false);
 
   const q = unitText.trim().toLowerCase();
@@ -287,7 +288,7 @@ function ProductDialog({ product, refs, onClose, onSaved }: { product: Product |
     if (!product) Object.assign(body, { location_id: first, initial_quantity: parseInt(f.initial_quantity, 10) || 0 });
     setSaving(true);
     try {
-      await apiJson(product ? `/products/${product.id}` : '/products', { method: product ? 'PUT' : 'POST', body: JSON.stringify(body) });
+      await apiJson(product ? `/products/${product.id}` : '/products', { method: product ? 'PUT' : 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify(body) });
       toast(`Product “${f.name}” ${product ? 'updated' : 'added'}`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save the product.'); setSaving(false); }
@@ -434,6 +435,7 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
   const [newLoc, setNewLoc] = useState('');
   const [newQty, setNewQty] = useState('');
   const [error, setError] = useState('');
+  const [submitKey] = useState(newSubmitKey);
   const [saving, setSaving] = useState(false);
 
   // Only locations holding stock get a row; drained or never-stocked locations are offered under "Add to another location".
@@ -469,7 +471,7 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
     if (changes.length === 0) return onClose();
     setSaving(true);
     try {
-      await apiJson(`/products/${product.id}/adjust-stock`, { method: 'POST', body: JSON.stringify({ changes }) });
+      await apiJson(`/products/${product.id}/adjust-stock`, { method: 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify({ changes }) });
       toast(`Stock updated for “${product.name}”`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save changes.'); setSaving(false); }

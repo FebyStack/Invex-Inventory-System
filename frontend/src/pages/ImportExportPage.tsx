@@ -1,5 +1,5 @@
 import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
-import { apiJson } from '@/lib/api';
+import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { isSuperAdmin } from '@/lib/session';
 import { ErrorText, DiscardBar } from '@/components/Modal';
@@ -212,6 +212,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
   const [bulk, setBulk] = useState({ location_id: '', category_id: '', supplier_id: '' });
   const [error, setError] = useState('');
+  const [submitKey] = useState(newSubmitKey);
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState(false); // "Discard your changes?" after Cancel on edited rows
 
@@ -243,7 +244,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
       location_id: id(r.location_id), category_id: id(r.category_id), supplier_id: id(r.supplier_id),
     }));
     try {
-      const res = await apiJson<any>('/import/products/commit', { method: 'POST', body: JSON.stringify({ rows: payload }) });
+      const res = await apiJson<any>('/import/products/commit', { method: 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify({ rows: payload }) });
       onImported(res.message);
     } catch (e: any) {
       // The server numbers rows from 1.

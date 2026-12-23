@@ -1,3 +1,4 @@
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { pool, actor, SET_ACTOR } = require('../config/db');
 
 /**
@@ -14,6 +15,24 @@ class HttpError extends Error {
   }
 }
 
+/** The keyed submission this request carries: { userId, key, hash, saved } (set by backend/middleware/submitOnce.js). */
+const submission = new AsyncLocalStorage();
+
+/**
+ * Claim the submission's key inside its transaction. A repeat sent at the same moment waits on the primary key until
+ * the first one commits (then it is a duplicate) or rolls back (then it goes ahead).
+ */
+const claimSubmission = async (client, { userId, key, hash }) => {
+  const claimed = await client.query(
+    'INSERT INTO invex.submissions (user_id, key, request_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [userId, key, hash]);
+  if (claimed.rowCount === 1) return;
+  const { rows: [first] } = await client.query(
+    'SELECT request_hash FROM invex.submissions WHERE user_id = $1 AND key = $2', [userId, key]);
+  if (first.request_hash === hash) throw new HttpError(200, 'Already saved.', { success: true, duplicate: true });
+  throw new HttpError(409, 'Your first try was already saved, so this change was not. Close this form and check the records.',
+    { code: 'ALREADY_SAVED' });
+};
+
 /**
  * Run `work(client)` in one database transaction. This is the only place that issues BEGIN / COMMIT / ROLLBACK:
  *
@@ -28,14 +47,17 @@ class HttpError extends Error {
  */
 const withTransaction = async (work) => {
   const client = await pool.connect();
+  const sent = submission.getStore();
   let rollbackError;
   try {
     await client.query('BEGIN');
     // The signed-in user becomes the author of every audit row this transaction writes.
     const userId = actor.getStore();
     if (userId != null) await client.query(SET_ACTOR, [String(userId)]);
+    if (sent && !sent.saved) await claimSubmission(client, sent);
     const result = await work(client);
     await client.query('COMMIT');
+    if (sent) sent.saved = true;
     return result;
   } catch (err) {
     try {
@@ -50,4 +72,4 @@ const withTransaction = async (work) => {
   }
 };
 
-module.exports = { withTransaction, HttpError };
+module.exports = { withTransaction, HttpError, submission };

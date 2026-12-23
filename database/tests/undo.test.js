@@ -209,6 +209,19 @@ test('taken before the product kept lots: what comes back waits for its date', a
   await nodrift();
 });
 
+test('stock that changed while a product kept no lots: with lots again they add up, also after an undo', async () => {
+  const track = async (id, on) => assert.equal((await t.call(admin, 'PUT', `/products/${id}`, { track_expiry: on })).status, 200);
+  const lots = async (id) => (await state(id)).lots.map((l) => [l.batch_no, l.quantity]);
+  const id = await product([['LATE', 90, 4], ['SOON', 10, 5]]);
+  await track(id, false);
+  const down = await adjust({ product_id: id, adjustment_type: 'DECREASE', quantity_change: 6 });
+  await track(id, true);
+  assert.deepEqual(await lots(id), [['LATE', 3]]);
+  await undone(down, admin);
+  assert.deepEqual(await lots(id), [['LATE', 3], ['No date', 6]]);
+  assert.deepEqual(await rows('SELECT * FROM invex.vw_batch_drift'), []);
+});
+
 test('what was short was never taken, so it does not come back', async () => {
   const id = await product([['A', 10, 3]]);
   const before = await state(id);

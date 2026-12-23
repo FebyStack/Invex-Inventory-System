@@ -238,6 +238,21 @@ test('undo when the lot of the box came, or got its date, after pieces were take
   assert.deepEqual(await rows('SELECT * FROM invex.vw_batch_drift'), []);
 });
 
+test('undo when the box was empty at the moment its lot got a date: the pieces are where the box is', async () => {
+  const id = await product({ tracked: false });
+  await setStock(db, id, ids.storeA, 15);
+  const [box] = await make(id, { pieces: 10, lot: undefined, expiry: undefined, in_stock: { location_id: ids.storeA } });
+  const some = saved(await take(box, 4));
+  assert.equal((await t.call(token.admin, 'PUT', `/products/${id}`, { track_expiry: true })).status, 200);
+  saved(await take(box, 6));
+  const [{ id: lot }] = await rows('SELECT id FROM invex.product_batches WHERE product_id = $1', [id]);
+  assert.equal((await t.call(token.admin, 'PUT', `/batches/${lot}/expiry`, { expiry_date: GOOD, reason: 'Read on the box' })).status, 200);
+  saved(await send('stock_out', { reason: 'used', items: [{ product_id: id, quantity: 5 }] }));
+  assert.equal((await undo(some)).status, 200);
+  assert.deepEqual([await lots(id), await left(box)], [[`4 EXP ${GOOD}`], ['in_stock', 4]]);
+  saved(await take(box, 4));
+});
+
 test('undo of a record with a box that never came in: the box stays as it was', async () => {
   const id = await product();
   await setStock(db, id, ids.storeA, 10);

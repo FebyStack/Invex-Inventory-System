@@ -130,7 +130,7 @@ const movesOf = async (client, { source, row_id, id }) => (await client.query(so
                  ELSE jsonb_build_array(jsonb_build_object('batch_id', COALESCE(now.id, i.batch_id), 'quantity', CASE o.order_type WHEN 'IN' THEN i.quantity ELSE -i.quantity END)) END AS lots
        FROM invex.orders o JOIN invex.order_items i ON i.order_id = o.id
        LEFT JOIN invex.product_batches l ON l.id = i.batch_id
-       LEFT JOIN invex.box_labels b ON b.id = i.label_id AND b.status = 'in_stock' AND o.order_type = 'OUT' AND l.expiry_date IS NULL
+       LEFT JOIN invex.box_labels b ON b.id = i.label_id AND b.status IN ('in_stock', 'empty') AND o.order_type = 'OUT' AND l.expiry_date IS NULL
        LEFT JOIN invex.product_batches now ON now.id = b.batch_id AND now.location_id = o.source_location_id AND NOT now.is_deleted
       WHERE o.id = $1 AND i.quantity > 0 ORDER BY i.id`
   : `SELECT adjustment_type AS type, product_id, batch_id, quantity_change AS quantity, lots FROM invex.stock_adjustments

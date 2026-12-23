@@ -497,7 +497,8 @@ $$;
 -- ---------------------------------------------------------------- pieces in no lot
 
 -- Puts the pieces of tracked products that are in no lot into the lot without a date of their site, with the boxes they are
--- in and the write-offs that wait for them. One product, or all of them.
+-- in and the write-offs that wait for them. One product, or all of them. For one product also the other way: where its lots
+-- hold more than the stock, because that went down while it kept no lots, the rest comes off what expires first.
 CREATE OR REPLACE FUNCTION invex.fn_undated_lots(p_product_id INTEGER DEFAULT NULL)
 RETURNS VOID
 LANGUAGE plpgsql AS $$
@@ -507,6 +508,9 @@ DECLARE
 BEGIN
     PERFORM 1 FROM invex.product_stock ps
       WHERE p_product_id IS NULL OR ps.product_id = p_product_id ORDER BY ps.product_id, ps.location_id FOR UPDATE;
+    PERFORM invex.fn_batches_take(d.product_id, d.location_id, (d.batch_total - d.stock)::INTEGER, NULL, TRUE)
+       FROM invex.vw_batch_drift d
+      WHERE d.batch_total > d.stock AND d.product_id = p_product_id;
     FOR r IN
         SELECT d.product_id, d.location_id, d.stock - d.batch_total AS loose
           FROM invex.vw_batch_drift d

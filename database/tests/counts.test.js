@@ -57,7 +57,7 @@ test('several products in one record are each looked at by themselves', async ()
 
 test('what cannot be read is refused', async () => {
   const p = await k.product(20);
-  for (const counted of [undefined, null, '', '18', -1, 1.5, 100_001, true]) k.refused(await k.count([[p, counted]]), 'INVALID_RECORD', { item: 0 });
+  for (const counted of [undefined, null, '', '18', -1, 1.5, 2_147_483_648, true]) k.refused(await k.count([[p, counted]]), 'INVALID_RECORD', { item: 0 });
   k.refused(await k.count([]), 'INVALID_RECORD');
   k.refused(await k.count([[p, 1], [p, 2]]), 'INVALID_RECORD', { item: 1 });
   k.refused(await k.count([[p, 1, { as_used: 'yes' }]]), 'INVALID_RECORD', { item: 0 });
@@ -360,6 +360,15 @@ test('the history: everybody their own site, with what was expected', async () =
   assert.equal((await k.t.call(null, 'GET', '/counts')).status, 401);
   await k.undo('a', r.record.undo);
   assert.deepEqual([(await list('a')).data[0].status, (await list('a')).data[0].undo], ['undone', null]);
+});
+
+test('what is in stock can be counted, however many there are', async () => {
+  const p = await k.product(105_000);
+  assert.equal(k.short(await k.count([[p, 104_998]])), 'corrected 104998 of 105000');
+  assert.equal(k.short(await k.count([[p, 2_147_483_647]])), 'waiting 2147483647 of 104998');
+  await k.right(p, 104_998);
+  const r = await k.count([[p, 2_147_483_648]]);
+  assert.deepEqual([r.status, r.message], ['refused', 'Enter how many you counted: a whole number from 0 to 2,147,483,647.']);
 });
 
 test('counts are in Records and in the movements of the product', async () => {

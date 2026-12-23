@@ -1,19 +1,16 @@
 const { HttpError } = require('../../src/utils/transaction');
 const { toId } = require('../../src/utils/ids');
+const { MAX_INT } = require('../../src/utils/input');
 const countModel = require('../../models/countModel');
 const countService = require('../countService');
-const { MAX_QUANTITY, invalid, readItems, openStock, openLabels, readCodes } = require('./stock');
-
-// Up to this many pieces, and up to this part of what was expected, a difference is corrected at once.
-const SMALL = { pieces: 5, part: 10 };
-const isSmall = ({ difference, expected }) => Math.abs(difference) <= SMALL.pieces && Math.abs(difference) * SMALL.part <= expected;
+const { invalid, readItems, openStock, openLabels, readCodes } = require('./stock');
 
 /** Each product once, with how many there are: 0 is a number too. */
 function validate(data) {
   const list = Array.isArray(data?.items) ? data.items.map((raw) => ({ ...raw, quantity: 1, lot: null, pack_size: null })) : [];
   const seen = new Set();
   return { items: readItems({ items: list }, ({ product_id, counted, as_used }, item) => {
-    if (!Number.isInteger(counted) || counted < 0 || counted > MAX_QUANTITY) throw invalid('Enter how many you counted: a whole number from 0 to 100,000.', item);
+    if (!Number.isInteger(counted) || counted < 0 || counted > MAX_INT) throw invalid(`Enter how many you counted: a whole number from 0 to ${MAX_INT.toLocaleString('en-US')}.`, item);
     if (typeof (as_used ?? false) !== 'boolean') throw invalid('Whether the pieces were used must be true or false.', item);
     if (seen.has(toId(product_id))) throw invalid('This product is on the list twice.', item);
     seen.add(toId(product_id));
@@ -38,7 +35,7 @@ async function apply(client, { user, record, mode, approver }) {
       ...had, product_id, location_id, made_at, counted, as_used, submission_id: record.id, counted_by: user.id, device_id: user.device?.id });
     const { id, expected, difference } = count;
     // An admin who counts is the one who would look at it. Who applies the count of somebody else has not counted.
-    if (difference && on_hand + difference >= 0 && (isSmall(count) || (approver && user.id === approver))) {
+    if (difference && on_hand + difference >= 0 && (countService.isSmall(count) || (approver && user.id === approver))) {
       count = await countService.correct(client, count, user, { mode, status: 'corrected' });
     } else if (difference) {
       count = await countModel.update(client, id, { status: 'waiting' });

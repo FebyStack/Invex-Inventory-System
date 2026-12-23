@@ -574,8 +574,9 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   - **A count is blind, not secret:** people who count see no finished stock figure of a product that is still to be counted, and no
     number that gives it in one step. `countBlind.test.js` walks every route; a new field of a record, refusal or review is hidden until
     `countModel.js` names it. Adding up movements stays possible.
-  - **What changes the stock of an earlier moment** (late records, undo, decisions) goes through `countService.around()`, or a later count is
-    applied twice.
+  - **What changes the stock of an earlier moment** (late records, undo, decisions, also refusing a write-off) goes through
+    `countService.around()`, or a later count is applied twice, or is right about pieces that never left and nobody is told.
+  - **Pieces come in only with a movement.** Also those of an import and the first stock of a new product (`deliver` in `records/stock.js`).
   - 026 is **not applied on Supabase**. It goes first, then the code: the older code works with it. After 025, by whoever owns the
     database: `psql -v ON_ERROR_STOP=1 -d "<connection string>" -f database/migrations/026_counts.sql`. When one of 021 to 025 runs
     again later, 026 has to run again after it.

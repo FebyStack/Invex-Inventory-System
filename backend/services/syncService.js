@@ -442,7 +442,8 @@ const withDates = (raw, dates = []) => {
 
 /**
  * An admin decides a review; `pack_size` corrects the number of a `pack_size` review, `dates` see withDates, `override_reason`: why one
- * person may send and receive a transfer. Returns what an applied record did, or undefined.
+ * person may send and receive a transfer. Returns what an applied record did, the `correction` of an approved count, `counts` that say
+ * something else now that pieces stay or a delivery is undone (countService.around), or undefined.
  */
 async function decide(id, { action, note, override_reason, pack_size, dates }, user) {
   const result = await withTransaction(async (client) => {
@@ -460,13 +461,22 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
       if (!barcode) throw new HttpError(409, 'This barcode is no longer on the product. Mark it as checked.', { code: 'BARCODE_GONE' });
       if (barcode.pack_size !== pack_size) await barcodeModel.setPackSize(client, barcode.id, pack_size);
     }
+    let applied;
     if (review.kind === 'count_difference') {
-      if (action === 'approve') return { correction: await countService.approve(client, review, user, note) };
-      await countModel.drop(client, review.details.count_id, 'refused');
+      if (action === 'approve') return countService.approve(client, review, user, note);
+      applied = { counts: await countService.refuse(client, review, user) };
     }
     if (action === 'approve') return void await writeOff(client, review, user.id, { note });
-    if (review.kind === 'separate_delivery' && action === 'refuse') await undoIn(client, user, 'stock_in', String(review.order_id), note);
-    let applied;
+    // Pieces that stay after all, and counts since that left them out.
+    if (review.kind === 'write_off') {
+      const { counts } = await countService.around(client, { user, location_id: review.location_id, ids: [review.product_id], made_at: review.made_at },
+        () => reviewModel.decide(client, id, { status, user_id: user.id, note }));
+      return { counts };
+    }
+    if (review.kind === 'separate_delivery' && action === 'refuse') {
+      const { counts } = await undoIn(client, user, 'stock_in', String(review.order_id), note);
+      applied = { counts };
+    }
     if (action === 'apply') {
       const raw = review.details.record && typeof review.details.record === 'object' ? review.details.record : {};
       applied = await apply(client, {
@@ -483,7 +493,7 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
   });
   void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size, ...(dates?.length && { dates }) });
   if (action !== 'checked') notificationService.requestScan();
-  if (!result || result.correction) return result;
+  if (!result?.record) return result;
   const { after, record, reviews, left_out, back, maker } = result;
   if (after) {
     const [who, what, table, recordId, details] = after.log;

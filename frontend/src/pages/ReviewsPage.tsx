@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { apiJson, REVIEWS_EVENT } from '@/lib/api';
 import { codeText } from '@/lib/barcode';
 import { fmtDate, fmtDateTime, fmtDay, humanize } from '@/lib/format';
-import { amountOf, backText, canApply, countOffText, countsText, doneText, maker, refuseCountText, REVIEW_KIND, type CountAfter } from '@/lib/records';
+import { amountOf, backText, canApply, countedTwiceText, countOffText, countsText, doneText, maker, refuseCountText, REVIEW_KIND, type CountAfter } from '@/lib/records';
 import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
@@ -71,6 +71,7 @@ function sentence(r: Review) {
     case 'count_difference': return countOffText(who, r);
     case 'count_changed': return d.counted === null ? `${who} counted this product. A record from before the count changed what Invex expected.`
       : `${who} counted ${d.counted}. Invex expected ${d.was.expected} then. A record from before the count was added, refused or undone later, so it is ${d.expected} now. The correction of the count was changed with it. Check that nothing was recorded twice.`;
+    case 'counted_twice': return countedTwiceText(who, d);
     case 'separate_delivery': return `${who} recorded this delivery while a transfer with the same product was on its way${d.transfers?.length ? ` from ${[...new Set(d.transfers.map((t: any) => t.from.name))].join(' and ')}` : ''}. Make sure it is not counted twice.${r.note ? '' : ' No reason was given.'}`;
     case 'held': return `${d.partly ? `These items of a record of ${who} are not saved yet` : `A record of ${who} was not applied`}${d.sent_by_name ? `, sent by ${d.sent_by_name}` : ''}. ${d.partly ? 'The rest is saved.' : d.items?.some((i: any) => i.code) ? '' : d.message ?? ''}`;
     default: return `${who} made a record that needs a look.`;
@@ -99,7 +100,7 @@ const WHAT_NOW: Record<string, string> = {
 };
 
 /** What a count settles. */
-const TO_COUNT = new Set(['short', 'transfer_difference', 'pack_size']);
+const TO_COUNT = new Set(['short', 'transfer_difference', 'pack_size', 'counted_twice']);
 const countAgain = (r: Review, what: string) => r.product_id && r.location_id && <CountLink product={r.product_id} site={r.location_id} label={`${r.product_name} at ${r.location_name}`}>{what}</CountLink>;
 
 export default function ReviewsPage() {
@@ -198,7 +199,7 @@ export default function ReviewsPage() {
               {applies && r.comes_back && <p>If you apply this, {r.comes_back.join(' and ')} {r.comes_back.length === 1 ? 'is back in Products, because there are pieces of it' : 'are back in Products, because there are pieces of them'}.</p>}
               {r.details?.back && <p>{backText(r.details.back)}</p>}
               <p className="sub">{[r.location_name, r.device, r.sku, r.label_code && `Label ${r.label_code}`, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>
-              {(r.kind === 'count_difference' || r.kind === 'count_changed') && r.status === 'waiting' && can('reviews.decide') && r.product_id && r.location_id && <RecentMovements product={r.product_id} site={r.location_id} />}
+              {['count_difference', 'count_changed', 'counted_twice'].includes(r.kind) && r.status === 'waiting' && can('reviews.decide') && r.product_id && r.location_id && <RecentMovements product={r.product_id} site={r.location_id} />}
               {about.map((id) => <p key={id}><Link to={`/transfers/${id}`} className="link">See transfer {id}</Link></p>)}
               {r.status !== 'waiting' && <p className="sub">{humanize(r.status)} by {r.decided_by_name ?? 'someone'} on {fmtDateTime(r.decided_at)}{r.decision_note && `: ${r.decision_note}`}</p>}
               {failed?.id === r.id && <ErrorText message={failed.text} />}

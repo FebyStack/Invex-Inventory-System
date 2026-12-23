@@ -111,7 +111,7 @@ test('the accuracy of the counts: never 100% with one that was off, and no numbe
 });
 
 test('every kind of review the server makes has a name on the page', () => {
-  for (const kind of ['short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held', 'person', 'no_barcode', 'label_used', 'other_product', 'pack_size', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed']) {
+  for (const kind of ['short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held', 'person', 'no_barcode', 'label_used', 'other_product', 'pack_size', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed', 'counted_twice']) {
     assert.ok(app.REVIEW_KIND[kind], kind);
   }
 });

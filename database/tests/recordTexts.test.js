@@ -109,6 +109,11 @@ test('a count that waits: what was found, why it waits and what the stock is unt
   const review = (details, more) => ({ quantity: Math.abs(details.difference), status: 'waiting', details: { counted: 495, expected: 500, difference: -5, reported: 0, as_used: false, week: null, ...details }, ...more });
   const plain = 'Ana counted 495. Invex expected 500: 5 fewer. If you approve it, 5 pieces are taken off. Until then the stock stays as it is.';
   assert.equal(texts.countOffText('Ana', review({ difference: -5 })), plain);
+  const twice = [{ counted: 60, expected: 100, counted_by: 'Ben', device: null, made_at: '2026-06-02T01:00:00Z', taken_back_at: '2026-06-02T01:02:00Z' }];
+  const before = /^Ben counted 60 on .+, when Invex expected 100, and took it back on .+\. /;
+  assert.match(texts.countOffText('Ana', review({ difference: -5, twice })), new RegExp(`${before.source}Then Ana counted 495\\. Invex expected 500: 5 fewer`));
+  assert.match(texts.countedTwiceText('Ana', { counted: 100, expected: 100, twice }), new RegExp(`${before.source}Then Ana counted 100, and Invex expected 100\\.`));
+  assert.match(texts.countedTwiceText('Ana', { twice }), new RegExp(`${before.source}Nobody counted it again by the end of the next day\\. Count this item\\.$`));
   assert.equal(texts.countOffText('Ana', review({ difference: -5, week: -12 })), plain.replace('5 fewer.', '5 fewer. With the counts of the last 7 days: 12 fewer.'));
   assert.equal(texts.countOffText('Ana', review({ difference: -5, week: -12 }, { status: 'approved' })), 'Ana counted 495. Invex expected 500: 5 fewer. With the counts of the last 7 days: 12 fewer.');
   assert.match(texts.countOffText('Ana', review({ counted: 60, expected: 50, difference: 10, reported: 50 })), /expected 50, without 50 that wait to be written off: 10 more\. If you approve it, 10 pieces are added\./);

@@ -161,6 +161,7 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
   const odd = [...(unconfirmed ? [{ kind: 'person', details: unconfirmed }] : []), ...(clock ? [{ kind: 'clock', ...clock }] : [])];
   for (const review of [...done.reviews, ...odd]) {
     const aboutBarcode = review.kind === 'pack_size'; // the record itself is right
+    const forAdmins = review.kind === 'counted_twice'; // nobody else hears of it
     if (aboutBarcode && can(user.role, 'products.edit')) continue;
     const row = await reviewModel.insert(client, {
       note: record.data.note, ...review, order_id: order?.id, transfer_id: transfer?.id, submission_id: key, location_id: record.location_id,
@@ -169,7 +170,7 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
     if (review.kind === 'count_difference') await countModel.update(client, review.details.count_id, { review_id: row.id });
     // Of an admin themselves they left when it was made, also when that arrives late: a count since then did not see them.
     if (approver && review.kind === 'write_off') await writeOff(client, row, approver, { at: user.id === approver ? made_at : null });
-    else if (!aboutBarcode) waiting.add(review.kind);
+    else if (!aboutBarcode && !forAdmins) waiting.add(review.kind);
   }
   if (left_out.length) {
     const rest = { ...raw, data: { ...raw.data, items: left_out.map(({ item }) => raw.data.items[item]) } };

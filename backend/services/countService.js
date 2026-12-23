@@ -9,7 +9,8 @@ const { putBack } = require('./putBack');
 const { openStock, pieces, movePieces, saveOrder } = require('./records/stock');
 const { take, leaveOutReported } = require('./records/stockOut');
 const { can } = require('../src/utils/capabilities');
-const { HttpError } = require('../src/utils/transaction');
+const { withTransaction, HttpError } = require('../src/utils/transaction');
+const stockModel = require('../src/models/stockModel');
 
 // Up to this many pieces, and up to this part of what was expected, a difference is corrected at once. The database has the same limit
 // for a count between the stock with the pieces that wait to be written off and without them (fn_count_expected, migration 028).
@@ -26,8 +27,15 @@ async function addUp(client, count) {
   return { small: isSmall({ ...count, difference: week ?? count.difference }), week };
 }
 
+/** Tells an admin, and nobody else, that staff took counts of this product back (`twice`, countModel.takenBack) before this one. It stops nothing. */
+const countedTwice = ({ id, product_id, counted, expected, difference }, twice) => (
+  { kind: 'counted_twice', product_id, quantity: Math.abs(difference) || null, details: { count_id: id, counted, expected, difference, twice } });
+
 /** What POST /api/records/:kind/:id/undo takes a count back with, or null. */
 const undoOf = ({ id, status, order_id, adjustment_id }) => (status === 'waiting' ? { kind: 'count', id: String(id) } : order_id ? { kind: 'stock_out', id: String(order_id) } : adjustment_id ? { kind: 'correction', id: String(adjustment_id) } : null);
+
+/** Whose a review about this count is. */
+const ofCount = ({ location_id, product_id, submission_id, counted_by, device_id, made_at }) => ({ location_id, product_id, submission_id, user_id: counted_by, device_id, made_at });
 
 /** The correction of a count, as recordModel knows it. */
 const correctionOf = ({ order_id, adjustment_id }) => (order_id ? { source: 'orders', row_id: order_id } : adjustment_id ? { source: 'stock_adjustments', row_id: adjustment_id } : null);
@@ -132,6 +140,7 @@ async function compareAgain(client, count, { stock, reported, given, user, asks 
     else {
       await countModel.update(client, count.id, { status: 'matched' });
       await reviewModel.decide(client, count.review_id, { status: 'checked', user_id: user.id, note: 'Records from before this count explain the difference.' });
+      if (count.twice) await reviewModel.insert(client, { ...ofCount(count), ...countedTwice(now, count.twice) });
     }
     return false;
   }
@@ -150,8 +159,7 @@ async function compareAgain(client, count, { stock, reported, given, user, asks 
   if (waits) {
     await reviewModel.countWaits(client, count.id, user.id);
     const { id: review_id } = await reviewModel.insert(client, {
-      kind: 'count_difference', location_id: count.location_id, product_id: count.product_id, submission_id: count.submission_id, quantity: Math.abs(difference),
-      user_id: count.counted_by, device_id: count.device_id, made_at: count.made_at,
+      ...ofCount(count), kind: 'count_difference', quantity: Math.abs(difference),
       details: { count_id: count.id, counted, expected, difference, reported: stock - expected, as_used: count.as_used, week, was: { ...was, ...(count.approved_by && { approved: true }) } },
     });
     await countModel.update(client, count.id, { review_id });
@@ -229,4 +237,16 @@ async function refuse(client, { product_id, location_id, details }, user) {
   return countModel.different(client, await settle(client, user, location_id, [product_id]));
 }
 
-module.exports = { isSmall, addUp, around, approve, refuse, correct, undoOf };
+/** A count that was far off, taken back by staff and not made again by the end of the next day, comes to To review by itself. */
+async function tellForgotten() {
+  for (const one of await countModel.forgotten()) {
+    await withTransaction(async (client) => {
+      await stockModel.lockStock(client, [one.product_id], [one.location_id]);
+      if (!(await countModel.forgotten(client)).some((left) => left.product_id === one.product_id && left.location_id === one.location_id)) return;
+      const twice = await countModel.takenBack(client, one.product_id, one.location_id);
+      await reviewModel.insert(client, { ...ofCount(await countModel.get(client, twice.at(-1).count_id)), kind: 'counted_twice', details: { twice } });
+    });
+  }
+}
+
+module.exports = { isSmall, addUp, countedTwice, tellForgotten, around, approve, refuse, correct, undoOf };

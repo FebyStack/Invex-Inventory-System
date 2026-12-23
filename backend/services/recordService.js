@@ -82,7 +82,7 @@ async function undoIn(client, user, kind, id, why) {
   await productModel.lockIfDeleted(client, ids);
   const { counts } = await countService.around(client, { user, location_id: found.location_id, ids, made_at: found.made_at }, async () => {
     await recordModel.markUndone(client, found, user.id, why);
-    await countModel.markUndone(client, found);
+    await countModel.markUndone(client, found, !can(user.role, 'reviews.decide'));
     await putBack(client, found, moves);
     if (kind === 'stock_in') await restockModel.giveBack(client, found.row_id);
     if (boxes.length && kind !== 'stock_in') await labelModel.putBack(client, boxes, found.location_id);

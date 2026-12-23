@@ -35,6 +35,11 @@ async function choose(locationId) {
   });
 }
 
+// What site $1 counts today: { product_id, count_id }. A product with a count that was taken back is counted again, whatever was chosen.
+const TASKS = `(SELECT t.product_id, CASE WHEN o.product_id IS NULL THEN t.count_id END AS count_id FROM invex.count_tasks t
+                  LEFT JOIN invex.open_counts o ON o.product_id = t.product_id AND o.location_id = t.location_id WHERE t.location_id = $1 AND t.day = ${TODAY}
+                UNION SELECT product_id, NULL FROM invex.open_counts WHERE location_id = $1)`;
+
 /** What a site counts today: { day, items }, without any number. */
 async function today(locationId) {
   await choose(locationId);
@@ -42,9 +47,9 @@ async function today(locationId) {
   const { rows: items } = await query(
     `SELECT p.id AS product_id, invex.fn_product_label(p.name, p.strength) AS name, p.sku, p.unit_of_measure, p.is_controlled, photo.version AS photo_version,
             c.id IS NOT NULL AS done, c.status, CASE WHEN c.id IS NOT NULL THEN COALESCE(${name('u')}, v.name) END AS counted_by, c.made_at AS counted_at
-       FROM invex.count_tasks t JOIN invex.active_products p ON p.id = t.product_id ${photoModel.JOIN}
+       FROM ${TASKS} t JOIN invex.active_products p ON p.id = t.product_id ${photoModel.JOIN}
        LEFT JOIN invex.counts c ON c.id = t.count_id LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id
-      WHERE t.location_id = $1 AND t.day = $2 ORDER BY p.name, p.id`, [locationId, day]);
+      ORDER BY p.name, p.id`, [locationId]);
   return { day, items };
 }
 
@@ -59,12 +64,39 @@ async function drop(client, id, status) {
   await client.query('UPDATE invex.count_tasks SET count_id = NULL WHERE count_id = $1', [id]);
 }
 
-/** A record (recordModel) is undone: so is the count that it was, or whose correction it was. */
-async function markUndone(client, { source, row_id }) {
+/**
+ * A record (recordModel) is undone: so is the count that it was, or whose correction it was. `unseen`: by somebody who may not decide
+ * counts, so the next count of the product tells an admin (takenBack), also about those that this one was to answer.
+ */
+async function markUndone(client, { source, row_id }, unseen) {
   const column = { orders: 'order_id', stock_adjustments: 'adjustment_id', counts: 'id' }[source];
   const { rows: [count] } = column ? await client.query(`SELECT id FROM invex.counts WHERE ${column} = $1`, [row_id]) : { rows: [] };
-  if (count) await drop(client, count.id, 'undone');
+  if (!count) return;
+  await drop(client, count.id, 'undone');
+  if (!unseen) return;
+  await client.query(
+    `UPDATE invex.counts c SET taken_back_at = COALESCE(b.at, clock_timestamp())
+       FROM (SELECT $1::int AS id, NULL::timestamptz AS at
+             UNION ALL SELECT (t ->> 'count_id')::int, (t ->> 'taken_back_at')::timestamptz
+               FROM invex.counts n JOIN invex.stock_reviews r ON r.id = n.review_id, jsonb_array_elements(r.details -> 'twice') t WHERE n.id = $1) b
+      WHERE c.id = b.id`, [count.id]);
 }
+
+/** The counts of a product at a site that staff took back and that no count answered yet, as a review keeps them. */
+const takenBack = async (client, productId, locationId) => (await client.query(
+  `SELECT c.id AS count_id, c.counted, c.expected, c.difference, c.made_at, c.taken_back_at, ${name('u')} AS counted_by, v.name AS device
+     FROM invex.counts c LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id
+    WHERE c.product_id = $1 AND c.location_id = $2 AND c.taken_back_at IS NOT NULL ORDER BY c.taken_back_at, c.id`, [productId, locationId])).rows;
+
+/** The product is counted now. */
+const answered = (client, productId, locationId) => client.query(
+  'UPDATE invex.counts SET taken_back_at = NULL WHERE product_id = $1 AND location_id = $2 AND taken_back_at IS NOT NULL', [productId, locationId]);
+
+/** Where nobody counted again by the end of the day after a count that waited was taken back, and no admin was told: [{ product_id, location_id }]. */
+const forgotten = async (client = { query }) => (await client.query(
+  `SELECT DISTINCT c.product_id, c.location_id FROM invex.counts c
+    WHERE c.taken_back_at IS NOT NULL AND c.order_id IS NULL AND c.adjustment_id IS NULL AND (c.taken_back_at AT TIME ZONE 'Asia/Manila')::date + 1 < ${TODAY}
+      AND NOT EXISTS (SELECT 1 FROM invex.stock_reviews r WHERE r.kind = 'counted_twice' AND r.details -> 'twice' @> jsonb_build_array(jsonb_build_object('count_id', c.id)))`)).rows;
 
 // ---------------------------------------------------------------- who may see how many there should be
 
@@ -170,9 +202,9 @@ const stockAt = async (client, { product_id, location_id }, at) => (await client
 
 /**
  * Holds the stock of these products at a site, and returns the counts of them that stand or wait and were made after `at`, oldest first.
- * `approved_by`: whose correction it is when an admin decided it, `approved`: the difference that they saw.
+ * `approved_by`: whose correction it is when an admin decided it, `approved`: the difference that they saw, `twice`: see takenBack.
  */
-const COUNT = `SELECT c.*, CASE c.status WHEN 'approved' THEN r.decided_by END AS approved_by, (r.details ->> 'difference')::int AS approved FROM invex.counts c LEFT JOIN invex.stock_reviews r ON r.id = c.review_id`;
+const COUNT = `SELECT c.*, CASE c.status WHEN 'approved' THEN r.decided_by END AS approved_by, (r.details ->> 'difference')::int AS approved, r.details -> 'twice' AS twice FROM invex.counts c LEFT JOIN invex.stock_reviews r ON r.id = c.review_id`;
 async function after(client, ids, locationId, at) {
   await client.query('SELECT 1 FROM invex.product_stock WHERE product_id = ANY($1::int[]) AND location_id = $2 ORDER BY product_id FOR UPDATE', [ids, locationId]);
   return (await client.query(
@@ -240,4 +272,4 @@ async function list({ locationId, productId, status, from, to }, { limit, offset
   return { total, data };
 }
 
-module.exports = { choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, recent, answerShort, list };
+module.exports = { TASKS, choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, takenBack, answered, forgotten, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, recent, answerShort, list };

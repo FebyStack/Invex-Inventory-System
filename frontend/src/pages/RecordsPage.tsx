@@ -133,7 +133,7 @@ const ItemList = ({ record, items }: { record: RecordRow; items: RecordRow['item
         {i.quantity !== null && <><b>{['correction', 'count'].includes(record.kind) && i.quantity > 0 && '+'}{i.quantity}</b> × </>}{i.product_name}{i.lot && `, lot ${i.lot}`}{i.expiry && ` (${fmtDay(i.expiry)})`}
         {i.label_code && <span className="sub"> · label {i.label_code}</span>}
         {typeof i.received === 'number' && i.received !== i.quantity && <span className="warn"> · {i.received} received</span>}
-        {(!!i.short || i.too_many) && <span className="warn"> · {i.short ? `${i.short} more` : 'more'} taken than Invex had</span>}
+        {(!!i.short || (i.too_many && record.kind !== 'count')) && <span className="warn"> · {i.short ? `${i.short} more` : 'more'} taken than Invex had</span>}
       </li>
     ))}
   </ul>

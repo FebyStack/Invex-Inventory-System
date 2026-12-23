@@ -1,8 +1,9 @@
+import { fmtDateTime } from './format.ts';
 // About records that are not saved, or only partly: the same rules and words on To review, on Records and after a sync.
 
 /** What waits for an admin, by kind: on To review and on System. */
 export const REVIEW_KIND: Record<string, string> = { short: 'Not enough', expired_lot: 'Expired lot', lot_changed: 'Lot changed', clock: 'Date to check', write_off: 'Write-off', held: 'Not applied', person: 'Person not confirmed', no_barcode: 'No barcode', other_product: 'Barcode of another product', pack_size: 'How many inside', label_used: 'Label used before',
-  transfer_difference: 'More than was sent', separate_delivery: 'Separate delivery', count_difference: 'Count is off', count_changed: 'Count changed' };
+  transfer_difference: 'More than was sent', separate_delivery: 'Separate delivery', count_difference: 'Count is off', count_changed: 'Count changed', counted_twice: 'Counted twice' };
 
 /** An item that is not saved, as `details.items` of a held review and `not_saved` of a record give it. */
 export type HeldItem = { name: string | null; quantity: number | null; /** Of a count: 0 is a number too. */ counted?: number; lot?: string | null; label_code?: string | null; code?: string; message?: string };
@@ -57,12 +58,19 @@ export const countsText = (counts: CountAfter[]) => counts.map(({ name, status, 
   return `${found}. ${status === 'waiting' ? `That count now waits in To review for an admin.${taken_back ? ` ${untilThen(taken_back)}` : ''}` : 'The stock is corrected to that count.'}`;
 }).join(' ');
 
+/** Counts of one product that somebody took back again, for an admin. */
+const twiceText = (twice?: { counted: number; expected: number; counted_by: string | null; device: string | null; made_at: string; taken_back_at: string }[]) => twice?.map((t) =>
+  `${t.counted_by ?? `Someone on ${t.device}`} counted ${t.counted} on ${fmtDateTime(t.made_at)}, when Invex expected ${t.expected}, and took it back on ${fmtDateTime(t.taken_back_at)}.`).join(' ');
+/** The review of a product that `who` counted after a count was taken back, or that nobody counted again. */
+export const countedTwiceText = (who: string, { counted, expected, twice }: any) => `${twiceText(twice)} ${counted === undefined ? 'Nobody counted it again by the end of the next day. Count this item.'
+  : `Then ${who} counted ${counted}, and Invex expected ${expected}. The stock says ${counted} for that moment. Look at the shelf if you are not sure.`}`;
+
 /** The review of a count that waits, or waited, by `who`. The numbers are null for who still has to count. */
 export function countOffText(who: string, { quantity, status, details: d }: { quantity: number | null; status: string; details: any }) {
   if (d.counted === null || quantity === null) return `${who} counted this product, and the number was far from what Invex expected.`;
   const then = d.was && `${d.was.expected} then${d.was.approved ? `, and an admin approved ${off(d.was.difference)}` : ''}. A record from before the count was refused or undone later, so it is ${d.expected} now`;
   const verb = quantity === 1 ? 'is' : 'are';
-  return [`${who} counted ${d.counted}. Invex expected ${then || d.expected}${d.reported ? `, without ${d.reported} that ${d.reported === 1 ? 'waits' : 'wait'} to be written off` : ''}: ${off(d.difference)}.`,
+  return [twiceText(d.twice), `${d.twice ? `Then ${who}` : who} counted ${d.counted}. Invex expected ${then || d.expected}${d.reported ? `, without ${d.reported} that ${d.reported === 1 ? 'waits' : 'wait'} to be written off` : ''}: ${off(d.difference)}.`,
     d.week && `With the counts of the last 7 days: ${off(d.week)}.`,
     status === 'waiting' && `If you approve it, ${some(quantity)} ${verb} ${d.difference < 0 ? `taken off${d.as_used ? ' and recorded as used' : ''}` : 'added'}.`,
     status === 'waiting' && (d.was?.difference ? untilThen(d.was.difference) : 'Until then the stock stays as it is.')].filter(Boolean).join(' ');

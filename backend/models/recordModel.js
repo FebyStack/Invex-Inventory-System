@@ -54,9 +54,10 @@ const RECORDS = `
     FROM invex.counts c JOIN invex.stock_reviews r ON r.id = c.review_id
    WHERE c.status IN ('waiting', 'refused', 'undone') AND c.order_id IS NULL AND c.adjustment_id IS NULL`;
 
-const SOURCE = `CASE r.source WHEN 'orders' THEN 'ORDER' WHEN 'transfers' THEN 'TRANSFER' WHEN 'stock_adjustments' THEN 'ADJUSTMENT' WHEN 'counts' THEN 'COUNT' ELSE 'WRITE_OFF' END`;
-// `too_many`: see countModel.tookAll.
-const TOO_MANY = (product) => tookAll(product, 'r.location_id', SOURCE, `CASE r.source WHEN 'stock_reviews' THEN r.id ELSE r.row_id::text END`);
+const SOURCE = `CASE r.source WHEN 'orders' THEN 'ORDER' WHEN 'transfers' THEN 'TRANSFER' WHEN 'stock_adjustments' THEN 'ADJUSTMENT' ELSE 'WRITE_OFF' END`;
+// `too_many`: see countModel.tookAll. Also of a count while its product is to be counted: both say how many there were.
+const TOO_MANY = (product) => `CASE r.source WHEN 'counts' THEN EXISTS (SELECT 1 FROM invex.open_counts o WHERE o.product_id = ${product} AND o.location_id = r.location_id)
+  ELSE ${tookAll(product, 'r.location_id', SOURCE, "CASE r.source WHEN 'stock_reviews' THEN r.id ELSE r.row_id::text END")} END`;
 
 const SIGNED = `CASE adjustment_type WHEN 'DECREASE' THEN -quantity_change ELSE quantity_change END`;
 // A correction as one line, with its lot when there was only one; or a line for each lot, and one for pieces that were in none.
@@ -69,9 +70,8 @@ const BY_LOT = `SELECT id, product_id, part.batch_id, NULL, part.quantity, 0, NU
               SELECT CASE WHEN lots IS NULL THEN stock_adjustments.batch_id END, ${SIGNED} - COALESCE(sum(x.quantity), 0)::int
                 FROM jsonb_to_recordset(lots) x(quantity int) HAVING ${SIGNED} <> COALESCE(sum(x.quantity), 0)) part`;
 
-// What was in record `r`. A correction shows what it added or took away, a count what it would (not while its product is to be counted
-// today); a write-off how far each lot is; a transfer what was
-// sent, by lot, and what of it arrived.
+// What was in record `r`. A correction shows what it added or took away, a count what it would; a write-off how far each lot is;
+// a transfer what was sent, by lot, and what of it arrived.
 const items = (corrections) => `
   SELECT COALESCE(jsonb_agg(jsonb_build_object('product_id', i.product_id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
                     'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date, 'label_code', x.code, 'too_many', ${TOO_MANY('i.product_id')})
@@ -91,8 +91,7 @@ const items = (corrections) => `
           SELECT id, product_id, batch_id, label_id, quantity, 0, status, NULL FROM invex.stock_reviews
            WHERE r.source = 'stock_reviews' AND submission_id = r.id AND kind = 'write_off'
           UNION ALL
-          SELECT c.id, c.product_id, NULL, NULL, CASE WHEN o.product_id IS NULL THEN c.difference END, 0, NULL, NULL
-            FROM invex.counts c LEFT JOIN invex.open_counts o ON o.product_id = c.product_id AND o.location_id = c.location_id
+          SELECT id, product_id, NULL, NULL, difference, 0, NULL, NULL FROM invex.counts c
            WHERE r.source = 'counts' AND c.id = r.row_id) i
     JOIN invex.products p ON p.id = i.product_id
     LEFT JOIN invex.product_batches b ON b.id = i.batch_id

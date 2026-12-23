@@ -3,10 +3,12 @@
 --   from both hid a difference. Now it is right only close to one of the two ends (up to 5 pieces and up to 10%, as SMALL in
 --   backend/services/countService.js); else counts.expected is the nearer end, or the lower one when both are as near.
 --   Counts that were right by the old rule stay right: they get as many reported pieces as they left out.
+--   Also counts.taken_back_at: when somebody who may not decide counts took this one back, until a later count answers it. Its product is
+--   to be counted (open_counts), and an admin sees both numbers: the review kind counted_twice.
 --   Also an index for the write-offs of a product at a site, which every count reads.
 -- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
 -- Run it after 026 and before deploying the code that uses it; the older code works with it.
--- Tests: database/tests/migration028.test.js, countWriteOff.test.js, countRandom.test.js (pnpm test).
+-- Tests: database/tests/migration028.test.js, countWriteOff.test.js, countTwice.test.js, countRandom.test.js (pnpm test).
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -35,6 +37,21 @@ BEGIN
     ADD COLUMN expected   INTEGER GENERATED ALWAYS AS (invex.fn_count_expected(counted, stock, reported)) STORED,
     ADD COLUMN difference INTEGER GENERATED ALWAYS AS (counted - invex.fn_count_expected(counted, stock, reported)) STORED;
 END $$;
+
+ALTER TABLE invex.counts ADD COLUMN IF NOT EXISTS taken_back_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_counts_taken_back ON invex.counts (location_id, product_id) WHERE taken_back_at IS NOT NULL;
+
+ALTER TABLE invex.stock_reviews
+    DROP CONSTRAINT IF EXISTS stock_reviews_kind_check,
+    ADD CONSTRAINT stock_reviews_kind_check
+        CHECK (kind IN ('short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held', 'person', 'no_barcode', 'label_used',
+                        'other_product', 'pack_size', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed', 'counted_twice'));
+
+CREATE OR REPLACE VIEW invex.open_counts AS
+SELECT location_id, product_id FROM invex.count_tasks
+ WHERE day = (now() AT TIME ZONE 'Asia/Manila')::date AND count_id IS NULL
+UNION
+SELECT location_id, product_id FROM invex.counts WHERE taken_back_at IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_stock_reviews_write_offs ON invex.stock_reviews (product_id, location_id) WHERE kind = 'write_off';
 

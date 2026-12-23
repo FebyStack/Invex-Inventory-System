@@ -258,7 +258,8 @@ test('taking back a count that waits lets the one before it be looked at, and a 
   assert.equal((await k.decide(review.id, { action: 'refuse' })).status, 200);
   assert.ok(out.record.undo);
   const { counts } = (await k.undo('a', r.record.undo)).body.data;
-  assert.deepEqual(counts.map((c) => `${c.status} ${c.counted} of ${c.expected}`), ['waiting 80 of 100']);
+  assert.deepEqual(counts.map((c) => [c.status, c.expected]), [['waiting', null]]); // the product is to be counted again
+  assert.deepEqual((await k.waiting(p)).map((r) => [r.kind, r.details.counted, r.details.expected]), [['count_difference', 80, 100]]);
   for (let n = 0; n < 8; n += 1) {
     const q = await k.product(100);
     const { record } = await k.count([[q, 50]]);

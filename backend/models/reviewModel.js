@@ -5,8 +5,8 @@ const { query } = require('../src/config/db');
 //   held       a record that could not be saved: apply tries again, refuse drops it
 //   separate_delivery  a stock in of a product that was also on its way here: accept keeps it, refuse undoes it
 //   count_difference   a count that is far off: approve corrects the stock by the difference, refuse leaves it (countService)
-//   short, expired_lot, lot_changed, clock, person, no_barcode, other_product, label_used, transfer_difference, count_changed   already
-//              saved, with something odd: checked
+//   short, expired_lot, lot_changed, clock, person, no_barcode, other_product, label_used, transfer_difference, count_changed,
+//   counted_twice   already saved, with something odd: checked. counted_twice is for admins only (countService.countedTwice)
 //   pack_size  staff said how many are inside a barcode: checked, with another number when it was wrong
 // The record of a review can be undone (recordService): then what still waits becomes `undone`, except a pack_size: that number stays.
 const ACTIONS = {
@@ -107,10 +107,10 @@ const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_n
     LEFT JOIN invex.orders o ON o.id = r.order_id
     LEFT JOIN invex.transfers t ON t.id = r.transfer_id
     LEFT JOIN invex.product_barcodes c ON r.kind = 'pack_size' AND c.id = (r.details->>'barcode_id')::int AND c.product_id = r.product_id`;
-// `userId`: only what this person made. A filter that is empty is left out.
+// `userId`: only what this person made, `all`: also what is for admins only. A filter that is empty is left out.
 const FILTER = `($1::int IS NULL OR r.user_id = $1) AND ($2::int IS NULL OR r.location_id = $2)
-     AND ($3::text IS NULL OR r.status = $3) AND ($4::text IS NULL OR r.kind = $4) AND ($5::int IS NULL OR r.device_id = $5)`;
-const filled = ({ userId, locationId, status, kind, deviceId }) => [userId, locationId, status, kind, deviceId];
+     AND ($3::text IS NULL OR r.status = $3) AND ($4::text IS NULL OR r.kind = $4) AND ($5::int IS NULL OR r.device_id = $5) AND ($6::boolean OR r.kind <> 'counted_twice')`;
+const filled = ({ userId, locationId, status, kind, deviceId, all = false }) => [userId, locationId, status, kind, deviceId, all];
 
 const get = async (id) => (await query(`${ROWS} WHERE r.id = $1`, [id])).rows[0];
 
@@ -120,14 +120,14 @@ const count = async (filter) => (await query(
 /** Newest first: { total, data }. */
 const list = async (filter, { limit, offset }) => {
   const { rows: data } = await query(
-    `${ROWS} WHERE ${FILTER} ORDER BY r.id DESC LIMIT $6 OFFSET $7`, [...filled(filter), limit, offset]);
+    `${ROWS} WHERE ${FILTER} ORDER BY r.id DESC LIMIT $7 OFFSET $8`, [...filled(filter), limit, offset]);
   return { total: await count(filter), data };
 };
 
 /** Refuses the held records that wait and fit `filter`, up to review `upTo`: newer ones were not on the screen. Returns how many. */
 const refuseHeld = async (client, filter, { upTo, user_id, note }) => (await client.query(
-  `UPDATE invex.stock_reviews SET status = 'refused', decided_by = $7, decided_at = now(), decision_note = $8
-    WHERE id IN (SELECT r.id FROM invex.stock_reviews r WHERE ${FILTER} AND r.id <= $6 ORDER BY r.id FOR UPDATE)`,
+  `UPDATE invex.stock_reviews SET status = 'refused', decided_by = $8, decided_at = now(), decision_note = $9
+    WHERE id IN (SELECT r.id FROM invex.stock_reviews r WHERE ${FILTER} AND r.id <= $7 ORDER BY r.id FOR UPDATE)`,
   [...filled({ ...filter, status: 'waiting', kind: 'held' }), upTo, user_id, note])).rowCount;
 
 /**

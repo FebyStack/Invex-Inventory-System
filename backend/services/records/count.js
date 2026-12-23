@@ -35,13 +35,17 @@ async function apply(client, { user, record, mode, approver }) {
       ...had, product_id, location_id, made_at, counted, as_used, submission_id: record.id, counted_by: user.id, device_id: user.device?.id });
     const { id, expected, difference } = count;
     const { small, week } = await countService.addUp(client, count);
+    const own = approver && user.id === approver;
+    const twice = own ? [] : await countModel.takenBack(client, product_id, location_id);
+    await countModel.answered(client, product_id, location_id);
     // An admin who counts is the one who would look at it. Who applies the count of somebody else has not counted.
-    if (difference && on_hand + difference >= 0 && (small || (approver && user.id === approver))) {
+    if (difference && on_hand + difference >= 0 && (small || own)) {
       count = await countService.correct(client, count, user, { mode, status: 'corrected' });
     } else if (difference) {
       count = await countModel.update(client, id, { status: 'waiting' });
-      reviews.push({ kind: 'count_difference', product_id, quantity: Math.abs(difference), details: { count_id: id, counted, expected, difference, reported: count.stock - expected, as_used, week } });
+      reviews.push({ kind: 'count_difference', product_id, quantity: Math.abs(difference), details: { count_id: id, counted, expected, difference, reported: count.stock - expected, as_used, week, ...(twice.length && { twice }) } });
     }
+    if (twice.length && count.status !== 'waiting') reviews.push(countService.countedTwice(count, twice));
     await countModel.doTask(client, count);
     await countModel.answerShort(client, live ? { ...count, made_at: 'infinity' } : count);
     results.push({

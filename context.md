@@ -142,7 +142,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 | `stock_reviews` | what an admin has to look at: write-offs, held records, and records that did not match the stock |
 | `stock_adjustments` | corrections: of a count (`COUNT`, with their lots in `lots`), approved write-offs, and those typed in by hand before 026. `user_id` is empty when a shared device does not know who |
 | `counts` | one row per product counted: `counted`, `expected`, `difference`, `status`, and the correction or stock out it led to |
-| `count_tasks` | what each site counts on a day. `open_counts` (a view): those of today nobody counted yet; `open_shorts`: records that asked for more than there was of such a product |
+| `count_tasks` | what each site counts on a day. `open_counts` (a view): those of today nobody counted yet, and counts that were taken back; `open_shorts`: records that asked for more than there was of such a product |
 | `transfers`, `transfer_items`, `transfer_lots` | transfers: who asked, sent, counted, cancelled and why; one row per product (requested, sent, received, what became of the missing ones); the lots and boxes that travel |
 | `location_transfer_logs` | transfers from before 025, only read |
 | `submissions` | one row per saved form or device record, so sending it twice moves the stock once. `result`: the first answer to a device record |
@@ -229,7 +229,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   `countModel.recent` goes by when the server got them, as a device can give any date; the review says it as `details.week`, for admins only);
   more waits (`count_difference`), and approving applies the difference, so what moved since stays. Missing pieces come off the lots that
   expire first; found ones go to the lot `No date`. A count that waits is a record of its own (`count` in `recordModel.js`), so who made it can
-  undo it; once decided, its correction is the record. "Record as used" makes it a stock out instead.
+  undo it; once decided, its correction is the record. When staff take a count back, `counts.taken_back_at` keeps it open: the product is in
+  `open_counts` until somebody counts it, and that count, right or not, tells admins about both (`details.twice`, or a review `counted_twice`
+  that staff never get); a large one that nobody counts again comes to To review after the next day (`countService.tellForgotten`). "Record as used" makes it a stock out instead.
 - **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what
   was counted, and an admin gets a `count_changed`. `countRandom.test.js` plays random days against a model of its own.

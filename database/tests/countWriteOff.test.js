@@ -218,7 +218,7 @@ test('what an admin decided about a count is only undone by an admin, whoever ha
   for (const as_used of [false, true]) {
     const p = await k.product(40);
     const sent = await k.count([[p, 30, { as_used }]], { by: 'a2', ...later(ago(1)) });
-    assert.equal(sent.record.undo, null);
+    assert.equal(sent.record.undo.kind, 'count');
     await decide((await k.waiting(p))[0], 'approve');
     await k.move('stock_in', [[p, 50]], later(ago(20)));
     assert.deepEqual(await now(p), ['corrected 30 of 90, -60']);

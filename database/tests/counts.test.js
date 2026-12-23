@@ -281,6 +281,17 @@ test('on a shared iPad the PIN says who counted', async () => {
   const small = await k.product(20);
   await k.count([[small, 19]], { by: null, on: device, live: false });
   assert.equal(await k.stock(small), 19);
+
+  // The review says which record it is; not on the iPad while the product is to be counted again.
+  const itemsFor = async (token) => {
+    const r = await k.t.call(token, 'GET', '/reviews?kind=person&limit=1');
+    assert.equal(r.status, 200, r.text);
+    return [r.body.data[0].details.kind, r.body.data[0].details.items.map((i) => [i.product_id, i.quantity])];
+  };
+  assert.deepEqual(await itemsFor(device.token), ['count', [[small, 19]]]);
+  await k.rows(`INSERT INTO invex.count_tasks (location_id, day, product_id) VALUES ($1, (now() AT TIME ZONE 'Asia/Manila')::date, $2)
+     ON CONFLICT (location_id, day, product_id) DO UPDATE SET count_id = NULL`, [k.ids.storeA, small]);
+  assert.deepEqual([await itemsFor(device.token), await itemsFor(k.token.admin)], [['count', [[small, null]]], ['count', [[small, 19]]]]);
 });
 
 test('a correction nobody is known for is in every list that shows corrections', async () => {

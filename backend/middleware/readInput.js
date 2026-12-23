@@ -7,7 +7,7 @@ const { HttpError } = require('../src/utils/transaction');
 // The records of a device (POST /api/sync) do not pass here: they are never refused for this, syncService cleans them.
 
 // The fields that are a list or an object. A new one is refused until it is named here.
-const COMPOUND = new Set(['photos', 'front', 'back', 'barcodes', 'levels', 'rows', 'errors', 'checked', 'in_stock', 'product', 'stock', 'items', 'who', 'keys', 'history', 'choice', 'rejected', 'params']);
+const COMPOUND = new Set(['photos', 'front', 'back', 'barcodes', 'levels', 'low', 'fill', 'rows', 'errors', 'checked', 'in_stock', 'product', 'stock', 'items', 'who', 'keys', 'history', 'choice', 'rejected', 'params']);
 const DAYS = { from: 'start date', date_from: 'start date', to: 'end date', date_to: 'end date', expiry: 'expiry date' };
 const named = (key) => (key.slice(0, 200).split('[', 1)[0] || 'value').replace(/_/g, ' ').replace('location id', 'site').slice(0, 40);
 const refuse = (message) => { throw new HttpError(400, message, { code: 'INVALID_REQUEST' }); };

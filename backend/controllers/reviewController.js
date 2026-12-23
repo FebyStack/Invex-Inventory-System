@@ -15,7 +15,10 @@ exports.list = async (req, res) => {
   const filter = { locationId: siteId(location_id), userId: toId(user_id), deviceId: toId(device_id), ...visible(req.user), status: status || null, kind: kind || null };
   const { total, data } = await reviewModel.list(filter, { limit: Math.min(toId(limit) || 50, 200), offset: toId(offset) || 0 });
   const closed = await countModel.hidden(req.user);
-  return res.json({ success: true, total, data: data.map((review) => (closed.has(review.product_id) ? countModel.told('review', review) : review)) });
+  // "Person not confirmed" is about a whole record: only its items name products.
+  const shown = (review) => (review.kind === 'person' && review.details.items
+    ? { ...review, details: { ...review.details, items: countModel.blank(review.details.items, closed, ['quantity']) } } : review);
+  return res.json({ success: true, total, data: data.map((review) => (closed.has(review.product_id) ? countModel.told('review', review) : shown(review))) });
 };
 
 /** GET /api/reviews/count: how many wait. */

@@ -1,19 +1,18 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { chooseSite, useSync } from '@/lib/offline/sync';
+import { siteDetour } from '@/lib/detour';
 import { can } from '@/lib/session';
 import { toast } from '@/components/Toast';
 
-/** Opens the count of a product at a site. The device of who works at every site first gets the stock of that one. */
+/** Opens the count of a product at a site. The device of who works at every site first gets the stock of that one, until the count is left. */
 export default function CountLink({ product, site, label, children }: { product: number; site: number; label: string; children: string }) {
   const navigate = useNavigate();
-  const { snapshot } = useSync();
   const [busy, setBusy] = useState(false);
   if (!can('stock.count')) return null;
   async function open() {
     setBusy(true);
     try {
-      if (can('sites.all') && snapshot?.site.id !== site) await chooseSite(site);
+      if (can('sites.all')) await siteDetour(site);
       navigate(`/scan/count/${product}`);
     } catch (e: any) { toast(e.message, 'error'); setBusy(false); }
   }

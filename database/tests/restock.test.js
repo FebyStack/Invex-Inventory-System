@@ -245,28 +245,28 @@ test('levels per site: from the list, and with the product', async () => {
   assert.deepEqual([both.low_level, both.fill_level, one.low_level, one.fill_level], [5, 20, 5, 20]);
 });
 
-test('a file: its levels are for the chosen site only; empty cells change nothing; what was exported can be imported', async () => {
+test('a file changes no levels of a product that exists, at a new one those of the chosen site; what was exported can be imported', async () => {
   const levels = async () => (await ok(tokens.admin, 'GET', `/products/${ids.widget}`)).data.levels.map((l) => [l.low_level, l.fill_level]);
   await ok(tokens.admin, 'POST', '/restock/levels', { product_id: ids.widget, location_id: ids.storeB, low_level: 3, fill_level: 9 });
-  const upload = async (header, ...cells) => {
+  const upload = async (header, cells, name = 'WIDGET') => {
     const file = new FormData();
-    file.append('file', new Blob([`name,initial_quantity,unit_of_measure,unit_price,category,location,${header}\n${cells.map((c) => `WIDGET,0,pcs,10,Test,Store A,${c}\n`).join('')}`]), 'p.csv');
+    file.append('file', new Blob([`name,initial_quantity,unit_of_measure,unit_price,category,location,${header}\n${name},0,pcs,10,Test,Store A,${cells}\n`]), 'p.csv');
     return (await (await t.page('/api/import/products', { method: 'POST', headers: { Authorization: `Bearer ${tokens.admin}` }, body: file })).json());
   };
-  const load = async (header, cells) => {
-    const { data } = await upload(header, cells);
+  const load = async (header, cells, name) => {
+    const { data } = await upload(header, cells, name);
     assert.deepEqual(data[0].errors ?? [], [], JSON.stringify(data));
     const { category_id, location_id } = { category_id: (await db.query('SELECT category_id FROM invex.products WHERE id = $1', [ids.widget])).rows[0].category_id, location_id: ids.storeA };
-    await ok(tokens.admin, 'POST', '/import/products/commit', { rows: [{ ...data[0], category_id, location_id }] }, 201);
-    return levels();
+    const done = await ok(tokens.admin, 'POST', '/import/products/commit', { rows: [{ ...data[0], category_id, location_id }] }, 201);
+    return name ? (await ok(tokens.admin, 'GET', `/products/${done.data[0].id}`)).data.levels.map((l) => [l.location_id === location_id, l.low_level, l.fill_level]) : levels();
   };
-  assert.deepEqual(await load('low_level,fill_level', '7,21'), [[7, 21], [3, 9]]);
-  assert.deepEqual(await load('low_level,fill_level', ','), [[7, 21], [3, 9]]);
-  assert.deepEqual(await load('low_level', '4'), [[4, 8], [3, 9]]);
-  assert.deepEqual(await load('reorder_level', '6'), [[6, 12], [3, 9]]); // a file from before
+  for (const cells of ['7,21', ',']) assert.deepEqual(await load('low_level,fill_level', cells), [[5, 20], [3, 9]]);
+  assert.deepEqual(await load('low_level,fill_level', '7,21', 'New one'), [[true, 7, 21], [false, 0, 0]]);
+  assert.deepEqual(await load('low_level', '4', 'New two'), [[true, 4, 8], [false, 0, 0]]);
+  assert.deepEqual(await load('reorder_level', '6', 'New three'), [[true, 6, 12], [false, 0, 0]]); // a file from before
   const exported = (await t.call(tokens.admin, 'GET', `/export/products?location_id=${ids.storeA}`)).text;
   assert.match(exported.split('\r\n')[0], /,low_level,fill_level,/);
-  assert.match(exported, /,WIDGET,.*,6,12,/);
+  assert.match(exported, /,WIDGET,.*,5,20,/);
   await setStock(db, ids.widget, ids.storeB, 0);
   await ok(tokens.admin, 'POST', '/restock/levels', { product_id: ids.widget, location_id: ids.storeB, low_level: 1, fill_level: 2 });
   assert.match((await t.call(tokens.admin, 'GET', '/export/products')).text, /,WIDGET,.*,"?"?,"?"?,/); // not the same everywhere: left empty

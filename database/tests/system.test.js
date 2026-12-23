@@ -4,6 +4,7 @@ const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const { addUser, signIn } = require('./setup');
 const { start } = require('./api');
@@ -212,6 +213,26 @@ test('a record that could not be saved is an error too; a refusal, or an answer 
   assert.equal((await t.call(admin, 'GET', '/products/999999')).status, 404);
   await settle();
   assert.deepEqual(await rows('SELECT path FROM invex.server_errors'), []);
+});
+
+test('a client that goes away while Invex looks who it is, is no error in the server', async () => {
+  const { query } = pool;
+  for (const body of ['', '{"records"', '{"records":[]}']) {
+    let gone;
+    const away = new Promise((resolve) => { gone = resolve; });
+    let asked;
+    const asks = new Promise((resolve) => { asked = resolve; });
+    pool.query = async function wait(sql, ...rest) { if (/invex\.sessions/.test(sql?.text ?? sql)) { asked(); await away; } return query.call(this, sql, ...rest); };
+    try {
+      const socket = net.connect(t.port, '127.0.0.1');
+      socket.write(`POST /api/sync HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${staff}\r\nContent-Type: application/json\r\nContent-Length: 14\r\n\r\n${body}`);
+      await asks;
+      socket.destroy();
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+      await printed(async () => { gone(); await settle(); });
+    } finally { pool.query = query; }
+  }
+  assert.deepEqual(await rows('SELECT path, status, message FROM invex.server_errors'), []);
 });
 
 test('describeError: the place in our own files, never the message', () => {

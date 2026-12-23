@@ -611,5 +611,9 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   is still to be counted, except for its Count card. The scan pages got another layout, not another way to save: `ListSheet.tsx`,
   `Sheet.tsx` and `useSheet.ts` hold the card and the list, `ModeBar.tsx` the five modes (`lib/modes.ts`: + starts with Stock out, a list
   with items asks before another mode). A swipe never changes stock. The super admin moves no stock, so no Today and no +.
+- Import (part 10): for a product that exists it only adds pieces; price, unit, levels, and whether it keeps lots stay (`importModel.saveRows`),
+  and `whatStays` in `lib/importRows.ts` says at the row what the file has instead. When more came with a transfer than was sent, both sites
+  get the product on today's list (`countModel.ask`), and the review closes when both have counted it. `lib/detour.ts`: "Count this item"
+  changes the site of the device only until that count is left. `helpNames.test.js` checks every button that the help names.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

@@ -13,26 +13,39 @@ const name = (table) => `COALESCE(NULLIF(${table}.full_name, ''), ${table}.usern
  * Chooses what a site counts today, the first time anybody asks: what moved most in the last 30 days and was not counted for the longest
  * time, of what the site has or had. Everybody who asks at the same moment gets the same list.
  */
-async function choose(locationId) {
-  const chosen = async (db) => (await db.query(`SELECT 1 FROM invex.count_tasks WHERE location_id = $1 AND day = ${TODAY} LIMIT 1`, [locationId])).rowCount > 0;
-  if (await chosen({ query })) return;
-  await withTransaction(async (client) => {
-    const { rows: [site] } = await client.query('SELECT daily_counts FROM invex.locations WHERE id = $1 AND NOT is_deleted FOR NO KEY UPDATE', [locationId]);
-    if (!site?.daily_counts || await chosen(client)) return;
-    await client.query(
-      `INSERT INTO invex.count_tasks (location_id, day, product_id)
-       SELECT $1, ${TODAY}, p.id
-         FROM invex.active_products p
-         JOIN invex.product_stock s ON s.product_id = p.id AND s.location_id = $1
-         LEFT JOIN (SELECT product_id, sum(abs(quantity_change)) FILTER (WHERE movement_date::timestamptz > now() - INTERVAL '30 days') AS pieces
-                      FROM invex.stock_movements WHERE location_id = $1 GROUP BY 1) moved ON moved.product_id = p.id
-         LEFT JOIN (SELECT product_id, max(made_at) AS at, bool_or(status = 'waiting') AS waits FROM invex.counts
-                     WHERE location_id = $1 AND status NOT IN ('refused', 'undone') GROUP BY 1) counted ON counted.product_id = p.id
-        WHERE (s.quantity > 0 OR moved.product_id IS NOT NULL) AND counted.waits IS NOT TRUE
-          AND (counted.at AT TIME ZONE 'Asia/Manila')::date IS DISTINCT FROM ${TODAY}
-        ORDER BY (1 + ln(1 + COALESCE(moved.pieces, 0))) * LEAST(365, COALESCE(extract(epoch FROM now() - counted.at) / 86400, 365)) DESC, p.id
-        LIMIT $2`, [locationId, site.daily_counts]);
-  });
+const choose = async (locationId) => { if (!await isChosen({ query }, locationId)) await withTransaction((client) => chooseIn(client, locationId)); };
+const isChosen = async (db, locationId) => (await db.query(`SELECT 1 FROM invex.count_tasks WHERE location_id = $1 AND day = ${TODAY} LIMIT 1`, [locationId])).rowCount > 0;
+async function chooseIn(client, locationId) {
+  const { rows: [site] } = await client.query('SELECT daily_counts FROM invex.locations WHERE id = $1 AND NOT is_deleted FOR NO KEY UPDATE', [locationId]);
+  if (!site?.daily_counts || await isChosen(client, locationId)) return;
+  await client.query(
+    `INSERT INTO invex.count_tasks (location_id, day, product_id)
+     SELECT $1, ${TODAY}, p.id
+       FROM invex.active_products p
+       JOIN invex.product_stock s ON s.product_id = p.id AND s.location_id = $1
+       LEFT JOIN (SELECT product_id, sum(abs(quantity_change)) FILTER (WHERE movement_date::timestamptz > now() - INTERVAL '30 days') AS pieces
+                    FROM invex.stock_movements WHERE location_id = $1 GROUP BY 1) moved ON moved.product_id = p.id
+       LEFT JOIN (SELECT product_id, max(made_at) AS at, bool_or(status = 'waiting') AS waits FROM invex.counts
+                   WHERE location_id = $1 AND status NOT IN ('refused', 'undone') GROUP BY 1) counted ON counted.product_id = p.id
+      WHERE (s.quantity > 0 OR moved.product_id IS NOT NULL) AND counted.waits IS NOT TRUE
+        AND (counted.at AT TIME ZONE 'Asia/Manila')::date IS DISTINCT FROM ${TODAY}
+      ORDER BY (1 + ln(1 + COALESCE(moved.pieces, 0))) * LEAST(365, COALESCE(extract(epoch FROM now() - counted.at) / 86400, 365)) DESC, p.id
+      LIMIT $2`, [locationId, site.daily_counts]);
+}
+
+/**
+ * These sites have to count a product today, because something at `at` says that their stock can be wrong: also when they counted it
+ * before that. A count made after it, or one that waits for an admin, is the answer already.
+ */
+async function ask(client, { product_id, location_ids, at }) {
+  const sites = [...location_ids].sort((a, b) => a - b);
+  for (const id of sites) await chooseIn(client, id);
+  await client.query(
+    `INSERT INTO invex.count_tasks (location_id, day, product_id, count_id)
+     SELECT l.id, ${TODAY}, $1, (SELECT c.id FROM invex.counts c WHERE c.product_id = $1 AND c.location_id = l.id AND c.status NOT IN ('refused', 'undone')
+                                    AND (c.made_at > $3 OR c.status = 'waiting') ORDER BY c.made_at DESC, c.id DESC LIMIT 1)
+       FROM unnest($2::int[]) l(id)
+     ON CONFLICT (location_id, day, product_id) DO UPDATE SET count_id = EXCLUDED.count_id`, [product_id, sites, at]);
 }
 
 /** What a site counts today: { day, items }, without any number. */
@@ -95,7 +108,7 @@ const TOLD = {
   item: keys('product_id name quantity too_many sent received missing extra count_id as_used status undo', { lots: LOTS }),
   refusal: keys('id status code message item product_id lot expiry label_code location_name transfers left_out duplicate'),
   review: keys(`id kind status location_id location_name product_id product_name sku unit_of_measure lot expiry label_code reason note order_id reference_no transfer_id transfer_status
-    adjustment_id submission_id user_id made_by device_id device made_at created_at decided_by decided_by_name decided_at decision_note pack_size comes_back`.replace(/\s+/g, ' '), {
+    adjustment_id submission_id user_id made_by device_id device made_at created_at decided_by decided_by_name decided_at decision_note pack_size comes_back from_location_id from_location_name`.replace(/\s+/g, ' '), {
     details: keys(`asked asked_lot saved_lot expiry saved_expiry products barcode_id code pack_size saved others count_id as_used product_name label_code received_at location_name
       device_time made_at arrived_at picked picked_name why back`.replace(/\s+/g, ' '), { lots: LOTS }),
   }),
@@ -197,10 +210,18 @@ const different = async (client, counts) => (await client.query(
     WHERE (c.status, c.difference) IS DISTINCT FROM (was.status, was.difference) ORDER BY c.made_at, c.id`,
   [JSON.stringify(counts.map(({ id, status, difference }) => ({ id, status, difference })))])).rows;
 
-/** "Count this item" was asked for (a `short` review) and it was counted. */
-const answerShort = (client, { product_id, location_id, made_at, counted_by }) => client.query(
-  `UPDATE invex.stock_reviews SET status = 'checked', decided_by = $4, decided_at = now(), decision_note = 'Counted.'
-    WHERE kind = 'short' AND status = 'waiting' AND product_id = $1 AND location_id = $2 AND made_at <= $3`, [product_id, location_id, made_at, counted_by]);
+/** "Count this item" was asked for (a `short` review, or a `transfer_difference`, which asks both sites) and it was counted. */
+async function answerShort(client, { product_id, location_id, made_at, counted_by }) {
+  await client.query(
+    `UPDATE invex.stock_reviews SET status = 'checked', decided_by = $4, decided_at = now(), decision_note = 'Counted.'
+      WHERE kind = 'short' AND status = 'waiting' AND product_id = $1 AND location_id = $2 AND made_at <= $3`, [product_id, location_id, made_at, counted_by]);
+  await client.query(
+    `UPDATE invex.stock_reviews r SET status = 'checked', decided_by = $3, decided_at = now(), decision_note = 'Counted at both sites.'
+       FROM invex.transfers t
+      WHERE r.kind = 'transfer_difference' AND r.status = 'waiting' AND r.product_id = $1 AND t.id = r.transfer_id AND $2 IN (t.from_location_id, t.to_location_id)
+        AND (SELECT count(DISTINCT c.location_id) FROM invex.counts c WHERE c.product_id = $1 AND c.location_id IN (t.from_location_id, t.to_location_id)
+                AND c.status NOT IN ('refused', 'undone') AND c.made_at > r.made_at) = 2`, [product_id, location_id, counted_by]);
+}
 
 // A filter that is empty is left out. `from` and `to` are days in Manila, both included.
 const FILTER = `($1::int IS NULL OR c.location_id = $1) AND ($2::int IS NULL OR c.product_id = $2) AND ($3::text IS NULL OR c.status = $3)
@@ -220,4 +241,4 @@ async function list({ locationId, productId, status, from, to }, { limit, offset
   return { total, data };
 }
 
-module.exports = { choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, answerShort, list };
+module.exports = { choose, ask, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, answerShort, list };

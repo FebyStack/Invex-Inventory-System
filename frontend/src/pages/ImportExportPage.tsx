@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile, saveFile } from '@/lib/download';
 import { humanize } from '@/lib/format';
-import { PICK, stillWrong, whatHappens, type Known } from '@/lib/importRows';
+import { PICK, stillWrong, whatHappens, whatStays, type Known } from '@/lib/importRows';
 import { can } from '@/lib/session';
 import { ErrorText, DiscardBar } from '@/components/Modal';
 import Select from '@/components/Select';
@@ -261,6 +261,8 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
     );
   };
   const happens = whatHappens(rows, initial);
+  const stays = rows.map((r, i) => whatStays(r, initial[i]));
+  const kept = stays.filter(Boolean).length;
   const wrong = Object.keys(rowErrors).map((i) => rows[Number(i)].row);
 
   // On the body, above the sidebar and the + button. No close on a backdrop click: this dialog holds edited rows, and a stray
@@ -288,10 +290,11 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
             </div>
           </div>
           {error && <div className="review-error"><ErrorText message={error} /></div>}
-          {(parsed.note || parsed.unknown.length > 0 || wrong.length > 0 || warnings.length > 0) && (
+          {(parsed.note || parsed.unknown.length > 0 || kept > 0 || wrong.length > 0 || warnings.length > 0) && (
             <div className="review-notes">
               {parsed.note && <p><b>{parsed.note}</b></p>}
               {parsed.unknown.length > 0 && <p><b>Not read from this file: {parsed.unknown.join(', ')}.</b> Invex reads {parsed.fields.join(', ')}. To use another column, give it one of these names and upload the file again.</p>}
+              {kept > 0 && <p><b>{kept === 1 ? '1 row has' : `${kept} rows have`} other values than Products.</b> For a product that Invex has, an import only adds pieces. Its price, unit, levels and other details stay as they are: change them on Products. What differs is said at the row.</p>}
               {wrong.length > 0 && <p><b>To correct: {wrong.length === 1 ? 'row' : 'rows'} {wrong.join(', ')}.</b> What to write is said at the row.</p>}
               {warnings.length > 0 && (
                 <>
@@ -315,7 +318,7 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
                   <tr key={i} className={rowErrors[i] ? 'row-error' : ''}>
                     <td className="name-cell">
                       {input(i, 'name', { type: 'text' })}
-                      <div className="sub">{happens[i]}</div>
+                      <div className="sub">{happens[i]} {stays[i]}</div>
                       {rowErrors[i] && <div className="row-error-msg">Row {r.row}: {rowErrors[i].join('\n')}</div>}
                     </td>
                     <td className="strength-cell">{input(i, 'strength', { type: 'text' })}</td>

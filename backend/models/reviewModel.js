@@ -92,7 +92,7 @@ const ASSUMED = `r.kind = 'write_off' AND r.status = 'waiting' AND EXISTS (SELEC
 // `record` is what the device sent, unchecked: it never leaves the server. `pack_size` is the number the barcode has now.
 const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku,
          p.unit_of_measure, b.batch_no AS lot, b.expiry_date::text AS expiry, x.code AS label_code, r.quantity, r.reason, r.note, r.order_id,
-         o.reference_no, r.transfer_id, t.status AS transfer_status, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, r.device_id, v.name AS device,
+         o.reference_no, r.transfer_id, t.status AS transfer_status, t.from_location_id, f.name AS from_location_name, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, r.device_id, v.name AS device,
          r.made_at, r.created_at, r.decided_by, COALESCE(NULLIF(d.full_name, ''), d.username) AS decided_by_name, r.decided_at,
          r.decision_note, c.pack_size, r.details - 'record' AS details,
          CASE WHEN r.kind = 'held' AND r.status = 'waiting' THEN (${COMES_BACK}) END AS comes_back, ${ASSUMED} AS count_assumed
@@ -106,6 +106,7 @@ const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_n
     LEFT JOIN invex.box_labels x ON x.id = r.label_id
     LEFT JOIN invex.orders o ON o.id = r.order_id
     LEFT JOIN invex.transfers t ON t.id = r.transfer_id
+    LEFT JOIN invex.locations f ON f.id = t.from_location_id
     LEFT JOIN invex.product_barcodes c ON r.kind = 'pack_size' AND c.id = (r.details->>'barcode_id')::int AND c.product_id = r.product_id`;
 // `userId`: only what this person made. A filter that is empty is left out.
 const FILTER = `($1::int IS NULL OR r.user_id = $1) AND ($2::int IS NULL OR r.location_id = $2)

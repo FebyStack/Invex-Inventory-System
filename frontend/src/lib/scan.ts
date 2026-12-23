@@ -164,7 +164,7 @@ export const withDate = (box: Box, line: Pick<Row, 'expiry' | 'lotNo' | 'photo'>
  * in with another expiry date is another line. `asked`: somebody just said how many are inside. `apart`: somebody said that
  * its date is not the one on the list. `counting`: a transfer is received. A line per lot that a code names, no dates to enter, and a
  * labelled box starts without a number: nobody may know yet how many should be in it. `whole`: a labelled box is sent, not used from.
- * `pieces`: how many it is, when that is not what the box holds (piecesApart).
+ * `pieces`: how many it is, when that is not what the box holds (piecesApart); 0 leaves the number empty.
  */
 export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, apart = false, counting = false, whole = false, pieces = box.raw ? pack * (box.count || 1) : 1 }: {
   out: boolean; pack?: number; asked?: boolean; apart?: boolean; counting?: boolean; whole?: boolean; pieces?: number;
@@ -187,7 +187,7 @@ export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, ap
   if (!same) {
     const dated = !out && product.track_expiry;
     return [{
-      key: ++lastKey, product_id: product.id, quantity: String((!label ? pieces : !out ? label.pieces : whole ? label.pieces_left : pieces) ?? ''), raw, label, pack_size: asked ? pack : null, lot: null, box: label ? null : onBox,
+      key: ++lastKey, product_id: product.id, quantity: String((!label ? pieces || null : !out ? label.pieces : whole ? label.pieces_left : pieces) ?? ''), raw, label, pack_size: asked ? pack : null, lot: null, box: label ? null : onBox,
       lotNo: (dated && lot) || '', expiry: (dated && expiry) || '', photo: dated && (box.photo ?? (!raw && !!(lot || expiry))), chosen: box.chosen,
     }, ...rows];
   }
@@ -197,8 +197,8 @@ export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, ap
   }));
 }
 
-/** How many go to a line of their own with a box of so many pieces: fewer when somebody typed that this line has fewer. */
-export const piecesApart = (rows: Row[], key: number, pieces: number) => Math.min(Math.floor(Number(rows.find((r) => r.key === key)?.quantity)) || pieces, pieces);
+/** How many go to a line of their own with a box of so many pieces: fewer when somebody typed that this line has fewer, 0 when it has no number. */
+export const piecesApart = (rows: Row[], key: number, pieces: number) => Math.min(Math.floor(Number(rows.find((r) => r.key === key)?.quantity ?? pieces)) || 0, pieces);
 
 /** The list with this many pieces less on that line; without any left, without the line. */
 export const takeOff = (rows: Row[], key: number, pieces: number): Row[] => rows.flatMap((r) => {

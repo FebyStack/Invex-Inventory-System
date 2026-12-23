@@ -201,7 +201,7 @@ exports.remove = async (req, res, next) => {
     if (category.product_count > 0) {
       return res.status(409).json({
         success: false,
-        message: `Cannot delete: ${category.product_count} product${category.product_count === 1 ? '' : 's'} are currently assigned to this category. Reassign or remove the products before deleting the category.`,
+        message: `Cannot delete: ${category.product_count} product${category.product_count === 1 ? ' is' : 's are'} currently assigned to this category. Reassign or remove the products before deleting the category.`,
       });
     }
 

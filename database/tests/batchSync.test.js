@@ -62,9 +62,9 @@ before(async () => {
                       VALUES ('MED', 'MED', $1, 10, TRUE)`, [ids.category]);
   await setStock(db, ids.med, ids.storeA, 10);
   ids.init = await id(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-                       VALUES ($1, $2, 'INIT-MED', 6, '2027-06-30')`, [ids.med, ids.storeA]);
+                       VALUES ($1, $2, 'INIT-MED', 6, '2037-06-30')`, [ids.med, ids.storeA]);
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-                  VALUES ($1, $2, 'LOT-E', 4, '2027-01-15')`, [ids.med, ids.storeA]);
+                  VALUES ($1, $2, 'LOT-E', 4, '2037-01-15')`, [ids.med, ids.storeA]);
   // Untracked product with a batch that must never move.
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
                   VALUES ($1, $2, 'G-1', 3, '2027-02-01')`, [ids.gadget, ids.storeA]);
@@ -82,7 +82,7 @@ after(async () => {
   await pool.end();
 });
 
-// Stock in and out by lot: sync.test.js. Here: every other way stock moves, where the lot is a hint or not given at all.
+// Stock in and out by lot: sync.test.js. Changing dates, switching tracking on, expired lots: lots.test.js. Here: every other way stock moves, where the lot is a hint or not given at all.
 const adjust = (adjustment_type, location_id, product_id, quantity_change, extra) => ok('POST', '/adjustments',
   { adjustment_type, location_id, product_id, quantity_change, reason_code_id: ids.reason, ...extra });
 
@@ -90,8 +90,8 @@ const undo = (created) => ok('POST', `/records/correction/${created.data.id}/und
 
 test('starts in step', async () => { await noDrift(); });
 
-test('adding without a batch tops up the INIT batch', async () => {
-  await adjust('INCREASE', ids.storeA, ids.med, 5);
+test('adding goes to the batch that is named', async () => {
+  await adjust('INCREASE', ids.storeA, ids.med, 5, { batch_id: ids.init });
   assert.deepEqual(await batches(ids.med, ids.storeA), { 'INIT-MED': 11, 'LOT-E': 4 });
   await noDrift();
 });
@@ -138,11 +138,11 @@ test('a batch_id of another product is refused', async () => {
   await noDrift();
 });
 
-test('a location with no batch gets INIT-<sku> with the copied expiry', async () => {
-  await adjust('INCREASE', ids.storeC, ids.med, 4);
+test('a location with no batch gets the one that is named, with its date', async () => {
+  await adjust('INCREASE', ids.storeC, ids.med, 4, { lot: 'INIT-MED', expiry_date: '2037-06-30' });
   const row = await one(`SELECT batch_no, quantity, expiry_date::text AS d FROM invex.product_batches
                           WHERE product_id = $1 AND location_id = $2`, [ids.med, ids.storeC]);
-  assert.deepEqual(row, { batch_no: 'INIT-MED', quantity: 4, d: '2027-06-30' });
+  assert.deepEqual(row, { batch_no: 'INIT-MED', quantity: 4, d: '2037-06-30' });
   await noDrift();
 });
 
@@ -151,17 +151,6 @@ test('product create with expiry and initial quantity fills its INIT batch', asy
     unit_price: 3, track_expiry: true, expiry_date: '2027-09-09', initial_quantity: 8, photos: photos() });
   assert.deepEqual(Object.values(await batches(created.data.id, ids.storeA)), [8]);
   await noDrift(created.data.id);
-});
-
-test('product edit seeds a new INIT batch with the stock no other batch covers', async () => {
-  const p = (await one(`INSERT INTO invex.products (name, sku, category_id, unit_price, track_expiry)
-                        VALUES ('LATE', 'LATE', $1, 10, FALSE) RETURNING id`, [ids.category])).id;
-  await setStock(db, p, ids.storeA, 9);
-  await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-                  VALUES ($1, $2, 'L-1', 2, '2027-01-01')`, [p, ids.storeA]);
-  await ok('PUT', `/products/${p}`, { track_expiry: true, expiry_date: '2027-08-08' });
-  assert.deepEqual(await batches(p, ids.storeA), { 'INIT-LATE': 7, 'L-1': 2 });
-  await noDrift(p);
 });
 
 test('CSV import adds the imported quantity to the INIT batch', async () => {
@@ -181,7 +170,7 @@ test('untracked products keep their batches untouched', async () => {
 test('an untracked product still honours a named batch', async () => {
   await setStock(db, ids.empty, ids.storeA, 7);
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-                  VALUES ($1, $2, 'U-1', 4, '2027-04-04'), ($1, $2, 'U-2', 3, '2027-01-01')`, [ids.empty, ids.storeA]);
+                  VALUES ($1, $2, 'U-1', 4, '2037-04-04'), ($1, $2, 'U-2', 3, '2027-01-01')`, [ids.empty, ids.storeA]);
   const u1 = (await one(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND location_id = $2 AND batch_no = 'U-1'`,
     [ids.empty, ids.storeA])).id;
   await adjust('DECREASE', ids.storeA, ids.empty, 3, { batch_id: u1 });

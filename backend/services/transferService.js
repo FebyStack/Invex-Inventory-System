@@ -10,7 +10,7 @@ const { toId } = require('../src/utils/ids');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('./notificationService');
 const { putBack, used } = require('./recordService');
-const { openStock, lotFor, readItems, readText, invalid } = require('./records/stock');
+const { readItems, readText, invalid } = require('./records/stock');
 
 const DAY = 24 * 60 * 60_000;
 const OUTCOMES = ['found', 'returned', 'lost'];
@@ -117,21 +117,18 @@ const moved = (type, row, batch_id, quantity) => ({
 });
 
 /**
- * Puts pieces of a transfer in the stock of its receiving site: the same lots there, made when they are new. `parts`:
- * [{ row (transferModel.lots), pieces }]; notes the lot in `row.to_batch_id`. The caller holds the transfer.
+ * Puts pieces of a transfer in the stock of one of its sites: in the lot with their name and date there, made when it is new (an
+ * emptied lot may have taken another date since they left). `parts`: [{ row (transferModel.lots), pieces }]; notes the lot in
+ * `row[lot]`: `to_batch_id` at the receiving site, `batch_id` back at the sending one. The caller holds the transfer.
  */
-async function bring(client, t, parts, stock) {
+async function bring(client, locationId, parts, lot) {
+  await stockModel.lockStock(client, [...new Set(parts.map(({ row }) => row.product_id))], [locationId]);
   for (const { row } of parts) {
-    if (row.lot && !row.to_batch_id) {
-      row.to_batch_id = (await lotFor(client, stock.get(row.product_id), t.to_location_id, { name: row.lot, expiry: row.expiry })).id;
-    }
+    const name = row.lot ?? (row.track_expiry ? 'No date' : null);
+    if (name) row[lot] = (await client.query('SELECT invex.fn_lot_for($1, $2, $3, $4) AS id', [row.product_id, locationId, name, row.expiry])).rows[0].id;
   }
-  await putBack(client, t.to_location_id, parts.map(({ row, pieces }) => moved('OUT', row, row.to_batch_id, pieces)));
+  await putBack(client, locationId, parts.map(({ row, pieces }) => moved('OUT', row, row[lot], pieces)));
 }
-
-/** Puts pieces back in the lots of the sending site they came from. */
-const bringBack = (client, t, parts) =>
-  putBack(client, t.from_location_id, parts.map(({ row, pieces }) => moved('OUT', row, row.batch_id, pieces)));
 
 const boxes = (parts, lot) => parts.filter(({ row }) => row.label_id).map(({ row, pieces }) => ({ id: row.label_id, batch_id: row[lot], pieces }));
 
@@ -186,9 +183,9 @@ async function request(user, body, toSite) {
   return get(user, id);
 }
 
-/** Refuses a transfer that is not between two different sites that are in use. */
+/** Refuses a transfer that is not between two different sites that are in use. They cannot be deleted until it is saved. */
 async function requireSites(client, from, to) {
-  const { rowCount } = await client.query('SELECT 1 FROM invex.active_locations WHERE id IN ($1, $2)', [from, to]);
+  const { rowCount } = await client.query('SELECT 1 FROM invex.locations WHERE id IN ($1, $2) AND NOT is_deleted ORDER BY id FOR SHARE', [from, to]);
   if (rowCount !== 2) throw new HttpError(400, 'Choose two different sites.', { code: 'INVALID_SITE' });
 }
 
@@ -227,7 +224,7 @@ const confirmBack = (user, id) => change(user, id, 'CONFIRM_TRANSFER_BACK', asyn
   if (t.status === 'cancelled') throw wrongState(t);
   if (t.status !== 'cancelling') throw new HttpError(409, 'This transfer is not being cancelled.', { code: 'NOT_CANCELLING' });
   const parts = (await transferModel.lots(client, t.id)).map((row) => ({ row, pieces: row.sent }));
-  await bringBack(client, t, parts);
+  await bring(client, t.from_location_id, parts, 'batch_id');
   await labelModel.arrive(client, boxes(parts, 'batch_id'), t.from_location_id);
   await transferModel.update(client, t.id, { status: 'cancelled', back_by: user.id, back_device_id: user.device?.id ?? null, back_at: new Date() });
 });
@@ -257,12 +254,12 @@ async function resolve(user, id, { items }) {
     // A box of which something arrived is at the receiving site already; one of which nothing did goes where its pieces go.
     const closed = (some) => some.filter(({ row }) => !row.received);
     if (found.length) {
-      await bring(client, t, found, await openStock(client, t.to_location_id, found.map(({ row }) => row)));
+      await bring(client, t.to_location_id, found, 'to_batch_id');
       await transferModel.noteArrived(client, found.map(({ row }) => row));
       await labelModel.arrive(client, boxes(closed(found), 'to_batch_id'), t.to_location_id);
       await labelModel.putBack(client, found.filter(({ row }) => row.received && row.label_id).map(({ row, pieces }) => ({ id: row.label_id, quantity: pieces })), t.to_location_id);
     }
-    await bringBack(client, t, returned);
+    await bring(client, t.from_location_id, returned, 'batch_id');
     await labelModel.arrive(client, [...boxes(closed(returned), 'batch_id'), ...boxes(closed(lost), 'batch_id').map((box) => ({ ...box, pieces: 0 }))], t.from_location_id);
     for (const i of open) if (outcomes.has(i.product_id)) await transferModel.resolveItem(client, i.id, outcomes.get(i.product_id), user.id);
     if (outcomes.size === open.length) await transferModel.update(client, t.id, { status: 'received' });
@@ -282,7 +279,7 @@ async function reverse(user, id, body) {
     if (!parts.length) throw new HttpError(409, 'Nothing of this transfer arrived.', { code: 'CANNOT_REVERSE' });
     await stockModel.lockStock(client, [...new Set(parts.map(({ row }) => row.product_id))], [t.from_location_id, t.to_location_id]);
     await putBack(client, t.to_location_id, parts.map(({ row, pieces }) => moved('IN', row, row.to_batch_id, pieces)));
-    await bringBack(client, t, parts);
+    await bring(client, t.from_location_id, parts, 'batch_id');
     const back = boxes(parts, 'batch_id');
     if (!await labelModel.allThere(client, back, t.to_location_id)) throw used();
     await labelModel.arrive(client, back, t.from_location_id);

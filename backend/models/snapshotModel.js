@@ -27,7 +27,7 @@ const read = async (locationId, productId = null) => {
               WHERE $2::int IS NULL OR p.id = $2) AS products,
             (SELECT COALESCE(json_agg(json_build_object('id', id, 'product_id', product_id, 'quantity', quantity, 'received', received,
                                                         'expected_date', expected_date, 'ordered_at', ordered_at) ORDER BY ordered_at, id), '[]')
-               FROM invex.restock_orders WHERE location_id = $1 AND status = 'open' AND ($2::int IS NULL OR product_id = $2)) AS restock_orders,
+               FROM invex.open_restock_orders WHERE location_id = $1 AND ($2::int IS NULL OR product_id = $2)) AS restock_orders,
             (SELECT COALESCE(json_agg(json_build_object(
                       'id', t.id, 'status', t.status, 'from', json_build_object('id', f.id, 'name', f.name), 'to', json_build_object('id', g.id, 'name', g.name),
                       'note', t.note, 'requested_by_id', t.requested_by, 'requested_at', t.requested_at, 'sent_by_id', t.sent_by, 'sent_at', t.sent_at,

@@ -67,7 +67,8 @@ async function openBoxes(client, locationId, items, { live, moves }) {
     if (!live) continue;
     const { status, location_id, location_name, usable, product_name, lot } = line.label;
     if (status === 'void') throw labelError(line, 'LABEL_VOID', 'This label was cancelled.');
-    if (status === 'printed') throw labelError(line, 'LABEL_NOT_RECEIVED', 'This box is not in stock yet. Record it as stock in first.');
+    if (status === 'printed') throw labelError(line, 'LABEL_NOT_RECEIVED',
+      'This box is not in stock yet. Record it as stock in first. If it was here already, ask an admin to print a label for it with “Already in stock”.');
     if (status === 'in_transit') throw onItsWay(line);
     if (location_id !== locationId) throw labelError(line, 'LABEL_OTHER_SITE', `This box is at ${location_name}.`, { location_name });
     if (status === 'empty') throw labelError(line, 'LABEL_EMPTY', `This box of ${product_name} is empty.`);
@@ -107,11 +108,14 @@ function mustFit(line, product, { reason, chosen, lots, expired }) {
  * Chooses the pieces for these items, lot by lot, and asks for the reviews that needs. Sets `taken` (the pieces by lot), `short` and
  * `box` on every item. Nothing has moved after it. Returns { stock, reviews }.
  */
-async function pickPieces(client, { location_id, made_at, items, reason, live, now }) {
+async function pickPieces(client, { location_id, made_at, items, reason, mode, now }) {
+  const live = mode === 'live';
   const moves = MOVES.includes(reason);
-  const today = manilaToday(live ? now : made_at);
-  const expired = (lot) => Boolean(lot.expiry) && lot.expiry < today;
-  const stock = await openStock(client, location_id, items);
+  // The lots are chosen as they were when it was made. One that is expired when the record arrives is always looked at.
+  const expiredOn = (today) => (lot) => Boolean(lot.expiry) && lot.expiry < today;
+  const expired = expiredOn(manilaToday(made_at));
+  const overdue = expiredOn(manilaToday(now));
+  const stock = await openStock(client, location_id, items, mode);
   if (!moves) await leaveOutReported(client, location_id, stock);
   await openBoxes(client, location_id, items, { live, moves });
   const reviews = await readCodes(client, items, stock, live);
@@ -135,7 +139,7 @@ async function pickPieces(client, { location_id, made_at, items, reason, live, n
     const asked = chosen?.lot ?? line.lot;
     if (moves) {
       if (others.length) ask('lot_changed', others, { details: { asked_lot: asked, lots: others.map(shown) } });
-      const old = product.track_expiry ? line.taken.filter(expired) : [];
+      const old = product.track_expiry ? line.taken.filter(overdue) : [];
       if (old.length) ask('expired_lot', old, { details: { lots: old.map(shown) } });
     } else {
       line.taken.forEach((lot) => ask('write_off', [lot], { reason, details: others.includes(lot) ? { asked_lot: asked } : {} }));
@@ -151,7 +155,7 @@ async function pickPieces(client, { location_id, made_at, items, reason, live, n
 async function apply(client, { user, record, mode, now, approver }) {
   const { reason, items } = record.data;
   const moves = MOVES.includes(reason);
-  const { stock, reviews } = await pickPieces(client, { ...record, reason, items, live: mode === 'live', now });
+  const { stock, reviews } = await pickPieces(client, { ...record, reason, items, mode, now });
   let order = null;
   if (moves) {
     // One line per lot. What was short is written on the last one.

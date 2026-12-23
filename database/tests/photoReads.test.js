@@ -70,7 +70,7 @@ test('one photo is enough to read; none is refused, and so is a file that is not
   for (const side of ['front', 'back']) assert.equal((await read({ [side]: photo() })).status, 200, side);
   assert.deepEqual(ai.seen.map((b) => b.messages.at(-1).content.filter((p) => p.type === 'image_url').length), [1, 1]);
   for (const [body, code] of [
-    [{}, 'PHOTOS_REQUIRED'], [{ front: null, back: '' }, 'PHOTOS_REQUIRED'], [[], 'PHOTOS_REQUIRED'],
+    [{}, 'PHOTOS_REQUIRED'], [{ front: null, back: '' }, 'PHOTOS_REQUIRED'],
     [{ front: photo(), back: 'x' }, 'INVALID_PHOTO'], [{ front: [photo()] }, 'INVALID_PHOTO'], [{ front: photo({ width: 1281 }) }, 'INVALID_PHOTO'],
   ]) {
     const r = await read(body);

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { fmtDay, fullName } from '@/lib/format';
 import type { Snapshot } from '@/lib/offline/db';
-import { findProducts, isExpired, lotKey } from '@/lib/offline/stock';
+import { expiredOf, findProducts, isExpired, lotKey } from '@/lib/offline/stock';
 import { can } from '@/lib/session';
 import ProductPhoto from '@/components/ProductPhoto';
 import Pager from '@/components/Pager';
@@ -48,7 +48,7 @@ function StockTable({ stock }: { stock: Snapshot }) {
           <thead><tr><th>Product</th><th className="num">On hand</th><th>Level</th><th>Lots</th></tr></thead>
           <tbody>
             {found.slice(page * PAGE, (page + 1) * PAGE).map((p) => {
-              const tone = stockTone(p.on_hand, p.low ?? 0);
+              const tone = stockTone(p.on_hand - expiredOf(p), p);
               return (
                 <tr key={p.id}>
                   <td><div className="with-photo"><ProductPhoto product={p} /><div><Link to={`/products/${p.id}`} className="name">{fullName(p)}</Link><div className="sub">{p.sku}</div></div></div></td>

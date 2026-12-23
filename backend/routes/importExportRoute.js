@@ -3,6 +3,7 @@ const router = express.Router();
 const importExportController = require('../controllers/importExportController');
 const upload = require('../src/middleware/uploadMiddleware');
 const { requireCan } = require('../src/utils/capabilities');
+const { asyncHandler } = require('../middleware/errorMiddleware');
 
 // Mounted at '/api', so a router.use() here would guard every other router's paths too: each route has its own check.
 // authenticate and requireAssignedLocation run in app.js.
@@ -10,8 +11,8 @@ const { requireCan } = require('../src/utils/capabilities');
 // Import Products — two-step flow:
 //   POST /import/products         → parse + validate the upload, returns rows
 //   POST /import/products/commit  → create products from the reviewed rows
-router.post('/import/products', requireCan('products.edit'), upload.single('file'), importExportController.importProducts);
-router.post('/import/products/commit', requireCan('products.edit'), importExportController.commitImportedProducts);
+router.post('/import/products', requireCan('products.edit'), upload.single('file'), asyncHandler(importExportController.importProducts));
+router.post('/import/products/commit', requireCan('products.edit'), asyncHandler(importExportController.commitImportedProducts));
 
 // Export Routes
 router.get('/export/products', requireCan('records.view'), importExportController.exportProducts);

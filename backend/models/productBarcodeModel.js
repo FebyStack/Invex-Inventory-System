@@ -6,21 +6,22 @@ const LIST = `COALESCE((SELECT json_agg(json_build_object('id', b.id, 'code', b.
 
 /**
  * Makes `barcodes` (from readBarcodes) the product's whole list: a missing code is removed, a pack_size that was not sent
- * stays. 409 BARCODE_TAKEN when another product has one of them. Call it under productModel.lockCatalog.
+ * stays. 409 BARCODE_TAKEN when another product has one of them, unless it is `shared`: the admin says that both have it.
+ * Call it under productModel.lockCatalog.
  */
 async function replace(client, productId, barcodes, userId) {
   const codes = barcodes.map((b) => b.code);
   const { rows: found } = await client.query(
     `SELECT b.id, b.code, b.pack_size, b.product_id, p.name, p.strength
        FROM invex.product_barcodes b JOIN invex.products p ON p.id = b.product_id
-      WHERE b.code = ANY($1::text[]) OR b.product_id = $2`, [codes, productId]);
-  const current = new Map(found.map((b) => [b.code, b]));
-  for (const { code, item } of barcodes) {
-    const owner = current.get(code);
-    if (!owner || owner.product_id === productId) continue;
-    const { product_id, name, strength } = owner;
-    throw new HttpError(409, `Barcode ${code} already belongs to ${[name, strength].filter(Boolean).join(' ')}.`,
-      { code: 'BARCODE_TAKEN', barcode: code, item, product_id, name, strength });
+      WHERE b.code = ANY($1::text[]) OR b.product_id = $2 ORDER BY b.id`, [codes, productId]);
+  const current = new Map(found.filter((b) => b.product_id === productId).map((b) => [b.code, b]));
+  for (const { code, shared, item } of barcodes) {
+    const owners = shared || current.has(code) ? [] : found.filter((b) => b.code === code);
+    if (!owners.length) continue;
+    const [{ product_id, name, strength }] = owners;
+    throw new HttpError(409, `Barcode ${code} already belongs to ${owners.map((p) => [p.name, p.strength].filter(Boolean).join(' ')).join(' and ')}.`,
+      { code: 'BARCODE_TAKEN', barcode: code, item, product_id, name, strength, products: owners.map((p) => ({ id: p.product_id, name: p.name, strength: p.strength })) });
   }
   await client.query('DELETE FROM invex.product_barcodes WHERE product_id = $1 AND code <> ALL($2::text[])', [productId, codes]);
   for (const { code, pack_size } of barcodes) {
@@ -34,10 +35,10 @@ async function replace(client, productId, barcodes, userId) {
   }
 }
 
-/** The barcode with this code (as parseCode gives it) of a product that is not deleted: { id, code, pack_size, product_id }, or undefined. */
+/** The barcodes with this code (as parseCode gives it), one for every product that has it: [{ id, code, pack_size, product_id }]. */
 const find = async (code) => (await query(
   `SELECT b.id, b.code, b.pack_size, b.product_id FROM invex.product_barcodes b JOIN invex.active_products p ON p.id = b.product_id
-    WHERE b.code = $1`, [code])).rows[0];
+    WHERE b.code = $1 ORDER BY b.id`, [code])).rows;
 
 /** Locks one barcode of a product that is not deleted: { id, code, pack_size }, or undefined. */
 const lock = async (client, id, productId) => (await client.query(

@@ -13,7 +13,9 @@ const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { callProcedure } = require('../src/utils/callProcedure');
 const photoModel = require('../models/productPhotoModel');
 const barcodeModel = require('../models/productBarcodeModel');
+const reviewModel = require('../models/reviewModel');
 const { readBox } = require('../services/photoReadService');
+const { packSizeReview } = require('../services/records/stock');
 const notificationService = require('../services/notificationService');
 
 const CODE_MESSAGE = 'The code must have 1 to 50 characters.';
@@ -25,9 +27,6 @@ const codeTaken = () => new HttpError(409, 'Another product already uses this co
 
 /** Database refusals of a product write, as 4xx answers. */
 const productWriteError = (err) => {
-  if (err.constraint === 'product_barcodes_code_key') {
-    return new HttpError(409, 'Another product just got one of these barcodes. Try again.', { code: 'BARCODE_TAKEN' });
-  }
   if (err.code === '23505') return codeTaken();
   if (err.message && err.message.includes('soft-deleted record')) {
     return new HttpError(400, 'That category or supplier was deleted. Choose another one.');
@@ -160,17 +159,15 @@ exports.createProduct = async (req, res, next) => {
       if (locationId) {
         // If an expiry date was provided, create an initial batch (with 0 quantity)
         // to "auto-track" that specific expiry date for this product at this location.
-        if (firstExpiry) {
-          await productModel.insertInitialBatch(client, {
-            product_id: created.id,
-            location_id: locationId,
-            sku: created.sku,
-            expiry_date: firstExpiry,
-          });
-        }
+        const first = firstExpiry && await productModel.insertInitialBatch(client, {
+          product_id: created.id,
+          location_id: locationId,
+          sku: created.sku,
+          expiry_date: firstExpiry,
+        });
         // Also at 0: the product then shows at this site, as out of stock.
         await stockModel.incrementStock(client, created.id, locationId, initQty);
-        await stockModel.syncBatches(client, 'add', created.id, locationId, initQty);
+        await stockModel.syncBatches(client, 'add', created.id, locationId, initQty, first);
       }
       await saveLevels(client, created.id, levels);
 
@@ -206,7 +203,12 @@ exports.updateProduct = async (req, res, next) => {
     const barcodes = readBarcodes(req.body.barcodes);
     const levels = readLevels(req.body.levels);
     const photos = readPhotos(req.body.photos);
-    const newExpiry = fields.track_expiry ? req.body.expiry_date : null;
+    // The form of before sent back the date it was shown.
+    const date = fields.track_expiry && req.body.expiry_date;
+    const shown = date && await productModel.getProductById(id);
+    if (shown && shown.initial_expiry_date !== date) {
+      throw new HttpError(409, 'Nothing was saved: the expiry date of a lot is changed on the Batches page.', { code: 'CHANGE_LOT_DATE' });
+    }
 
     await withTransaction(async (client) => {
       await productModel.lockCatalog(client);
@@ -222,22 +224,12 @@ exports.updateProduct = async (req, res, next) => {
       if (barcodes) await barcodeModel.replace(client, id, barcodes, req.user.id);
       await photoModel.save(client, id, photos, req.user.id);
       await saveLevels(client, id, levels);
-
-      // A new expiry date goes on the product's INIT batch; with none yet, one is made at the site holding the most.
-      if (newExpiry && await productModel.findInitBatchByProduct(client, id)) {
-        await productModel.updateInitBatchExpiry(client, id, newExpiry);
-      } else if (newExpiry) {
-        const batchLocationId = await stockModel.getPrimaryLocationId(id, client);
-        if (!batchLocationId) {
-          throw new HttpError(400, 'This product is not at any site yet, so it has no expiry date. Receive stock first, with its expiry date.');
-        }
-        await productModel.insertInitialBatchFromProductSku(client, id, batchLocationId, newExpiry);
-      }
+      if (fields.track_expiry) await stockModel.undatedLots(client, id);
     });
 
     // Log activity (fire-and-forget)
     void logActivity(req.user.id, 'UPDATE_PRODUCT', 'products', id, {
-      updatedFields: [...Object.keys(fields), 'sku', 'barcodes', 'levels', 'photos', 'expiry_date'].filter((field) => req.body[field] !== undefined),
+      updatedFields: [...Object.keys(fields), 'sku', 'barcodes', 'levels', 'photos'].filter((field) => req.body[field] !== undefined),
     });
 
     notificationService.requestScan();
@@ -263,7 +255,8 @@ exports.getPhoto = async (req, res) => {
 
 /**
  * PUT /api/products/:id/barcodes/:barcodeId/pack-size
- * How many are inside a pack, asked at its first scan. Once answered, only people who edit products change it.
+ * How many are inside a pack, asked at its first scan. Once answered, only people who edit products change it. They get to
+ * see what others answered (a review).
  */
 exports.setPackSize = async (req, res) => {
   const productId = requireId(req.params.id, 'product');
@@ -276,6 +269,9 @@ exports.setPackSize = async (req, res) => {
     if (current.pack_size !== null && !can(req.user.role, 'products.edit')) {
       throw new HttpError(409, `Someone already set this pack to ${current.pack_size}. Ask an admin to change it.`,
         { code: 'PACK_SIZE_SET', pack_size: current.pack_size });
+    }
+    if (!can(req.user.role, 'products.edit')) {
+      await reviewModel.insert(client, { ...packSizeReview(productId, current, size), location_id: req.user.location_id, user_id: req.user.id, device_id: req.user.device?.id });
     }
     return { changed: true, barcode: await barcodeModel.setPackSize(client, barcodeId, size) };
   });
@@ -292,7 +288,8 @@ exports.deleteProduct = async (req, res, next) => {
     if (await transferModel.countOpen({ productId: toId(req.params.id) })) {
       return res.status(409).json({ success: false, message: 'Cannot delete: this product is in a transfer that is not finished. Finish or cancel that transfer first.' });
     }
-    // sp_soft_delete_product answers 404 (through the error handler) when the product is missing or already deleted.
+    // sp_soft_delete_product answers 404 (through the error handler) when the product is missing or already deleted, and 409
+    // while a site has pieces of it, an order is open or something waits to be reviewed.
     await callProcedure('sp_soft_delete_product', [req.params.id, req.user.id]);
 
     // Log activity (fire-and-forget)

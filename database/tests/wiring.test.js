@@ -99,6 +99,10 @@ test('DELETE /products/:id runs sp_soft_delete_product', async () => {
 
   const again = await api('DELETE', `/products/${ids.empty}`);
   assert.equal(again.status, 404);
+
+  const stocked = await api('DELETE', `/products/${ids.gadget}`);
+  assert.deepEqual([stocked.status, stocked.body.code], [409, 'PRODUCT_IN_USE'], JSON.stringify(stocked.body));
+  assert.match(stocked.body.message, /pieces? at Store A/);
 });
 
 test('a single write outside a transaction is audited with its author too', async () => {

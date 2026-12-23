@@ -103,11 +103,11 @@ exports.create = async (req, res, next) => {
 exports.update = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { name, contact_person, phone, email, address_line, barangay, city, province, postal_code } = req.body;
+    const { name } = req.body;
     checkText(req.body, LIMITS);
 
     // Validate required fields
-    if (!name || !name.trim()) {
+    if (name !== undefined && !name?.trim()) {
       return res.status(400).json({
         success: false,
         message: 'Supplier name is required.',
@@ -123,17 +123,9 @@ exports.update = async (req, res, next) => {
       });
     }
 
-    const supplier = await supplierModel.update(id, {
-      name: name.trim(),
-      contact_person: contact_person ? contact_person.trim() : null,
-      phone: phone ? phone.trim() : null,
-      email: email ? email.trim() : null,
-      address_line: address_line ? address_line.trim() : null,
-      barangay: barangay ? barangay.trim() : null,
-      city: city ? city.trim() : null,
-      province: province ? province.trim() : null,
-      postal_code: postal_code ? postal_code.trim() : null,
-    });
+    // Only what was sent: an edit does not put back what somebody else changed meanwhile.
+    const sent = Object.keys(LIMITS).filter((field) => req.body[field] !== undefined);
+    const supplier = await supplierModel.update(id, Object.fromEntries(sent.map((field) => [field, req.body[field]?.trim() || null])));
 
     void logActivity(req.user.id, 'UPDATE_SUPPLIER', 'suppliers', supplier.id, {
       name: supplier.name,

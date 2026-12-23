@@ -75,10 +75,14 @@ const ITEMS = `
 
 const ORDER = 'ORDER BY r.made_at DESC, r.at DESC, r.source, r.row_id DESC';
 const name = (table) => `COALESCE(NULLIF(${table}.full_name, ''), ${table}.username)`;
-/** The records that match `where`, with names and items. `source`, `row_id` and `uncounted` (sent, and not received) are for the server only. */
+/**
+ * The records that match `where`, with names and items. `source`, `row_id` and `uncounted` (sent, and not received) are for the server
+ * only. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
+ * it over for them.
+ */
 const rowsOf = (where, page = '') => `
   SELECT r.kind, r.id, r.source, r.row_id, r.at, r.made_at, r.location_id, l.name AS location_name, r.to_location_id, tl.name AS to_location_name,
-         ${name('u')} AS by, r.by_id, v.name AS device, r.reference_no, r.reason, r.note, x.items, r.status,
+         ${name('u')} AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, r.status,
          ${name('d')} AS undone_by, r.undone_at, r.undo_reason, t.id AS transfer_id, t.id IS NOT NULL AND t.received_at IS NULL AS uncounted
     FROM (SELECT * FROM (${RECORDS}) r WHERE ${where} ${ORDER} ${page}) r
     LEFT JOIN invex.transfers t ON r.source = 'transfers' AND t.id = r.row_id
@@ -87,6 +91,10 @@ const rowsOf = (where, page = '') => `
     LEFT JOIN invex.users u ON u.id = r.by_id
     LEFT JOIN invex.users d ON d.id = r.undone_by
     LEFT JOIN invex.devices v ON v.id = r.device_id
+   CROSS JOIN LATERAL (
+     SELECT max(h.details ->> 'picked_name') AS picked_by, max(h.details ->> 'sent_by_name') AS sent_by FROM invex.stock_reviews h
+      WHERE h.kind IN ('person', 'held') AND ((r.source = 'orders' AND h.order_id = r.row_id) OR (r.source = 'stock_reviews' AND h.submission_id = r.id)
+        OR (r.source = 'transfers' AND h.submission_id = t.submission_id))) w
    CROSS JOIN LATERAL (${ITEMS}) x ${ORDER}`;
 
 // A filter that is empty is left out. `from` and `to` are days in Manila, both included.
@@ -141,7 +149,7 @@ const markUndone = async (client, { source, row_id, id }, userId, reason) => {
   if (source === 'stock_adjustments') return;
   await client.query(
     `UPDATE invex.stock_reviews SET status = 'undone', decided_by = $2, decided_at = now(), decision_note = $3
-      WHERE ${source === 'orders' ? 'order_id' : 'submission_id'} = $1 AND (status = 'waiting' OR (kind = 'write_off' AND status = 'approved'))`,
+      WHERE ${source === 'orders' ? 'order_id' : 'submission_id'} = $1 AND ((status = 'waiting' AND kind <> 'pack_size') OR (kind = 'write_off' AND status = 'approved'))`,
     [source === 'orders' ? row_id : id, userId, reason]);
 };
 

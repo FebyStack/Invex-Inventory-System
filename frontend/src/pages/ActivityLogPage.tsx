@@ -4,10 +4,10 @@ import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
-import { fmtDateTime, humanize, roleLabel } from '@/lib/format';
+import { fmtDateTime, fmtDay, humanize, roleLabel } from '@/lib/format';
 
 type Log = {
-  id: number; user_id: number | null; username: string | null; full_name: string | null; role: string | null;
+  id: number; user_id: number | null; username: string | null; full_name: string | null; role: string | null; device_name: string | null;
   action: string; entity_type: string | null; entity_id: number | string | null; details: unknown;
   location_name: string | null; location_code: string | null; created_at: string;
 };
@@ -63,11 +63,15 @@ function details(raw: unknown, action: string): ReactNode {
     case 'CREATE_BATCH': return <>Created new batch {b('batch_no')} for {b('product_name', 'product')}.</>;
     case 'UPDATE_BATCH': return <>Updated batch details for {b('batch_no')}.</>;
     case 'DELETE_BATCH': return 'Removed product batch from the system.';
+    case 'CHANGE_LOT_DATE': return <>Changed the date of lot {b('batch_no')} of {b('product_name')} from {p.old_date ? fmtDay(String(p.old_date)) : 'no date'} to {fmtDay(String(p.new_date))}: {v('reason')}.</>;
     case 'CREATE_USER': return <>Created new user account: {b('username')} with role {b('role', 'staff')}.</>;
     case 'UPDATE_USER': return <>Updated account details for {b('username')}.</>;
     case 'DELETE_USER': return 'Deactivated user account.';
+    case 'RESET_PASSWORD': return <>New password for {b('username')}, set on the server itself.</>;
     case 'CHANGE_PASSWORD': return 'Successfully changed account password.';
     case 'REGISTER': return <>New user account registered: {b('username')}.</>;
+    case 'PIN_WRONG': return <>Someone entered a wrong PIN for {b('full_name')} on {v('device', 'a shared device')}.</>;
+    case 'REFUSE_HELD': return <>Refused <strong>{String(p.refused)}</strong> records that were waiting: {v('note')}</>;
     case 'SECURITY_VIOLATION': return <span style={{ color: 'var(--danger)' }}>Security alert: {v('message', 'Suspicious activity detected')}.</span>;
     case 'CREATE_REASON_CODE': return <>Added new reason code: {b('code')}.</>;
     case 'DELETE_REASON_CODE': return 'Removed reason code from the system.';
@@ -113,7 +117,7 @@ function actionTone(action: string) {
   if (!action) return 'tone-neutral';
   if (action.startsWith('LOGIN') || action.startsWith('CREATE') || action.startsWith('REGISTER')) return 'tone-ok';
   if (action.startsWith('DELETE') || action.startsWith('LOGOUT')) return 'tone-danger';
-  if (action.startsWith('UPDATE') || action.includes('STOCK') || action.includes('CHANGE')) return 'tone-warn';
+  if (action.startsWith('UPDATE') || action.startsWith('PIN_') || action.includes('STOCK') || action.includes('CHANGE')) return 'tone-warn';
   return 'tone-neutral';
 }
 
@@ -199,7 +203,7 @@ export default function ActivityLogPage() {
               {logs.loading ? <TableSkeletonRows rows={8} cols={[{w:'70%'},{w:72,pill:72},{w:'55%'},{w:'80%'},{w:'55%'},{w:'50%'}]} />
                 : logs.error ? <tr><td colSpan={6}><ErrorText message={logs.error} onRetry={logs.reload} /></td></tr>
                 : rows.map((r) => {
-                  const userLabel = r.full_name || r.username || `User #${r.user_id}`;
+                  const userLabel = r.full_name || r.username || (r.user_id ? `User #${r.user_id}` : r.device_name || 'Not known');
                   return (
                     <tr key={r.id}>
                       <td className="mono" style={{ color: 'var(--fg-3)', fontSize: 12 }}>{r.created_at ? when(r.created_at) : '—'}</td>

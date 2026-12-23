@@ -12,8 +12,8 @@ const { requireId, wholeNumber, isDate } = require('../src/utils/input');
 const { readLevel } = require('../src/utils/productInput');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 
-// What a suggestion is made of, in days: low at a week of use, full at three weeks, counted over the last four. A site needs
-// two weeks of records first.
+// What a suggestion is made of, in days: low at a week of use, full at three weeks, counted over the last four. A product has to
+// be in use at the site for two weeks first.
 const SUGGEST = { days: 28, least: 14, low: 7, fill: 21 };
 
 const log = (client, req, action, { id, location_id, ...details }) => activityLogModel.insertLog(client, {
@@ -25,10 +25,12 @@ const requireSite = (raw) => {
   return id;
 };
 
-/** GET /api/restock?location_id= */
+/** GET /api/restock?location_id= : `data` is the list, `orders` everything still to come, also for items that are not on it. */
 exports.list = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
-  return scope && res.json({ success: true, data: await restockModel.list(scope.locationId) });
+  if (!scope) return undefined;
+  const [data, orders] = await Promise.all([restockModel.list(scope.locationId), restockModel.openOrders(scope.locationId)]);
+  return res.json({ success: true, data, orders });
 };
 
 /** GET /api/restock.pdf?location_id= : the same list on paper, one part for each site. */
@@ -61,14 +63,14 @@ exports.ordered = async (req, res) => {
   return res.status(201).json({ success: true, data: order });
 };
 
-/** POST /api/restock/orders/:id/cancel */
+/** POST /api/restock/orders/:id/cancel : it will not come, or the rest of it will not. */
 exports.cancel = async (req, res) => {
   const id = toId(req.params.id);
   const order = await withTransaction(async (client) => {
     const cancelled = id ? await restockModel.cancel(client, id) : undefined;
     if (cancelled === undefined) throw new HttpError(404, 'Order not found.');
     if (!cancelled) throw new HttpError(409, 'This order is closed already.', { code: 'ALREADY_CLOSED' });
-    await log(client, req, 'RESTOCK_CANCELLED', { id, location_id: cancelled.location_id, product_id: cancelled.product_id, quantity: cancelled.quantity });
+    await log(client, req, 'RESTOCK_CANCELLED', { id, location_id: cancelled.location_id, product_id: cancelled.product_id, quantity: cancelled.quantity, received: cancelled.received });
     return cancelled;
   });
   notificationService.requestScan();
@@ -78,7 +80,7 @@ exports.cancel = async (req, res) => {
 /** GET /api/restock/suggestions?location_id= */
 exports.suggestions = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
-  return scope && res.json({ success: true, days: SUGGEST.days, data: await restockModel.suggestions(scope.locationId, manilaToday(), SUGGEST) });
+  return scope && res.json({ success: true, days: SUGGEST.days, ...await restockModel.suggestions(scope.locationId, manilaToday(), SUGGEST) });
 };
 
 /** POST /api/restock/levels { product_id, location_id, low_level, fill_level } */

@@ -87,8 +87,8 @@ const findProducts = async (text, locationId) => {
 
 const stockOfProduct = (productId, locationId) => rowsOf(
   `SELECT ${LABEL} AS product_name, p.sku, l.name AS location_name,
-          ps.quantity AS on_hand, ps.low_level
-     FROM invex.product_stock ps
+          ps.on_hand, ps.expired, ps.low_level
+     FROM invex.vw_usable_stock ps
      JOIN invex.products p ON p.id = ps.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = ps.location_id AND l.is_deleted = FALSE
     WHERE ps.product_id = $1 AND ($2::int IS NULL OR ps.location_id = $2)
@@ -133,13 +133,13 @@ const orders = ({ type, days, from = null, to = null, locationId }) => rowsOf(
   `SELECT o.order_date, o.order_type, o.reference_no, sl.name AS source_location_name, dl.name AS destination_location_name, o.item_count, o.total_quantity
      FROM (SELECT o.id, o.order_date, o.order_type, o.reference_no, o.source_location_id, o.destination_location_id,
                   (SELECT count(*)::int FROM invex.order_items i WHERE i.order_id = o.id AND NOT i.is_deleted) AS item_count,
-                  (SELECT COALESCE(sum(i.quantity), 0)::int FROM invex.order_items i WHERE i.order_id = o.id AND NOT i.is_deleted) AS total_quantity
+                  (SELECT COALESCE(sum(i.quantity), 0)::float8 FROM invex.order_items i WHERE i.order_id = o.id AND NOT i.is_deleted) AS total_quantity
              FROM invex.orders o WHERE NOT o.is_deleted
            UNION ALL
            SELECT t.id, t.sent_at::timestamp, 'TRANSFER', 'TRANSFER-' || t.id, t.from_location_id, t.to_location_id,
                   (SELECT count(*)::int FROM invex.transfer_items i WHERE i.transfer_id = t.id AND i.sent IS NOT NULL),
                   CASE WHEN t.received_at IS NOT NULL OR t.to_location_id IS DISTINCT FROM $3
-                       THEN (SELECT COALESCE(sum(i.sent), 0)::int FROM invex.transfer_items i WHERE i.transfer_id = t.id) END
+                       THEN (SELECT COALESCE(sum(i.sent), 0)::float8 FROM invex.transfer_items i WHERE i.transfer_id = t.id) END
              FROM invex.transfers t WHERE t.sent_at IS NOT NULL AND t.status <> 'cancelled') o
      LEFT JOIN invex.locations sl ON sl.id = o.source_location_id
      LEFT JOIN invex.locations dl ON dl.id = o.destination_location_id
@@ -151,7 +151,7 @@ const orders = ({ type, days, from = null, to = null, locationId }) => rowsOf(
 
 // Fast movers leave out products that sold nothing; slow movers keep them.
 const topMovers = ({ direction, days, locationId, limit = 10 }) => rowsOf(
-  `SELECT product_name, sku, location_name, units_out::int AS units_out, on_hand
+  `SELECT product_name, sku, location_name, units_out::float8 AS units_out, on_hand
      FROM invex.fn_top_movers($1::int, $2::int, ${MAX_ROWS}, $4::boolean)
     WHERE $4::boolean OR units_out > 0
     ORDER BY CASE WHEN $4::boolean THEN units_out ELSE -units_out END, product_name, location_name
@@ -224,5 +224,5 @@ const recentQuestions = withoutMemory([], async (userId, limit = 5) => (await ro
 
 module.exports = {
   findLocations, listLocationNames, findProducts, stockOfProduct, expiringBatches, productMovements, orders,
-  topMovers, recentActivity, auditChanges, normalizeQuestion, getRemembered, remember, forget, recentQuestions, isShorthand, editDistance,
+  manilaDate, topMovers, recentActivity, auditChanges, normalizeQuestion, getRemembered, remember, forget, recentQuestions, isShorthand, editDistance,
 };

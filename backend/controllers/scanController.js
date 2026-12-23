@@ -33,8 +33,9 @@ async function boxOf(sent, site, receiving) {
 }
 
 /**
- * POST /api/scan/code { code, location_id, for? }: the product with this barcode or box label, with what this site has of it. For
- * 'receive' there are no numbers: a transfer is counted without them.
+ * POST /api/scan/code { code, location_id, for? }: the product with this barcode or box label, with what this site has of it. A barcode
+ * can be on several: `products` has them all, for a person to choose; `product` and `barcode` are the first one. For 'receive' there
+ * are no numbers: a transfer is counted without them.
  */
 exports.code = async (req, res) => {
   const site = siteOf(req, res);
@@ -43,14 +44,17 @@ exports.code = async (req, res) => {
   const box = await boxOf(req.body.code, site, receiving);
   const { code, lot, expiry } = box ? box.label : parseCode(req.body.code);
   if (!code) throw new HttpError(400, 'This code could not be read. Scan it again.', { code: 'INVALID_CODE' });
-  const barcode = box ? { product_id: box.product_id } : await barcodeModel.find(code);
-  if (!barcode) throw new HttpError(404, 'Invex does not know this barcode.', { code: 'UNKNOWN_CODE', barcode: code });
-  const { product_id, ...rest } = barcode;
-  const snapshot = await snapshotModel.read(site, product_id);
-  if (!snapshot) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
-  const [{ on_hand, lots, ...product }] = snapshot.products;
-  Object.assign(product, receiving ? { lots: lots.map(({ quantity, ...rest_ }) => rest_) } : { on_hand, lots });
-  return res.json({ success: true, product, barcode: box ? null : rest, lot: { lot, expiry }, label: box?.label ?? null });
+  const owners = box ? [{ product_id: box.product_id }] : await barcodeModel.find(code);
+  if (!owners.length) throw new HttpError(404, 'Invex does not know this barcode.', { code: 'UNKNOWN_CODE', barcode: code });
+  const products = [];
+  for (const { product_id } of owners) {
+    const snapshot = await snapshotModel.read(site, product_id);
+    if (!snapshot) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
+    const [{ on_hand, lots, ...product }] = snapshot.products;
+    products.push({ ...product, ...(receiving ? { lots: lots.map(({ quantity, ...lot_ }) => lot_) } : { on_hand, lots }) });
+  }
+  const [{ product_id, ...barcode }] = owners;
+  return res.json({ success: true, product: products[0], products, barcode: box ? null : barcode, lot: { lot, expiry }, label: box?.label ?? null });
 };
 
 /**

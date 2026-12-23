@@ -13,7 +13,7 @@ router.use(requireCan('records.view'));
 router.get('/', asyncHandler(transferController.list));
 router.get('/count', asyncHandler(transferController.count));
 router.get('/:id', asyncHandler(transferController.get));
-router.post('/request', asPerson(() => 'transfer:request'), requireCan('transfers.move'), asyncHandler(transferController.request));
+router.post('/request', asPerson(() => 'transfer:request', ({ body }) => [body?.from_location_id, body?.items, body?.note]), requireCan('transfers.move'), asyncHandler(transferController.request));
 
 for (const [path, capability, step] of [
   ['decline', 'transfers.move', 'decline'],
@@ -23,7 +23,7 @@ for (const [path, capability, step] of [
   ['resolve', 'transfers.manage', 'resolve'],
   ['reverse', 'transfers.manage', 'reverse'],
 ]) {
-  router.post(`/:id/${path}`, asPerson((req) => `transfer:${req.params.id}:${path}`), requireCan(capability), asyncHandler(transferController.step(step)));
+  router.post(`/:id/${path}`, asPerson((req) => `transfer:${req.params.id}:${path}`, ({ body }) => [body?.reason, body?.items]), requireCan(capability), asyncHandler(transferController.step(step)));
 }
 
 module.exports = router;

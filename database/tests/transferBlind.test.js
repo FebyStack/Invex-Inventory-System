@@ -30,7 +30,7 @@ before(async () => {
   for (const who of ['b', 'b2', 'admin']) await setPin(k.t, k.people[who], '2580');
   device = await shareDevice(k.t, { name: 'Back', site: storeB });
   k.token.device = device.token;
-  for (const who of ['b', 'device', 'a']) {
+  for (const who of ['b', 'a']) { // a shared device gets neither
     socket[who] = await k.t.openSocket(k.token[who]);
     assert.equal((await k.t.call(k.token[who], 'POST', '/push/subscribe', box.subscribe(who))).status, 200);
   }
@@ -131,7 +131,7 @@ test('refusals and what waits for an admin say nothing either', async () => {
     await k.sync('stock_out', { reason: 'used', items: [{ product_id: q, quantity: 1, label_code: label.code }] }, at),
     await k.sync('stock_out', { reason: 'damaged', items: [{ product_id: q, quantity: 1, label_code: label.code }] }, { ...at, live: false }),
     await k.sync('stock_out', { reason: 'used', items: [{ product_id: q, quantity: 9999, label_code: label.code }] }, { ...at, live: false }),
-    await k.receive(id, [[p, 1]], { override_reason: 'x', by: 'device' }),
+    await k.receive(id, [[p, 1]], { override_reason: 'x', by: null, on: device }),
   ];
   assert.deepEqual(answers.slice(0, 6).map((r) => r.status), Array(6).fill('refused'), JSON.stringify(answers));
   answers.forEach((r, i) => quiet(`answer ${i}`, r));
@@ -147,7 +147,7 @@ test('reminders and live updates do not', async () => {
   await transferReminder.remind(new Date());
   await runScan({ silent: true });
   await new Promise((resolve) => { setTimeout(resolve, 100); });
-  for (const who of ['b', 'device', 'a']) {
+  for (const who of ['b', 'a']) {
     const pushes = box.got.filter((g) => g.name === who).map((g) => g.message);
     assert.ok(pushes.length, `${who} was reminded`);
     quiet(`${who} push`, pushes);

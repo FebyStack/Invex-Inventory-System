@@ -5,9 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const bcrypt = require('bcrypt');
-const { DB, rebuild, connect, addUser } = require('./setup');
+const { DB, rebuild, connect, addUser, signIn } = require('./setup');
 
 const SCRIPT = path.join(__dirname, '../../scripts/setup-clinic.js');
 const PASSWORD = 'Correct-Horse-1';
@@ -21,8 +22,8 @@ after(async () => { await db.end(); fs.rmSync(folder, { recursive: true }); });
 beforeEach(() => save(example));
 
 const save = (setup) => fs.writeFileSync(file, JSON.stringify(setup));
-const run = (args = ['--yes'], env = { SETUP_PASSWORD: PASSWORD }) => {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, file, ...args], {
+const run = (args = ['--yes'], env = { SETUP_PASSWORD: PASSWORD }, first = [file]) => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, ...first, ...args], {
     encoding: 'utf8',
     env: { ...process.env, DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
       DB_SSL: 'false', DATABASE_URL: '', SUPABASE_DB_URL: '', SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', SETUP_PASSWORD: '', ...env },
@@ -77,11 +78,60 @@ test('a second run updates names and the opening hours that are given, keeps the
   assert.deepEqual(await owners(), [{ ...first, full_name: 'New Name' }]);
 });
 
+test('a super admin who lost the password gets a new one on the server: signed out everywhere, waits ended, in the log', async () => {
+  const reset = (args, env = { SETUP_PASSWORD: NEW }) => run(['--new-password', ...args], env, []);
+  const NEW = 'Second-Horse-2';
+  const [owner] = await owners();
+  await signIn(db, owner.id);
+  const wait = createHash('sha256').update(`id:${owner.id}`).digest('hex');
+  await db.query("INSERT INTO invex.sign_in_tries (account_hash, ip, tries) VALUES ($1, '10.0.0.1', 6), ('any', '10.0.0.1', 6)", [wait]);
+  const state = async () => (await db.query(`SELECT u.password, (SELECT count(*)::int FROM invex.sessions WHERE user_id = u.id AND ended_at IS NULL) AS open,
+    (SELECT count(*)::int FROM invex.sign_in_tries) AS waits, (SELECT count(*)::int FROM invex.activity_logs WHERE user_id = u.id AND action = 'RESET_PASSWORD') AS logged
+    FROM invex.users u WHERE id = $1`, [owner.id])).rows[0];
+  const before = await state();
+  assert.deepEqual([before.open, before.waits, before.logged], [1, 2, 0]);
+
+  const look = reset([]);
+  assert.equal(look.status, 0);
+  assert.match(look.out, new RegExp(`Database: ${DB.database} on ${DB.host}\nSuper admin: owner\nNothing was changed`));
+  assert.match(reset(['--yes'], {}).out, /Run this in a terminal/);
+  assert.match(reset(['--yes'], { SETUP_PASSWORD: 'short' }).out, /at least 12 characters/);
+  assert.match(reset(['--yes', 'somebody']).out, /Super admins: owner/);
+  assert.deepEqual(await state(), before);
+
+  const { status, out } = reset(['--yes']);
+  assert.equal(status, 0, out);
+  assert.ok(!out.includes(NEW));
+  const after = await state();
+  assert.ok(await bcrypt.compare(NEW, after.password));
+  assert.deepEqual([after.open, after.waits, after.logged], [0, 1, 1]);
+});
+
+test('without a super admin, or with two, a new password is given to nobody by guess', async () => {
+  const reset = (...args) => run(['--new-password', ...args], undefined, []);
+  const second = await addUser(db, 'second', 'super_admin');
+  const [first] = await owners();
+  assert.match(reset('--yes').out, /Super admins: owner, second/);
+  assert.deepEqual((await owners())[0], first);
+  assert.equal(reset('--yes', 'Second').status, 0);
+  assert.ok(await bcrypt.compare(PASSWORD, (await owners())[1].password));
+  assert.deepEqual((await owners())[0], first);
+  await db.query('DELETE FROM invex.activity_logs WHERE user_id = $1', [second]);
+  await db.query('DELETE FROM invex.users WHERE id = $1', [second]);
+  await db.query("UPDATE invex.users SET role = 'admin' WHERE id = $1", [first.id]);
+  assert.match(reset('--yes').out, /no super admin/);
+  await db.query("UPDATE invex.users SET role = 'super_admin' WHERE id = $1", [first.id]);
+});
+
 test('a username that belongs to someone else is not taken over', async () => {
+  await db.query('DELETE FROM invex.sessions');
+  await db.query('DELETE FROM invex.activity_logs');
   await db.query('DELETE FROM invex.users');
   await addUser(db, 'owner', 'admin');
   const { status, out } = run();
   assert.equal(status, 1);
   assert.match(out, /username is already used/);
+  save({ ...example, super_admin: { ...example.super_admin, username: 'owner@example.com' } });
+  assert.match(run().out, /cannot contain @/);
   assert.deepEqual(await owners(), []);
 });

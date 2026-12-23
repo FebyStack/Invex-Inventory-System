@@ -3,12 +3,12 @@ import type { StockProduct } from '@/lib/offline/db';
 import { Modal } from '@/components/Modal';
 import ProductPhoto from '@/components/ProductPhoto';
 
-/** The photo can be one of these: somebody compares the boxes. */
-export default function ChooseCard({ products, onPick, onNone }: { products: StockProduct[]; onPick: (product: StockProduct) => void; onNone: () => void }) {
+/** The photo can be one of these, or they have the same barcode (`shared`): somebody compares the boxes. */
+export default function ChooseCard({ products, shared, onPick, onNone }: { products: StockProduct[]; shared: boolean; onPick: (product: StockProduct) => void; onNone: () => void }) {
   return (
     <Modal title={products.length === 1 ? 'Is this it?' : 'Which one is it?'} onClose={onNone} width={640}>
       <div className="modal-body">
-        <p>Compare the name and the strength with the box in your hand.</p>
+        <p>{shared && 'These products have the same barcode. '}Compare the name and the strength with the box in your hand.</p>
         <div className="choose-list">
           {products.map((p) => (
             <button key={p.id} type="button" onClick={() => onPick(p)}>

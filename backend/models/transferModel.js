@@ -47,11 +47,11 @@ const waitingForAdmin = async (locationId) => (await query(
 
 /** Locks a transfer until the transaction ends: its row, or undefined. With `sendId` the one that this record sent. */
 const lock = async (client, id, sendId = null) => (await client.query(
-  'SELECT * FROM invex.transfers WHERE id = $1 OR submission_id = $2 FOR UPDATE', [id, sendId])).rows[0];
+  'SELECT * FROM invex.transfers WHERE id = $1 OR submission_id = $2 ORDER BY id LIMIT 1 FOR UPDATE', [id, sendId])).rows[0];
 
 /** The transfer a record is about, when this site is part of it: for the review that keeps the record. */
 const idFor = async (client, { transfer_id, send_id, location_id }) => (await client.query(
-  'SELECT id FROM invex.transfers WHERE (id = $1 OR submission_id = $2) AND $3 IN (from_location_id, to_location_id)', [transfer_id, send_id, location_id])).rows[0]?.id;
+  'SELECT id FROM invex.transfers WHERE (id = $1 OR submission_id = $2) AND $3 IN (from_location_id, to_location_id) ORDER BY id LIMIT 1', [transfer_id, send_id, location_id])).rows[0]?.id;
 
 /** Saves a new transfer from its columns and returns its id. The names come from the code, never from a request. */
 const insert = async (client, row) => {

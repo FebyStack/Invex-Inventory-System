@@ -113,3 +113,17 @@ test('a barcode the AI read is a hint: it never overrules what is printed', () =
   // Two products with one name and strength: the code tells them apart.
   assert.deepEqual(match(read('Dermavex', '250 mg', { barcode: '04800000000019' }), [D250, known]), is(known));
 });
+
+test('a barcode that several products have: what is printed tells them apart, else somebody chooses', () => {
+  const code = { barcodes: ['04800000000019'] };
+  const [d250, d500, other] = [product('Dermavex', '250 mg', code), product('Dermavex', '500 mg', code), product('Dermavex', '500 mg')];
+  const list = [d250, d500, other];
+  const seen = (name, strength, more) => match(read(name, strength, { barcode: '04800000000019', ...more }), list);
+  assert.deepEqual(seen('Dermavex', '500 mg'), is(d500), 'also when it was saved second');
+  assert.deepEqual(seen('Dermavex', '250 mg'), is(d250));
+  assert.deepEqual(seen('Dermavex', null), oneOf(d250, d500), 'which strength?');
+  assert.deepEqual(seen(null, null), oneOf(d250, d500));
+  assert.deepEqual(seen(null, '500 mg'), oneOf(d500));
+  assert.deepEqual(seen('Dermavex', '1 g'), NONE);
+  assert.deepEqual(match(read(null, null, { barcode: '04800000000019' }), [d250, product('Somnor', '10 mg', { is_controlled: true, ...code })]), BARCODE);
+});

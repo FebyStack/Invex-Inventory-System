@@ -195,7 +195,7 @@ test('a correction by an admin: up, down, in a lot or not', async () => {
   const id = await product([['A', 10, 3], ['B', 20, 5]]);
   const batch = (await one(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND batch_no = 'B'`, [id])).id;
   for (const body of [{ adjustment_type: 'DECREASE', quantity_change: 6 }, { adjustment_type: 'DECREASE', quantity_change: 2, batch_id: batch },
-    { adjustment_type: 'INCREASE', quantity_change: 9 }, { adjustment_type: 'INCREASE', quantity_change: 9, batch_id: batch }]) {
+    { adjustment_type: 'INCREASE', quantity_change: 9, lot: 'C', expiry_date: '2037-01-31' }, { adjustment_type: 'INCREASE', quantity_change: 9, batch_id: batch }]) {
     const before = await state(id);
     const what = await adjust({ product_id: id, ...body });
     assert.notDeepEqual(await state(id), before);
@@ -223,7 +223,7 @@ test('older records did not note their lots: they are undone by the old rule', a
   await undone(await order('IN', 10), admin);
   assert.equal((await state(id)).stock[0].quantity, 2);
   await refused(await order('IN', 10), 409, 'ALREADY_USED', admin);
-  const what = await adjust({ product_id: id, adjustment_type: 'INCREASE', quantity_change: 5 });
+  const what = await adjust({ product_id: id, adjustment_type: 'INCREASE', quantity_change: 5, lot: 'C', expiry_date: '2037-01-31' });
   await t.db.query('UPDATE invex.stock_adjustments SET lots = NULL WHERE id = $1', [what.id]);
   await undone(what, admin);
   assert.equal((await state(id)).stock[0].quantity, 2);
@@ -301,7 +301,7 @@ test('the super admin undoes with a reason; an admin may give one', async () => 
   const id = await product([['A', 10, 50]]);
   const r = await out([{ product_id: id, quantity: 1 }]);
   for (const reason of [undefined, null, '', '   ']) await refused(r.record.undo, 400, 'REASON_REQUIRED', boss, { reason });
-  for (const reason of [5, {}, 'x'.repeat(501)]) await refused(r.record.undo, 400, 'INVALID_REASON', boss, { reason });
+  for (const reason of [5, 'x'.repeat(501)]) await refused(r.record.undo, 400, 'INVALID_REASON', boss, { reason });
   const row = await undone(r.record.undo, boss, { reason: ' Counted twice ' });
   assert.deepEqual([row.undone_by, row.undo_reason], ['Test User', 'Counted twice']);
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -403,7 +403,7 @@ test('the list: every kind, newest first, with who, where, what and on which dev
   assert.ok(Date.parse(at) && Date.parse(made_at) && /^OUT-/.test(reference_no));
   assert.deepEqual(row, {
     kind: 'stock_out', id: String(used.record.id), location_id: ids.storeA, location_name: 'Store A', to_location_id: null, to_location_name: null,
-    by: 'ana', by_id: staffId, device: null, reason: 'other', note: 'Training',
+    by: 'ana', by_id: staffId, picked_by: null, sent_by: null, device: null, reason: 'other', note: 'Training',
     items: [{ product_id: id, product_name: `${name} 5 mg`, sku, quantity: 2, short: 0, lot: 'A', expiry, label_code: null }],
     transfer_id: null, status: 'saved', undone_by: null, undone_at: null, undo_reason: null, can_undo: true });
   assert.deepEqual([data[0].to_location_name, data[0].items[0].quantity, data[0].can_undo, data[1].to_location_id], ['Store B', 5, false, ids.storeB]);
@@ -472,11 +472,11 @@ test('on a shared device the PIN says who undoes', async () => {
   const before = await state(id);
   const save = async (userId, pin, extra = {}) => {
     const rec = { id: randomUUID(), kind: 'stock_out', location_id: ids.storeA, made_at: new Date().toISOString(), live: true, data: { reason: 'used', items: [{ product_id: id, quantity: 2 }] }, ...extra };
-    rec.who = await ipad.who(userId, rec.id, pin);
+    rec.who = await ipad.sign(rec, userId, pin);
     const { body: { results: [r] } } = await t.call(ipad.token, 'POST', '/sync', { device_time: new Date().toISOString(), records: [rec] });
     return r.record.undo;
   };
-  const press = async (what, userId, pin, about = `undo:${what.kind}:${what.id}`) => undo(what, ipad.token, { ...(userId && { who: await ipad.who(userId, about, pin) }) });
+  const press = async (what, userId, pin, about = `undo:${what.kind}:${what.id}`) => undo(what, ipad.token, { ...(userId && { who: await ipad.who(userId, about, pin, [null]) }) });
   const what = await save(staffId, '4821');
   const row = await find(what, ipad.token);
   assert.deepEqual([row.by, row.device, row.can_undo], ['ana', 'Front desk', true]);

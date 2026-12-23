@@ -427,7 +427,8 @@ async function ask({ user, question, history, choice, retry, rejected }) {
   } else if (tool.private) {
     answer = line(tool.name === 'audit_changes' ? 'private_audit' : 'private_activity', lang, { n: rows.length });
   } else {
-    answer = compose({ tool: tool.name, args, rows, lang, locationName: loc, window: window ?? undefined });
+    // The low-stock sentence counts every product, also those after the 50 that are shown.
+    answer = compose({ tool: tool.name, args, rows: tool.name === 'low_stock' ? found : rows, lang, locationName: loc, window: window ?? undefined });
   }
   await save(tool.name, args, answer);
   return reply(outcome, answer, ran);

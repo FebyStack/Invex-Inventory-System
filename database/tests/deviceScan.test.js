@@ -75,8 +75,8 @@ test('another lot of the same product is another box, also without a pause', () 
   assert.equal(app.makeSightings()([`]d201${GTIN}10LX2027A`, `]d201${GTIN}17280331`], 0).length, 1);
 });
 
-const P = (over = {}) => ({ id: 1, name: 'Lidoplex', strength: '5%', sku: 'P-1', track_expiry: true, is_controlled: false, on_hand: 9, low: 0, lots: [], barcodes: [{ id: 5, code: GTIN, pack_size: null }], ...over });
-const box = (raw = EAN, product = P()) => app.boxOf([product], { raw, ...app.parseCode(raw) });
+const P = (over = {}) => ({ id: 1, name: 'Lidoplex', strength: '5%', sku: 'P-1', track_expiry: true, is_controlled: false, on_hand: 9, low_level: 0, fill_level: 0, lots: [], barcodes: [{ id: 5, code: GTIN, pack_size: null }], ...over });
+const box = (raw = EAN, product = P()) => app.boxOf({ products: [product], labels: [] }, { raw, ...app.parseCode(raw) });
 const rows = (list) => list.map((r) => [r.quantity, r.lotNo, r.expiry].join(' ').trim());
 
 test('a box is found by any of its codes, and by no other', () => {
@@ -102,7 +102,6 @@ test('stock in: one line per lot and expiry date', () => {
   list = app.addBox(list, box(GS1), { out: false });
   list = app.addBox(list, box(`]d201${GTIN}1729013110NEW`), { out: false });
   assert.deepEqual(rows(list), ['1 NEW 2029-01-31', '2 LX2027A 2028-03-31']);
-  assert.deepEqual(rows(app.addBox(list, box(), { out: false })), ['2 NEW 2029-01-31', '2 LX2027A 2028-03-31']); // no date in the code: the line on top
   assert.equal(app.addBox(list, { ...box(), raw: null, barcode: null }, { out: false }).length, 3); // by name: the date can differ
   assert.deepEqual(rows(app.addBox([], box(GS1, P({ track_expiry: false })), { out: false })), ['1']);
 });
@@ -112,12 +111,62 @@ test('a case that says how many boxes it holds counts them all', () => {
 });
 
 test('"How many inside?" is asked once', () => {
-  const { barcode } = box();
-  assert.equal(app.packOf(barcode, [], []), null);
+  assert.equal(app.packOf(box(), [], []), null);
   const list = app.addBox([], box(), { out: true, pack: 30, asked: true });
-  assert.deepEqual([list[0].quantity, list[0].pack_size, app.packOf(barcode, list, [])], ['30', 30, 30]);
-  assert.equal(app.packOf(barcode, [], [{ data: { items: [{ code: GS1, pack_size: 12 }] } }, { data: null }]), 12);
-  assert.equal(app.packOf({ ...barcode, pack_size: 6 }, list, []), 6);
+  assert.deepEqual([list[0].quantity, list[0].pack_size, app.packOf(box(), list, [])], ['30', 30, 30]);
+  assert.equal(app.packOf(box(), [], [{ data: { items: [{ product_id: 1, code: GS1, pack_size: 12 }] } }, { data: null }]), 12);
+  assert.equal(app.packOf({ ...box(), barcode: { ...box().barcode, pack_size: 6 } }, list, []), 6);
+  // Another product with the same code has its own answer.
+  assert.equal(app.packOf(box(EAN, P({ id: 2 })), list, [{ data: { items: [{ product_id: 1, code: GS1, pack_size: 12 }] } }]), null);
+});
+
+test('stock in: a box without a date in its code may have the date of the line on top, somebody says so', () => {
+  const dated = app.addBox([], box(GS1), { out: false });
+  const line = app.datedLine(dated, box());
+  assert.deepEqual([line.lotNo, line.expiry], ['LX2027A', '2028-03-31']);
+  assert.deepEqual(rows(app.addBox(dated, app.withDate(box(), line), { out: false })), ['2 LX2027A 2028-03-31']); // the same date
+  const other = app.addBox(dated, box(), { out: false, apart: true }); // another date
+  assert.deepEqual(rows(other), ['1', '1 LX2027A 2028-03-31']);
+  assert.equal(app.datedLine(other, box()), null, 'the line on top has no date yet: nothing to ask');
+  assert.deepEqual(rows(app.addBox(other, box(), { out: false })), ['2', '1 LX2027A 2028-03-31']);
+  // The lot is in the code: that lot keeps its date, another lot is another line, with the same date when somebody says so.
+  const lot = (name) => box(`]d201${GTIN}10${name}`);
+  assert.equal(app.datedLine(other, lot('LX2027A')).expiry, '2028-03-31');
+  assert.deepEqual(rows(app.addBox(dated, app.withDate(lot('NEW'), line), { out: false })), ['1 NEW 2028-03-31', '1 LX2027A 2028-03-31']);
+  // Never asked: a date in the code, no dates for this product, picked by name, a labelled box, and a list without the product.
+  for (const [list, b] of [[dated, box(GS1)], [dated, box(EAN, P({ track_expiry: false }))], [dated, { ...box(), raw: null, barcode: null }], [[], box()],
+    [dated, byLabel(L())], [app.addBox([], byLabel(L({ status: 'printed' })), { out: false }), box()]]) assert.equal(app.datedLine(list, b), null);
+});
+
+test('stock in: a line says when its lot or date was read from a photo', () => {
+  const photo = (lot, expiry) => app.addBox([], { ...box(), raw: null, barcode: null, lot, expiry }, { out: false })[0].photo;
+  assert.deepEqual([photo('LX2027A', '2028-03-31'), photo(null, '2028-03-31'), photo('LX2027A', null), photo(null, null)], [true, true, true, false]);
+  assert.equal(app.addBox([], box(GS1), { out: false })[0].photo, false);
+  // Its barcode is readable a moment later: the date is still the one of the photo.
+  const [line] = app.addBox([], app.withDate(box(), { lotNo: 'LX2027A', expiry: '2028-03-31', photo: true }), { out: false });
+  assert.deepEqual([line.raw, line.lotNo, line.expiry, line.photo], [EAN, 'LX2027A', '2028-03-31', true]);
+});
+
+test('a barcode that several products have: all of them to choose from, and the choice stays with the line', () => {
+  const [mild, strong] = [P(), P({ id: 2, strength: '10%', is_controlled: true, barcodes: [{ id: 6, code: GTIN, pack_size: 30 }] })];
+  const shared = { products: [mild, strong], labels: [] };
+  const found = app.boxOf(shared, app.readOf(GS1));
+  assert.deepEqual(found.choices.map((c) => [c.product.id, c.barcode.id, c.raw, c.lot, c.expiry]), [[1, 5, GS1, 'LX2027A', '2028-03-31'], [2, 6, GS1, 'LX2027A', '2028-03-31']]);
+  assert.equal(box().choices, undefined);
+  let list = app.addBox([], { ...found.choices[1], chosen: true }, { out: true });
+  assert.deepEqual([list[0].product_id, list[0].raw, list[0].chosen], [2, GS1, true]);
+  list = app.addBox(list, { ...found.choices[1], raw: 'OWN', chosen: undefined }, { out: true });
+  assert.deepEqual([list.length, list[0].quantity, list[0].chosen], [1, '2', true]);
+  assert.equal(app.addBox([], box(), { out: true })[0].chosen, undefined);
+
+  // With an Invex label on the box, its barcode asks nothing, whichever of the products it is.
+  const labelled = { ...shared, labels: [L({ product_id: 2 })] };
+  const look = app.makeLook();
+  assert.deepEqual(look(labelled, [LABEL, EAN], 0).map((s) => s.box.label?.code), [LABEL]);
+  assert.deepEqual(look(labelled, [EAN], 150), []);
+  const late = app.makeLook();
+  assert.equal(late(labelled, [EAN], 0)[0].box.choices.length, 2);
+  assert.deepEqual(late(labelled, [EAN, LABEL], 150).map((s) => [s.box.label?.code, s.again]), [[LABEL, true]]);
 });
 
 test('a box past its date is known before it is on the list', () => {
@@ -128,13 +177,68 @@ test('a box past its date is known before it is on the list', () => {
   assert.equal(app.isPast(box()), false);
 });
 
-test('a PIN sealed by the app opens on the server, for that person and that record only', async () => {
+const LABEL = 'IVX-ABCDEFGHJKLMNP27';
+const L = (over = {}) => ({ code: LABEL, product_id: 1, pieces: 30, pieces_left: 18, lot: 'LX2027A', expiry: '2090-01-01', status: 'in_stock', ...over });
+const stock = (...labels) => ({ products: [P()], labels });
+const byLabel = (label, raw = LABEL) => app.boxOf(stock(label), app.readOf(raw));
+
+test('a label is known however it was scanned or typed', () => {
+  for (const raw of [LABEL, ` ${LABEL.toLowerCase()}\n`, `]Q1${LABEL}`]) assert.equal(app.labelCode(raw), LABEL, raw);
+  for (const raw of ['IVX-ABC', `${LABEL}2`, 'IVX-ABCDEFGHJKLMNP01', EAN, 'INV-0001']) assert.equal(app.labelCode(raw), null, raw);
+  const { product, label, lot, expiry, barcode } = byLabel(L(), LABEL.toLowerCase());
+  assert.deepEqual([product.id, label.pieces_left, lot, expiry, barcode], [1, 18, 'LX2027A', '2090-01-01', null]);
+  assert.equal(byLabel(L({ product_id: 7 })), null);
+});
+
+test('a label says why its box cannot be used', () => {
+  const trouble = (over, out) => app.labelTrouble(L(over), out);
+  assert.equal(trouble({}, true), '');
+  assert.equal(trouble({ status: 'printed' }, false), '');
+  assert.match(trouble({ status: 'printed' }, true), /not received yet.*ask an admin/);
+  assert.match(trouble({}, false), /already received/);
+  assert.match(trouble({ status: 'empty', pieces_left: 0 }, true), /nothing left/);
+  assert.match(trouble({ pieces_left: 0 }, true), /nothing left/); // used up by a record that waits
+  for (const out of [true, false]) assert.match(trouble({ status: 'void' }, out), /cancelled/);
+});
+
+test('every labelled box has its own line: all of it in, one piece out', () => {
+  const incoming = byLabel(L({ status: 'printed', pieces_left: 30 }));
+  let list = app.addBox(app.addBox([], box(GS1), { out: false }), incoming, { out: false });
+  assert.deepEqual(list.map((r) => [r.quantity, r.lotNo, r.expiry, r.label?.code]), [['30', 'LX2027A', '2090-01-01', LABEL], ['1', 'LX2027A', '2028-03-31', undefined]]);
+  list = app.addBox(list, box(GS1), { out: false }); // a box without a label never adds to one with a label
+  assert.deepEqual(list.map((r) => r.quantity), ['30', '2']);
+  assert.equal(app.addBox([], byLabel(L()), { out: true })[0].quantity, '1');
+});
+
+test('the label and the maker\'s barcode of one box count once', () => {
+  const seen = (look, raws, now, on = stock(L())) => look(on, raws, now).map((s) => [s.box?.label ? 'label' : s.box ? 'barcode' : 'unknown', s.again].join(' '));
+  let look = app.makeLook();
+  assert.deepEqual(seen(look, [EAN, LABEL], 0), ['label false']);
+  for (const now of [150, 900, 1100, 2000]) assert.deepEqual(seen(look, [EAN], now), []); // the label is covered by a hand
+  look = app.makeLook();
+  assert.deepEqual(seen(look, [EAN], 0), ['barcode false']);
+  assert.deepEqual(seen(look, [EAN, LABEL], 150), ['label true']); // the line of the barcode becomes that of the label
+  look = app.makeLook();
+  assert.deepEqual(seen(look, [EAN, LABEL], 0, stock()), ['unknown false']); // the server is asked first
+  look = app.makeLook();
+  assert.deepEqual(seen(look, [LABEL], 0), ['label false']);
+  assert.deepEqual(seen(look, [], 1000), []);
+  assert.deepEqual(seen(look, [], 2000), []);
+  assert.deepEqual(seen(look, [EAN], 6000), ['barcode false']); // another box, later
+});
+
+test('a PIN sealed by the app opens on the server, for that person and that record as it was only', async () => {
   const about = '3f2b8c1e0d4a4c579a6b1e2d3c4b5a69';
-  const who = await app.sealPin(pinKey, { user_id: 12, pin: '0407' }, about);
+  const contents = ['stock_out', 1, '2026-01-02T03:04:05.000Z', { reason: 'used', note: undefined, items: [{ quantity: 2, product_id: 5 }] }];
+  const who = await app.sealPin(pinKey, { user_id: 12, pin: '0407' }, about, contents);
   assert.deepEqual(Object.keys(who), ['user_id', 'epk', 'iv', 'ct']);
-  assert.equal(openPin(who, { userId: 12, about }), '0407');
-  assert.equal(openPin(who, { userId: 13, about }), null);
-  assert.equal(openPin(who, { userId: 12, about: 'undo:stock_out:1' }), null);
-  assert.notEqual((await app.sealPin(pinKey, { user_id: 12, pin: '0407' }, about)).ct, who.ct);
-  await assert.rejects(app.sealPin(undefined, { user_id: 12, pin: '0407' }, about), /Connect to the internet once/);
+  // As it arrives: without what was undefined, and the keys may be in another order.
+  const sent = ['stock_out', 1, '2026-01-02T03:04:05.000Z', { items: [{ product_id: 5, quantity: 2 }], reason: 'used' }];
+  assert.equal(openPin(who, { userId: 12, about, contents: sent }), '0407');
+  assert.equal(openPin(who, { userId: 13, about, contents: sent }), null);
+  assert.equal(openPin(who, { userId: 12, about: 'undo:stock_out:1', contents: sent }), null);
+  assert.equal(openPin(who, { userId: 12, about, contents: [...sent.slice(0, 3), { ...sent[3], reason: 'expired' }] }), null);
+  assert.equal(openPin(who, { userId: 12, about }), null);
+  assert.notEqual((await app.sealPin(pinKey, { user_id: 12, pin: '0407' }, about, contents)).ct, who.ct);
+  await assert.rejects(app.sealPin(undefined, { user_id: 12, pin: '0407' }, about, contents), /Connect to the internet once/);
 });

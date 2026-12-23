@@ -117,7 +117,7 @@ ALTER TABLE invex.stock_reviews
     DROP CONSTRAINT IF EXISTS stock_reviews_kind_check,
     ADD CONSTRAINT stock_reviews_kind_check
         CHECK (kind IN ('short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held', 'person', 'no_barcode', 'label_used',
-                        'transfer_difference', 'separate_delivery'));
+                        'other_product', 'pack_size', 'transfer_difference', 'separate_delivery'));
 
 ALTER TABLE invex.box_labels
     DROP CONSTRAINT IF EXISTS box_labels_status_check,
@@ -146,7 +146,7 @@ CREATE CONSTRAINT TRIGGER trg_boxes_fit_lot AFTER UPDATE ON invex.product_batche
 ALTER TABLE invex.notifications
     DROP CONSTRAINT IF EXISTS notifications_type_check,
     ADD CONSTRAINT notifications_type_check
-        CHECK (type IN ('LOW_STOCK', 'OUT_OF_STOCK', 'EXPIRING_BATCH', 'EXPIRED_BATCH', 'RESTOCK', 'TRANSFER'));
+        CHECK (type IN ('LOW_STOCK', 'OUT_OF_STOCK', 'EXPIRING_BATCH', 'EXPIRED_BATCH', 'RESTOCK', 'WRONG_PINS', 'TRANSFER'));
 
 -- ---------------------------------------------------------------- what reads transfers
 
@@ -186,10 +186,10 @@ SELECT x.id, leg.at::TIMESTAMP, leg.change, i.product_id, leg.batch_id, leg.loca
 
 DROP VIEW IF EXISTS invex.transfer_log_details, invex.active_transfer_logs;
 
--- As in 012 and 021, with the new transfers. The number sent is empty for people of the receiving site until they counted.
+-- As in 024 and 021, with the new transfers. The number sent is empty for people of the receiving site until they counted.
 CREATE OR REPLACE VIEW invex.ask_v_orders WITH (security_barrier) AS
 SELECT o.order_date, o.order_type, o.reference_no, sl.name AS from_location, dl.name AS to_location,
-       COUNT(oi.id)::int AS item_count, COALESCE(SUM(oi.quantity), 0)::int AS total_quantity
+       COUNT(oi.id)::int AS item_count, COALESCE(SUM(oi.quantity), 0)::bigint AS total_quantity
   FROM invex.orders o
   LEFT JOIN invex.locations sl ON sl.id = o.source_location_id
   LEFT JOIN invex.locations dl ON dl.id = o.destination_location_id
@@ -202,7 +202,7 @@ SELECT o.order_date, o.order_type, o.reference_no, sl.name AS from_location, dl.
 UNION ALL
 SELECT t.sent_at::timestamp, 'TRANSFER'::VARCHAR(20), ('TRANSFER-' || t.id)::VARCHAR(50), sl.name, dl.name, COUNT(i.id)::int,
        CASE WHEN current_setting('ask.role', true) IN ('super_admin', 'admin') OR t.received_at IS NOT NULL
-                 OR t.from_location_id = NULLIF(current_setting('ask.location_id', true), '')::int THEN COALESCE(SUM(i.sent), 0)::int END
+                 OR t.from_location_id = NULLIF(current_setting('ask.location_id', true), '')::int THEN COALESCE(SUM(i.sent), 0)::bigint END
   FROM invex.transfers t
   JOIN invex.locations sl ON sl.id = t.from_location_id
   JOIN invex.locations dl ON dl.id = t.to_location_id
@@ -247,7 +247,7 @@ DROP PROCEDURE IF EXISTS invex.sp_adjust_stock(INTEGER, INTEGER, TEXT, INTEGER, 
 DROP FUNCTION IF EXISTS invex.fn_move_batches(INTEGER, INTEGER, INTEGER, INTEGER, INTEGER, BOOLEAN);
 DROP FUNCTION IF EXISTS invex.fn_batches_take(INTEGER, INTEGER, INTEGER, TEXT, BOOLEAN, INTEGER);
 
--- Take from the named batch first (up to what it holds), the rest first-expiring-first, never below 0.
+-- As in 024, at one site: from the named batch first (up to what it holds), the rest first-expiring-first, never below 0.
 CREATE OR REPLACE FUNCTION invex.fn_batches_take(
     p_product_id  INTEGER,
     p_location_id INTEGER,

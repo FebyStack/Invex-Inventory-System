@@ -8,8 +8,6 @@ export function useStock() {
   const { snapshot, waiting } = useSync();
   const me = ownerId();
   const approves = can('reviews.decide');
-  return useMemo(() => snapshot && {
-    ...snapshot,
-    products: applyRecords(snapshot.products, waiting.filter((e) => e.user_id === me && e.record.location_id === snapshot.site.id).map((e) => e.record), approves),
-  }, [snapshot, waiting, me, approves]);
+  return useMemo(() => snapshot && applyRecords(snapshot, waiting.filter((e) => e.user_id === me && e.record.location_id === snapshot.site.id).map((e) => e.record), approves),
+    [snapshot, waiting, me, approves]);
 }

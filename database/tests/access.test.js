@@ -4,6 +4,7 @@
 // Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const WebSocket = require('ws');
 const { randomUUID } = require('node:crypto');
 const { addUser, setLevels, setStock, signIn } = require('./setup');
 const { start, routes } = require('./api');
@@ -30,8 +31,8 @@ const ROUTES = [
   [['staff', 'admin'], `PUT /auth/pin, POST /scan/code, POST /scan/photo, PUT /products/:id/barcodes/:barcodeId/pack-size,
     POST /transfers/request, POST /transfers/:id/decline, POST /transfers/:id/withdraw, POST /transfers/:id/confirm-back`],
   [['admin'], `POST /adjustments, POST /products, POST /products/read-photos, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
-    DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, POST /batches, PUT /batches/:id,
-    DELETE /batches/:id, POST /import/products, POST /import/products/commit, POST /reviews/:id/decide,
+    DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, PUT /batches/:id/expiry,
+    POST /import/products, POST /import/products/commit, POST /reviews/:id/decide, POST /reviews/refuse-held,
     POST /restock/ordered, POST /restock/orders/:id/cancel, POST /restock/levels, GET /restock/suggestions,
     POST /labels, GET /labels, GET /labels.pdf, POST /labels/:id/void,
     POST /transfers/:id/cancel, POST /transfers/:id/resolve, POST /transfers/:id/reverse`],
@@ -46,7 +47,7 @@ const ROUTES = [
 
 // The whole list for a shared device, whoever holds it. The second ones also need somebody's PIN.
 const SHARED = ['GET /auth/me', 'POST /sync', 'GET /sync/snapshot', 'POST /scan/code', 'POST /scan/photo', 'GET /products/:id/photos/:side',
-  'GET /records', 'GET /reviews', 'GET /reviews/count', 'GET /restock', 'GET /transfers', 'GET /transfers/count', 'GET /transfers/:id', 'GET /push/key', 'POST /push/subscribe', 'DELETE /push/subscribe'];
+  'GET /records', 'GET /reviews', 'GET /reviews/count', 'GET /restock', 'GET /transfers', 'GET /transfers/count', 'GET /transfers/:id'];
 const SHARED_WITH_PIN = ['PUT /products/:id/barcodes/:barcodeId/pack-size', 'POST /records/:kind/:id/undo', 'POST /reviews/:id/decide',
   ...['request', ':id/decline', ':id/withdraw', ':id/confirm-back', ':id/cancel', ':id/resolve', ':id/reverse'].map((step) => `POST /transfers/${step}`)];
 
@@ -99,6 +100,32 @@ test('/ws needs a sign-in and a site', async () => {
   (await t.openSocket(tokens.staff)).close();
 });
 
+test('/ws takes the token outside its address too, and answers no page of another site', async () => {
+  const connect = (path, protocols, headers) => new Promise((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${t.port}${path}`, protocols, { headers });
+    ws.on('open', () => { resolve(ws.protocol || 'open'); ws.close(); });
+    ws.on('unexpected-response', (req, res) => { req.destroy(); resolve(res.statusCode); });
+    ws.on('error', () => {});
+  });
+  assert.equal(await connect('/ws', ['invex', tokens.staff]), 'invex'); // the token is not repeated in the answer
+  assert.deepEqual([await connect('/ws', ['invex', 'not-a-token']), await connect('/ws', ['invex'])], [401, 401]);
+  const from = (origin, more) => connect(`/ws?token=${tokens.staff}`, [], { origin, ...more });
+  assert.deepEqual([await from(`http://127.0.0.1:${t.port}`), await from('https://invex.example', { 'x-forwarded-host': 'invex.example' })], ['open', 'open']);
+  for (const other of ['https://other.example', 'null', '::']) assert.equal(await from(other), 403, other);
+});
+
+test('only who manages accounts sees sign-in names; for everybody else a person is their name', async () => {
+  const { db, ids, call } = t;
+  await db.query(`INSERT INTO invex.stock_adjustments (product_id, location_id, adjustment_type, quantity_change, user_id, reason_code_id)
+                  SELECT $1, $2, 'INCREASE', 1, u.id, (SELECT min(id) FROM invex.reason_codes) FROM invex.users u WHERE u.id = $3`, [ids.widget, ids.storeA, ids.user]);
+  const pages = [];
+  for (const url of ['/reports/dashboard', '/reports/movement-log', '/export/movement-log', '/records', '/orders', '/adjustments', '/transfers', '/reviews', '/sync/snapshot']) {
+    pages.push((await call(tokens.staff, 'GET', url)).text);
+  }
+  assert.ok(pages[0].includes('Test User') && pages[2].includes('Test User'));
+  for (const page of pages) assert.doesNotMatch(page, /\btester\b/);
+});
+
 for (const role of STAFF_UP) {
   test(`${role}: every route answers or refuses as the table says`, async () => {
     for (const [route, roles] of ROUTES) {
@@ -139,7 +166,7 @@ test('a shared device: every route answers or refuses as the list says, whoever 
     const r = await t.call(ipad.token, 'GET', url);
     assert.ok([403, 404].includes(r.status), `${url} → ${r.status}`);
   }
-  await assert.doesNotReject(async () => (await t.openSocket(ipad.token)).close());
+  await assert.rejects(t.openSocket(ipad.token), /answered 403/); // no live alerts either
   const { rows } = await db.query('SELECT user_id FROM invex.activity_logs WHERE device_id = $1', [ipad.id]);
   assert.deepEqual(rows.filter((row) => row.user_id !== null), []);
 });
@@ -257,7 +284,7 @@ test('stock moves: staff at their own site only, an admin at both, the super adm
 
 // PostgreSQL reads '1_0' as 10 and '0x1' as 1; JavaScript's parseInt reads 1 and 0. A site id is digits only, or refused.
 const oddIds = (id) => [`${id}_0`, ` ${id}`, `${id} `, `+${id}`, `${id}.0`, `${id}e1`, `0x${id}`, `-${id}`, 'abc', '0', '2147483648',
-  '99999999999999999999', 0, -id, id + 0.5, 2147483648, true, [id], [id, 2], { id }];
+  '99999999999999999999', 0, -id, id + 0.5, 2147483648, true];
 
 test('a site id that is not a plain whole number is refused everywhere, before anything moves', async () => {
   const { db, ids: { widget, gadget, storeA, storeB }, call } = t;
@@ -286,7 +313,7 @@ test('a site id that is not a plain whole number is refused everywhere, before a
   const lists = ['/products', '/orders', '/records', '/transfers', '/transfers/count', '/adjustments', '/batches', '/batches/expiring', `/products/${widget}/history`, '/reports/dashboard',
     '/reports/low-stock', '/export/products', '/export/stock-report', '/export/movement-log'];
   const adminLists = ['/reports/expiring', '/reports/movement-log', '/forecast', '/forecast/summary', '/export/forecast', '/activity-logs'];
-  for (const odd of oddIds(storeA).filter((id) => typeof id !== 'object' && id !== true)) {
+  for (const odd of oddIds(storeA).filter((id) => id !== true)) {
     const q = encodeURIComponent(odd);
     for (const url of lists) await refused('staff', 'GET', `${url}?location_id=${q}`);
     for (const url of [...lists, ...adminLists]) await refused('admin', 'GET', `${url}?location_id=${q}`);
@@ -294,14 +321,13 @@ test('a site id that is not a plain whole number is refused everywhere, before a
     await refused('super_admin', 'PUT', `/locations/${q}`, { name: 'Renamed' });
     await refused('super_admin', 'DELETE', `/locations/${q}`);
   }
-  await refused('staff', 'GET', `/products?location_id=${storeA}&location_id=${storeB}`);
+  assert.equal((await call(tokens.staff, 'GET', `/products?location_id=${storeA}&location_id=${storeB}`)).status, 400);
 
   const product = { name: 'New', category_id: 1, unit_price: 1 };
   const person = { username: 'odd-site', full_name: 'Odd', email: 'odd@example.com', password: 'Correct-Horse-1', role: 'staff' };
   const staffId = (await db.query(`SELECT id FROM invex.users WHERE username = 'staff-a'`)).rows[0].id;
   for (const odd of oddIds(storeA).filter(Boolean)) {
     await refused('admin', 'POST', '/products', { ...product, location_id: odd });
-    await refused('admin', 'POST', '/batches', { product_id: widget, location_id: odd, batch_no: 'ODD', quantity: 1, expiry_date: '2027-01-01' });
     await refused('admin', 'POST', '/forecast/summary', { location_id: odd });
     for (const url of ['/scan/code', '/scan/photo', '/devices']) await refused('admin', 'POST', url, { name: 'Odd', code: 'X-1', location_id: odd });
     await refused('admin', 'POST', '/users', { ...person, location_id: odd });

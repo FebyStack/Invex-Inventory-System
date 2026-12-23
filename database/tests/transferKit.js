@@ -8,6 +8,7 @@ const { manilaToday, addDays } = require('../../backend/services/askTime');
 const TODAY = manilaToday();
 const GOOD = addDays(TODAY, 300);
 const LATER = addDays(TODAY, 500);
+const PIN = '2580';
 
 /** Starts the app with two people at each of the two sites (a, a2, b, b2), a second admin and the super admin (`boss`). */
 async function kit() {
@@ -58,9 +59,11 @@ async function kit() {
        GROUP BY i.id HAVING i.sent <> COALESCE(sum(x.sent), 0) OR i.received IS DISTINCT FROM CASE WHEN i.received IS NULL THEN sum(x.received) ELSE COALESCE(sum(x.received), 0) END`, [id]), []);
   };
 
-  const sync = async (kind, data, { by, site, ...more }) => {
-    const r = await t.call(token[by] ?? by, 'POST', '/sync', { device_time: new Date().toISOString(),
-      records: [{ id: randomUUID(), v: 1, kind, location_id: site, made_at: new Date().toISOString(), live: true, data, ...more }] });
+  /** `on`: the shared device it is made on (pins.js), with the PIN of `by`; without `by` nobody says who. */
+  const sync = async (kind, data, { by, site, on, ...more }) => {
+    const record = { id: randomUUID(), v: 1, kind, location_id: site, made_at: new Date().toISOString(), live: true, data, ...more };
+    if (on && by) record.who = await on.sign(record, people[by], PIN);
+    const r = await t.call(on?.token ?? token[by], 'POST', '/sync', { device_time: new Date().toISOString(), records: [record] });
     assert.equal(r.status, 200, r.text);
     return r.body.results[0];
   };
@@ -69,7 +72,10 @@ async function kit() {
   const send = (items, { by = 'a', site = storeA, to = storeB, request_id, ...more } = {}) => sync('transfer_send', { to_location_id: to, request_id, items: list(items) }, { by, site, ...more });
   const receive = (transfer_id, items, { by = 'b', site = storeB, override_reason, send_id, ...more } = {}) =>
     sync('transfer_receive', { transfer_id, send_id, override_reason, items: list(items) }, { by, site, ...more });
-  const step = (who, id, action, body = {}, headers) => t.call(token[who] ?? who, 'POST', `/transfers/${id}/${action}`, body, headers);
+  const step = (who, id, action, body = {}, headers) => t.call(token[who], 'POST', `/transfers/${id}/${action}`, body, headers);
+  /** The same on a shared device. */
+  const stepOn = async (on, who, id, action, body = {}, about = `transfer:${id}:${action}`) =>
+    t.call(on.token, 'POST', `/transfers/${id}/${action}`, { ...body, who: await on.who(people[who], about, PIN, [body.reason, body.items]) });
   const request = async (items, { by = 'b', from = storeA, to = storeB, note } = {}) => {
     const r = await t.call(token[by], 'POST', '/transfers/request', { from_location_id: from, to_location_id: to, note, items: list(items) });
     assert.equal(r.status, 201, r.text);
@@ -86,7 +92,7 @@ async function kit() {
   /** An HTTP answer that says no with this code. */
   const no = (r, status, code) => { assert.deepEqual([r.status, r.body.code], [status, code], r.text); return r.body; };
   const decide = (id, body, who = 'admin') => t.call(token[who], 'POST', `/reviews/${id}/decide`, body);
-  return { t, db, ids, people, token, rows, product, stock, lots, whole, sync, send, receive, step, request, details, reviews, saved, refused, no, decide };
+  return { t, db, ids, people, token, rows, product, stock, lots, whole, sync, send, receive, step, stepOn, request, details, reviews, saved, refused, no, decide };
 }
 
-module.exports = { kit, TODAY, GOOD, LATER, addDays };
+module.exports = { kit, PIN, TODAY, GOOD, LATER, addDays };

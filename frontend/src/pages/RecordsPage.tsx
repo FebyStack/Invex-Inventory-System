@@ -18,8 +18,8 @@ type Kind = 'stock_in' | 'stock_out' | 'correction' | 'transfer' | 'write_off';
 type Status = 'saved' | 'waiting' | 'approved' | 'refused' | 'undone';
 type RecordRow = {
   kind: Kind; id: string; at: string; made_at: string | null; location_name: string | null; to_location_name: string | null;
-  by: string | null; device: string | null; reference_no: string | null; reason: string | null; note: string | null;
-  items: { product_id: number; product_name: string; quantity: number; short: number; lot: string | null; expiry: string | null }[];
+  by: string | null; picked_by: string | null; sent_by: string | null; device: string | null; reference_no: string | null; reason: string | null; note: string | null;
+  items: { product_id: number; product_name: string; quantity: number; short: number; lot: string | null; expiry: string | null; label_code: string | null }[];
   status: Status; undone_by: string | null; undone_at: string | null; undo_reason: string | null; can_undo: boolean;
 };
 type Option = { id: number; name: string };
@@ -73,8 +73,9 @@ export default function RecordsPage() {
                   <td data-label="Kind"><span className={`pill ${KIND[r.kind][1]}`}>{KIND[r.kind][0]}</span></td>
                   <td data-label="Made">
                     <div>
-                      <div>{r.by ?? 'Person not confirmed'}{r.device && ` on ${r.device}`}</div>
+                      <div>{r.by ?? (r.picked_by ? `${r.picked_by} (not confirmed)` : 'Person not confirmed')}{r.device && ` on ${r.device}`}</div>
                       <div className="sub">{[[r.location_name, r.to_location_name].filter(Boolean).join(' → '), fmtDateTime(r.made_at ?? r.at)].filter(Boolean).join(' · ')}</div>
+                      {r.sent_by && <div className="sub">Handed over by {r.sent_by}</div>}
                       {r.reference_no && <div className="sub">{r.reference_no}</div>}
                     </div>
                   </td>
@@ -108,6 +109,7 @@ const Items = ({ record }: { record: RecordRow }) => (
     {record.items.map((i, n) => (
       <li key={n}>
         <b>{record.kind === 'correction' && i.quantity > 0 && '+'}{i.quantity}</b> × {i.product_name}{i.lot && `, lot ${i.lot}`}{i.expiry && ` (${fmtDay(i.expiry)})`}
+        {i.label_code && <span className="sub"> · label {i.label_code}</span>}
         {i.short > 0 && <span className="warn"> · {i.short} more taken than Invex had</span>}
       </li>
     ))}

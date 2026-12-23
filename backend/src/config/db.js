@@ -1,6 +1,7 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { Pool } = require('pg');
 const config = require('./env');
+const { slots } = require('../utils/slots');
 
 // A Pool opens no connection until the first query, so the server still boots without a reachable database.
 const pool = new Pool({
@@ -17,16 +18,32 @@ const pool = new Pool({
   max: config.db.poolMax,
   // With a pool of 3 on Supabase, a request waiting for a connection gives up after 10 s instead of hanging.
   connectionTimeoutMillis: 10_000,
+  // A line can die without a word (Wi-Fi, a sleeping database), and then no answer ever comes. The database stops a query
+  // of its own accord first (below); this is for when it cannot say so. A job that needs longer (a backup) says so:
+  // query({ text, query_timeout: ms }), with SET LOCAL statement_timeout before it.
+  query_timeout: 35_000,
+  keepAlive: true,
   options: '-c search_path=invex',
   // Poolers such as Supabase's may ignore startup options, so set the schema on every new connection too. The pool
   // waits for this before it hands the connection out, so no other query runs on it at the same time.
-  onConnect: (client) => client.query('SET search_path TO invex, public')
-    .catch((err) => console.error('❌ search_path:', err.message)),
+  // The last one ends what a server that went away left half done, with the rows it had locked.
+  onConnect: (client) => client.query(`SET search_path TO invex, public; SET statement_timeout = '30s';
+    SET idle_in_transaction_session_timeout = '60s'`)
+    .catch((err) => {
+      if (isStuck(err)) throw err;
+      console.error('❌ search_path:', err.message);
+    }),
 });
 
 // A remote database can drop idle connections; the pool discards that client, so log it instead of exiting.
 pool.on('error', (err) => {
   console.error('❌ Idle database connection closed:', err.message);
+});
+
+// A connection in use reports a drop on itself, not on the pool, and an unheard error ends the whole server.
+// The request that was using it still fails, and its transaction is undone.
+pool.on('connect', (client) => {
+  client.on('error', (err) => console.error('❌ Database connection closed:', err.message));
 });
 
 /**
@@ -37,6 +54,14 @@ pool.on('error', (err) => {
 const actor = new AsyncLocalStorage();
 const setActor = (client, { user_id, device_id }) => client.query(
   "SELECT set_config('app.user_id', $1, true), set_config('app.device_id', $2, true)", [String(user_id ?? ''), String(device_id ?? '')]);
+
+/** No answer came in time (query_timeout). The connection still waits for it, so it takes no ROLLBACK: throw it away. */
+const isStuck = (err) => err?.message === 'Query read timeout';
+
+// One person gets at most half of the connections, whatever they ask for at the same time; the rest of it waits.
+const share = slots({ each: Math.ceil(config.db.poolMax / 2), ms: 10_000 });
+/** A place for one more connection, given back by calling the result. Inside a transaction (`holds`) there is one already. */
+const takeShare = async (who) => (!who || who.holds ? () => {} : share(who.device_id ? `device ${who.device_id}` : who.user_id));
 
 // A single write to one of the five audited tables (the triggers in migration 005), outside withTransaction.
 const AUDITED_WRITE = /^\s*(?:insert\s+into|update|delete\s+from)\s+invex\.(?:products|product_stock|orders|stock_adjustments|users)\b/i;
@@ -51,6 +76,11 @@ const hasDbConfig = () => Boolean(config.db.connectionString || process.env.DB_H
  * @returns {Promise<import('pg').QueryResult>}
  */
 const query = async (text, params) => {
+  const giveBack = await takeShare(actor.getStore());
+  try { return await run(text, params); } finally { giveBack(); }
+};
+
+const run = async (text, params) => {
   const start = Date.now();
   const who = actor.getStore();
   let result;
@@ -64,7 +94,7 @@ const query = async (text, params) => {
       result = await client.query(text, params);
       await client.query('COMMIT');
     } catch (err) {
-      failed = await client.query('ROLLBACK').then(() => undefined, (e) => e);
+      failed = isStuck(err) ? err : await client.query('ROLLBACK').then(() => undefined, (e) => e);
       throw err;
     } finally {
       client.release(failed);
@@ -78,4 +108,4 @@ const query = async (text, params) => {
   return result;
 };
 
-module.exports = { pool, query, hasDbConfig, actor, setActor };
+module.exports = { pool, query, isStuck, hasDbConfig, actor, setActor, takeShare };

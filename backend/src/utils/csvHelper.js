@@ -1,26 +1,23 @@
-const fs = require('fs');
 const Papa = require('papaparse');
+const { rowKeeper, header, checkColumns } = require('./importLimits');
 
 /**
- * Parse a CSV file into an array of objects
- * @param {string} filePath - Path to the CSV file
- * @returns {Promise<Array>} Array of parsed objects
+ * Reads a CSV file: { headers, rows: [{ row, cells: { header: text } }], count } (rowKeeper). `row` is its number in the
+ * file. Every cell stays the text it is: 00123 is no number here. Cells beyond the last column are together in `__parsed_extra`.
  */
-const parseCSV = (filePath) => {
-  return new Promise((resolve, reject) => {
-    const fileContent = fs.readFileSync(filePath, 'utf8');
-    Papa.parse(fileContent, {
-      header: true,
-      skipEmptyLines: true,
-      dynamicTyping: true, // Automatically converts numbers/booleans
-      complete: (results) => {
-        resolve(results.data);
-      },
-      error: (error) => {
-        reject(error);
-      },
-    });
-  });
+const parseCSV = (file) => {
+  const text = file.toString('utf8');
+  const { data: [first = []], meta: { delimiter } } = Papa.parse(text, { preview: 1 });
+  checkColumns(first.length);
+  const { kept, add } = rowKeeper();
+  let headers = [];
+  let row = 1;
+  Papa.parse(text, { header: true, delimiter, transformHeader: header, step: ({ data: { __parsed_extra: extra, ...cells }, meta }) => {
+    headers = meta.fields;
+    row += 1;
+    add(row, extra ? { ...cells, __parsed_extra: extra.join('') } : cells);
+  } });
+  return { headers, ...kept };
 };
 
 /**

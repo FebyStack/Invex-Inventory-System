@@ -3,7 +3,6 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { kit } = require('./transferKit');
 const { pushBox } = require('./pushBox');
-const { shareDevice } = require('./pins');
 const { remind } = require('../../backend/services/transferReminder');
 const { runScan } = require('../../backend/services/notificationService');
 
@@ -16,8 +15,7 @@ const after_ = (hours) => remind(new Date(sent + hours * HOUR));
 before(async () => {
   k = await kit();
   box = await pushBox();
-  k.token.device = (await shareDevice(k.t, { site: k.ids.storeB })).token;
-  for (const who of ['a', 'b', 'admin', 'boss', 'device']) assert.equal((await k.t.call(k.token[who], 'POST', '/push/subscribe', box.subscribe(who))).status, 200);
+  for (const who of ['a', 'b', 'admin', 'boss']) assert.equal((await k.t.call(k.token[who], 'POST', '/push/subscribe', box.subscribe(who))).status, 200);
 });
 after(async () => { await box?.stop(); await k?.t.stop(); });
 beforeEach(async () => {
@@ -34,7 +32,7 @@ test('after 24 hours, then every day, to the people of both sites and the admins
   await after_(24.1);
   await after_(24.2);
   await after_(47);
-  assert.deepEqual(names(), ['a', 'admin', 'b', 'device'], 'once, an admin too');
+  assert.deepEqual(names(), ['a', 'admin', 'b'], 'once, an admin too');
   assert.deepEqual(box.got.find((g) => g.name === 'b').message, { title: 'Store B: a transfer from Store A is waiting', body: 'Open Invex to receive it.', link: `/transfers/${id}`, tag: `transfer-${id}` });
   assert.equal(box.got.find((g) => g.name === 'a').message.title, 'Store A: Store B has not received your transfer yet');
   assert.deepEqual([(await bell('a')).length, (await bell('b')).length, (await bell('admin')).length, (await bell('boss')).length], [1, 1, 2, 0]);
@@ -42,7 +40,7 @@ test('after 24 hours, then every day, to the people of both sites and the admins
   await k.t.call(k.token.b, 'POST', '/notifications/read-all');
   assert.deepEqual(await bell('b'), []);
   await after_(48.2);
-  assert.equal(names().length, 8);
+  assert.equal(names().length, 6);
   assert.equal((await bell('b')).length, 1);
   await runScan({ silent: true });
   assert.equal((await bell('b')).length, 1, 'the scan leaves it');
@@ -50,7 +48,7 @@ test('after 24 hours, then every day, to the people of both sites and the admins
 
 test('two servers at the same moment send it once', async () => {
   await Promise.all([after_(25), after_(25), after_(25)]);
-  assert.equal(names().length, 4);
+  assert.equal(names().length, 3);
 });
 
 test('it stops, and leaves the bell, once it is received or cancelled', async () => {

@@ -3,6 +3,7 @@ const router = express.Router();
 const { authenticate } = require('../middleware/authMiddleware');
 const { requireAssignedLocation } = require('../middleware/roleMiddleware');
 const { requireCan } = require('../src/utils/capabilities');
+const { readJson } = require('../middleware/readInput');
 const scanController = require('../controllers/scanController');
 const { asyncHandler } = require('../middleware/errorMiddleware');
 
@@ -10,9 +11,9 @@ const { asyncHandler } = require('../middleware/errorMiddleware');
 router.use(authenticate, requireAssignedLocation, requireCan('stock.move'));
 
 // POST   /api/scan/code
-router.post('/code', express.json(), asyncHandler(scanController.code));
+router.post('/code', readJson(), asyncHandler(scanController.code));
 
 // POST   /api/scan/photo
-router.post('/photo', express.json({ limit: '3mb' }), asyncHandler(scanController.photo));
+router.post('/photo', readJson('3mb'), asyncHandler(scanController.photo));
 
 module.exports = router;

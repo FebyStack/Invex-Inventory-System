@@ -16,10 +16,10 @@ function validate(data) {
 }
 
 /** Who allows that the sender receives it as well: { override_by, override_reason }, or an error. Nothing when it is somebody else. */
-function requireTwoPeople(t, { user, who, record, decision }) {
+function requireTwoPeople(t, { user, who, record, mode, override_reason }) {
   if (user.id === null || t.sent_by !== user.id) return {};
-  // On a kept record the reason of the admin who decides counts, never the one that came with it.
-  const reason = decision ? decision.override_reason : record.data.override_reason;
+  // On a held record the reason of the admin who decides counts, never the one that came with it.
+  const reason = mode === 'held' ? override_reason : record.data.override_reason;
   if (reason && can(who.role, 'transfers.manage')) return { override_by: who.id, override_reason: reason };
   throw new HttpError(403, 'The person who sent a transfer cannot receive it too. Ask a colleague, or an admin.', { code: 'SAME_PERSON' });
 }
@@ -45,17 +45,17 @@ function countIn(rows, lines) {
   return left.reduce((extra, { quantity }) => extra + fill(rows, quantity), 0);
 }
 
-async function apply(client, { user, who, record, mode, decision }) {
+async function apply(client, { user, who, record, mode, override_reason }) {
   const { transfer_id, send_id, items } = record.data;
   const live = mode === 'live';
   const t = await transferModel.lock(client, transfer_id, send_id);
   if (!t || t.to_location_id !== record.location_id) throw transferService.notFound();
   // An admin can still take the count of a transfer that was cancelled while it was made.
-  if (t.status !== 'in_transit' && !(decision && t.status === 'cancelling')) throw transferService.wrongState(t);
-  const override = requireTwoPeople(t, { user, who, record, decision });
+  if (t.status !== 'in_transit' && !(mode === 'held' && t.status === 'cancelling')) throw transferService.wrongState(t);
+  const override = requireTwoPeople(t, { user, who, record, mode, override_reason });
 
   const sent = await transferModel.sentItems(client, t.id);
-  const stock = await openStock(client, record.location_id, [...items, ...sent]);
+  const stock = await openStock(client, record.location_id, [...items, ...sent], mode);
   await openLabels(client, items);
   const unknown = items.find((line) => !sent.some((i) => i.product_id === line.product_id));
   if (live && unknown) {
@@ -80,7 +80,7 @@ async function apply(client, { user, who, record, mode, decision }) {
   }
 
   const parts = rows.filter((row) => row.received).map((row) => ({ row, pieces: row.received }));
-  await transferService.bring(client, t, parts, stock);
+  await transferService.bring(client, t.to_location_id, parts, 'to_batch_id');
   await transferModel.noteArrived(client, rows);
   await labelModel.arrive(client, transferService.boxes(parts, 'to_batch_id'), t.to_location_id);
   await transferModel.saveReceived(client, t.id, sent.map((i) => ({ product_id: i.product_id, quantity: results.find((r) => r.product_id === i.product_id).received })));

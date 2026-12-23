@@ -40,11 +40,12 @@ function match(read, products) {
   const unclear = !strength && new Set(named.map((p) => normaliseStrength(p.strength))).size > 1; // which strength?
 
   // The digits may be misread, or used again by the maker, so they never overrule what is printed.
-  const owner = read.barcode && products.find((p) => p.barcodes.includes(read.barcode));
-  if (owner) {
-    if (sameName(owner, read) && agrees(owner) && !unclear) return answer('match', [owner], read);
-    if (strength && normaliseStrength(owner.strength) && !agrees(owner)) return NOT_RECOGNISED;
-    return answer('choose', [owner], read);
+  const owners = products.filter((p) => read.barcode && p.barcodes.includes(read.barcode));
+  if (owners.length) {
+    const same = owners.filter((p) => sameName(p, read) && agrees(p));
+    if (same.length === 1 && !unclear) return answer('match', same, read);
+    const possible = owners.filter((p) => !strength || !normaliseStrength(p.strength) || agrees(p));
+    return possible.length ? answer('choose', possible, read) : NOT_RECOGNISED;
   }
 
   if (unclear) return NOT_RECOGNISED;

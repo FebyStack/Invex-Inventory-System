@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useBlocker, useNavigate } from 'react-router-dom';
-import { fmtDay, fullName } from '@/lib/format';
+import { fmtDay, fmtRecent, fullName } from '@/lib/format';
 import { fieldError } from '@/lib/formErrors';
-import type { Lot, Snapshot, StockProduct } from '@/lib/offline/db';
+import type { Lot, Person, Snapshot, StockLabel, StockProduct } from '@/lib/offline/db';
 import { useDraft } from '@/lib/offline/drafts';
+import { finishedList, isLeft, touchList, useLeftList } from '@/lib/offline/leftList';
 import { isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
-import { getSync, saveRecord, syncNow, type Saved } from '@/lib/offline/sync';
+import { getSync, mayBeSaved, saveRecord, syncNow, type Saved } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
-import { addBox, isPast, lotOf, packOf, type Box, type Row } from '@/lib/scan';
+import { addBox, datedLine, isPast, labelTrouble, lotOf, packOf, withDate, type Box, type Row } from '@/lib/scan';
 import { can, isShared } from '@/lib/session';
 import { playSaved, wakeSound } from '@/lib/sound';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -21,15 +22,21 @@ import SiteStock from '@/components/stock/SiteStock';
 import Stepper from '@/components/stock/Stepper';
 
 type Kind = 'stock_out' | 'stock_in';
-/** `expired`: found among the boxes of another reason. They become the next record, because one record has one reason. */
-type Form = { rows: Row[]; reason: Reason; note: string; expired: Row[] };
+/**
+ * `expired`: found among the boxes of another reason. They become the next record, because one record has one reason.
+ * `same`: product → the expiry date somebody said its next boxes have too. `started`: when the first box came on the list.
+ */
+type Form = { rows: Row[]; reason: Reason; note: string; expired: Row[]; same: Record<number, string>; started: number };
+/** A box that waits for an answer. `line`: does it have the date of this line? */
+type Question = { box: Box; again: boolean; pack?: number; asked?: boolean; line?: Row };
 
-const EMPTY: Form = { rows: [], reason: 'used', note: '', expired: [] };
+const EMPTY: Form = { rows: [], reason: 'used', note: '', expired: [], same: {}, started: 0 };
+const startOf = (f: Form) => (f.rows.length + f.expired.length ? f.started : Date.now());
 const REASONS: [Reason, string][] = [['used', 'Used'], ['damaged', 'Damaged'], ['expired', 'Expired'], ['other', 'Other']];
 const MAX_ITEMS = 100;
 const ABOUT_PIN = /^(PIN_|WHO_)/;
 
-const lotText = (lot: Pick<Lot, 'lot' | 'expiry'>) => `lot ${lot.lot}${lot.expiry ? `, ${isExpired(lot) ? 'expired' : 'expires'} ${fmtDay(lot.expiry)}` : ''}`;
+const lotText = ({ lot, expiry }: { lot: string | null; expiry: string | null }) => [lot && `lot ${lot}`, expiry && `${isExpired({ expiry }) ? 'expired' : 'expires'} ${fmtDay(expiry)}`].filter(Boolean).join(', ');
 
 export default function ScanPage({ kind }: { kind: Kind }) {
   return (
@@ -51,14 +58,16 @@ export default function ScanPage({ kind }: { kind: Kind }) {
 function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   const out = kind === 'stock_out';
   const navigate = useNavigate();
-  const [{ rows, reason, note, expired }, change] = useDraft<Form>(`${kind} ${stock.site.id}`, EMPTY);
+  const listKey = `${kind} ${stock.site.id}`;
+  const [{ rows, reason, note, expired, same, started }, change] = useDraft<Form>(listKey, EMPTY);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
-  const [questions, setQuestions] = useState<{ box: Box; again: boolean }[]>([]);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [removed, setRemoved] = useState(0);
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<{ result: Saved; lines: string[] } | null>(null);
-  const last = useRef<{ before: Row[]; after: Row[] }>(null); // so that a box read better a moment later is not counted twice
+  const last = useRef<{ before: Row[]; after: Row[]; product: number }>(null); // so that a box read better a moment later is not counted twice
   const busy = useRef(false); // a double tap comes before React has disabled the button
   const leaving = useRef<AbortController | null>(null);
   useEffect(() => () => leaving.current?.abort(), []);
@@ -69,32 +78,64 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [unsaved]);
+  // The reason and the note belong to whoever chose them. Without items nobody is asked before leaving, so they go too.
+  const empty = useRef(true);
+  useEffect(() => { empty.current = !unsaved; }, [unsaved]);
+  useEffect(() => () => { if (empty.current) change(null); }, [change]);
+  const chosen = useRef<Person>(null);
+  /** On a shared device: another person than the one before takes this list over. Gives false when they have to look at it first. */
+  function takesOver(person: Person) {
+    const before = chosen.current;
+    chosen.current = person;
+    if (!out || !before || before.id === person.id || (reason === 'used' && !note)) return true;
+    change((f) => ({ ...f, reason: 'used', note: '' }));
+    setAsking(false);
+    setError(`The reason was chosen by ${before.full_name}, so it is "Used" again. Choose the reason, then press Done.`);
+    return false;
+  }
   const left = useRef(false);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !left.current && currentLocation.pathname !== nextLocation.pathname);
+  const [found, goOn] = useLeftList(listKey, unsaved, saving || !!saved || blocker.state === 'blocked');
 
   const setRow = (key: number, next: Partial<Row>) => change((f) => ({ ...f, rows: f.rows.map((r) => (r.key === key ? { ...r, ...next } : r)) }));
   /** Off the list again, when nothing else changed since. */
   const takeOffLast = () => change((f) => (f.rows === last.current?.after ? { ...f, rows: last.current.before } : f));
 
-  function put(box: Box, again: boolean, pack: number | null, asked = false) {
+  function put(box: Box, again: boolean, pack: number, asked = false, apart = false) {
     change((f) => {
-      const before = again && f.rows === last.current?.after ? last.current.before : f.rows;
-      if (again && before === f.rows) return f; // counted already, and changed by hand since
-      const after = addBox(before, box, { out, pack: pack ?? 1, asked });
+      const before = again && f.rows === last.current?.after && last.current.product === box.product.id ? last.current.before : f.rows;
+      if (again && before === f.rows && !box.label) return f; // counted already, and changed by hand since
+      const after = addBox(before, box, { out, pack, asked, apart });
       if (after.length > MAX_ITEMS) { setError(`One record holds up to ${MAX_ITEMS} items. Press Done, then add the rest.`); return f; }
-      last.current = { before, after };
+      last.current = { before, after, product: box.product.id };
       const row = after.find((r) => !before.includes(r))!;
-      setStatus(`${fullName(box.product)}: ${row.quantity} on the list.`);
-      return { ...f, rows: after };
+      setStatus(`${fullName(box.product)}: ${box.label ? `${out ? `the box with ${box.label.pieces_left} left` : `a box of ${box.label.pieces}`} is` : row.quantity} on the list.`);
+      return { ...f, rows: after, started: startOf(f) };
     });
   }
+  /** On the list, once it is known which expiry date it has: a code without one says nothing about it. */
+  function add(box: Box, again: boolean, pack: number, asked = false) {
+    // The same box again has the date of the line it went to.
+    const lines = !again ? rows : rows === last.current?.after ? rows.filter((r) => !last.current!.before.includes(r)) : [];
+    const line = out ? null : datedLine(lines, box);
+    if (!line) put(box, again, pack, asked);
+    else if (again || same[box.product.id] === line.expiry || (box.lot && box.lot === line.lotNo)) put(withDate(box, line), again, pack, asked);
+    else setQuestions((q) => [...q, { box, again, pack, asked, line }]);
+  }
   function onBox(box: Box, again: boolean) {
+    if (unsaved && isLeft(listKey)) return setStatus('Scan this box again.'); // first the question about the list
+    touchList(listKey);
     setError('');
-    const pack = box.raw && box.barcode ? packOf(box.barcode, rows, getSync().waiting.map((e) => e.record)) : 1;
+    if (!again) setRemoved(0);
+    // Read better while it still waits for an answer: this one takes its place.
+    const waits = again && questions.find((q) => q.box.product.id === box.product.id);
+    if (waits) { setQuestions((q) => q.filter((other) => other !== waits)); again = waits.again; }
+    if (box.label && [...rows, ...expired].some((r) => r.label?.code === box.label!.code)) return setStatus(`${fullName(box.product)}: this box is on the list already.`);
+    const pack = box.raw && box.barcode ? packOf(box, rows, getSync().waiting.map((e) => e.record)) : 1;
     const refused = isPast(box) && !(out && (reason === 'expired' || reason === 'damaged'));
     if (refused && again) takeOffLast();
     if (refused || !pack) setQuestions((q) => [...q, { box, again: again && !refused }]);
-    else put(box, again, pack);
+    else add(box, again, pack);
   }
   function answered(next?: () => void) {
     setQuestions((q) => q.slice(1));
@@ -105,7 +146,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     const known = lotOf(box);
     const lot = known && isExpired(known) ? known : null;
     const add = (list: Row[]) => addBox(list, box, { out }).map((r) => (r.product_id === box.product.id && !r.lot ? { ...r, lot } : r));
-    change((f) => (f.rows.length ? { ...f, expired: add(f.expired) } : { ...f, reason: 'expired', rows: add([]) }));
+    change((f) => ({ ...f, started: startOf(f), ...(f.rows.length ? { expired: add(f.expired) } : { reason: 'expired', rows: add([]) }) }));
     setStatus(rows.length ? `${fullName(box.product)}: comes next, as expired. Press Done for this list first.` : `${fullName(box.product)}: on the list as expired.`);
   }
 
@@ -114,21 +155,23 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     busy.current = true;
     setSaving(true); setError('');
     const items = rows.map((r) => ({
-      product_id: r.product_id, quantity: Number(r.quantity), code: r.raw ?? undefined, pack_size: r.pack_size ?? undefined,
+      product_id: r.product_id, quantity: Number(r.quantity), code: r.raw ?? undefined, pack_size: r.pack_size ?? undefined, label_code: r.label?.code, chosen: r.chosen,
       ...(out ? r.lot && { batch_id: r.lot.id ?? undefined, lot: r.lot.lot } : r.expiry && { lot: r.lotNo.trim() || undefined, expiry: r.expiry }),
     }));
     const lines = rows.map((r) => {
       const product = stock.products.find((p) => p.id === r.product_id);
-      const lot = out ? r.lot : r.expiry ? { lot: r.lotNo.trim(), expiry: r.expiry } : null;
-      return `${r.quantity} × ${product ? fullName(product) : 'Unknown product'}${lot ? ` (${lot.lot ? lotText(lot) : `expires ${fmtDay(lot.expiry)}`})` : ''}`;
+      const lot = !out ? { lot: r.lotNo.trim(), expiry: r.expiry } : r.label ?? r.lot;
+      const from = lot && lotText(lot);
+      return `${r.quantity} × ${product ? fullName(product) : 'Unknown product'}${from ? ` (${from})` : ''}`;
     });
     const title = !out ? 'Stock in' : reason === 'used' ? 'Stock out' : `Stock out, ${reason}`;
     try {
       leaving.current = new AbortController();
       const result = await saveRecord(kind, stock.site.id, out ? { reason, ...(reason === 'other' && { note: note.trim() }), items } : { items }, { title, lines }, leaving.current.signal, pin);
       if (result.status !== 'refused') {
-        change((f) => (f.expired.length ? { ...EMPTY, reason: 'expired', rows: f.expired } : EMPTY));
-        last.current = null;
+        finishedList(listKey);
+        change((f) => (f.expired.length ? { ...EMPTY, reason: 'expired', rows: f.expired, started: f.started } : EMPTY));
+        last.current = null; chosen.current = null;
         setAsking(false); setStatus('');
         setSaved({ result, lines });
         playSaved();
@@ -150,17 +193,31 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   }
   function done(e: FormEvent) {
     e.preventDefault();
+    if (found || (unsaved && isLeft(listKey))) return;
     if (!rows.length) return fieldError('item-search', 'Add an item first.');
     wakeSound();
     if (isShared()) setAsking(true);
     else void save();
   }
 
+  function onRemove(key: number) {
+    setStatus('');
+    setRemoved(rows.find((r) => r.key === key)!.product_id);
+    change((f) => ({ ...f, rows: f.rows.filter((r) => r.key !== key) }));
+  }
+
+  /** What to do with a list that somebody may have left. */
+  function decide(keep: boolean) {
+    setAsking(false); // whoever goes on says who they are again
+    if (!keep) { change(null); last.current = null; setQuestions([]); setError(''); setStatus(''); }
+    goOn();
+  }
+
   const [question] = questions;
   return (
     <form onSubmit={done} className="scan-form">
       <fieldset disabled={saving} className="scan-find">
-        <Scanner products={stock.products} siteId={stock.site.id} onBox={onBox} status={status} paused={saving || asking || !!question || !!saved || blocker.state === 'blocked'} />
+        <Scanner stock={stock} onBox={onBox} refuse={(label) => labelTrouble(label, out)} status={status} removed={removed} paused={saving || asking || found || !!question || !!saved || blocker.state === 'blocked'} />
       </fieldset>
       <fieldset disabled={saving} className="scan-list">
         {out && (
@@ -183,31 +240,64 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
           </div>
         )}
         <ErrorText message={error} />
-        <ItemList rows={rows} products={stock.products} onChange={setRow} onRemove={(key) => change((f) => ({ ...f, rows: f.rows.filter((r) => r.key !== key) }))}
-          detail={(row, product) => (out
+        <ItemList rows={rows} products={stock.products} onChange={setRow} onRemove={onRemove}
+          pieces={({ label }) => (label ? out ? { max: (stock.labels.find((l) => l.code === label.code) ?? label).pieces_left } : { fixed: true } : {})}
+          detail={(row, product) => (row.label
+            ? <LabelledBox row={row} label={stock.labels.find((l) => l.code === row.label!.code) ?? row.label} product={product} reason={out ? reason : null} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />
+            : out
             ? <LotChoice row={row} product={product} reason={reason} onChange={(lot) => setRow(row.key, { lot, error: undefined })} />
             : product.track_expiry && <LotEntry row={row} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />)} />
         {expired.length > 0 && <p className="field-hint warn">{expired.length === 1 ? '1 expired item comes' : `${expired.length} expired items come`} next. Press Done for this list first.</p>}
       </fieldset>
       <DoneBar items={rows.length} busy={saving} />
 
-      {question && (isPast(question.box) && !(out && (reason === 'expired' || reason === 'damaged')) ? (
+      {!found && question && (isPast(question.box) && !(out && (reason === 'expired' || reason === 'damaged')) ? (
         <ExpiredDialog box={question.box} onClose={() => answered()} onRecord={out ? () => answered(() => recordExpired(question.box)) : undefined}
           onWrongDate={question.box.raw ? undefined : () => answered(() => put({ ...question.box, lot: null, expiry: null }, false, 1))} />
-      ) : <PackSizeDialog box={question.box} onClose={() => answered()} onSave={(pack) => answered(() => put(question.box, question.again, pack, true))} />)}
-      {asking && <WhoAreYou people={stock.people ?? []} onPin={save} onClose={() => setAsking(false)} />}
+      ) : question.line ? (
+        <SameDateDialog box={question.box} expiry={question.line.expiry} onClose={() => answered()}
+          onYes={() => answered(() => {
+            change((f) => ({ ...f, same: { ...f.same, [question.box.product.id]: question.line!.expiry } }));
+            put(withDate(question.box, question.line!), question.again, question.pack!, question.asked);
+          })}
+          onOther={() => answered(() => put(question.box, question.again, question.pack!, question.asked, true))} />
+      ) : <PackSizeDialog box={question.box} onClose={() => answered()} onSave={(pack) => answered(() => add(question.box, question.again, pack, true))} />)}
+      {asking && !found && <WhoAreYou people={stock.people ?? []} onPerson={takesOver} onPin={save} onClose={() => setAsking(false)} />}
       {saved && <SavedSheet saved={saved.result} lines={saved.lines} onAnother={() => { setSaved(null); document.querySelector('.scanner')?.scrollIntoView({ block: 'center' }); }} onClose={() => { if (unsaved) setSaved(null); else navigate('/stock'); }} />}
+      {found && <FoundList started={started} rows={[...rows, ...expired]} products={stock.products} onDecide={decide} />}
       {blocker.state === 'blocked' && (
-        <ConfirmDialog title="Leave without saving?" danger confirmLabel="Leave" text="The items on this list are not saved. Nothing leaves or enters the stock."
+        <ConfirmDialog title="Leave without saving?" danger confirmLabel="Leave"
+          text={mayBeSaved(kind, stock.site.id) ? 'This list may be saved already, because Invex did not answer. Look in Records before you enter it again.' : 'The items on this list are not saved. Nothing leaves or enters the stock.'}
           onConfirm={() => { left.current = true; change(null); blocker.proceed(); }} onClose={() => { if (!left.current) blocker.reset(); }} />
       )}
     </form>
   );
 }
 
+/** On a shared device: a list somebody started and left. Only one of the two buttons answers, so neither has the focus. */
+function FoundList({ started, rows, products, onDecide }: { started: number; rows: Row[]; products: StockProduct[]; onDecide: (keep: boolean) => void }) {
+  const items = rows.map((r) => {
+    const product = products.find((p) => p.id === r.product_id);
+    return `${r.quantity || 0} ${product ? fullName(product) : 'Unknown product'}`;
+  });
+  const more = items.length - 5;
+  return (
+    <Modal title="Is this your list?" onClose={() => {}} width={420}>
+      <div className="modal-body">
+        <p>This list was started at {fmtRecent(started)}: <b>{items.slice(0, 5).join(', ')}{more > 0 && ` and ${more} more`}</b>. Go on, or start again?</p>
+      </div>
+      <div className="modal-footer">
+        <button type="button" className="btn btn-secondary btn-lg" onClick={() => onDecide(false)}>Start again</button>
+        <button type="button" className="btn btn-secondary btn-lg" onClick={() => onDecide(true)}>Go on</button>
+      </div>
+    </Modal>
+  );
+}
+
 /** Asked once for every barcode: stock is counted in pieces, and one box can hold many. */
 function PackSizeDialog({ box, onSave, onClose }: { box: Box; onSave: (pack: number) => void; onClose: () => void }) {
-  const [value, setValue] = useState('1');
+  const [value, setValue] = useState('');
+  useEffect(() => document.getElementById('pack-size')?.focus(), []);
   return (
     <Modal title="How many inside?" onClose={onClose} width={420}>
       <form onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); onSave(Number(value)); }}>
@@ -218,9 +308,26 @@ function PackSizeDialog({ box, onSave, onClose }: { box: Box; onSave: (pack: num
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost btn-lg" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary btn-lg" autoFocus>Add</button>
+          <button type="submit" className="btn btn-primary btn-lg">Add</button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+/** Stock in: the code of this box has no date, and the one before it had one. Asked once for each date. */
+function SameDateDialog({ box, expiry, onYes, onOther, onClose }: { box: Box; expiry: string; onYes: () => void; onOther: () => void; onClose: () => void }) {
+  return (
+    <Modal title="Same expiry date?" onClose={onClose} width={420}>
+      <div className="modal-body">
+        <p><b>{fullName(box.product)}</b></p>
+        <p className="same-date">{fmtDay(expiry)}</p>
+        <p>The barcode does not say the date. Look at the box.</p>
+      </div>
+      <div className="modal-footer sign-out-choices">
+        <button type="button" className="btn btn-secondary btn-lg" onClick={onOther}>Another date</button>
+        <button type="button" className="btn btn-primary btn-lg" onClick={onYes} autoFocus>Yes</button>
+      </div>
     </Modal>
   );
 }
@@ -285,19 +392,34 @@ function LotChoice({ row, product, reason, onChange }: { row: Row; product: Stoc
   );
 }
 
+/** A box with an Invex label: what is known about it, and its expiry date when the label has none. `reason`: null for stock in. */
+function LabelledBox({ row, label, product, reason, onChange }: { row: Row; label: StockLabel; product: StockProduct; reason: Reason | null; onChange: (next: Partial<Row>) => void }) {
+  const past = product.track_expiry && isExpired(label);
+  const warning = !reason ? '' : past && (reason === 'used' || reason === 'other') ? 'This box has expired. If you are throwing it away, choose Expired as the reason.'
+    : !past && reason === 'expired' && label.expiry ? 'This box has not expired yet.' : '';
+  return (
+    <>
+      <p className="box-left"><b>{reason ? `Box: ${label.pieces_left} of ${label.pieces} left` : `Box of ${label.pieces}`}</b>{' '}<span className="sub">{lotText(label)}</span></p>
+      {!reason && product.track_expiry && !label.expiry && <LotEntry row={row} lotOnLabel={!!label.lot} onChange={onChange} />}
+      {warning && !row.error && <p className="field-hint warn" role="status">{warning}</p>}
+    </>
+  );
+}
+
 /** Stock in: what is written on the box. */
-function LotEntry({ row, onChange }: { row: Row; onChange: (next: Partial<Row>) => void }) {
+function LotEntry({ row, lotOnLabel, onChange }: { row: Row; lotOnLabel?: boolean; onChange: (next: Partial<Row>) => void }) {
   return (
     <div className="lot-entry">
       <div className="form-group">
         <label htmlFor={`expiry-${row.key}`}>Expiry date</label>
-        <input id={`expiry-${row.key}`} type="date" className="form-control" required min="2000-01-01" max="2099-12-31" value={row.expiry} onChange={(e) => onChange({ expiry: e.target.value })} />
+        <input id={`expiry-${row.key}`} type="date" className="form-control" required min="2000-01-01" max="2099-12-31" value={row.expiry} onChange={(e) => onChange({ expiry: e.target.value, photo: false })} />
         {row.expiry && row.expiry < today() && <p className="field-hint warn" role="status">This date has passed.</p>}
+        {row.photo && <p className="field-hint read" role="status">Read from the photo{row.expiry && `: ${fmtDay(row.expiry)}`}. Check it with the box.</p>}
       </div>
-      <div className="form-group">
+      {!lotOnLabel && <div className="form-group">
         <label htmlFor={`lot-no-${row.key}`}>Lot number (optional)</label>
-        <input id={`lot-no-${row.key}`} type="text" className="form-control" maxLength={50} autoComplete="off" value={row.lotNo} onChange={(e) => onChange({ lotNo: e.target.value })} />
-      </div>
+        <input id={`lot-no-${row.key}`} type="text" className="form-control" maxLength={50} autoComplete="off" value={row.lotNo} onChange={(e) => onChange({ lotNo: e.target.value, photo: false })} />
+      </div>}
     </div>
   );
 }

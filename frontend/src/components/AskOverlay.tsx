@@ -254,7 +254,7 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
     'Show recent stock in and out',
     'How many products do we have?',
     'What items are out of stock?',
-    'Which products need reorder?',
+    'What do we need to restock?',
     'Show recent stock adjustments',
     'What is the total stock value?',
   ];

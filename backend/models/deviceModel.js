@@ -20,6 +20,10 @@ const list = async () => (await query(
 /** Removed ones too: what they left behind can still be handed over. */
 const exists = async (id) => (await query('SELECT 1 FROM invex.devices WHERE id = $1', [id])).rowCount > 0;
 
+/** Until it sent a PIN sealed with the contents (024), it may still run the app from before that. */
+const mayBeOld = async (id) => (await query('SELECT 1 FROM invex.devices WHERE id = $1 AND pin_contents_since IS NULL', [id])).rowCount > 0;
+const isNew = (id) => query('UPDATE invex.devices SET pin_contents_since = now() WHERE id = $1 AND pin_contents_since IS NULL', [id]);
+
 /** Removes a device and ends its session: { name, location_id, ended: [session ids] }, or undefined when it was not in use. */
 const revoke = async (client, id) => {
   const { rows: [device] } = await client.query(
@@ -27,4 +31,4 @@ const revoke = async (client, id) => {
   return device && { ...device, ended: await sessionModel.endDevice(id, client) };
 };
 
-module.exports = { create, list, exists, revoke };
+module.exports = { create, list, exists, mayBeOld, isNew, revoke };

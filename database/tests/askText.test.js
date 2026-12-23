@@ -18,7 +18,7 @@ test('every line exists in both languages', () => {
     const en = line(k, 'en', VARS);
     const ceb = line(k, 'ceb', VARS);
     assert.ok(en && ceb, k);
-    // Page navigation is English in both (Febriel, 2026-12-02); every other line is translated.
+    // Page navigation is English in both; every other line is translated.
     if (k === 'navigate') assert.equal(en, ceb, k);
     else assert.notEqual(en, ceb, k);
   }
@@ -137,7 +137,7 @@ test('numbersGrounded accepts the row count and a parameter', () => {
   assert.equal(numbersGrounded('3 ka produkto sulod sa 7 ka adlaw', { rows: [{}, {}, {}], params: { days: 7 }, rowCount: 3 }), true);
 });
 
-// Febriel's screenshot, 2026-12-02: 9 low-stock rows (6 different products), the answer said "2 ka produkto".
+// 9 low-stock rows (6 different products), the answer said "2 ka produkto".
 const LOW = [
   ['Hotdog', 'L1-01-005', 1, 10], ['Mouse Pad', 'CAFETE-01-004', 0, 9], ['Samsung', 'CAFETE-01-009', 6, 15],
   ['Mouse Pad', 'L2-01-001', 1, 9], ['Bag', 'L1-01-012', 3, 10], ['Acer Laptop', 'CAFETE-01-005', 0, 5],

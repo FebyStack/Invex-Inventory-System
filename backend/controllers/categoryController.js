@@ -125,7 +125,7 @@ exports.update = async (req, res, next) => {
     checkText(req.body, { name: 100, description: Infinity });
 
     // Validate required fields
-    if (!name || !name.trim()) {
+    if (name !== undefined && !name?.trim()) {
       return res.status(400).json({
         success: false,
         message: 'Category name is required.',
@@ -150,7 +150,7 @@ exports.update = async (req, res, next) => {
     }
 
     // Check for duplicate name (excluding current record)
-    const duplicate = await categoryModel.nameExists(name.trim(), id);
+    const duplicate = name !== undefined && await categoryModel.nameExists(name.trim(), id);
     if (duplicate) {
       return res.status(409).json({
         success: false,
@@ -159,8 +159,8 @@ exports.update = async (req, res, next) => {
     }
 
     const category = await categoryModel.update(id, {
-      name: name.trim(),
-      description: description ? description.trim() : null,
+      name: name?.trim(),
+      description: description === undefined ? undefined : description?.trim() || null,
       color: normalizedColor,
     });
 

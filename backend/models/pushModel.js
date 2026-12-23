@@ -4,18 +4,18 @@ const { rolesWith } = require('../src/utils/capabilities');
 const sessionModel = require('./sessionModel');
 
 // Browsers that want notifications (migration 023). A subscription belongs to the session it was made in: the database
-// deletes it when that ends, and only open sessions are asked here, so signing out, disabling an account, removing a shared
-// device or moving someone to another site counts at once.
+// deletes it when that ends, and only open sessions are asked here, so signing out, disabling an account or moving someone to
+// another site counts at once. A shared device gets none.
 
-/** The subscriptions whose owner matches: user_id (null on a shared device), role and location_id of `o`. */
+/** The subscriptions whose owner matches: user_id, role and location_id of `o`. */
 const where = async (condition, values) => (await query(
   `SELECT b.id, b.endpoint, b.p256dh, b.auth FROM invex.push_subscriptions b
-     JOIN (SELECT s.id, u.id AS user_id, COALESCE(u.role, 'staff') AS role, l.id AS location_id ${sessionModel.FROM}) o ON o.id = b.session_id
+     JOIN (SELECT s.id, u.id AS user_id, u.role, l.id AS location_id ${sessionModel.FROM}) o ON o.id = b.session_id
     WHERE ${condition} ORDER BY b.id`, values)).rows;
 
 const ofUser = (userId) => where('o.user_id = $1', [userId]);
 
-/** Who gets the restock and transfer notifications of a site: its people and shared devices, and who works at every site. */
+/** Who gets the restock and transfer notifications of a site: its people, and who works at every site. */
 const forRestock = (locationId) => where('o.role = ANY($2) AND (o.location_id = $1 OR o.role = ANY($3))',
   [locationId, rolesWith('restock.alerts'), rolesWith('sites.all')]);
 

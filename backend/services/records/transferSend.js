@@ -15,19 +15,19 @@ function validate(data) {
 }
 
 /**
- * The request this answers, locked, or null. An admin who applies a kept record (`decision`) sends it without its request when that
+ * The request this answers, locked, or null. An admin who applies a held record sends it without its request when that
  * one was answered already, or was asked by the same person: the parcel did leave.
  */
-async function openRequest(client, { user, record, decision, now }) {
+async function openRequest(client, { user, who, record, mode }) {
   const { request_id, to_location_id } = record.data;
   if (!request_id) return null;
   const t = await transferModel.lock(client, request_id);
   if (!t || t.from_location_id !== record.location_id) throw transferService.notFound();
   const own = user.id !== null && t.requested_by === user.id;
-  if (decision && t.status !== 'requested') return null;
+  if (mode === 'held' && t.status !== 'requested') return null;
   if (t.status !== 'requested') throw transferService.wrongState(t);
-  if (decision && own) {
-    await transferModel.update(client, t.id, { status: 'cancelled', stopped_by: decision.user_id, stopped_at: now, stop_reason: 'Sent without this request.' });
+  if (mode === 'held' && own) {
+    await transferModel.update(client, t.id, { status: 'cancelled', stopped_by: who.id, stopped_at: new Date(), stop_reason: 'Sent without this request.' });
     return null;
   }
   if (own) throw new HttpError(403, 'You asked for this yourself. Someone else has to send it.', { code: 'OWN_REQUEST' });
@@ -61,11 +61,11 @@ async function pack(client, items) {
   return [...rows.values()];
 }
 
-async function apply(client, { user, record, mode, now, decision }) {
+async function apply(client, { user, who, record, mode, now }) {
   const { items, to_location_id } = record.data;
   await transferService.requireSites(client, record.location_id, to_location_id);
-  const request = await openRequest(client, { user, record, decision, now });
-  const { stock, reviews } = await pickPieces(client, { ...record, reason: 'used', items, live: mode === 'live', now });
+  const request = await openRequest(client, { user, who, record, mode });
+  const { stock, reviews } = await pickPieces(client, { ...record, reason: 'used', items, mode, now });
   const rows = await pack(client, items);
 
   const sent = { status: 'in_transit', sent_by: user.id, sent_device_id: user.device?.id ?? null, sent_at: record.made_at, submission_id: record.id };

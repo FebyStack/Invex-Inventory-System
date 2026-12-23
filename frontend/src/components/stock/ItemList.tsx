@@ -7,14 +7,17 @@ import Stepper from './Stepper';
 export type ItemRow = { key: number; product_id: number; quantity: string; /** What the server refused about it. */ error?: string };
 
 /** The items of a record being made: name, quantity, Remove, and under them whatever this kind of record needs (`detail`). */
-export default function ItemList<T extends ItemRow>({ rows, products, onChange, onRemove, detail }: {
+export default function ItemList<T extends ItemRow>({ rows, products, onChange, onRemove, pieces, detail }: {
   rows: T[]; products: StockProduct[]; onChange: (key: number, change: Partial<T>) => void; onRemove: (key: number) => void;
+  /** For a line that is one labelled box: no more than `max`, or always all of it. */
+  pieces?: (row: T) => { max?: number; fixed?: boolean };
   detail: (row: T, product: StockProduct) => ReactNode;
 }) {
   return (
     <ul className="item-list">
       {rows.map((row) => {
         const product = products.find((p) => p.id === row.product_id);
+        const { max, fixed } = pieces?.(row) ?? {};
         const name = product ? fullName(product) : 'This product is no longer in Invex';
         return (
           <li key={row.key} aria-label={name}>
@@ -24,8 +27,9 @@ export default function ItemList<T extends ItemRow>({ rows, products, onChange, 
               <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove ${name}`} onClick={() => onRemove(row.key)}>Remove</button>
             </div>
             <div className="item-body">
-              <Stepper id={`quantity-${row.key}`} label={`Quantity of ${name}`} value={row.quantity}
-                onChange={(quantity) => onChange(row.key, { quantity, error: undefined } as Partial<T>)} />
+              {fixed ? <b className="box-pieces" id={`quantity-${row.key}`}>{row.quantity}</b>
+                : <Stepper id={`quantity-${row.key}`} label={`Quantity of ${name}`} value={row.quantity} max={max}
+                  onChange={(quantity) => onChange(row.key, { quantity, error: undefined } as Partial<T>)} />}
               {product?.unit_of_measure && <span className="unit">{product.unit_of_measure}</span>}
               {product && detail(row, product)}
             </div>

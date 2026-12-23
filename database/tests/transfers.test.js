@@ -3,7 +3,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { kit, TODAY, GOOD, LATER, addDays } = require('./transferKit');
+const { kit, PIN, TODAY, GOOD, LATER, addDays } = require('./transferKit');
 const { shareDevice, setPin } = require('./pins');
 
 let k;
@@ -586,32 +586,31 @@ test('a product or a site cannot be deleted while a transfer with it is open', a
   await k.step('admin', id, 'cancel', { reason: 'x' });
   await k.step('a', id, 'confirm-back');
   assert.equal((await k.t.call(k.token.boss, 'DELETE', `/locations/${site}`)).status, 200);
+  k.saved(await k.sync('stock_out', { reason: 'used', items: [{ product_id: p, quantity: 4 }] }, { by: 'a', site: k.ids.storeA }));
   assert.equal((await k.t.call(k.token.admin, 'DELETE', `/products/${p}`)).status, 200);
 });
 
 test('a shared device: the person whose PIN comes with it sends, receives and decides', async () => {
   const p = await k.product({ L1: [10, GOOD] });
-  for (const who of ['a', 'b', 'admin']) await setPin(k.t, k.people[who], '2580');
+  for (const who of ['a', 'b', 'admin']) await setPin(k.t, k.people[who], PIN);
   const [front, back] = [await shareDevice(k.t, { name: 'Front' }), await shareDevice(k.t, { name: 'Back', site: k.ids.storeB })];
-  const signed = async (device, who, about) => ({ who: await device.who(k.people[who], about, '2580') });
-  const id1 = randomUUID();
-  const sent = k.saved(await k.send([[p, 5]], { by: front.token, id: id1, ...(await signed(front, 'a', id1)) }));
-  k.refused(await k.receive(sent.id, [[p, 5]], { by: back.token }), 'WHO_REQUIRED');
+  const sent = k.saved(await k.send([[p, 5]], { by: 'a', on: front }));
+  k.refused(await k.receive(sent.id, [[p, 5]], { by: null, on: back }), 'WHO_REQUIRED');
   assert.deepEqual((await k.details(back.token, sent.id)).actions, ['receive', 'cancel']);
   // Nobody knows who: kept, and an admin looks at it.
-  const got = await k.receive(sent.id, [[p, 5]], { by: back.token, ...later });
+  const got = await k.receive(sent.id, [[p, 5]], { by: null, on: back, ...later });
   assert.deepEqual([got.status, got.reviews], ['review', ['person']]);
   const row = await k.details('admin', sent.id);
   assert.deepEqual([row.received_by, row.timeline.map((e) => [e.what, e.by, e.device])], [null, [['sent', 'staff-a', 'Front'], ['received', null, 'Back']]]);
 
-  const ask = await k.t.call(back.token, 'POST', '/transfers/request', { from_location_id: k.ids.storeA, items: [{ product_id: p, quantity: 1 }], ...(await signed(back, 'b', 'transfer:request')) });
+  const items = [{ product_id: p, quantity: 1 }];
+  const ask = await k.t.call(back.token, 'POST', '/transfers/request', { from_location_id: k.ids.storeA, items, who: await back.who(k.people.b, 'transfer:request', PIN, [k.ids.storeA, items, undefined]) });
   assert.deepEqual([ask.status, ask.body.data.requested_by, ask.body.data.to.id], [201, 'staff-b', k.ids.storeB], ask.text);
   const { id } = ask.body.data;
-  k.no(await k.step(front.token, id, 'decline', await signed(front, 'a', 'transfer:1:decline')), 400, 'PIN_UNREADABLE');
-  assert.equal((await k.step(front.token, id, 'decline', await signed(front, 'a', `transfer:${id}:decline`))).body.data.status, 'declined');
-  assert.equal((await k.step(front.token, id, 'cancel', { reason: 'x', ...(await signed(front, 'a', `transfer:${id}:cancel`)) })).status, 403);
+  k.no(await k.stepOn(front, 'a', id, 'decline', {}, 'transfer:1:decline'), 400, 'PIN_UNREADABLE');
+  assert.equal((await k.stepOn(front, 'a', id, 'decline')).body.data.status, 'declined');
+  assert.equal((await k.stepOn(front, 'a', id, 'cancel', { reason: 'x' })).status, 403);
   // An admin at the device works at its site only.
-  const other = randomUUID();
-  k.refused(await k.send([[p, 1]], { by: front.token, site: k.ids.storeB, to: k.ids.storeA, id: other, ...(await signed(front, 'admin', other)) }), 'LOCATION_FORBIDDEN');
+  k.refused(await k.send([[p, 1]], { by: 'admin', on: front, site: k.ids.storeB, to: k.ids.storeA }), 'LOCATION_FORBIDDEN');
   await k.whole(p);
 });

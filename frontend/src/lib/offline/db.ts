@@ -1,5 +1,7 @@
 import type { Who } from '@/lib/pin';
 import { ownerId, type InvexUser } from '@/lib/session';
+import { fromOlder } from './stock';
+import { isResting } from './waiting';
 
 // Everything Invex keeps on the device (IndexedDB `invex`), and nothing else: the signed-in person, the last contact
 // with the server, the chosen site with that one site's stock and small photos of its products, and the records still
@@ -12,11 +14,24 @@ export type Barcode = { id: number; code: string; pack_size: number | null };
 export type StockProduct = {
   id: number; name: string; strength: string | null; form: string | null; maker: string | null; sku: string;
   unit_of_measure: string | null; track_expiry: boolean; is_controlled: boolean; photo_version: string | null;
-  barcodes: Barcode[]; low: number | null; on_hand: number; lots: Lot[];
+  barcodes: Barcode[]; on_hand: number; lots: Lot[];
+  /** On the restock list at `low_level` or less, to be filled up to `fill_level`. Both 0: never on it. */
+  low_level: number; fill_level: number;
+};
+/** Something of the restock list that somebody ordered and that is still to come. Dates are YYYY-MM-DD. */
+export type RestockOrder = { id: number; product_id: number; quantity: number; received: number; expected_date: string; ordered_at: string };
+/** The Invex label on one box: not received yet (`printed`), or in stock at this site. */
+export type StockLabel = {
+  code: string; product_id: number; pieces: number; pieces_left: number; lot: string | null; expiry: string | null;
+  status: 'printed' | 'in_stock' | 'empty' | 'void';
 };
 /** `people`: who can enter a PIN here, and `pin_key`: what it is encrypted with (lib/pin.ts). Both only on a shared device. */
-export type Snapshot = { site: Site; products: StockProduct[]; sites: Site[]; people?: Person[]; pin_key?: string; etag: string | null };
-export type Person = { id: number; full_name: string };
+export type Snapshot = {
+  site: Site; products: StockProduct[]; restock_orders: RestockOrder[]; labels: StockLabel[]; sites: Site[];
+  people?: Person[]; pin_key?: string; etag: string | null;
+};
+/** `username` only when somebody else on the list has the same name. */
+export type Person = { id: number; full_name: string; username?: string };
 
 export type OfflineRecord = { id: string; kind: string; location_id: number; made_at: string; v: number; data: any; who?: Who };
 export type Entry = {
@@ -32,19 +47,29 @@ export type Entry = {
   message: string | null;
   /** Until then the tab that made it is asking the server while the person looks; other senders leave it alone. */
   live_until: number;
+  /** Times it failed alone, and when it is tried again (waiting.ts). */
+  fails?: number;
+  retry_at?: number;
+  /** Taken back when Invex may have had it already: undone there as soon as Invex answers for it (sync.ts). */
+  undo?: boolean;
 };
 export type Kept = {
   user: InvexUser | null; lastContact: number | null; syncedAt: number | null; siteId: number | null;
   /** The person of an ended session whose records could not be handed over yet. */
   endedUserId: number | null;
+  /** Tells this database from a new one that the browser makes after it threw this one away (waiting.ts). */
+  mark: number | null;
   snapshot: Snapshot | null; entries: Entry[];
 };
 
 /** The device refused to keep something: storage full, blocked or broken. */
 export class StorageError extends Error {
+  /** A newer Invex was here: this one cannot open what it keeps. */
+  updated: boolean;
   constructor(cause?: unknown) {
-    super((cause as Error)?.name === 'VersionError' // another tab runs a newer Invex
-      ? 'Invex was updated. Reload this page and enter it again.' : 'This device could not save it. Free some space and try again.');
+    const updated = (cause as Error)?.name === 'VersionError';
+    super(updated ? 'Invex was updated. Reload this page and enter it again.' : 'This device could not save it. Free some space and try again.');
+    this.updated = updated;
   }
 }
 
@@ -53,7 +78,7 @@ const STORES: StoreName[] = ['meta', 'snapshot', 'outbox', 'photos'];
 let opening: Promise<IDBDatabase> | null = null;
 
 const open = () => (opening ||= new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('invex', 2);
+  const request = indexedDB.open('invex', 3);
   request.onupgradeneeded = ({ oldVersion }) => {
     const db = request.result;
     if (oldVersion < 1) {
@@ -61,7 +86,11 @@ const open = () => (opening ||= new Promise<IDBDatabase>((resolve, reject) => {
       db.createObjectStore('snapshot');
       db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
     }
-    db.createObjectStore('photos'); // key: PhotoKey
+    if (oldVersion < 2) db.createObjectStore('photos'); // key: PhotoKey
+    request.transaction!.objectStore('snapshot').openCursor().onsuccess = (e) => {
+      const cursor = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
+      if (cursor) { cursor.update(fromOlder(cursor.value)); cursor.continue(); }
+    };
   };
   request.onsuccess = () => {
     const db = request.result;
@@ -104,21 +133,30 @@ async function tx<T>(mode: IDBTransactionMode, work: (store: (name: StoreName) =
 
 export const readDevice = (): Promise<Kept> => tx('readonly', async (store) => {
   const meta = (key: string) => ask(store('meta').get(key)).then((value) => value ?? null);
-  const [user, lastContact, syncedAt, siteId, endedUserId, snapshots, entries] = await Promise.all([
-    meta('user'), meta('last_contact'), meta('synced_at'), meta('site'), meta('ended_user'),
+  const [user, lastContact, syncedAt, siteId, endedUserId, mark, snapshots, entries] = await Promise.all([
+    meta('user'), meta('last_contact'), meta('synced_at'), meta('site'), meta('ended_user'), meta('mark'),
     ask<Snapshot[]>(store('snapshot').getAll()), ask<Entry[]>(store('outbox').getAll()),
   ]);
-  return { user, lastContact, syncedAt, siteId, endedUserId, snapshot: snapshots[0] ?? null, entries };
-});
+  return { user, lastContact, syncedAt, siteId, endedUserId, mark, snapshot: snapshots[0] ?? null, entries };
+}).catch((e) => { throw new StorageError(e); });
+
+/** Empties `meta` but for the mark. */
+async function clearMeta(meta: IDBObjectStore) {
+  const mark = await ask(meta.get('mark'));
+  meta.clear();
+  if (mark) meta.put(mark, 'mark');
+}
+const keepMark = async (meta: IDBObjectStore) => { if (!await ask(meta.get('mark'))) meta.put(Date.now(), 'mark'); };
 
 /** The server confirmed who is signed in here. Another person, role or site: the stock kept for the old one goes. */
 export const keepUser = (user: InvexUser) => tx('readwrite', async (store) => {
   const before: InvexUser | undefined = await ask(store('meta').get('user'));
   if (before && (ownerId(before) !== ownerId(user) || before.role !== user.role || before.location_id !== user.location_id)) {
-    store('meta').clear();
+    await clearMeta(store('meta'));
     store('snapshot').clear();
     store('photos').clear();
   }
+  await keepMark(store('meta'));
   store('meta').put(user, 'user');
   store('meta').delete('ended_user');
   await ask(store('meta').put(Date.now(), 'last_contact'));
@@ -138,28 +176,33 @@ export const keepSnapshot = (snapshot: Snapshot) => tx('readwrite', async (store
 
 /** Resolves once the record is on the device's disk. Throws StorageError when it could not be kept. */
 export const addEntry = (entry: Omit<Entry, 'seq'>): Promise<number> =>
-  tx('readwrite', (store) => ask(store('outbox').add(entry)) as Promise<number>).catch((e) => { throw new StorageError(e); });
+  tx('readwrite', async (store) => {
+    await keepMark(store('meta'));
+    return ask(store('outbox').add(entry)) as Promise<number>;
+  }).catch((e) => { throw new StorageError(e); });
 
 /**
- * The next records of `userId` to send, in the order they were made, marked as sent once more. Stops before a record
- * that another tab is asking about at this moment, so that nothing overtakes it.
+ * The next records of `userId` to send, in the order they were made, marked as sent once more. One that failed alone is
+ * passed over while it rests. Stops before a record that another tab is asking about at this moment, so that nothing
+ * overtakes it.
  */
 export function takeBatch(userId: number, limit: number, skip: Set<number>, liveSeq?: number): Promise<Entry[]> {
-  const take = async (store: (name: StoreName) => IDBObjectStore, mark: boolean) => {
+  const take = () => tx('readwrite', async (store) => {
     const now = Date.now();
     const batch: Entry[] = [];
     for (const entry of await ask<Entry[]>(store('outbox').getAll())) {
-      if (entry.user_id !== userId || skip.has(entry.seq)) continue;
+      if (entry.user_id !== userId || skip.has(entry.seq) || isResting(entry, now)) continue;
       // The upper bound is for a clock that was set back meanwhile.
       if (entry.seq !== liveSeq && entry.live_until > now && entry.live_until < now + 60_000) break;
       batch.push({ ...entry, tries: entry.tries + 1 });
       if (batch.length === limit) break;
     }
-    if (mark) for (const entry of batch) await ask(store('outbox').put(entry));
+    for (const entry of batch) await ask(store('outbox').put(entry));
     return batch;
-  };
-  // A full device may refuse even the mark. Sending is what frees it, so send without.
-  return tx('readwrite', (store) => take(store, true)).catch(() => tx('readonly', (store) => take(store, false)));
+  });
+  // Without its mark a record is not sent: nobody could tell afterwards that Invex may have it. On a full device the
+  // photos make room for it, and are fetched again later.
+  return take().catch(() => tx('readwrite', (store) => ask(store('photos').clear())).then(take)).catch((e) => { throw new StorageError(e); });
 }
 
 /** The server answered: `done` leaves the device, `notes` stay, with what changed about them, `change` updates the stock kept here. */
@@ -182,16 +225,24 @@ export const removeUnsent = (seq: number, userId: number) => tx('readwrite', asy
 });
 
 /**
- * Signed out: the person and the stock leave the device. Waiting records stay unless they are listed, so one made in
- * another tab a moment ago is never thrown away with the rest.
+ * Signed out: the person and the stock leave the device. Waiting records stay unless they are listed and were never
+ * sent, so one made in another tab a moment ago is never thrown away with the rest.
  */
 export const clearDevice = (deleting: number[] = [], endedUserId: number | null = null) => tx('readwrite', async (store) => {
-  store('meta').clear();
+  await clearMeta(store('meta'));
   store('snapshot').clear();
   store('photos').clear();
   if (endedUserId !== null) store('meta').put(endedUserId, 'ended_user');
-  for (const seq of deleting) store('outbox').delete(seq);
+  for (const seq of deleting) if (!(await ask<Entry | undefined>(store('outbox').get(seq)))?.tries) store('outbox').delete(seq);
   await ask(store('outbox').count());
+});
+
+/** Too long without contact: the stock and the names leave the device. What waits stays, under the number of whoever made it. */
+export const lockDevice = (userId: number) => tx('readwrite', async (store) => {
+  store('snapshot').clear();
+  store('photos').clear();
+  store('meta').delete('user');
+  await ask(store('meta').put(userId, 'ended_user'));
 });
 
 // ---- Photos: one small front photo per product, for the products of the snapshot only ----

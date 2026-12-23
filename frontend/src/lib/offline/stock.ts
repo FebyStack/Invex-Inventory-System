@@ -1,4 +1,4 @@
-import type { Lot, OfflineRecord, StockProduct } from './db';
+import type { Lot, OfflineRecord, RestockOrder, Snapshot, StockLabel, StockProduct } from './db';
 
 // The stock rules the device needs to show the right numbers before a record is sent. The server has the last word.
 
@@ -46,40 +46,71 @@ export function pickLots(product: StockProduct, quantity: number, reason: Reason
   return picked;
 }
 
+type Stock = Pick<Snapshot, 'products' | 'restock_orders' | 'labels'>;
+
 /**
- * `products` after `records`, in order. Records of a kind or shape this version does not know change nothing.
+ * `stock` after `records`, in order. Records of a kind or shape this version does not know change nothing.
  * `approves`: this person's own write-offs move stock at once; anyone else's wait for an admin.
  */
-export function applyRecords(products: StockProduct[], records: OfflineRecord[], approves: boolean): StockProduct[] {
-  const changed = new Map<number, StockProduct>();
-  const change = (id: unknown) => {
-    const found = changed.get(id as number) ?? products.find((p) => p.id === id);
+export function applyRecords<T extends Stock>(stock: T, records: OfflineRecord[], approves: boolean): T {
+  const products = new Map<number, StockProduct>();
+  const labels = new Map<string, StockLabel>();
+  let orders: RestockOrder[] | null = null;
+  const productOf = (id: unknown) => {
+    const found = products.get(id as number) ?? stock.products.find((p) => p.id === id);
     if (!found) return null;
-    const copy = changed.get(found.id) ?? { ...found, lots: found.lots.map((lot) => ({ ...lot })) };
-    changed.set(found.id, copy);
+    const copy = products.get(found.id) ?? { ...found, lots: found.lots.map((lot) => ({ ...lot })) };
+    products.set(found.id, copy);
     return copy;
   };
+  const labelOf = (code: string) => {
+    const found = labels.get(code) ?? stock.labels.find((l) => l.code === code);
+    if (!found) return null;
+    const copy = labels.get(code) ?? { ...found };
+    labels.set(code, copy);
+    return copy;
+  };
+  /** What arrives fills the oldest orders first, not one that was placed later. */
+  const arrive = (productId: number, quantity: number, madeAt: string) => {
+    let left = quantity;
+    orders = (orders ?? stock.restock_orders).map((o) => {
+      const take = o.product_id === productId && isOpen(o) && Date.parse(o.ordered_at) <= Date.parse(madeAt) ? Math.min(left, o.quantity - o.received) : 0;
+      left -= take;
+      return take > 0 ? { ...o, received: o.received + take } : o;
+    });
+  };
 
-  for (const { kind, data } of records) {
+  for (const { kind, data, made_at } of records) {
     if (!Array.isArray(data?.items)) continue;
     for (const item of data.items) {
-      const quantity = Number(item?.quantity);
-      if (!(quantity > 0)) continue;
+      const label = item?.label_code ? labelOf(item.label_code) : null;
+      if (item?.label_code && (!label || label.product_id !== item.product_id)) continue; // an admin looks at it
       if (kind === 'stock_in') {
-        const product = change(item.product_id);
+        const quantity = label ? label.status === 'printed' && label.pieces : Number(item?.quantity); // a box counts once
+        const product = quantity && quantity > 0 && productOf(item.product_id);
         if (!product) continue;
         product.on_hand += quantity;
-        if (!item.expiry) continue;
-        let name = lotName(item.lot, item.expiry);
-        if (product.lots.some((l) => sameName(l.lot, name) && l.expiry !== item.expiry)) name = `${name} (${item.expiry})`;
-        const lot = product.lots.find((l) => sameName(l.lot, name));
-        if (lot) lot.quantity += quantity;
-        else product.lots.push({ id: null, lot: name, expiry: item.expiry, quantity });
+        arrive(product.id, quantity, made_at);
+        const expiry = label?.expiry ?? item.expiry;
+        let name = expiry ? lotName(label?.lot ?? item.lot, expiry) : null;
+        if (name) {
+          const same = product.lots.filter((l) => sameName(l.lot, name!));
+          const dated = `${name} (${expiry})`; // what it is called when its name is taken by one with another date
+          const lot = [...same, ...product.lots.filter((l) => sameName(l.lot, dated))].find((l) => l.expiry === expiry)
+            ?? same.find((l) => l.quantity <= 0); // an empty lot takes the date
+          if (lot) name = lot.lot;
+          else if (same.length) name = dated;
+          if (lot) Object.assign(lot, { expiry, quantity: lot.quantity + quantity });
+          else product.lots.push({ id: null, lot: name, expiry, quantity });
+        }
+        if (label) Object.assign(label, { status: 'in_stock', pieces_left: quantity, lot: name ?? label.lot, expiry: expiry ?? null });
       } else if (kind === 'stock_out' && (approves || data.reason === 'used' || data.reason === 'other')) {
-        const product = change(item.product_id);
+        const quantity = label ? Math.min(Number(item.quantity), label.status === 'in_stock' ? label.pieces_left : 0) : Number(item?.quantity);
+        const product = quantity > 0 && productOf(item.product_id);
         if (!product) continue;
         product.on_hand = Math.max(0, product.on_hand - quantity);
-        const named = product.lots.find((l) => (item.batch_id ? l.id === item.batch_id : !!item.lot && sameName(l.lot, item.lot)));
+        const from = label ? label.lot : item.lot;
+        const named = product.lots.find((l) => (item.batch_id ? l.id === item.batch_id : !!from && sameName(l.lot, from)));
         const first = named ? Math.min(named.quantity, quantity) : 0;
         if (named) named.quantity -= first;
         for (const { lot, quantity: take } of pickLots(product, quantity - first, data.reason)) lot.quantity -= take;
@@ -90,9 +121,67 @@ export function applyRecords(products: StockProduct[], records: OfflineRecord[],
           lot.quantity -= take;
           over -= take;
         }
+        if (label && !(label.pieces_left -= quantity)) label.status = 'empty';
       }
     }
   }
-  if (!changed.size) return products;
-  return products.map((p) => { const c = changed.get(p.id); return c ? { ...c, lots: c.lots.filter((lot) => lot.quantity > 0) } : p; });
+  if (!products.size) return stock;
+  return {
+    ...stock,
+    products: stock.products.map((p) => { const c = products.get(p.id); return c ? { ...c, lots: c.lots.filter((lot) => lot.quantity > 0) } : p; }),
+    labels: stock.labels.map((l) => labels.get(l.code) ?? l),
+    restock_orders: orders ?? stock.restock_orders,
+  };
 }
+
+// ---- The restock list, as the server makes it (GET /api/restock) ----
+
+export type Levels = { low_level: number; fill_level: number };
+export type RestockRow = Levels & {
+  product: Pick<StockProduct, 'id' | 'name' | 'strength' | 'sku' | 'unit_of_measure' | 'photo_version'>; location_id: number; location_name: string;
+  /** `on_hand` counts the `expired` pieces too; they do not count for the list. */
+  on_hand: number; expired: number; on_order: number; amount: number;
+  /** `late`: it was ordered, the expected day passed, and it is still low. */
+  state: 'late' | 'to_order' | 'ordered';
+  /** The open order that is expected last: `received` of the `ordered` pieces are here. */
+  order_id: number | null; ordered: number | null; received: number | null; expected_date: string | null; ordered_by: string | null;
+};
+
+/** An order that is still to come, whether its item is on the list or not. */
+export type OpenOrder = Pick<RestockRow, 'product' | 'location_id' | 'location_name'> & Pick<RestockOrder, 'id' | 'quantity' | 'received' | 'expected_date'>;
+
+/** Still to come, as invex.open_restock_orders says it: 14 days after the expected day nobody waits for it any more. */
+const isOpen = (o: RestockOrder) => o.received < o.quantity && Date.parse(o.expected_date) > Date.parse(today()) - 14 * 864e5;
+export const openOrders = ({ products, restock_orders, site }: Pick<Snapshot, 'products' | 'restock_orders' | 'site'>): OpenOrder[] =>
+  restock_orders.filter(isOpen).sort((a, b) => a.expected_date.localeCompare(b.expected_date)).flatMap((o) => {
+    const product = products.find((p) => p.id === o.product_id);
+    return product ? [{ ...o, product, location_id: site.id, location_name: site.name }] : [];
+  });
+
+/** `usable`: pieces that have not expired. */
+export const isLow = ({ low_level, fill_level }: Levels, usable: number) => Number(fill_level) > 0 && usable <= Number(low_level);
+export const expiredOf = (product: StockProduct) => product.lots.filter(isExpired).reduce((sum, l) => sum + l.quantity, 0);
+
+export function restockList({ products, restock_orders, site }: Pick<Snapshot, 'products' | 'restock_orders' | 'site'>): RestockRow[] {
+  const order: RestockRow['state'][] = ['late', 'to_order', 'ordered'];
+  return products.flatMap((product): RestockRow[] => {
+    const expired = expiredOf(product);
+    const usable = product.on_hand - expired;
+    if (!isLow(product, usable)) return [];
+    const open = restock_orders.filter((o) => o.product_id === product.id && isOpen(o)).sort((a, b) => a.expected_date.localeCompare(b.expected_date));
+    const last = open.at(-1);
+    const on_order = open.reduce((sum, o) => sum + o.quantity - o.received, 0);
+    return [{
+      product, location_id: site.id, location_name: site.name, low_level: product.low_level, fill_level: product.fill_level,
+      on_hand: product.on_hand, expired, on_order, amount: Math.max(0, product.fill_level - usable - on_order),
+      state: !last ? 'to_order' : last.expected_date >= today() ? 'ordered' : 'late',
+      order_id: last?.id ?? null, ordered: last?.quantity ?? null, received: last?.received ?? null, expected_date: last?.expected_date ?? null, ordered_by: null,
+    }];
+  }).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.product.name.localeCompare(b.product.name));
+}
+
+/** The stock that Invex before labels and levels kept on this device, until the next sync replaces it. */
+export const fromOlder = ({ products, ...rest }: any): Snapshot => ({
+  ...rest, restock_orders: [], labels: [], etag: null,
+  products: products.map(({ low, ...p }: any) => ({ ...p, low_level: low ?? 0, fill_level: 2 * (low ?? 0) })),
+});

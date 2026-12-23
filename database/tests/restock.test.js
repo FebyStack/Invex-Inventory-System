@@ -53,7 +53,7 @@ test('on the list: at or under the low level, up to the fill level', async () =>
   assert.deepEqual(r, {
     product: { id: ids.widget, name: 'WIDGET', strength: null, sku: 'WIDGET', unit_of_measure: r.product.unit_of_measure, photo_version: null },
     location_id: ids.storeA, location_name: 'Store A', low_level: 5, fill_level: 20, on_hand: 4, expired: 0, on_order: 0, amount: 16,
-    state: 'to_order', order_id: null, expected_date: null, ordered_by: null, ordered_at: null, transfers: [],
+    state: 'to_order', order_id: null, ordered: null, received: null, expected_date: null, ordered_by: null, ordered_at: null, transfers: [],
   });
   await setStock(db, ids.widget, ids.storeA, 5);
   assert.deepEqual(await state(), ['to_order', 5, 0, 15]);
@@ -147,17 +147,36 @@ test('an order that arrives in parts is filled oldest first, and undoing a deliv
   assert.deepEqual([await orders(), await state()], [['10/10 arrived', '10/10 arrived'], ['to_order', 25, 0, 35]]);
 });
 
-test('above the low level again everything on its way is done with; undoing that delivery opens it again', async () => {
-  const first = await ordered({ quantity: 10 });
-  await db.query('UPDATE invex.restock_orders SET expected_date = $2 WHERE id = $1', [first.id, addDays(TODAY, -1)]);
-  await ordered({ quantity: 10 });
-  const delivery = await stockIn(3);
-  assert.deepEqual([await orders(), await row()], [['3/10 arrived', '0/10 arrived'], undefined]);
-  await undo(delivery);
-  assert.deepEqual([await orders(), await state()], [['0/10 open', '0/10 open'], ['ordered', 4, 20, 0]]);
+test('an order stays open until all of it has come, also while the item is off the list', async () => {
+  await setLevels(db, ids.widget, 10, 30);
+  const order = await ordered({ quantity: 25 });
+  const part = await stockIn(8);
+  assert.deepEqual([await orders(), await row()], [['8/25 open'], undefined]);
+  const { orders: open } = await ok(tokens.staff, 'GET', '/restock');
+  assert.deepEqual(open, [{ id: order.id, product: { id: ids.widget, name: 'WIDGET', strength: null, sku: 'WIDGET', unit_of_measure: open[0].product.unit_of_measure, photo_version: null },
+    location_id: ids.storeA, location_name: 'Store A', quantity: 25, received: 8, expected_date: addDays(TODAY, 3) }]);
+  assert.deepEqual((await ok(tokens.boss, 'GET', `/restock?location_id=${ids.storeB}`)).orders, []);
 
-  await setLevels(db, ids.widget, 0, 0); // nobody wants it here any more
-  assert.deepEqual(await orders(), ['0/10 arrived', '0/10 arrived']);
+  await send('stock_out', { reason: 'used', items: [{ product_id: ids.widget, quantity: 3 }] });
+  assert.deepEqual(await state(), ['ordered', 9, 17, 4], 'what is still coming counts as ordered');
+  assert.deepEqual([(await row()).ordered, (await row()).received], [25, 8]);
+  await undo(part);
+  assert.deepEqual([await orders(), await state()], [['0/25 open'], ['ordered', 1, 25, 4]]);
+  await stockIn(25);
+  assert.deepEqual([await orders(), (await ok(tokens.admin, 'GET', '/restock')).orders], [['25/25 arrived'], []]);
+});
+
+test('an order nobody hears of any more is over 14 days after its expected date', async () => {
+  const { id } = await ordered();
+  const expect = (days) => db.query('UPDATE invex.restock_orders SET expected_date = $2 WHERE id = $1', [id, addDays(TODAY, -days)]);
+  const open = async () => (await ok(tokens.admin, 'GET', '/restock')).orders.length;
+  await expect(13);
+  assert.deepEqual([await state(), await open()], [['late', 4, 10, 6], 1]);
+  await expect(14);
+  assert.deepEqual([await state(), await open()], [['to_order', 4, 0, 16], 0]);
+  assert.deepEqual((await ok(tokens.staff, 'GET', '/sync/snapshot')).restock_orders, []);
+  await stockIn(1);
+  assert.deepEqual(await orders(), ['0/10 open'], 'what comes now is not part of it');
 });
 
 test('a delivery that arrived before the order was placed does not fill it', async () => {
@@ -165,6 +184,16 @@ test('a delivery that arrived before the order was placed does not fill it', asy
   await ordered();
   await stockIn(5, { live: false, made_at: new Date(Date.now() - 3600_000).toISOString() });
   assert.deepEqual([await orders(), await state()], [['0/10 open'], ['ordered', 9, 10, 41]]);
+});
+
+test('a delivery from before the order, sent after it, leaves the order open, however much came', async () => {
+  await setStock(db, ids.widget, ids.storeA, 1);
+  const { id } = await ordered({ quantity: 19 });
+  await stockIn(19, { live: false, made_at: new Date(Date.now() - 60_000).toISOString() });
+  assert.deepEqual([await orders(), await row(), (await db.query('SELECT 1 FROM invex.restock_receipts')).rowCount], [['0/19 open'], undefined, 0]);
+  assert.deepEqual((await ok(tokens.staff, 'GET', '/restock')).orders.map((o) => [o.id, o.received]), [[id, 0]]);
+  await send('stock_out', { reason: 'used', items: [{ product_id: ids.widget, quantity: 17 }] });
+  assert.deepEqual(await state(), ['ordered', 3, 19, 0]);
 });
 
 test('cancel: back on the list; a delivery fills it no more; twice is refused', async () => {
@@ -216,8 +245,9 @@ test('levels per site: from the list, and with the product', async () => {
   assert.deepEqual([both.low_level, both.fill_level, one.low_level, one.fill_level], [5, 20, 5, 20]);
 });
 
-test('a file: its levels go to every site; empty cells change nothing; what was exported can be imported', async () => {
+test('a file: its levels are for the chosen site only; empty cells change nothing; what was exported can be imported', async () => {
   const levels = async () => (await ok(tokens.admin, 'GET', `/products/${ids.widget}`)).data.levels.map((l) => [l.low_level, l.fill_level]);
+  await ok(tokens.admin, 'POST', '/restock/levels', { product_id: ids.widget, location_id: ids.storeB, low_level: 3, fill_level: 9 });
   const upload = async (header, ...cells) => {
     const file = new FormData();
     file.append('file', new Blob([`name,initial_quantity,unit_of_measure,unit_price,category,location,${header}\n${cells.map((c) => `WIDGET,0,pcs,10,Test,Store A,${c}\n`).join('')}`]), 'p.csv');
@@ -230,11 +260,11 @@ test('a file: its levels go to every site; empty cells change nothing; what was 
     await ok(tokens.admin, 'POST', '/import/products/commit', { rows: [{ ...data[0], category_id, location_id }] }, 201);
     return levels();
   };
-  assert.deepEqual(await load('low_level,fill_level', '7,21'), [[7, 21], [7, 21]]);
-  assert.deepEqual(await load('low_level,fill_level', ','), [[7, 21], [7, 21]]);
-  assert.deepEqual(await load('low_level', '4'), [[4, 8], [4, 8]]);
-  assert.deepEqual(await load('reorder_level', '6'), [[6, 12], [6, 12]]); // a file from before
-  const exported = (await t.call(tokens.admin, 'GET', '/export/products')).text;
+  assert.deepEqual(await load('low_level,fill_level', '7,21'), [[7, 21], [3, 9]]);
+  assert.deepEqual(await load('low_level,fill_level', ','), [[7, 21], [3, 9]]);
+  assert.deepEqual(await load('low_level', '4'), [[4, 8], [3, 9]]);
+  assert.deepEqual(await load('reorder_level', '6'), [[6, 12], [3, 9]]); // a file from before
+  const exported = (await t.call(tokens.admin, 'GET', `/export/products?location_id=${ids.storeA}`)).text;
   assert.match(exported.split('\r\n')[0], /,low_level,fill_level,/);
   assert.match(exported, /,WIDGET,.*,6,12,/);
   await setStock(db, ids.widget, ids.storeB, 0);
@@ -246,26 +276,31 @@ test('a file: its levels go to every site; empty cells change nothing; what was 
   }
 });
 
-test('suggestions: a week of use is low, three weeks is full, once a site has two weeks of records', async () => {
-  const get = async (token = tokens.admin) => (await ok(token, 'GET', '/restock/suggestions')).data;
-  const used = (quantity, days, { reason = 'used', deleted = false } = {}) => db.query(
-    `WITH o AS (INSERT INTO invex.orders (order_type, source_location_id, user_id, reference_no, reason, order_date, made_at, is_deleted)
-                VALUES ('OUT', $1, $2, $3, $4, now() - $5 * INTERVAL '1 day', now() - $5 * INTERVAL '1 day', $6) RETURNING id)
-     INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) SELECT id, $7, $8, 1 FROM o`,
-    [ids.storeA, ids.admin, randomUUID(), reason, days, deleted, ids.widget, quantity]);
+test('suggestions: a week of use is low, three weeks is full, once the product was in use there for two weeks', async () => {
+  const get = async () => { const { data, waiting } = await ok(tokens.admin, 'GET', '/restock/suggestions'); return [data, waiting.map((w) => [w.product.id, w.location_id, w.location_name, w.ready_on])]; };
+  const move = (type, quantity, days, { product = ids.widget, reason = 'used', deleted = false } = {}) => db.query(
+    `WITH o AS (INSERT INTO invex.orders (order_type, source_location_id, destination_location_id, user_id, reference_no, reason, order_date, made_at, is_deleted)
+                VALUES ($1::varchar, CASE WHEN $1::varchar = 'OUT' THEN $2::int END, CASE WHEN $1::varchar = 'IN' THEN $2::int END, $3, $4, $5, now() - $6 * INTERVAL '1 day', now() - $6 * INTERVAL '1 day', $7) RETURNING id)
+     INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) SELECT id, $8, $9, 1 FROM o`,
+    [type, ids.storeA, ids.admin, randomUUID(), type === 'OUT' ? reason : null, days, deleted, product, quantity]);
+  const used = (quantity, days, more) => move('OUT', quantity, days, more);
   await db.query('UPDATE invex.orders SET is_deleted = TRUE'); // what the tests above made
+  await used(1, 60, { product: ids.gadget }); // the site has records from long ago; the widget is new there
   await used(10, 12);
-  assert.deepEqual(await get(), [], 'two weeks are not over');
+  assert.deepEqual(await get(), [[], [[ids.widget, ids.storeA, 'Store A', addDays(TODAY, 2)]]]);
+  await move('IN', 40, 13);
+  assert.deepEqual(await get(), [[], [[ids.widget, ids.storeA, 'Store A', addDays(TODAY, 1)]]], 'stock in counts as in use');
+  await move('IN', 40, 14);
+  const [[r], waiting] = await get();
+  assert.deepEqual([{ ...r, product: r.product.id }, waiting], [{ product: ids.widget, location_id: ids.storeA, location_name: 'Store A', low_level: 5, fill_level: 20, suggested_low: 5, suggested_fill: 15, used: 10 }, []]);
+
   await used(18, 19);
   await used(500, 40); // too long ago
   await used(500, 3, { reason: 'other' });
   await used(500, 3, { deleted: true });
-  const [r] = await get();
-  assert.deepEqual({ ...r, product: r.product.id }, { product: ids.widget, location_id: ids.storeA, location_name: 'Store A', low_level: 5, fill_level: 20, suggested_low: 7, suggested_fill: 21, used: 28 });
+  assert.deepEqual((await get())[0].map((x) => [x.suggested_low, x.suggested_fill, x.used]), [[7, 21, 28]]);
   await ok(tokens.admin, 'POST', '/restock/levels', { product_id: ids.widget, location_id: ids.storeA, low_level: 7, fill_level: 21 });
-  assert.deepEqual(await get(), []);
-  await db.query(`UPDATE invex.orders SET is_deleted = TRUE WHERE made_at < now() - INTERVAL '20 days'`); // 19 days of records: the days there are
-  assert.deepEqual((await get()).map((x) => [x.suggested_low, x.suggested_fill]), [[11, 31]]);
+  assert.deepEqual(await get(), [[], []]);
   assert.equal((await t.call(tokens.staff, 'GET', '/restock/suggestions')).status, 403);
 });
 

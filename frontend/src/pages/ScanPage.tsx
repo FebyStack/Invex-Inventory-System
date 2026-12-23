@@ -7,12 +7,12 @@ import { useDraft } from '@/lib/offline/drafts';
 import { finishedList, isLeft, touchList, useLeftList } from '@/lib/offline/leftList';
 import { expiredOf, isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
 import { getSync, syncNow } from '@/lib/offline/sync';
-import type { Sent } from '@/lib/offline/unanswered';
 import { leaveText, useSaveList } from '@/lib/offline/useSaveList';
 import type { Pin } from '@/lib/pin';
 import { addBox, datedLine, isPast, labelTrouble, lotOf, packOf, piecesApart, takeOff, withDate, type Box, type Row } from '@/lib/scan';
 import { can, isLeaving, isShared } from '@/lib/session';
 import { wakeSound } from '@/lib/sound';
+import { emptyList, startOf, withExpired, type StockList } from '@/lib/stockList';
 import { comingWith, type Incoming } from '@/lib/transfers';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import Scanner from '@/components/scan/Scanner';
@@ -28,19 +28,11 @@ import { moveToCount } from '@/components/transfers/moveToCount';
 import OnItsWay from '@/components/transfers/OnItsWay';
 
 type Kind = 'stock_out' | 'stock_in';
-/**
- * `expired`: found among the boxes of another reason. They become the next record, because one record has one reason.
- * `same`: product → the expiry date somebody said its next boxes have too. `started`: when the first box came on the list.
- */
-type Form = { rows: Row[]; reason: Reason; note: string; expired: Row[]; same: Record<number, string>; started: number; sent?: Sent };
 /** A box that waits for an answer. `line`: does it have the date of this line? */
 type Question = { box: Box; again: boolean; pack?: number; asked?: boolean; line?: Row };
 /** The last box, when it got the date of the line it went to (`key`). `box`: as it was read, without that date. */
 type Taken = { key: number; box: Box; pack: number; asked: boolean };
 
-/** Also for a page that fills in a list (ExpiredLots). */
-export const emptyList: Form = { rows: [], reason: 'used', note: '', expired: [], same: {}, started: 0 };
-const startOf = (f: Form) => (f.rows.length + f.expired.length ? f.started : Date.now());
 const REASONS: [Reason, string][] = [['used', 'Used'], ['damaged', 'Damaged'], ['expired', 'Expired'], ['other', 'Other']];
 const MAX_ITEMS = 100;
 const ABOUT_PIN = /^(PIN_|WHO_)/;
@@ -70,7 +62,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   const out = kind === 'stock_out';
   const navigate = useNavigate();
   const listKey = `${kind} ${stock.site.id}`;
-  const [{ rows, reason, note, expired, same, started, sent }, change] = useDraft<Form>(listKey, emptyList);
+  const [{ rows, reason, note, expired, same, started, sent }, change] = useDraft<StockList>(listKey, emptyList);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -102,7 +94,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     setError(`The reason was chosen by ${before.full_name}, so it is "Used" again. Choose the reason, then press Done.`);
     return false;
   }
-  const { send, saving, saved, closeSaved, twin, answerTwin } = useSaveList<Form>({
+  const { send, saving, saved, closeSaved, twin, answerTwin } = useSaveList<StockList>({
     kind, siteId: stock.site.id, sent, change, takeOff: takeOffScreen,
     now: () => ({ data: dataOf(), who: chosen.current?.id }), say: (text) => { setAsking(false); setError(text); },
   });
@@ -173,7 +165,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     const known = lotOf(box);
     const lot = known && isExpired(known) ? known : null;
     const add = (list: Row[]) => addBox(list, box, { out }).map((r) => (r.product_id === box.product.id && !r.lot ? { ...r, lot } : r));
-    change((f) => ({ ...f, started: startOf(f), ...(f.rows.length ? { expired: add(f.expired) } : { reason: 'expired', rows: add([]) }) }));
+    change((f) => withExpired(f, add));
     setStatus(rows.length ? `${fullName(box.product)}: comes next, as expired. Press Done for this list first.` : `${fullName(box.product)}: on the list as expired.`);
   }
 

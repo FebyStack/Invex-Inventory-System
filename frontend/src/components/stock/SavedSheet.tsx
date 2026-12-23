@@ -64,6 +64,7 @@ export default function SavedSheet({ saved, lines, note, more = 'Scan more', onA
                 <li key={i}>
                   <span><b>{item.quantity}</b> × {item.name}</span>
                   {item.lots.filter((l) => l.lot).map((l) => <span className="sub" key={l.lot}>{l.quantity} from lot {l.lot}{l.expiry && `, expires ${fmtDay(l.expiry)}`}</span>)}
+                  {item.too_many && <span className="sub">More than Invex has</span>}
                   {item.on_hand !== null && <span className="sub">{item.on_hand} on hand now</span>}
                 </li>
               )) : lines.map((line, i) => (

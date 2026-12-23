@@ -127,5 +127,35 @@ test('the answer in words: only now how many Invex expected', () => {
   assert.equal(app.countText(answer({ counted: 3, difference: -17, status: 'waiting' })), 'You counted 3. Invex expected 20. An admin will check this.');
   assert.equal(app.countText(answer({ counted: 20, difference: 0, status: 'matched' })), 'You counted 20. Invex expected 20 too.');
   assert.equal(app.countText(answer({ reported: 2 })), 'You counted 18. Invex expected 20, without 2 that wait to be written off. Corrected.');
-  assert.equal(app.countText(answer({ expected: null, difference: null, reported: null })), 'You counted 18.'); // to be counted again: nobody may know
+});
+
+test('Record as expired puts the whole lot on a stock out, and never throws away a list that was begun', async () => {
+  const { emptyList, withLot } = await import('../../frontend/src/lib/stockList.ts');
+  const lot = { id: 7, lot: 'L7', expiry: '2020-01-31', quantity: 9 }, other = { ...lot, id: 8, lot: 'L8' };
+  const first = withLot(emptyList, P(), lot, 6);
+  assert.deepEqual([first.reason, first.rows.map((r) => [r.product_id, r.quantity, r.lot.id]), first.expired], ['expired', [[1, '6', 7]], []]);
+  assert.equal(withLot(first, P(), lot, 6), first); // pressed twice
+  assert.deepEqual(withLot(first, P(), other, 2).rows.map((r) => r.lot.id), [8, 7]);
+  const begun = { ...emptyList, started: 5, rows: [{ ...first.rows[0], lot: null }] };
+  const next = withLot(begun, P(), lot, 6);
+  assert.deepEqual([next.reason, next.rows, next.expired.map((r) => r.lot.id), next.started], ['used', begun.rows, [7], 5]);
+  // sent, and not answered yet: that list stays as it was sent
+  assert.deepEqual(withLot({ ...first, sent: { id: 'x' } }, P(), other, 2).expired.map((r) => r.lot.id), [8]);
+});
+
+test('a held count says what was counted, also when that was 0', async () => {
+  const { amountOf, canApply, itemText } = await import('../../frontend/src/lib/records.ts');
+  assert.equal(itemText({ name: 'X', quantity: null, counted: 0 }), '0 × X');
+  assert.equal(amountOf({ name: 'X', quantity: null, counted: 12, label_code: CODE }), 12);
+  assert.equal(amountOf({ name: 'X', quantity: 0, label_code: CODE }), '1 box');
+  assert.equal(canApply({ reason: 'count_waiting', details: { kind: 'count', items: [{ name: 'X', quantity: null, counted: 3, code: 'COUNT_WAITING' }] } }), true);
+});
+
+test('a number that is not told is not shown as 0, and a count is called a count', async () => {
+  const { changeText, movementLabel } = await import('../../frontend/src/lib/movements.ts');
+  assert.deepEqual([null, -3, '5'].map((quantity_change) => changeText({ quantity_change })), ['—', '−3', '+5']);
+  assert.equal(movementLabel({ source_type: 'ORDER', quantity_change: null }), 'Stock out');
+  assert.equal(movementLabel({ source_type: 'ADJUSTMENT', quantity_change: 2, reason_code: 'COUNT' }), 'Count');
+  assert.equal(movementLabel({ source_type: 'ADJUSTMENT', quantity_change: 2 }), 'Correction');
+  assert.equal(app.countText({ counted: null, expected: null, difference: null, reported: null, as_used: false, status: 'corrected' }), 'Invex has it.');
 });

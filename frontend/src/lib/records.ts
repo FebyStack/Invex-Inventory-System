@@ -1,11 +1,11 @@
 // About records that are not saved, or only partly: the same rules and words on To review, on Records and after a sync.
 
 /** An item that is not saved, as `details.items` of a held review and `not_saved` of a record give it. */
-export type HeldItem = { name: string | null; quantity: number | null; lot?: string | null; label_code?: string | null; code?: string; message?: string };
+export type HeldItem = { name: string | null; quantity: number | null; /** Of a count: 0 is a number too. */ counted?: number; lot?: string | null; label_code?: string | null; code?: string; message?: string };
 type LeftOut = { item: number; code?: string };
 
 /** A labelled box that comes in has no number: it is the whole box. */
-export const amountOf = ({ quantity, label_code }: HeldItem) => quantity || (label_code ? '1 box' : quantity ?? '?');
+export const amountOf = ({ quantity, counted, label_code }: HeldItem) => counted ?? (quantity || (label_code ? '1 box' : quantity ?? '?'));
 export const itemText = (i: HeldItem) => `${amountOf(i)} × ${i.name ?? 'Unknown product'}${i.lot ? `, lot ${i.lot}` : ''}${i.label_code ? `, label ${i.label_code}` : ''}`;
 
 /** Reasons that stay the same however often it is tried. */

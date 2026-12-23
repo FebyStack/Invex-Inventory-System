@@ -6,13 +6,12 @@ import type { Pieces } from '@/lib/offline/db';
 import { putDraft } from '@/lib/offline/drafts';
 import { touchList } from '@/lib/offline/leftList';
 import { chooseSite, getSync, syncNow } from '@/lib/offline/sync';
-import { addBox } from '@/lib/scan';
 import { can } from '@/lib/session';
+import { emptyList, withExpired, withLot, type StockList } from '@/lib/stockList';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import CountFirst from '@/components/stock/CountFirst';
 import { toast } from '@/components/Toast';
-import { emptyList } from '@/pages/ScanPage';
 
 /** GET /api/batches/expired. `left`: without what somebody reported already. The numbers are null while the product is still to be counted today. */
 type ExpiredLot = { id: number; product_id: number; location_id: number; batch_no: string; expiry: string; quantity: Pieces; reported: Pieces; left: Pieces; product_name: string; location_name: string };
@@ -31,10 +30,9 @@ export default function ExpiredLots() {
       const product = getSync().snapshot?.products.find((p) => p.id === lot.product_id);
       if (!product) throw new Error('This device does not have this product yet. Try again in a moment.');
       const key = `stock_out ${lot.location_id}`; // as ScanPage keeps it
-      const [row] = addBox([], { product, raw: null, barcode: null, lot: null, expiry: null, count: null }, { out: true });
       if (product.is_controlled) toast(`This is a controlled product: scan its barcode, then choose lot ${lot.batch_no}.`);
-      putDraft(key, () => ({ ...emptyList, reason: 'expired', started: Date.now(),
-        rows: product.is_controlled ? [] : [{ ...row, quantity: String(lot.left), lot: { id: lot.id, lot: lot.batch_no, expiry: lot.expiry, quantity: lot.quantity } }] }));
+      putDraft<StockList>(key, (f = emptyList) => (product.is_controlled ? withExpired(f, (rows) => rows)
+        : withLot(f, product, { id: lot.id, lot: lot.batch_no, expiry: lot.expiry, quantity: lot.quantity }, lot.left!)));
       touchList(key);
       navigate('/scan/out');
     } catch (e: any) { toast(e.message, 'error'); setBusy(0); }

@@ -30,7 +30,7 @@ type MatrixRow = {
   unit_price: number | string; total: number | string; by_location: Record<string, number>; levels: Record<string, Levels>;
 };
 
-type Hours = { id: number; name: string; open_time: string; close_time: string };
+type Hours = { id: number; name: string; open_time: string; close_time: string; daily_counts: number };
 
 const LABEL = { ok: 'IN', warn: 'LOW', danger: 'OUT', neutral: '' };
 const NO_LEVELS: Levels = { low_level: 0, fill_level: 0 };
@@ -296,11 +296,11 @@ export default function LocationsPage() {
               <div>
                 <div className="loc-eyebrow">{isAll ? 'All sites together' : `Site · ${loc.code}`}</div>
                 <div className="loc-title"><span className="dot" style={{ background: dotFor(loc, idx + 1) }} /><span>{loc.name}</span></div>
-                <div className="loc-meta">{isAll ? `${summary.locations.length} sites` : [loc.city, loc.region, hours && `Open ${hours.open_time} to ${hours.close_time}`].filter(Boolean).join(' · ')}</div>
+                <div className="loc-meta">{isAll ? `${summary.locations.length} sites` : [loc.city, loc.region, hours && `Open ${hours.open_time} to ${hours.close_time}`, hours && (hours.daily_counts ? `${hours.daily_counts} counts a day` : 'No daily counts')].filter(Boolean).join(' · ')}</div>
               </div>
               {!isAll && canManageSites && (
                 <div className="loc-headline-actions">
-                {hours && <button type="button" className="btn btn-sm btn-secondary" onClick={() => setEditing(hours)}>Opening hours</button>}
+                {hours && <button type="button" className="btn btn-sm btn-secondary" onClick={() => setEditing(hours)}>Opening hours and counts</button>}
                 <button type="button" className="btn btn-sm" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => setDeleting(summary.locations[idx])}>
                   <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></svg>
                   Delete site
@@ -326,7 +326,7 @@ export default function LocationsPage() {
         {adding && summary && (
           <AddLocationDialog codes={summary.locations.map((l) => l.code)} onClose={() => { setAdding(false); reload(); }} onSaved={() => { setAdding(false); reload(); }} />
         )}
-        {editing && <HoursDialog site={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast('Opening hours saved'); reload(); }} />}
+        {editing && <HoursDialog site={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast('Site saved'); reload(); }} />}
         {deleting && (
           <ConfirmDialog title="Delete site?" danger confirmLabel="Delete"
             text={<>Delete <strong>{deleting.name}</strong>? This works only when nobody and nothing belongs to it any more: no accounts, shared iPads, stock, open orders, open transfers or records to review.</>}
@@ -351,14 +351,23 @@ function HoursFields({ open, close, onOpen, onClose, autoFocus }: { autoFocus?: 
   );
 }
 
+function DailyCounts({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <div className="form-group span-2"><label htmlFor="site-counts">Products to count each day</label>
+      <input type="number" inputMode="numeric" id="site-counts" className="form-control" required min={0} max={50} step={1} aria-describedby="site-counts-hint" value={value} onChange={(e) => onChange(e.target.value)} />
+      <span className="field-hint" id="site-counts-hint">0 to 50. With 0 there is no list. A change counts from tomorrow's list on.</span></div>
+  );
+}
+
 function HoursDialog({ site, onClose, onSaved }: { site: Hours; onClose: () => void; onSaved: () => void }) {
   const [open, setOpen] = useState(site.open_time);
   const [close, setClose] = useState(site.close_time);
+  const [counts, setCounts] = useState(String(site.daily_counts));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const body = changed({ open_time: open, close_time: close }, site);
+    const body = changed({ open_time: open, close_time: close, daily_counts: Number(counts) }, site);
     if (!Object.keys(body).length) return onClose();
     setSaving(true); setError('');
     try {
@@ -367,10 +376,10 @@ function HoursDialog({ site, onClose, onSaved }: { site: Hours; onClose: () => v
     } catch (err: any) { setError(err.message); setSaving(false); }
   }
   return (
-    <Modal scope="locations-page" title={`Opening hours of ${site.name}`} onClose={onClose} width={420}>
+    <Modal scope="locations-page" title={`Opening hours and counts of ${site.name}`} onClose={onClose} width={420}>
       <form onSubmit={submit}>
         <ErrorText message={error} />
-        <div className="form-grid"><HoursFields autoFocus open={open} close={close} onOpen={setOpen} onClose={setClose} /></div>
+        <div className="form-grid"><HoursFields autoFocus open={open} close={close} onOpen={setOpen} onClose={setClose} /><DailyCounts value={counts} onChange={setCounts} /></div>
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
@@ -380,7 +389,7 @@ function HoursDialog({ site, onClose, onSaved }: { site: Hours; onClose: () => v
   );
 }
 
-const emptyLocation = { name: '', address_line: '', barangay: '', city: '', province: '', postal_code: '', open_time: '09:00', close_time: '18:00' };
+const emptyLocation = { name: '', address_line: '', barangay: '', city: '', province: '', postal_code: '', open_time: '09:00', close_time: '18:00', daily_counts: '5' };
 
 function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState(emptyLocation);
@@ -403,7 +412,7 @@ function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClo
         body: JSON.stringify({
           name, code, address_line: opt(f.address_line), barangay: opt(f.barangay), city: opt(f.city),
           province: opt(f.province), postal_code: opt(f.postal_code), color,
-          open_time: f.open_time, close_time: f.close_time,
+          open_time: f.open_time, close_time: f.close_time, daily_counts: Number(f.daily_counts),
         }),
       });
       setCreated(`${r.data.name} · ${r.data.code}`);
@@ -433,6 +442,7 @@ function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClo
             <div className="form-group"><label htmlFor="al-postal">Postal code</label>
               <input type="text" id="al-postal" className="form-control" maxLength={10} value={f.postal_code} onChange={set('postal_code')} /></div>
             <HoursFields open={f.open_time} close={f.close_time} onOpen={(open_time) => setF((s) => ({ ...s, open_time }))} onClose={(close_time) => setF((s) => ({ ...s, close_time }))} />
+            <DailyCounts value={f.daily_counts} onChange={(daily_counts) => setF((s) => ({ ...s, daily_counts }))} />
             <div className="form-group span-2"><ColorPicker id="al-color" label="Color" colors={SWATCHES} value={color} onChange={setColor} /></div>
           </div>
           <div className="modal-footer">

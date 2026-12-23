@@ -57,7 +57,7 @@ function details(raw: unknown, action: string): ReactNode {
     case 'STOCK_DECREASE':
     case 'STOCK_ADJUSTMENT': {
       const direction = p.adjustment_type === 'INCREASE' || action === 'STOCK_INCREASE' ? 'Added' : 'Removed';
-      return <>{direction} {String(p.quantity_change || p.quantity)} unit(s) of <strong>{String(p.product_name || `product #${p.product_id}`)}</strong> due to {v('reason', 'manual adjustment')}.</>;
+      return <>{direction} {String(p.quantity_change || p.quantity)} unit(s) of <strong>{String(p.product_name || `product #${p.product_id}`)}</strong> due to {v('reason', 'a correction')}.</>;
     }
     case 'STOCK_TRANSFER':
       return <>Transferred {String(p.quantity_change)} unit(s) of <strong>{String(p.product_name || `product #${p.product_id}`)}</strong> between sites.</>;
@@ -77,9 +77,10 @@ function details(raw: unknown, action: string): ReactNode {
     case 'CREATE_REASON_CODE': return <>Added new reason code: {b('code')}.</>;
     case 'DELETE_REASON_CODE': return 'Removed reason code from the system.';
     case 'DELETE_TRANSFER': return 'Deleted transfer record and reversed stock movements.';
-    case 'DELETE_ADJUSTMENT': return 'Deleted manual stock adjustment.';
+    case 'DELETE_ADJUSTMENT': return 'Deleted a stock correction.';
     case 'ADJUST_STOCK_BATCH':
-      return <>Applied a batch of stock adjustments to {b('product_name', 'product')} across {Array.isArray(p.applied) ? p.applied.length : 0} site(s).</>;
+      return <>Corrected the stock of {b('product_name', 'product')} across {Array.isArray(p.applied) ? p.applied.length : 0} site(s).</>;
+    case 'COUNT': return 'Counted stock.';
     case 'IMPORT_PRODUCTS': return <>Imported <strong>{String(p.count || 0)}</strong> product(s) from a file.</>;
     case 'IMPORT_STOCK':
       return <>Bulk imported <strong>{String(p.total_units || p.count || 0)}</strong> unit(s) across <strong>{String(p.location_count || 1)}</strong> site(s).</>;

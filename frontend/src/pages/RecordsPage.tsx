@@ -20,7 +20,7 @@ type RecordRow = {
   by: string | null; picked_by: string | null; sent_by: string | null; device: string | null; reference_no: string | null; reason: string | null; note: string | null;
   /** Of a transfer: where its steps are, and what can still be done about it. */ transfer_id: number | null;
   /** `quantity` of a transfer is what was sent; null while this person has to count it first. */
-  items: { product_id: number; product_name: string; quantity: number | null; received?: number | null; short: number; lot: string | null; expiry: string | null; label_code: string | null }[];
+  items: { product_id: number; product_name: string; quantity: number | null; received?: number | null; short: number | null; /** Only while the numbers are not told: more was taken than there was. */ too_many?: boolean; lot: string | null; expiry: string | null; label_code: string | null }[];
   /** Of this record: what waits for an admin, and what one saved later as records of their own. */ not_saved: HeldItem[]; saved_later: SavedLater[];
   status: Status; undone_by: string | null; undone_at: string | null; undo_reason: string | null; can_undo: boolean;
 };
@@ -118,7 +118,7 @@ const Items = ({ record }: { record: RecordRow }) => (
         {i.quantity !== null && <><b>{record.kind === 'correction' && i.quantity > 0 && '+'}{i.quantity}</b> × </>}{i.product_name}{i.lot && `, lot ${i.lot}`}{i.expiry && ` (${fmtDay(i.expiry)})`}
         {i.label_code && <span className="sub"> · label {i.label_code}</span>}
         {typeof i.received === 'number' && i.received !== i.quantity && <span className="warn"> · {i.received} received</span>}
-        {i.short > 0 && <span className="warn"> · {i.short} more taken than Invex had</span>}
+        {(!!i.short || i.too_many) && <span className="warn"> · {i.short ? `${i.short} more` : 'more'} taken than Invex had</span>}
       </li>
     ))}
   </ul>

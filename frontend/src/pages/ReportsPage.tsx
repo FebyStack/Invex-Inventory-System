@@ -152,12 +152,12 @@ export default function ReportsPage() {
           </div>
           <div className="table-container">
           <table className="stack-table">
-            <thead><tr><th>Product</th><th>Batch #</th><th>Site</th><th style={right}>Qty</th><th>Expiry</th><th>Status</th></tr></thead>
+            <thead><tr><th>Product</th><th>Lot</th><th>Site</th><th style={right}>Qty</th><th>Expiry</th><th>Status</th></tr></thead>
             <tbody>
               {!expiring.error && expiring.data?.map((i, idx) => (
                 <tr key={`${i.sku}-${i.batch_no}-${idx}`}>
                   <td><div><div style={nameStyle}>{i.product_name}</div><div style={skuStyle}>{i.sku}</div></div></td>
-                  <td data-label="Batch" style={{ fontFamily: mono, color: 'var(--fg-2)' }}>{i.batch_no || '-'}</td>
+                  <td data-label="Lot" style={{ fontFamily: mono, color: 'var(--fg-2)' }}>{i.batch_no || '-'}</td>
                   <td data-label="Site" style={{ color: 'var(--fg-2)' }}>{i.location_name}</td>
                   <td data-label="Qty" style={num}>{Number(i.quantity) || 0}</td>
                   <td data-label="Expiry" style={{ color: 'var(--fg-2)' }}>{fmtDate(i.expiry_date)}</td>
@@ -168,8 +168,8 @@ export default function ReportsPage() {
             </tbody>
           </table>
           </div>
-          {!expiring.loading && <Status q={expiring} empty="No batches expiring." cols={6} />}
-          {expiring.loading && expiring.error && <Status q={expiring} empty="No batches expiring." cols={6} />}
+          {!expiring.loading && <Status q={expiring} empty="No lots expiring." cols={6} />}
+          {expiring.loading && expiring.error && <Status q={expiring} empty="No lots expiring." cols={6} />}
         </div>
 
         <div className={panel('stock-summary')}>

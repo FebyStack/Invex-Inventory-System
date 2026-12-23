@@ -25,7 +25,7 @@ export const countOf = (saved: Saved) => ('record' in saved && 'counted' in save
 
 /** The answer to a count, in words. */
 export function countText({ counted, expected, difference, reported, as_used, status }: Counted) {
-  if (expected === null) return `You counted ${counted}.`;
+  if (expected === null) return 'Invex has it.'; // it is to be counted again
   return [`You counted ${counted}. Invex expected ${expected}${status === 'matched' ? ' too' : ''}${reported ? `, without ${reported} that ${reported === 1 ? 'waits' : 'wait'} to be written off` : ''}.`,
     status === 'waiting' && 'An admin will check this.',
     status === 'corrected' && (as_used && difference! < 0 ? `Corrected: ${-difference!} recorded as used.` : 'Corrected.')].filter(Boolean).join(' ');

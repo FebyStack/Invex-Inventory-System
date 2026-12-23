@@ -388,7 +388,7 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
           </fieldset>
 
           <label className="switch-row">
-            <span>Track lot and expiry<span className="field-hint">Stock in asks for the date on the box.{product && !product.track_expiry && form.track && ' Pieces that are here already go into a lot without a date. Enter it on the Batches page.'}</span></span>
+            <span>Track lot and expiry<span className="field-hint">Stock in asks for the date on the box.{product && !product.track_expiry && form.track && ' Pieces that are here already go into a lot without a date. Enter it on the Lots page.'}</span></span>
             <input type="checkbox" role="switch" checked={form.track} onChange={(e) => { const track = e.target.checked; setForm((f) => ({ ...f, track })); }} />
           </label>
           <label className="switch-row">

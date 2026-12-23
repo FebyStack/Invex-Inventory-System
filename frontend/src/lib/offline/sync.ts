@@ -103,7 +103,7 @@ const inTurn = <T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> => 
 type Lots = { lot: string | null; expiry: string | null; quantity: number }[];
 /** What the server saved, in the order it was sent. `short` is the part Invex did not have. */
 export type SavedItem = {
-  product_id: number; name: string; quantity: number; short: number; /** Null: to be counted first. */ on_hand: Pieces; lots: Lots;
+  product_id: number; name: string; quantity: number; /** Null: to be counted first. */ short: Pieces; on_hand: Pieces; /** In place of `short`. */ too_many?: boolean; lots: Lots;
   /** Only of a received transfer, and only now that it was counted. `extra` is not in the stock. */
   sent?: number; received?: number; missing?: number; extra?: number;
 };

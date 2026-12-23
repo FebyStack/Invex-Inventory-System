@@ -295,6 +295,8 @@ req('Import - Export', 'Commit imported products', 'POST', '/import/products/com
 req('Import - Export', 'Export products', 'GET', '/export/products', 200)
 req('Import - Export', 'Export stock report', 'GET', '/export/stock-report', 200)
 req('Import - Export', 'Export movement log', 'GET', '/export/movement-log', 200)
+req('Import - Export', 'Export records', 'GET', '/export/records', 200, query={'format': 'csv', 'kind': 'in'}, token='staffToken')
+req('Import - Export', 'Export records – unknown kind (400)', 'GET', '/export/records', 400, query={'kind': 'transfer'})
 
 # ── Reports and dashboard ──
 req('Reports', 'Dashboard data', 'GET', '/reports/dashboard', 200)
@@ -302,6 +304,8 @@ req('Reports', 'Low-stock report', 'GET', '/reports/low-stock', 200)
 req('Reports', 'Expiring batches report', 'GET', '/reports/expiring', 200, query={'days': 30})
 req('Reports', 'Stock summary', 'GET', '/reports/stock-summary', 200)
 req('Reports', 'Movement log', 'GET', '/reports/movement-log', 200)
+req('Reports', 'Compare the sites', 'GET', '/reports/site-comparison', 200, query={'days': 30})
+req('Reports', 'Compare the sites – staff token (403)', 'GET', '/reports/site-comparison', 403, token='staffToken')
 req('Reports', 'Urgent batches (dashboard)', 'GET', '/dashboard/urgent-batches', 200)
 
 req('Forecast', 'Stock forecast', 'GET', '/forecast', 200, query={'horizon': 30})
@@ -320,6 +324,13 @@ req('Activity Logs', 'List activity logs', 'GET', '/activity-logs', 200, query={
 req('Activity Logs', 'Activity log facets', 'GET', '/activity-logs/facets', 200)
 req('Activity Logs', 'Audit trail', 'GET', '/audit-logs', 200)
 req('Activity Logs', 'Activity logs – staff token (403)', 'GET', '/activity-logs', 403, token='staffToken')
+
+# ── System ──
+req('System', 'How the server is doing', 'GET', '/system/health', 200, token=BOSS)
+req('System', 'How the server is doing – admin token (403)', 'GET', '/system/health', 403)
+req('System', 'Back up now', 'POST', '/system/backup', [202, 409], {}, token=BOSS)
+req('System', 'Unlock a PIN', 'POST', '/users/{{staffUserId}}/pin/unlock', 200, {})
+req('System', 'I closed the guide', 'POST', '/auth/guide-seen', 200, {}, token='staffToken')
 
 # ── Clean-up (soft deletes; accounts are disabled, never deleted) ──
 req('Clean-up', 'Delete product – staff token (403)', 'DELETE', '/products/{{productId}}', 403, token='staffToken')

@@ -16,6 +16,13 @@ function requireId(raw, label) {
 /** An id that may be left out: null then. */
 const optionalId = (raw, label) => (empty(raw) ? null : requireId(raw, label));
 
+/** A filter that may be left out: null then. Anything else has to be `ok`. */
+function optional(value, ok, message) {
+  if (empty(value)) return null;
+  if (!ok(value)) throw new HttpError(400, message);
+  return value;
+}
+
 /** A whole number from `min` up: a number, or a string of digits. */
 function wholeNumber(raw, label, min = 0) {
   const n = typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw)) ? Number(raw) : NaN;
@@ -60,4 +67,4 @@ const isDate = (value) => typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test
 /** Text for a LIKE pattern: its own % and _ are ordinary characters. */
 const escapeLike = (text) => text.replace(/[\\%_]/g, '\\$&');
 
-module.exports = { escapeLike, isDate, MAX_INT, MAX_PRICE, empty, requireId, optionalId, wholeNumber, price, yesNo, checkText };
+module.exports = { escapeLike, isDate, MAX_INT, MAX_PRICE, empty, requireId, optionalId, optional, wholeNumber, price, yesNo, checkText };

@@ -3,6 +3,7 @@ const router = express.Router();
 const importExportController = require('../controllers/importExportController');
 const upload = require('../src/middleware/uploadMiddleware');
 const { requireCan } = require('../src/utils/capabilities');
+const { asyncHandler } = require('../middleware/errorMiddleware');
 
 // Mounted at '/api', so a router.use() here would guard every other router's paths too: each route has its own check.
 // authenticate and requireAssignedLocation run in app.js.
@@ -17,6 +18,7 @@ router.post('/import/products/commit', requireCan('products.edit'), importExport
 router.get('/export/products', requireCan('records.view'), importExportController.exportProducts);
 router.get('/export/stock-report', requireCan('records.view'), importExportController.exportStockReport);
 router.get('/export/movement-log', requireCan('records.view'), importExportController.exportMovementLog);
+router.get('/export/records', requireCan('records.view'), asyncHandler(importExportController.exportRecords));
 router.get('/export/forecast', requireCan('analytics.view'), importExportController.exportForecast);
 
 module.exports = router;

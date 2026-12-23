@@ -66,6 +66,52 @@ in the bell, and on their phone when they turned that on. The clinic's server ne
 
 Push needs https and an outgoing connection to the push services of Google, Apple and Mozilla. A message never names a product.
 
+### Backups
+
+Every night at 02:00 in Manila the clinic's server saves everything Invex knows, photos included, in one encrypted file. A server
+that was off at that hour does it when it starts. Each file is read back before it counts. When a night fails, the super admin
+gets a message in the bell, and the System page says why; **Back up now** is there too.
+
+**Set it up once**, on the clinic's server, in `backend/.env`:
+
+| Setting | What to put |
+|---|---|
+| `BACKUP_KEY` | 64 characters that lock the files. Make them once: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Keep a copy somewhere else**, on paper or in a password manager: without it nobody can open a backup, not even you. Files made with an older key need that older key. |
+| `BACKUP_DIR` | The full path of a folder for the files, like `/Volumes/Backups/invex`. Make it yourself, outside the folder of Invex. Another disk, or a folder that is copied to another place: a backup on the computer that breaks is no backup. |
+| `BACKUP_HOUR` | The hour, 0 to 23. Leave the line out for 02:00. Every other server on the same database keeps `BACKUP_HOUR=off`. |
+| `BACKUP_KEEP_DAYS` | How many days files are kept, 30 unless set. The newest good one is never deleted. |
+
+The server also needs the PostgreSQL tools `pg_dump` and `pg_restore`, of the same version as the database (`SHOW server_version`;
+for 17 on a Mac: `brew install postgresql@17`, and its `bin` folder on the path). Older ones are refused, and so are 17 and newer on
+a database older than 17: what they write could not be put back into it. Supabase: use the session pooler (port 5432), not the
+transaction pooler (6543), which `pg_dump` cannot use. Then start Invex again, sign in as the super admin and choose
+**Back up now**.
+
+**Putting a backup back.** A backup only ever goes into a new, empty database, so trying it out is safe. Do try it once, before
+you need it. You need the file (`invex-2027-01-31.dump.enc`), the `BACKUP_KEY` it was made with, and a computer with Invex and
+the PostgreSQL tools on it.
+
+1. Stop Invex, so that nobody saves anything while you work. (Only trying it out? Leave it running.)
+2. Make an empty database, on the same database server: `createdb -h localhost -U postgres invex_restored`, or the SQL
+   `CREATE DATABASE invex_restored`. Use the same database user as Invex does.
+   *The database server itself is gone?* Install PostgreSQL or make a new Supabase project, and put its address, user and
+   password in `backend/.env`. A new Supabase project already has an empty database called `postgres`: write `DB_NAME=not_yet` in
+   `backend/.env` for now, and use `postgres` where these steps say `invex_restored`.
+3. Look first. In the folder of Invex: `node scripts/restore-backup.js /Volumes/Backups/invex/invex-2027-01-31.dump.enc invex_restored`.
+   It shows the file and the database, and changes nothing.
+4. The same line with ` --yes` at the end does it. It checks the whole file before it writes anything, and either everything goes
+   in or nothing does. At the end it lists the rows in every table and the pieces in stock at each site: see whether that looks right.
+5. In `backend/.env`, set `DB_NAME=invex_restored` (or end the address in `DATABASE_URL` with it) and start Invex again. Sign in and
+   look at Stock and Records. What was saved after the backup is not in it; devices that still have records send them.
+6. Leave the old database alone until you are sure. Nothing here deletes it.
+
+"Not restored:" is followed by the reason, and the database is still empty then. *Another BACKUP_KEY*: find the key of that time.
+*Damaged or cut off*: take the file of another night. Accounts and passwords come back with the data. Where Supabase Auth checks
+the passwords and the project is new, it does not know them yet: put the new project's `SUPABASE_*` values in `backend/.env` and run
+`pnpm users:import:supabase`, or leave them empty, and Invex checks the same passwords itself.
+On a new database server Ask Invex's own login has no password yet: run `database/migrations/013_ask_reader_login.sql` again and
+do the manual step at its top.
+
 ## Test the API with Swagger
 
 With the backend running and `NODE_ENV=development`, open [Swagger UI](http://localhost:3000/api-docs/). Expand
@@ -103,13 +149,14 @@ after it, in name order.
 | 021 | Products: strength, form, maker, photos (`product_photos`), barcodes (`product_barcodes`), the count of photo readings (`photo_reads`). `fn_product_label`: name and strength together. New products track expiry unless told otherwise |
 | 022 | Undo (who, when, why), shared devices (`devices`), PINs (`users.pin_hash`), which device made a record, the reviews `person` and `no_barcode` |
 | 023 | Stock levels per site (`low_level`, `fill_level`) instead of `products.reorder_level`; the restock list (`fn_restock`, `restock_orders`), opening hours, `restock_sends`, notifications read per person, `push_subscriptions`, `box_labels` |
+| 026 | The System page and backups: `security_events`, `server_errors`, `push_failures`, `backup_runs`, `users.guide_seen_at`, notifications of the type BACKUP |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
 
 **019, 020 and 023 each go live together with the code that uses them**: older code reads columns 019 and 023 remove, and calls
 the procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
-**021 and 022 go first, then their code**, which reads the new columns. Products from before it have no photos until an admin adds them.
+**021, 022 and 026 go first, then their code**, which reads what they add. Products from before 021 have no photos until an admin adds them.
 
 ### Stored procedures
 
@@ -190,24 +237,24 @@ Other checks, against a running server on a test database: `scripts/smoke-test.s
 ## Layout
 
 ```
-server.js               starts the HTTP server, the alert checks and the hourly restock messages
+server.js               starts the HTTP server, the alert checks, the hourly restock messages and the nightly backup
 backend/routes          every request the API accepts, and who may make it
 backend/middleware      sign-in, role and site checks, uploads, errors
 backend/controllers     one handler per request
 backend/models          SQL for each kind of record
-backend/services        alerts, restock messages, push, PDFs, Ask Invex, forecast, Groq, Supabase Auth
+backend/services        alerts, restock messages, push, backups, PDFs, Ask Invex, forecast, Groq, Supabase Auth
 backend/assets          the font of the PDFs: IBM Plex Sans, SIL Open Font License (`fonts/OFL.txt`)
 backend/src             app setup, config, shared helpers (transactions, procedures, stock rules)
 database/               schema, migrations, tests
 frontend/src            the React app
-scripts/                clinic set-up, checks and evaluation runs
+scripts/                clinic set-up, restoring a backup, checks and evaluation runs
 ```
 
 ## Roles
 
 | Role | Can |
 |---|---|
-| `super_admin` | Adds and disables admins and staff, manages sites and reason codes, sees every site, the reports and the logs, undoes a record. Moves no stock. |
+| `super_admin` | Adds and disables admins and staff, manages sites and reason codes, sees every site, the reports, the logs and how the server is doing, makes a backup, undoes a record. Moves no stock. |
 | `admin` | All inventory work at every site: products, stock, undo, reports, logs. Adds and disables staff. |
 | `staff` | Day-to-day stock work and records at their own site |
 

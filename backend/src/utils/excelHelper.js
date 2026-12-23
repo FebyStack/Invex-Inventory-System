@@ -56,15 +56,15 @@ const parseExcel = async (filePath) => {
 /**
  * Convert an array of objects to an Excel workbook buffer
  * @param {Array} data - Array of objects
+ * @param {Array} [names] - of the columns, so that a file without rows still has them
  * @returns {Promise<Buffer>} Excel file buffer
  */
-const toExcel = async (data) => {
+const toExcel = async (data, names = data?.length ? Object.keys(data[0]) : []) => {
   const workbook = new ExcelJS.Workbook();
   const worksheet = workbook.addWorksheet('Data');
 
-  if (data && data.length > 0) {
-    // Generate columns based on the keys of the first object
-    const columns = Object.keys(data[0]).map((key) => ({
+  if (names.length > 0) {
+    const columns = names.map((key) => ({
       header: key,
       key: key,
       width: 20,

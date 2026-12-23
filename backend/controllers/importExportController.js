@@ -6,12 +6,14 @@ const productModel = require('../models/productModel');
 const stockModel = require('../src/models/stockModel');
 const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
+const recordModel = require('../models/recordModel');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
-const { MAX_INT, MAX_PRICE } = require('../src/utils/input');
+const { MAX_INT, MAX_PRICE, optional, optionalId, isDate } = require('../src/utils/input');
+const { manilaToday, manilaTime } = require('../services/askTime');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 
 // ── Import-template fields ─────────────────────────────────────────────
@@ -298,15 +300,15 @@ const commitImportedProducts = async (req, res, next) => {
 };
 
 // Helper for exporting
-const sendExportFile = async (res, data, format, filenameBase) => {
+const sendExportFile = async (res, data, format, filenameBase, columns) => {
   if (format === 'xlsx') {
-    const buffer = await excelHelper.toExcel(data);
+    const buffer = await excelHelper.toExcel(data, columns);
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.xlsx"`);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     return res.send(buffer);
   } else {
     // Default to CSV
-    const csvStr = csvHelper.toCSV(data);
+    const csvStr = csvHelper.toCSV(data, columns);
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.csv"`);
     res.setHeader('Content-Type', 'text/csv');
     return res.send(csvStr);
@@ -318,6 +320,55 @@ const appendLocationToFilename = async (baseName, location_id) => {
   if (!name) return baseName;
   const safeName = name.replace(/[^a-z0-9]/gi, '-');
   return `${baseName}-${safeName}`;
+};
+
+// What a file of records can be about. Transfers get a file of their own.
+const RECORDS = { in: 'stock_in', out: 'stock_out', write_off: 'write_off', correction: 'correction' };
+const MOST_RECORDS = 20_000;
+const words = (code) => (code ? (code[0].toUpperCase() + code.slice(1)).replace(/_/g, ' ') : '');
+const TYPES = { stock_in: 'Stock in', stock_out: 'Stock out', write_off: 'Write-off', correction: 'Correction' };
+
+const RECORD_COLUMNS = {
+  Date: (r) => manilaToday(r.made_at),
+  Time: (r) => manilaTime(r.made_at),
+  Type: (r) => TYPES[r.kind],
+  Reference: (r) => r.reference_no,
+  Site: (r) => r.location_name,
+  Product: (r, item) => item.product_name,
+  Code: (r, item) => item.sku,
+  Lot: (r, item) => item.lot,
+  Expiry: (r, item) => item.expiry,
+  Quantity: (r, item) => item.quantity,
+  Missing: (r, item) => item.short || null, // asked for, and not there
+  Reason: (r) => words(r.reason),
+  Note: (r) => r.note,
+  'Made by': (r) => r.by,
+  Device: (r) => r.device,
+  Status: (r, item) => words(item.status ?? r.status),
+  'Undone by': (r) => r.undone_by,
+  'Undo reason': (r) => r.undo_reason,
+};
+
+/** GET /api/export/records?kind=in|out|write_off|correction&format=csv|xlsx&from=&to=&location_id=&user_id= : a row per item and lot. */
+const exportRecords = async (req, res) => {
+  const scope = scopeLocation(req, res, req.query.location_id);
+  if (!scope) return;
+  const kind = optional(req.query.kind, (value) => Object.hasOwn(RECORDS, value), 'Choose a kind of record from the list.');
+  const format = optional(req.query.format, (value) => ['csv', 'xlsx'].includes(value), 'Choose CSV or Excel.') ?? 'csv';
+  const records = await recordModel.forExport({
+    locationId: scope.locationId,
+    kinds: kind ? [RECORDS[kind]] : Object.values(RECORDS),
+    userId: optionalId(req.query.user_id, 'person'),
+    from: optional(req.query.from, isDate, 'Choose a real start date.'),
+    to: optional(req.query.to, isDate, 'Choose a real end date.'),
+  }, MOST_RECORDS + 1);
+  if (records.length > MOST_RECORDS) {
+    throw new HttpError(400, `That is more than ${MOST_RECORDS.toLocaleString('en-US')} records. Choose a shorter period.`, { code: 'TOO_MANY_ROWS' });
+  }
+  const columns = Object.entries(RECORD_COLUMNS);
+  const rows = records.flatMap((record) => record.items.map((item) => Object.fromEntries(columns.map(([name, read]) => [name, read(record, item)]))));
+  const base = kind ? `records-${kind.replace('_', '-')}` : 'records';
+  await sendExportFile(res, rows, format, scope.locationId ? await appendLocationToFilename(base, scope.locationId) : base, columns.map(([name]) => name));
 };
 
 // GET /api/export/products
@@ -411,5 +462,6 @@ module.exports = {
   commitImportedProducts,
   exportProducts,
   exportStockReport,
-  exportMovementLog
+  exportMovementLog,
+  exportRecords,
 };

@@ -14,4 +14,8 @@ async function start(client, { userId, purpose, limit }) {
 
 const finish = (id, outcome, ms) => query('UPDATE invex.photo_reads SET outcome = $2, ms = $3 WHERE id = $1', [id, outcome, ms]);
 
-module.exports = { start, finish };
+/** How today's readings ended: [{ outcome, count }]. */
+const today = async () => (await query(
+  `SELECT outcome, count(*)::int AS count FROM invex.photo_reads WHERE created_at >= ${TODAY} GROUP BY 1 ORDER BY 2 DESC, 1`)).rows;
+
+module.exports = { start, finish, today };

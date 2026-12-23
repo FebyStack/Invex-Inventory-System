@@ -61,4 +61,4 @@ function start() {
   console.log(`[restock] hourly messages on, push ${pushService.key() ? 'on' : 'off'}`);
 }
 
-module.exports = { tick, start, title };
+module.exports = { tick, start, title, isOpen };

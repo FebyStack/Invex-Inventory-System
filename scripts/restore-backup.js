@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+/**
+ * Puts a nightly backup (backend/services/backupService.js) back, into a new, empty database. README.md has it step by step.
+ *
+ *   node scripts/restore-backup.js <file> <database>          # shows what it would do, changes nothing
+ *   node scripts/restore-backup.js <file> <database> --yes    # does it
+ *
+ * The database is one on the server in backend/.env, with that user; make it first. It never writes to the one Invex uses, nor to
+ * one that has anything in it. The whole file is checked before the first change, and everything goes in or nothing does.
+ * BACKUP_KEY is read from the environment or backend/.env, never from the command line.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+process.env.NODE_ENV = 'production'; // no query log
+const { Client } = require('pg');
+const config = require('../backend/src/config/env');
+const { pool } = require('../backend/src/config/db');
+const { connection, version, misfit, restore } = require('../backend/services/pgTools');
+const { readKey } = require('../backend/src/utils/backupBox');
+
+/** A connection to `database` on the server the app uses. */
+async function open(database) {
+  const { host, port, user, password, ssl } = connection();
+  const client = new Client({ host, port, user, password, ssl, database });
+  try {
+    await client.connect();
+  } catch (err) {
+    if (err.code === '3D000') throw new Error(`There is no database called ${database} on ${host}. Make an empty one first.`);
+    throw err;
+  }
+  return client;
+}
+
+/** Everything in it that did not come with PostgreSQL, an extension or a new Supabase project. */
+const contents = async (db) => (await db.query(
+  `SELECT 1 FROM pg_namespace WHERE nspname = 'invex'
+   UNION ALL SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+      AND pg_get_userbyid(c.relowner) !~ '^supabase_'
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')`)).rowCount;
+
+/** Roles that get rights in the backup and are not on this server, such as the read-only login of Ask Invex. They cannot sign in. */
+async function addRoles(db, sql) {
+  const named = [...sql.matchAll(/^(?:GRANT|REVOKE) .* (?:TO|FROM) (?:"([^"]+)"|(\w+))(?: WITH GRANT OPTION)?;$/gm)].map(([, quoted, plain]) => quoted ?? plain);
+  const { rows } = await db.query(
+    `SELECT DISTINCT name, format('CREATE ROLE %I NOLOGIN', name) AS make FROM unnest($1::text[]) name
+      WHERE name <> 'public' AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = name)`, [named.filter((name) => name !== 'PUBLIC')]);
+  for (const { name, make } of rows) {
+    await db.query(make).catch((err) => { throw new Error(`The role ${name} is missing and could not be made (${err.message}). Ask whoever runs the database server for it.`); });
+    console.log(`Made the role ${name}, which cannot sign in.`);
+  }
+}
+
+async function report(db) {
+  const { rows: tables } = await db.query(`SELECT relname AS name FROM pg_class WHERE relnamespace = 'invex'::regnamespace AND relkind = 'r' ORDER BY 1`);
+  console.log('\nRows in every table:');
+  for (const { name } of tables) {
+    const { rows: [{ n }] } = await db.query(`SELECT count(*) AS n FROM invex.${db.escapeIdentifier(name)}`);
+    console.log(`  ${name.padEnd(26)}${n}`);
+  }
+  const { rows: sites } = await db.query(
+    `SELECT l.name, COALESCE(sum(s.quantity), 0)::int AS pieces FROM invex.locations l LEFT JOIN invex.product_stock s ON s.location_id = l.id
+      WHERE NOT l.is_deleted GROUP BY l.id ORDER BY l.name`);
+  console.log(`\nPieces in stock: ${sites.reduce((sum, site) => sum + site.pieces, 0)}`);
+  for (const { name, pieces } of sites) console.log(`  ${name}: ${pieces}`);
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const [file, database, ...more] = args.filter((arg) => arg !== '--yes');
+  if (!database || more.length || [file, database].some((arg) => arg.startsWith('-'))) {
+    throw new Error('Usage: node scripts/restore-backup.js <file> <database> [--yes]');
+  }
+  // pg_restore would read more than a name as a whole address.
+  if (!/^\w[\w-]{0,62}$/.test(database)) throw new Error('The second word must be the name of a database: letters, numbers, - and _.');
+  if (!fs.existsSync(file)) throw new Error(`${file} was not found.`);
+  readKey(config.backup.key);
+  const app = connection();
+  if (database === app.database) throw new Error(`${database} is the database Invex uses. Restore into a new, empty one, then let Invex use that.`);
+
+  const db = await open(database);
+  try {
+    if (await contents(db)) throw new Error(`${database} is not empty. Nothing was changed. Restore into a new, empty database.`);
+    const { rows: [{ server, mine }] } = await db.query(
+      `SELECT current_setting('server_version_num')::int / 10000 AS server, pg_has_role(datdba, 'USAGE') AS mine FROM pg_database WHERE datname = current_database()`);
+    if (!mine) throw new Error(`${database} belongs to another database user than ${app.user}. Make it with that one, or give it to ${app.user}.`);
+    const wrong = misfit('pg_restore', await version('pg_restore'), server);
+    if (wrong) throw new Error(wrong);
+
+    console.log(`Backup:   ${path.resolve(file)}\nDatabase: ${database} on ${app.host}`);
+    if (!args.includes('--yes')) return console.log('Nothing was changed. Is that right? Run it again with --yes.');
+
+    console.log('Checking the whole file…');
+    const sql = await restore(file, config.backup.key, ['--schema-only', '--file=-']);
+    await addRoles(db, sql);
+    console.log('Restoring…');
+    await restore(file, config.backup.key, ['--no-owner', '--single-transaction', '--exit-on-error', '--no-password', `--dbname=${database}`], { database });
+
+    // The run that made this file was still open in it. It also knows which time zone the older columns were written in.
+    const { rows: [run] } = await db.query(
+      `UPDATE invex.backup_runs SET finished_at = now(), ok = TRUE, file = $1, bytes = $2 WHERE finished_at IS NULL RETURNING time_zone`,
+      [path.basename(file).slice(0, 60), fs.statSync(file).size]);
+    if (run) await db.query(`ALTER DATABASE ${db.escapeIdentifier(database)} SET timezone TO ${db.escapeLiteral(run.time_zone)}`);
+    await report(db);
+    const setting = config.db.connectionString ? `end the address in DATABASE_URL with /${database}` : `set DB_NAME=${database}`;
+    return console.log(`\nDone. To let Invex use it, ${setting} in backend/.env and start Invex again.`);
+  } finally {
+    await db.end();
+  }
+}
+
+main()
+  .catch((err) => { console.error(`Not restored: ${err.message}`); process.exitCode = 1; })
+  .finally(() => pool.end());

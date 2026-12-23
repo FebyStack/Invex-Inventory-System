@@ -1,5 +1,6 @@
 const bcrypt = require('bcrypt');
 const userModel = require('../models/userModel');
+const eventModel = require('../models/eventModel');
 const { openPin } = require('../src/utils/pinBox');
 const { can, capabilitiesOf } = require('../src/utils/capabilities');
 const { toId } = require('../src/utils/ids');
@@ -57,6 +58,7 @@ async function confirm(user, who, about) {
   if (who == null) throw new HttpError(400, 'Choose who you are and enter your PIN.', { code: 'WHO_REQUIRED' });
   const id = toId(who.user_id);
   const { person, right, tries_left, until, lockedNow } = await check(id, user.location_id, id && openPin(who, { userId: id, about }));
+  if (right === false) void eventModel.security(lockedNow ? 'pin_locked' : 'pin_failed', person, user.device.id);
   if (lockedNow) void logActivity(id, 'PIN_LOCKED', 'users', id, null, user.location_id);
   if (until) {
     const wait = Math.max(1, Math.ceil((until - Date.now()) / 60_000));
@@ -67,4 +69,7 @@ async function confirm(user, who, about) {
   return { ...user, id, username, full_name, role, capabilities: capabilitiesOf(role) };
 }
 
-module.exports = { confirm, setPin };
+/** Ends a lock, and keeps the PIN. */
+const unlock = (id) => userModel.unlockPin(id);
+
+module.exports = { confirm, setPin, unlock };

@@ -319,6 +319,20 @@ const exportMovementLog = async ({ location_id } = {}) => {
   return result.rows;
 };
 
+/** Pieces per site from day `from` to day `to` in Manila, both included, without what was undone. */
+const getSiteComparison = async (from, to) => (await query(`
+  WITH moved AS (
+    SELECT CASE o.order_type WHEN 'IN' THEN 'received' ELSE CASE o.reason WHEN 'other' THEN 'other' ELSE 'used' END END AS what,
+           COALESCE(o.source_location_id, o.destination_location_id) AS location_id, i.quantity, COALESCE(o.made_at, o.order_date::timestamptz) AS at
+      FROM invex.orders o JOIN invex.order_items i ON i.order_id = o.id WHERE o.order_type IN ('IN', 'OUT') AND NOT o.is_deleted
+    UNION ALL
+    SELECT 'written_off', location_id, quantity, made_at FROM invex.stock_reviews WHERE kind = 'write_off' AND status = 'approved')
+  SELECT l.id AS location_id, l.name AS location_name,
+         ${['received', 'used', 'other', 'written_off'].map((what) => `COALESCE(sum(m.quantity) FILTER (WHERE m.what = '${what}'), 0)::int AS ${what}`).join(', ')}
+    FROM invex.active_locations l
+    LEFT JOIN moved m ON m.location_id = l.id AND (m.at AT TIME ZONE 'Asia/Manila')::date BETWEEN $1::date AND $2::date
+   GROUP BY l.id, l.name ORDER BY l.name, l.id`, [from, to])).rows;
+
 module.exports = {
   getTotalProducts,
   getStockStatusCounts,
@@ -332,6 +346,7 @@ module.exports = {
   getExpiringBatches,
   getStockSummary,
   getMovementLog,
+  getSiteComparison,
   exportProducts,
   exportStockReport,
   exportMovementLog,

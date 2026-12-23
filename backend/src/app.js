@@ -118,6 +118,7 @@ app.use('/api', require('../routes/restockRoute'));
 app.use('/api', require('../routes/labelRoute'));
 app.use('/api/users', userRoutes);
 app.use('/api/devices', require('../routes/deviceRoute'));
+app.use('/api/system', require('../routes/systemRoute'));
 app.use('/api/reason-codes', reasonCodeRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/push', require('../routes/pushRoute'));

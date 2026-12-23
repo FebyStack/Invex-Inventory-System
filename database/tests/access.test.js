@@ -16,14 +16,14 @@ const PUBLIC = ['POST /api/auth/login', 'POST /api/auth/refresh', 'POST /api/aut
 // Written out by role on purpose, not read from capabilities.js: this is the approved table, the code has to match it.
 const STAFF_UP = ['staff', 'admin', 'super_admin'];
 const ROUTES = [
-  [STAFF_UP, `GET /auth/me, PUT /auth/change-password, GET /auth/sessions, DELETE /auth/sessions/:id,
+  [STAFF_UP, `GET /auth/me, PUT /auth/change-password, GET /auth/sessions, DELETE /auth/sessions/:id, POST /auth/guide-seen,
     GET /products, GET /products/next-sku, GET /products/:id, GET /products/:id/stock, GET /products/:id/history,
     GET /products/:id/photos/:side,
     GET /categories, GET /categories/:id, GET /suppliers, GET /suppliers/:id, GET /orders, GET /orders/:id,
     GET /batches, GET /batches/expiring, GET /batches/:id, GET /adjustments, GET /adjustments/:id,
     GET /transfers, GET /transfers/:id, GET /locations, GET /locations/summary, GET /locations/inventory-matrix,
     GET /locations/:id, GET /reports/dashboard, GET /reports/low-stock, GET /dashboard/urgent-batches,
-    GET /export/products, GET /export/stock-report, GET /export/movement-log, GET /reason-codes, GET /reason-codes/:id,
+    GET /export/products, GET /export/stock-report, GET /export/movement-log, GET /export/records, GET /reason-codes, GET /reason-codes/:id,
     GET /notifications, POST /notifications/read-all, POST /notifications/:id/read, GET /ask, POST /ask,
     POST /sync, GET /sync/snapshot, GET /reviews, GET /reviews/count, GET /records, POST /records/:kind/:id/undo,
     GET /restock, GET /restock.pdf, GET /push/key, POST /push/subscribe, DELETE /push/subscribe, POST /push/test`],
@@ -33,13 +33,13 @@ const ROUTES = [
     DELETE /batches/:id, POST /import/products, POST /import/products/commit, POST /reviews/:id/decide,
     POST /restock/ordered, POST /restock/orders/:id/cancel, POST /restock/levels, GET /restock/suggestions,
     POST /labels, GET /labels, GET /labels.pdf, POST /labels/:id/void`],
-  [['admin', 'super_admin'], `GET /devices, POST /devices, DELETE /devices/:id, PUT /users/:id/pin,
-    GET /reports/expiring, GET /reports/stock-summary, GET /reports/movement-log, GET /export/forecast, GET /forecast,
+  [['admin', 'super_admin'], `GET /devices, POST /devices, DELETE /devices/:id, PUT /users/:id/pin, POST /users/:id/pin/unlock,
+    GET /reports/expiring, GET /reports/stock-summary, GET /reports/movement-log, GET /reports/site-comparison, GET /export/forecast, GET /forecast,
     GET /forecast/summary, POST /forecast/summary, GET /activity-logs, GET /activity-logs/facets, GET /audit-logs,
     GET /users, GET /users/:id, POST /users, PUT /users/:id, GET /users/:id/sessions, DELETE /users/:id/sessions,
     DELETE /users/:id/sessions/:sessionId`],
   [['super_admin'], `POST /locations, PUT /locations/:id, DELETE /locations/:id, POST /reason-codes,
-    DELETE /reason-codes/:id, POST /notifications/scan`],
+    DELETE /reason-codes/:id, POST /notifications/scan, GET /system/health, POST /system/backup`],
 ].flatMap(([roles, list]) => list.split(',').map((route) => [route.trim(), roles]));
 
 // The whole list for a shared device, whoever holds it. The second ones also need somebody's PIN.
@@ -192,7 +192,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   }
   // The same calls do show it to an admin, so the search above looks for the right thing.
   for (const url of ['/orders', '/records', '/reviews', '/adjustments', '/transfers', '/batches', '/batches/expiring', '/notifications', '/locations/summary',
-    '/locations/inventory-matrix', '/export/movement-log', '/export/stock-report', '/dashboard/urgent-batches', '/restock', `/products/${gadget}/stock`]) {
+    '/locations/inventory-matrix', '/export/movement-log', '/export/stock-report', '/export/records', '/dashboard/urgent-batches', '/restock', `/products/${gadget}/stock`]) {
     assert.ok(seenByAdmin.includes(url), `${url} does not show Store B to an admin`);
   }
 
@@ -202,7 +202,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   }
 
   for (const url of ['/products', '/orders', '/records', '/adjustments', '/batches', '/batches/expiring', `/products/${gadget}/history`,
-    '/reports/dashboard', '/reports/low-stock', '/dashboard/urgent-batches', '/restock', '/export/products', '/export/stock-report', '/export/movement-log']) {
+    '/reports/dashboard', '/reports/low-stock', '/dashboard/urgent-batches', '/restock', '/export/products', '/export/stock-report', '/export/movement-log', '/export/records']) {
     const other = await call(tokens.staff, 'GET', `${url}?location_id=${storeB}`);
     assert.ok(other.status === 403 ? other.body.code === 'LOCATION_FORBIDDEN' : !/SECRET|7777/.test(other.text), `${url} → ${other.status}`);
     assert.equal((await call(tokens.staff, 'GET', `${url}?location_id=${storeA}`)).status, 200, url);
@@ -280,7 +280,7 @@ test('a site id that is not a plain whole number is refused everywhere, before a
   assert.deepEqual(await stock(), [50, 50, 50]);
 
   const lists = ['/products', '/orders', '/records', '/adjustments', '/batches', '/batches/expiring', `/products/${widget}/history`, '/reports/dashboard',
-    '/reports/low-stock', '/export/products', '/export/stock-report', '/export/movement-log'];
+    '/reports/low-stock', '/export/products', '/export/stock-report', '/export/movement-log', '/export/records'];
   const adminLists = ['/reports/expiring', '/reports/movement-log', '/forecast', '/forecast/summary', '/export/forecast', '/activity-logs'];
   for (const odd of oddIds(storeA).filter((id) => typeof id !== 'object' && id !== true)) {
     const q = encodeURIComponent(odd);

@@ -25,6 +25,7 @@ docs/
 invex_supabase_*.sql
 *.dump
 *.backup
+*.dump.enc
 
 # Postman environments may contain credentials — keep out of git
 postman/environments/*.environment.yaml

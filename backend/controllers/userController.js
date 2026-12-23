@@ -159,6 +159,14 @@ exports.setPin = async (req, res) => {
   return res.json({ success: true, data: await userModel.getUserById(user.id) });
 };
 
+/** POST /api/users/:id/pin/unlock: ends the lock after too many wrong PINs; the PIN stays. */
+exports.unlockPin = async (req, res) => {
+  const user = await managedUser(req);
+  await pinService.unlock(user.id);
+  void logActivity(req.user.id, 'UNLOCK_PIN', 'users', user.id, { username: user.username });
+  return res.json({ success: true, data: await userModel.getUserById(user.id) });
+};
+
 /** GET /api/users/:id/sessions: the devices this person is signed in on. */
 exports.getSessions = async (req, res) => {
   const user = await managedUser(req);

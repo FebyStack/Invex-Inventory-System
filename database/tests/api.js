@@ -7,7 +7,7 @@ Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
   DB_SSL: 'false', NODE_ENV: 'test', DATABASE_URL: '', SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', CORS_ORIGIN: '',
   NOTIF_SCAN_INTERVAL_MS: '0', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', GROQ_API_KEY: '',
-  VAPID_PUBLIC_KEY: '', VAPID_PRIVATE_KEY: '', VAPID_SUBJECT: '',
+  VAPID_PUBLIC_KEY: '', VAPID_PRIVATE_KEY: '', VAPID_SUBJECT: '', BACKUP_HOUR: '', BACKUP_DIR: '', BACKUP_KEY: '', BACKUP_KEEP_DAYS: '',
 });
 const app = require('../../backend/src/app');
 const { pool } = require('../../backend/src/config/db');

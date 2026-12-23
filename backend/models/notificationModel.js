@@ -41,15 +41,20 @@ async function remind(client, n) {
 /** Another number in an alert that is there, read or not. */
 const retitle = (key, title) => query('UPDATE invex.notifications SET title = $2 WHERE dedup_key = $1 AND title <> $2', [key, title]);
 
+/** Closes one alert, by its key. Returns the ids that left the bell. */
+const resolve = async (key) => (await query(
+  `UPDATE invex.notifications SET dedup_key = 'resolved:' || id, updated_at = CURRENT_TIMESTAMP WHERE dedup_key = $1 RETURNING id`, [key])).rows.map((r) => r.id);
+
 /**
  * Close every alert whose problem is gone (`activeKeys` = the dedup keys the scan just found): it leaves the bell, the
  * row stays as history, and its dedup_key is freed so the same problem coming back is a new alert. Returns their ids.
- * A restock alert is not found by the scan: it stays as long as its site has something to order.
+ * A restock alert is not found by the scan: it stays as long as its site has something to order. One about the backup is not about
+ * stock at all: the next good backup closes it.
  */
 async function resolveMissing(activeKeys) {
   const result = await query(
     `UPDATE invex.notifications SET dedup_key = 'resolved:' || id, updated_at = CURRENT_TIMESTAMP
-      WHERE dedup_key <> ALL($1::text[]) AND dedup_key NOT LIKE 'resolved:%'
+      WHERE dedup_key <> ALL($1::text[]) AND dedup_key NOT LIKE 'resolved:%' AND type <> 'BACKUP'
         AND (type <> 'RESTOCK' OR NOT EXISTS (SELECT 1 FROM invex.fn_restock(location_id) r WHERE r.state <> 'ordered'))
       RETURNING id`,
     [activeKeys]
@@ -57,11 +62,14 @@ async function resolveMissing(activeKeys) {
   return result.rows.map((r) => r.id);
 }
 
-// What `$1` (a person's id) has not read yet. `$2` keeps to one site's alerts, null means every site; the restock ones are
-// only for who gets them ($3).
-const UNREAD = `n.dedup_key NOT LIKE 'resolved:%' AND ($2::int IS NULL OR n.location_id = $2) AND (n.type <> 'RESTOCK' OR $3)
+// These are only for who has the capability; the others are for everyone at the site.
+const ONLY_FOR = { RESTOCK: 'restock.alerts', BACKUP: 'system.view' };
+
+// What `$1` (a person's id) has not read yet. `$2` keeps to one site's alerts, null means every site; `$3` are the types that are
+// not for this person.
+const UNREAD = `n.dedup_key NOT LIKE 'resolved:%' AND ($2::int IS NULL OR n.location_id = $2) AND n.type <> ALL($3::text[])
      AND NOT EXISTS (SELECT 1 FROM invex.notification_reads r WHERE r.notification_id = n.id AND r.user_id = $1)`;
-const reader = (user, locationId) => [user.id, locationId, can(user.role, 'restock.alerts')];
+const reader = (user, locationId) => [user.id, locationId, Object.keys(ONLY_FOR).filter((type) => !can(user.role, ONLY_FOR[type]))];
 
 async function listActive(user, locationId, limit = 50) {
   const result = await query(
@@ -116,6 +124,7 @@ module.exports = {
   upsertNotification,
   remind,
   retitle,
+  resolve,
   resolveMissing,
   listActive,
   markRead,

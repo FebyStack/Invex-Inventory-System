@@ -16,6 +16,7 @@ const { resolveLocationScope } = require('../middleware/roleMiddleware');
 const { can } = require('../src/utils/capabilities');
 const { HttpError } = require('../src/utils/transaction');
 const { logActivity } = require('../src/utils/logger');
+const { describeError } = require('../src/utils/describeError');
 
 const MAX_ROWS = 50;
 const MAX_HISTORY = 3;
@@ -150,7 +151,7 @@ async function ask({ user, question, history, choice, retry, rejected }) {
     try {
       await askModel.remember(user.id, { norm, question, tool: toolName, params: args, rowsHash: null, answer });
     } catch (err) {
-      console.error('Ask Invex: could not remember a question:', err.message);
+      console.error('Ask Invex: could not remember a question:', describeError(err));
     }
   };
 

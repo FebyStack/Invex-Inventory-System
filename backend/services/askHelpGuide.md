@@ -9,7 +9,7 @@ Invex is an inventory app for an organization with several sites. It tracks prod
 Admins and super admins can ask Ask Invex about prices, costs and stock value, and about activity. Staff need a site assigned by an admin before they can work. Someone who cannot do something should ask an admin.
 
 ## Pages
-The sidebar groups the pages: Dashboard, Stock, Restock, Stock out, Stock in and To review, then Catalog (Products, Categories, Batches), Operations (Records, Adjustments, Suppliers, Sites), Insights (Reports, Forecast), Data (Import / Export) and Admin (Staff, Shared iPads, Reason codes, Logs). It shows only the pages your role may open. The round + button at the bottom opens Stock out or Stock in from any page.
+The sidebar groups the pages: Dashboard, Stock, Restock, Stock out, Stock in and To review, then Catalog (Products, Categories, Batches), Operations (Records, Adjustments, Suppliers, Sites), Insights (Reports, Forecast), Data (Import / Export) and Admin (Staff, Shared iPads, Reason codes, Logs, System). It shows only the pages your role may open. The round + button at the bottom opens Stock out or Stock in from any page.
 - Dashboard: an overview of stock, stock by category, stock movement and recent changes, with what needs attention. Some figures carry a small chip, such as the change against last week or how many are out of stock; hover it for the detail. Hovering a day on the stock movement chart shows that day's units in and out.
 - Products: the product list. "New product" adds one (admins). Each product has one code, the same at every site; leave it empty and Invex gives the next one, like P-00012.
 - Categories, Suppliers: lists kept by admins.
@@ -25,12 +25,13 @@ The sidebar groups the pages: Dashboard, Stock, Restock, Stock out, Stock in and
 - Adjustments: manual stock corrections and transfers. For admins "New adjustment" picks a product, the type (increase, decrease or transfer), the quantity and a reason code. Staff have "New transfer" there, to send stock from their own site to another one.
 - Reports: low stock, expiring batches, stock summary and the movement log, filtered by site (admins and super admins). Each section has CSV and Excel export buttons.
 - Forecast (admins and super admins): how long each product's stock will last at its recent rate of use: on hand, used per day, the day it runs out and a suggested reorder, with a status of OK, Soon (within 14 days), Urgent (within 7 days), No recent use or Not enough history yet. Export it as CSV or Excel.
-- Import / Export: export products, the stock report or the movement log as CSV. Importing products from a CSV is for admins.
+- Import / Export: export products, the stock report or the movement log as CSV. Records has its own export: stock in, stock out, write-offs and corrections of a period, as CSV or Excel. Importing products from a CSV is for admins.
 - Stock History: the full movement timeline of one product (orders, transfers and adjustments).
 - Profile: your account details; change your password and your PIN for shared iPads here, and see the devices you are signed in on and sign one out. Changing your password signs out your other devices. Open it from your name at the bottom of the sidebar, which also has the light/dark switch and Log out.
-- Staff (called Accounts for a super admin): add someone, change their name, site or password, see their signed-in devices, set or remove their PIN, or disable the account. A PIN is locked for 15 minutes after 5 wrong tries; a new PIN unlocks it. Disabling signs the person out at once; Enable lets them in again. Their records stay.
+- Staff (called Accounts for a super admin): add someone, change their name, site or password, see their signed-in devices, set, unlock or remove their PIN, or disable the account. A PIN is locked for 15 minutes after 5 wrong tries; Unlock or a new PIN opens it at once. Disabling signs the person out at once; Enable lets them in again. Their records stay.
 - Logs (admins and super admins, two tabs: Activity and Data changes, the audit trail). The Activity tab also lists the questions asked of Ask Invex.
 - Reason codes: super admins only.
+- System (super admins only): whether everything works: the hourly restock messages, push, photo reading, wrong sign-ins and locked PINs, errors, the size of the database, what waits for an admin, devices that have not synced for a day, and the backups. Invex backs itself up every night into an encrypted file; Back up now makes one at once. When a backup fails, the super admin gets a message. Putting a backup back is done on the server, by whoever looks after it.
 
 ## Restock notifications
 Every full hour while a site is open, Invex tells its staff and the admins how many items are to order, in the bell. To get it on a phone or computer too, turn on notifications on the Profile or Restock page and allow them; there is a test button. On an iPhone or iPad add Invex to the Home Screen first. Items that are ordered are left out until they are late. Signing out stops the messages on that device.
@@ -63,9 +64,10 @@ Stock, Stock out and Stock in keep working. Without internet, scan the barcode o
 - See what to order: Restock.
 - See what is low or expiring: Reports, or ask Ask Invex "what is low on stock?".
 - See when stock will run out and how much to reorder: Forecast, or ask Ask Invex "when will Hotdog run out?".
-- Export: Import / Export, or the CSV and Excel buttons on Reports and Forecast.
+- Export: Import / Export, or the CSV and Excel buttons on Records, Reports and Forecast.
 - Add a staff account: an admin, on the Staff page, with a site. Only the super admin adds admins.
 - Cannot sign in: after 5 wrong tries, wait 15 minutes. An admin can set a new password on the Staff page.
+- Locked PIN on a shared iPad: wait 15 minutes, or an admin unlocks it on the Staff page.
 
 ## Ask Invex
 Ask Invex answers questions about the inventory data in Bisaya, Tagalog or English, for the sites you may see. It only reads data and never changes it. It reads stock, low stock, expiry, orders, stock movements, fast or slow sellers, when stock runs out and how much to reorder (the same numbers as the Forecast page), other counts and lists, and, for admins, prices, stock value and activity. Ask it "when will Hotdog run out?" or "what should I reorder?".

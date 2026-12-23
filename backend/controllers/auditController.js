@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const { nameOf } = require('../src/utils/actionNames');
 
 const ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
 const INT_MAX = 2147483647;
@@ -111,7 +112,7 @@ exports.getAuditLogs = async (req, res, next) => {
       count: totalCount,
       limit: parsedLimit,
       offset: parsedOffset,
-      data: dataResult.rows,
+      data: dataResult.rows.map((row) => ({ ...row, action_label: nameOf(row.action) })),
     });
   } catch (err) {
     if (err.code === '42P01') {

@@ -38,17 +38,26 @@ const RECORDS = `
          min(r.decision_note) FILTER (WHERE r.status = 'undone')
     FROM invex.stock_reviews r WHERE r.kind = 'write_off' GROUP BY r.submission_id`;
 
+const SIGNED = `CASE adjustment_type WHEN 'DECREASE' THEN -quantity_change ELSE quantity_change END`;
+// A correction as one line, with its lot when there was only one; or a line for each lot, and one for pieces that were in none.
+const IN_ONE = `SELECT id, product_id, COALESCE(batch_id, CASE jsonb_array_length(lots) WHEN 1 THEN (lots -> 0 ->> 'batch_id')::int END), NULL,
+                 ${SIGNED}, 0, NULL FROM invex.stock_adjustments`;
+const BY_LOT = `SELECT id, product_id, part.batch_id, NULL, part.quantity, 0, NULL FROM invex.stock_adjustments
+            CROSS JOIN LATERAL (
+              SELECT x.batch_id, x.quantity FROM jsonb_to_recordset(lots) x(batch_id int, quantity int)
+              UNION ALL
+              SELECT CASE WHEN lots IS NULL THEN stock_adjustments.batch_id END, ${SIGNED} - COALESCE(sum(x.quantity), 0)::int
+                FROM jsonb_to_recordset(lots) x(quantity int) HAVING ${SIGNED} <> COALESCE(sum(x.quantity), 0)) part`;
+
 // What was in record `r`. A correction shows what it added or took away; a write-off how far each lot is.
-const ITEMS = `
+const items = (corrections) => `
   SELECT COALESCE(jsonb_agg(jsonb_build_object('product_id', i.product_id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
                     'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date, 'label_code', x.code)
                   || CASE WHEN i.status IS NULL THEN '{}' ELSE jsonb_build_object('status', i.status) END ORDER BY i.id), '[]') AS items
     FROM (SELECT id, product_id, batch_id, label_id, quantity, short_quantity AS short, NULL AS status FROM invex.order_items
            WHERE r.source = 'orders' AND order_id = r.row_id
           UNION ALL
-          SELECT id, product_id, COALESCE(batch_id, CASE jsonb_array_length(lots) WHEN 1 THEN (lots -> 0 ->> 'batch_id')::int END), NULL,
-                 CASE adjustment_type WHEN 'DECREASE' THEN -quantity_change ELSE quantity_change END, 0, NULL
-            FROM invex.stock_adjustments WHERE r.source = 'stock_adjustments' AND id = r.row_id
+          ${corrections} WHERE r.source = 'stock_adjustments' AND id = r.row_id
           UNION ALL
           SELECT id, product_id, batch_id, NULL, quantity, 0, NULL FROM invex.location_transfer_logs
            WHERE r.source = 'location_transfer_logs' AND id = r.row_id
@@ -62,7 +71,7 @@ const ITEMS = `
 const ORDER = 'ORDER BY r.made_at DESC, r.at DESC, r.source, r.row_id DESC';
 const name = (table) => `COALESCE(NULLIF(${table}.full_name, ''), ${table}.username)`;
 /** The records that match `where`, with names and items. `source` and `row_id` are for the server only. */
-const rowsOf = (where, page = '') => `
+const rowsOf = (where, page = '', corrections = IN_ONE) => `
   SELECT r.kind, r.id, r.source, r.row_id, r.at, r.made_at, r.location_id, l.name AS location_name, r.to_location_id, tl.name AS to_location_name,
          ${name('u')} AS by, r.by_id, v.name AS device, r.reference_no, r.reason, r.note, x.items, r.status,
          ${name('d')} AS undone_by, r.undone_at, r.undo_reason
@@ -72,19 +81,24 @@ const rowsOf = (where, page = '') => `
     LEFT JOIN invex.users u ON u.id = r.by_id
     LEFT JOIN invex.users d ON d.id = r.undone_by
     LEFT JOIN invex.devices v ON v.id = r.device_id
-   CROSS JOIN LATERAL (${ITEMS}) x ${ORDER}`;
+   CROSS JOIN LATERAL (${items(corrections)}) x ${ORDER}`;
 
 // A filter that is empty is left out. `from` and `to` are days in Manila, both included.
-const FILTER = `($1::int IS NULL OR $1 IN (r.location_id, r.to_location_id)) AND ($2::text IS NULL OR r.kind = $2) AND ($3::int IS NULL OR r.by_id = $3)
+const FILTER = `($1::int IS NULL OR $1 IN (r.location_id, r.to_location_id)) AND ($2::text[] IS NULL OR r.kind = ANY($2)) AND ($3::int IS NULL OR r.by_id = $3)
   AND ($4::date IS NULL OR (r.made_at AT TIME ZONE 'Asia/Manila')::date >= $4) AND ($5::date IS NULL OR (r.made_at AT TIME ZONE 'Asia/Manila')::date <= $5)`;
 
+const valuesOf = ({ locationId, kinds, userId, from, to }) => [locationId, kinds, userId, from, to];
+
 /** Newest first: { total, data }. */
-const list = async ({ locationId, kind, userId, from, to }, { limit, offset }) => {
-  const filter = [locationId, kind, userId, from, to];
+const list = async (wanted, { limit, offset }) => {
+  const filter = valuesOf(wanted);
   const { rows: [{ total }] } = await query(`SELECT count(*)::int AS total FROM (${RECORDS}) r WHERE ${FILTER}`, filter);
   const { rows: data } = await query(rowsOf(FILTER, 'LIMIT $6 OFFSET $7::bigint'), [...filter, limit, offset]);
   return { total, data };
 };
+
+/** At most `limit` records for a file, newest first, with a line for every lot. */
+const forExport = async (wanted, limit) => (await query(rowsOf(FILTER, 'LIMIT $6', BY_LOT), [...valuesOf(wanted), limit])).rows;
 
 const get = async (kind, id, client = { query }) => (await client.query(rowsOf('r.kind = $1 AND r.id = $2'), [kind, id])).rows[0];
 
@@ -130,4 +144,4 @@ const markUndone = async (client, { source, row_id, id }, userId, reason) => {
     [source === 'orders' ? row_id : id, userId, reason]);
 };
 
-module.exports = { KINDS, list, get, lock, movesOf, boxesOf, markUndone };
+module.exports = { KINDS, list, forExport, get, lock, movesOf, boxesOf, markUndone };

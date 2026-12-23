@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const userModel = require('../models/userModel');
 const sessionModel = require('../models/sessionModel');
 const signInTryModel = require('../models/signInTryModel');
+const eventModel = require('../models/eventModel');
 const pinService = require('../services/pinService');
 const supabaseAuth = require('../services/supabaseAuthService');
 const realtimeService = require('../services/realtimeService');
@@ -102,9 +103,11 @@ exports.login = async (req, res) => {
 
   const user = await userModel.findForSignIn(typed);
   if (!(await tryPassword(req, res, user, typed, password))) {
+    void eventModel.security('sign_in_failed', user);
     return res.status(401).json({ success: false, code: 'INVALID_LOGIN', message: 'Wrong username or password.' });
   }
   if (user.disabled_at) {
+    void eventModel.security('account_disabled_try', user);
     return res.status(403).json({ success: false, code: 'ACCOUNT_DISABLED', message: 'This account is disabled. Ask an admin.' });
   }
 
@@ -186,6 +189,9 @@ exports.setPin = async (req, res) => {
   void logActivity(req.user.id, 'SET_PIN', 'users', req.user.id);
   return res.json({ success: true, message: 'PIN saved.' });
 };
+
+/** POST /api/auth/guide-seen: I closed the first-use guide, or skipped it. */
+exports.guideSeen = async (req, res) => res.json({ success: true, data: { guide_seen_at: await userModel.guideSeen(req.user.id) } });
 
 /** GET /api/auth/sessions: the devices I am signed in on. */
 exports.getSessions = async (req, res) => {

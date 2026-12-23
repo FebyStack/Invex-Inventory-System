@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { apiJson, REVIEWS_EVENT } from '@/lib/api';
 import { codeText } from '@/lib/barcode';
 import { fmtDate, fmtDateTime, fmtDay, humanize } from '@/lib/format';
+import { amountOf, backText, canApply, maker } from '@/lib/records';
 import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
@@ -18,7 +19,7 @@ type Review = {
   reason: string | null; note: string | null; made_by: string | null; made_at: string | null; created_at: string;
   decided_by_name: string | null; decided_at: string | null; decision_note: string | null; details: any;
   label_code: string | null; /** What one scan of the barcode counts for now; null when the barcode is gone. */ pack_size: number | null;
-  user_id: number | null; device_id: number | null;
+  user_id: number | null; device_id: number | null; /** Deleted products that applying this brings back. */ comes_back: string[] | null;
 };
 type LeftOut = { item: number; code: string; message: string };
 type Action = 'approve' | 'apply' | 'checked' | 'refuse';
@@ -37,8 +38,6 @@ const UNSURE: Record<string, string> = {
   wrong: 'but the PIN was wrong', locked: 'but the PIN was locked after too many wrong tries', unreadable: 'but the PIN could not be read', unknown: 'but cannot use this device',
   changed: 'but the PIN was changed before the record arrived', old_app: 'but the device sent it from an older version of Invex',
 };
-
-const maker = (r: Review) => r.made_by ?? (r.device ? `Someone on ${r.device}` : 'Someone');
 
 /** What happened and what to do about it, in one or two plain sentences. */
 function sentence(r: Review) {
@@ -69,6 +68,8 @@ function sentence(r: Review) {
 /** What an admin can do about an item that could not be saved. */
 const WHAT_NOW: Record<string, string> = {
   PRODUCT_NOT_FOUND: 'This product was deleted. If the pieces were really moved, apply it: they are counted.',
+  LABEL_UNKNOWN: 'Invex does not know this label. Enter this box by hand.',
+  TOO_MANY_PIECES: 'With the rest it was more than 100,000 pieces. Apply it: it is saved as a record of its own.',
   EXPIRY_REQUIRED: 'The expiry date is missing. Read it on the box and enter it here. Without it the pieces go into a lot called "No date".',
 };
 
@@ -77,14 +78,14 @@ export default function ReviewsPage() {
   const [page, setPage] = useState(0);
   const [refusing, setRefusing] = useState<Review | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const [failed, setFailed] = useState<{ id: number; text: string; left_out?: LeftOut[] } | null>(null);
+  const [failed, setFailed] = useState<{ id: number; text: string; code?: string; left_out?: LeftOut[] } | null>(null);
   const [dates, setDates] = useState<Record<string, string>>({}); // `review id-item`: expiry dates filled in
   const { data, error, reload } = useLoad(() => apiJson<{ total: number; data: Review[] }>(`/reviews?status=${status}&limit=${PAGE}&offset=${page * PAGE}`), [status, page]);
 
   async function decide(r: Review, action: Action, more?: { note?: string; pack_size?: number }) {
     const items = action !== 'apply' ? [] : (r.details?.items ?? []).map((_: unknown, item: number) => ({ item, expiry: dates[`${r.id}-${item}`] })).filter((i: { expiry?: string }) => i.expiry);
-    const { result } = await apiJson<{ result?: { reviews: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...more, ...(items.length && { items }) }) });
-    toast(result?.reviews.length ? 'Applied, with something new to check' : DONE[action]);
+    const { result } = await apiJson<{ result?: { reviews: string[]; back?: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...more, ...(items.length && { items }) }) });
+    toast([result?.reviews.length ? 'Applied, with something new to check' : DONE[action], result?.back && backText(result.back)].filter(Boolean).join('. '));
     changed();
   }
   async function refuseAll(r: Review, upTo: number, note: string) {
@@ -96,7 +97,7 @@ export default function ReviewsPage() {
   async function press(r: Review, action: Action, more?: { pack_size: number }) {
     setBusy(r.id); setFailed(null);
     try { await decide(r, action, more); } catch (e: any) {
-      setFailed({ id: r.id, text: e.message, left_out: e.data?.left_out });
+      setFailed({ id: r.id, text: e.message, code: e.code, left_out: e.data?.left_out });
       if (e.code === 'ALREADY_DECIDED') changed();
     }
     setBusy(null);
@@ -119,7 +120,9 @@ export default function ReviewsPage() {
           <div className="list-empty"><div className="title">{status ? 'Nothing to review' : 'No reviews yet'}</div><div>Records that need a look, and write-offs, appear here.</div></div>
         )}
         <ul className="review-list">
-          {data?.data.map((r) => (
+          {data?.data.map((r) => {
+            const applies = r.kind !== 'held' || canApply(r, failed?.id === r.id ? failed : null);
+            return (
             <li key={r.id}>
               <div className="review-head">
                 <span className="name">{r.product_name ?? humanize(r.details?.kind ?? 'record')}</span>
@@ -134,8 +137,8 @@ export default function ReviewsPage() {
                     const key = `${r.id}-${n}`;
                     return (
                       <li key={n}>
-                        <b>{i.quantity}</b> × {i.name ?? 'Unknown product'}{i.lot && `, lot ${i.lot}`}{i.label_code && `, label ${i.label_code}`}
-                        {code && <div className="sub" id={`why-${key}`}>{WHAT_NOW[code] ?? message}</div>}
+                        <b>{amountOf(i)}</b> × {i.name ?? 'Unknown product'}{i.lot && `, lot ${i.lot}`}{i.label_code && `, label ${i.label_code}`}
+                        {code && <div className="sub" id={`why-${key}`}>{code === 'PRODUCT_NOT_FOUND' && !i.name ? 'Invex does not know this product. Enter the pieces by hand.' : WHAT_NOW[code] ?? message}</div>}
                         {code === 'EXPIRY_REQUIRED' && r.status === 'waiting' && can('reviews.decide') && (
                           <label className="review-date">Expiry date <input type="date" className="form-control" aria-label={`Expiry date of ${i.name}`} aria-describedby={`why-${key}`}
                             value={dates[key] ?? ''} onChange={(e) => setDates({ ...dates, [key]: e.target.value })} /></label>
@@ -145,6 +148,9 @@ export default function ReviewsPage() {
                   })}
                 </ul>
               )}
+              {!applies && r.status === 'waiting' && <p>This cannot be applied. Refuse it, then enter what is missing by hand.</p>}
+              {applies && r.comes_back && <p>If you apply this, {r.comes_back.join(' and ')} {r.comes_back.length === 1 ? 'is back in Products, because there are pieces of it' : 'are back in Products, because there are pieces of them'}.</p>}
+              {r.details?.back && <p>{backText(r.details.back)}</p>}
               <p className="sub">{[r.location_name, r.device, r.sku, r.label_code && `Label ${r.label_code}`, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>
               {r.status !== 'waiting' && <p className="sub">{humanize(r.status)} by {r.decided_by_name ?? 'someone'} on {fmtDateTime(r.decided_at)}{r.decision_note && `: ${r.decision_note}`}</p>}
               {failed?.id === r.id && <ErrorText message={failed.text} />}
@@ -153,13 +159,14 @@ export default function ReviewsPage() {
                   {r.kind === 'pack_size' && r.pack_size !== null ? <PackSizeForm review={r} busy={busy === r.id} onSave={(pack_size) => press(r, 'checked', { pack_size })} /> : r.kind === 'write_off' || r.kind === 'held' ? (
                     <>
                       <button type="button" className="btn btn-secondary" disabled={busy === r.id} onClick={() => setRefusing(r)}>Refuse</button>
-                      <button type="button" className="btn btn-primary" disabled={busy === r.id} onClick={() => press(r, r.kind === 'held' ? 'apply' : 'approve')}>{r.kind === 'held' ? 'Apply it now' : 'Approve'}</button>
+                      {applies && <button type="button" className="btn btn-primary" disabled={busy === r.id} onClick={() => press(r, r.kind === 'held' ? 'apply' : 'approve')}>{r.kind === 'held' ? 'Apply it now' : 'Approve'}</button>}
                     </>
                   ) : <button type="button" className="btn btn-primary" disabled={busy === r.id} onClick={() => press(r, 'checked')}>Mark as checked</button>}
                 </div>
               )}
             </li>
-          ))}
+            );
+          })}
         </ul>
         <Pager page={page} total={data?.total ?? 0} size={PAGE} onPage={setPage} />
       </section>

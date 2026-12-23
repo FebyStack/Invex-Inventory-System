@@ -108,6 +108,12 @@ test('a labelled box starts without a number: somebody counts what is inside', (
   assert.deepEqual([row.quantity, row.label.pieces, row.label.pieces_left], ['', undefined, undefined]);
 });
 
+test('a labelled box that is scanned to be sent goes as a whole, until somebody says less', () => {
+  const box = { product: P(), barcode: null, raw: CODE, lot: 'B', expiry: '2091-01-01', count: null, label: L() };
+  assert.equal(app.addBox([], box, { out: true, whole: true })[0].quantity, '5');
+  assert.equal(app.addBox([], box, { out: true })[0].quantity, '1'); // a stock out takes pieces from it
+});
+
 test('counting adds up per lot that a code names; another date asks nothing', () => {
   const box = (lot, expiry = null) => ({ product: P(), raw: '4800000000033', barcode: { id: 1, code: '4800000000033', pack_size: 1 }, lot, expiry, count: null });
   let rows = [];

@@ -152,9 +152,9 @@ export const withDate = (box: Box, line: Pick<Row, 'expiry' | 'lotNo' | 'photo'>
  * The list with this box on it: one more (or one pack more) of an item that is there, else a new line on top. What comes
  * in with another expiry date is another line. `asked`: somebody just said how many are inside. `apart`: somebody said that
  * its date is not the one on the list. `counting`: a transfer is received. A line per lot that a code names, no dates to enter, and a
- * labelled box starts without a number: nobody may know yet how many should be in it.
+ * labelled box starts without a number: nobody may know yet how many should be in it. `whole`: a labelled box is sent, not used from.
  */
-export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, apart = false, counting = false }: { out: boolean; pack?: number; asked?: boolean; apart?: boolean; counting?: boolean }): Row[] {
+export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, apart = false, counting = false, whole = false }: { out: boolean; pack?: number; asked?: boolean; apart?: boolean; counting?: boolean; whole?: boolean }): Row[] {
   const { product, raw, lot, expiry, label } = box;
   const pieces = raw ? pack * (box.count || 1) : 1;
   const mine = label || apart ? [] : linesOf(rows, product);
@@ -174,7 +174,7 @@ export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, ap
   if (!same) {
     const dated = !out && product.track_expiry;
     return [{
-      key: ++lastKey, product_id: product.id, quantity: String(label && !out ? label.pieces : pieces), raw, label, pack_size: asked ? pack : null, lot: null, box: label ? null : onBox,
+      key: ++lastKey, product_id: product.id, quantity: String(!label ? pieces : !out ? label.pieces : whole ? label.pieces_left : pieces), raw, label, pack_size: asked ? pack : null, lot: null, box: label ? null : onBox,
       lotNo: (dated && lot) || '', expiry: (dated && expiry) || '', photo: dated && (box.photo ?? (!raw && !!(lot || expiry))), chosen: box.chosen,
     }, ...rows];
   }

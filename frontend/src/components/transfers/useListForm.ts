@@ -59,7 +59,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
     change((f) => {
       const before = again && f.rows === last.current?.after && last.current.product === box.product.id ? last.current.before : f.rows;
       if (again && before === f.rows && !box.label) return f; // counted already, and changed by hand since
-      const after = addBox(before, box, { out: !counting, counting, pack, asked });
+      const after = addBox(before, box, { out: !counting, counting, whole: !counting, pack, asked });
       if (after.length > MAX_ITEMS) { setError(`One record holds up to ${MAX_ITEMS} items. Press Done, then add the rest.`); return f; }
       last.current = { before, after, product: box.product.id };
       const row = after.find((r) => !before.includes(r))!;

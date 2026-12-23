@@ -1,5 +1,6 @@
 const { query } = require('../src/config/db');
 const { withTransaction } = require('../src/utils/transaction');
+const { everySite } = require('../src/utils/capabilities');
 const photoModel = require('./productPhotoModel');
 
 // Counts (migration 026) and what each site counts on a day.
@@ -64,6 +65,29 @@ async function markUndone(client, { source, row_id }) {
   const { rows: [count] } = column ? await client.query(`SELECT id FROM invex.counts WHERE ${column} = $1`, [row_id]) : { rows: [] };
   if (count) await drop(client, count.id, 'undone');
 }
+
+// ---------------------------------------------------------------- who may see how many there should be
+
+/**
+ * The products whose number `user` may not know now: what their site still has to count today. A Map of id, and of SKU, to the name, for
+ * rows that have only one of them. Empty for who sees every site.
+ */
+async function hidden(user) {
+  if (everySite(user) || !user.location_id) return new Map();
+  await choose(user.location_id);
+  const { rows } = await query(
+    `SELECT p.id, p.sku, invex.fn_product_label(p.name, p.strength) AS name FROM invex.open_counts o JOIN invex.products p ON p.id = o.product_id WHERE o.location_id = $1`, [user.location_id]);
+  return new Map(rows.flatMap(({ id, sku, name }) => [[id, name], [sku, name]]));
+}
+
+/** These rows (with a product_id or a sku), with null for `fields` where the product is `closed` (see hidden). */
+const blank = (rows, closed, fields) => rows.map((row) => (closed.has(row.product_id ?? row.sku) ? { ...row, ...Object.fromEntries(fields.map((field) => [field, null])) } : row));
+
+/** The same for rows on their way to `user`. */
+const hide = async (user, rows, fields) => blank(rows, await hidden(user), fields);
+
+/** In SQL, for sums: true unless `param` is true and the product of `row` is still to be counted at its site today. */
+const known = (row, param) => `NOT (${param}::boolean AND EXISTS (SELECT 1 FROM invex.open_counts o WHERE o.product_id = ${row}.product_id AND o.location_id = ${row}.location_id))`;
 
 // ---------------------------------------------------------------- counts
 
@@ -137,4 +161,4 @@ async function list({ locationId, productId, status, from, to }, { limit, offset
   return { total, data };
 }
 
-module.exports = { choose, today, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, answerShort, list };
+module.exports = { choose, today, hidden, blank, hide, known, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, answerShort, list };

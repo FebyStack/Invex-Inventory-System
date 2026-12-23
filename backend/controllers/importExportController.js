@@ -6,6 +6,7 @@ const productModel = require('../models/productModel');
 const importModel = require('../models/importModel');
 const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
+const countModel = require('../models/countModel');
 const activityLogModel = require('../models/activityLogModel');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
@@ -372,7 +373,7 @@ const exportStockReport = async (req, res, next) => {
       filenameBase = await appendLocationToFilename(filenameBase, location_id);
     }
 
-    const rows = await reportModel.exportStockReport({ location_id });
+    const rows = await countModel.hide(req.user, await reportModel.exportStockReport({ location_id }), ['current_stock']);
     await sendExportFile(res, rows, format, filenameBase);
   } catch (error) {
     next(error);

@@ -73,6 +73,8 @@ async function seed(db) {
   const category = await id(`INSERT INTO invex.categories (name) VALUES ('Test')`);
   const storeA = await id(`INSERT INTO invex.locations (name, code, type) VALUES ('Store A', 'A', 'store')`);
   const storeB = await id(`INSERT INTO invex.locations (name, code, type) VALUES ('Store B', 'B', 'store')`);
+  // Nothing to count: staff do not see how much there is of what they still have to count today. The count tests turn it on.
+  await db.query(`DO $$ BEGIN IF to_regclass('invex.count_tasks') IS NOT NULL THEN UPDATE invex.locations SET daily_counts = 0; END IF; END $$`);
   const product = (name) => id(`INSERT INTO invex.products (name, sku, category_id, unit_price, track_expiry)
                                 VALUES ($1, $1, $2, 10, FALSE)`, [name, category]);
   const widget = await product('WIDGET');

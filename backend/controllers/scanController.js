@@ -1,4 +1,5 @@
 const barcodeModel = require('../models/productBarcodeModel');
+const countModel = require('../models/countModel');
 const labelModel = require('../models/labelModel');
 const productModel = require('../models/productModel');
 const snapshotModel = require('../models/snapshotModel');
@@ -20,7 +21,7 @@ function siteOf(req, res) {
  * A box label (labelModel) as the scan screens show it, or undefined when the code is not one Invex knows. One that is on its way
  * can only be scanned where it goes, to receive it.
  */
-async function boxOf(sent, site, receiving) {
+async function boxOf(sent, site, { receiving, blind }) {
   const code = labelModel.readCode(sent);
   const found = code && await labelModel.find(code);
   if (!found) return undefined;
@@ -29,19 +30,22 @@ async function boxOf(sent, site, receiving) {
     throw new HttpError(409, `This box is on its way to ${going_to}.`, { code: 'LABEL_IN_TRANSIT', location_name: going_to });
   }
   if (location_id && location_id !== site && status !== 'in_transit') throw new HttpError(409, `This box is at ${location_name}.`, { code: 'LABEL_OTHER_SITE', location_name });
-  return { product_id, label: { id, code, ...(!receiving && { pieces, pieces_left }), status, lot, expiry } };
+  return { product_id, label: { id, code, ...(!blind && { pieces, pieces_left }), status, lot, expiry } };
 }
 
 /**
  * POST /api/scan/code { code, location_id, for? }: the product with this barcode or box label, with what this site has of it. A barcode
- * can be on several: `products` has them all, for a person to choose; `product` and `barcode` are the first one. For 'receive' there
- * are no numbers: a transfer is counted without them.
+ * can be on several: `products` has them all, for a person to choose; `product` and `barcode` are the first one. For 'receive' and for 'count'
+ * there are no numbers: whoever counts does not know them. They are null of what somebody has to count first (countModel.hidden).
  */
 exports.code = async (req, res) => {
   const site = siteOf(req, res);
   if (!site) return undefined;
   const receiving = req.body.for === 'receive';
-  const box = await boxOf(req.body.code, site, receiving);
+  const blind = receiving || req.body.for === 'count';
+  const closed = await countModel.hidden(req.user);
+  const box = await boxOf(req.body.code, site, { receiving, blind });
+  if (!blind && closed.has(box?.product_id)) Object.assign(box.label, { pieces: null, pieces_left: null });
   const { code, lot, expiry } = box ? box.label : parseCode(req.body.code);
   if (!code) throw new HttpError(400, 'This code could not be read. Scan it again.', { code: 'INVALID_CODE' });
   const owners = box ? [{ product_id: box.product_id }] : await barcodeModel.find(code);
@@ -51,7 +55,8 @@ exports.code = async (req, res) => {
     const snapshot = await snapshotModel.read(site, product_id);
     if (!snapshot) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
     const [{ on_hand, lots, ...product }] = snapshot.products;
-    products.push({ ...product, ...(receiving ? { lots: lots.map(({ quantity, ...lot_ }) => lot_) } : { on_hand, lots }) });
+    const known = (quantity) => (blind ? {} : { quantity: closed.has(product_id) ? null : quantity });
+    products.push({ ...product, ...(!blind && { on_hand: known(on_hand).quantity }), lots: lots.map(({ quantity, ...lot_ }) => ({ ...lot_, ...known(quantity) })) });
   }
   const [{ product_id, ...barcode }] = owners;
   return res.json({ success: true, product: products[0], products, barcode: box ? null : barcode, lot: { lot, expiry }, label: box?.label ?? null });

@@ -1,4 +1,5 @@
 const batchModel = require('../models/batchModel');
+const countModel = require('../models/countModel');
 const { scopeLocation } = require('../src/utils/locationScope');
 
 /**
@@ -17,7 +18,7 @@ exports.getUrgentBatches = async (req, res, next) => {
 
     return res.json({
       success: true,
-      data: { expiringCount, urgentItems }
+      data: { expiringCount, urgentItems: await countModel.hide(req.user, urgentItems, ['quantity']) }
     });
   } catch (error) {
     return next(error);

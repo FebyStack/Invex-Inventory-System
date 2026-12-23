@@ -80,6 +80,16 @@ const getExpiringBatches = async (days, locationId) => {
   return result.rows;
 };
 
+/** Expired lots that still have pieces, the oldest first: `reported` of them wait to be written off, `left` is the rest. */
+const getExpiredBatches = async (locationId) => (await query(
+  `SELECT b.*, b.quantity - b.reported AS left
+     FROM (SELECT pb.id, pb.product_id, pb.location_id, pb.batch_no, pb.expiry_date::text AS expiry, pb.quantity,
+                  LEAST(pb.quantity, (SELECT COALESCE(sum(r.quantity), 0) FROM invex.stock_reviews r WHERE r.batch_id = pb.id AND r.kind = 'write_off' AND r.status = 'waiting'))::int AS reported,
+                  invex.fn_product_label(p.name, p.strength) AS product_name, p.sku, l.name AS location_name
+             FROM invex.product_batches pb JOIN invex.active_products p ON p.id = pb.product_id JOIN invex.active_locations l ON l.id = pb.location_id
+            WHERE NOT pb.is_deleted AND pb.quantity > 0 AND pb.expiry_date < (now() AT TIME ZONE 'Asia/Manila')::date AND ($1::int IS NULL OR pb.location_id = $1)) b
+    ORDER BY b.expiry, b.id`, [locationId])).rows;
+
 /**
  * Count batches expiring within the given window that still have stock.
  */
@@ -126,6 +136,7 @@ module.exports = {
   changeExpiry,
   movePieces,
   getExpiringBatches,
+  getExpiredBatches,
   countExpiringWithStock,
   getMostUrgentBatches,
 };

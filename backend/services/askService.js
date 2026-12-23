@@ -5,6 +5,7 @@
 // (askAnswer.compose). No connection is held while Groq answers.
 const groqClient = require('./groqClient');
 const askModel = require('../models/askModel');
+const countModel = require('../models/countModel');
 const { PAGES, getTool, toolsForRole, toGroqTools, validateArgs, pickColumns } = require('./askTools');
 const { detectLang, line, noRowsLine, chooseSystem, reviewSystem, choiceLabel } = require('./askText');
 const askSql = require('./askSql');
@@ -110,6 +111,7 @@ async function ask({ user, question, history, choice, retry, rejected }) {
   // A link under the answer only when the person may open that page.
   const openable = (route) => (mayOpen(PAGES.find((p) => p.route === route.split(/[?#]/)[0])) ? route : null);
   const today = manilaToday();
+  const closed = await countModel.hidden(user);
   // Retry: the remembered pick was wrong. It comes from the server's memory, never from the browser.
   const wrong = retry ? await askModel.forget(user.id, norm) : null;
   // "Dili mao" / "Not this" is its own log event, with the pick being rejected (memory's, else what the overlay showed).
@@ -405,7 +407,8 @@ async function ask({ user, question, history, choice, retry, rejected }) {
     }
     throw err;
   }
-  const rows = pickColumns(tool, found.slice(0, MAX_ROWS));
+  const rows = pickColumns(tool, countModel.blank(found.slice(0, MAX_ROWS), closed, tool.stock));
+  const toCount = tool.stock.length ? [...new Set(rows.filter((row) => closed.has(row.sku)).map((row) => row.product_name))] : [];
   const label = args.status === 'expired' ? 'Expired batches' : tool.label;
   const ran = {
     source: { tool: tool.name, label, private: tool.private, params: args, link: openable(tool.link(ctx)) },
@@ -426,6 +429,9 @@ async function ask({ user, question, history, choice, retry, rejected }) {
     answer = noRowsLine(lang, { tool: tool.name, args, product, loc, label, window });
   } else if (tool.private) {
     answer = line(tool.name === 'audit_changes' ? 'private_audit' : 'private_activity', lang, { n: rows.length });
+  } else if (toCount.length) {
+    // The sentences are made of numbers; without some of them there is only the table.
+    answer = [...(rows.length > toCount.length ? [line('found', lang, { n: rows.length, label })] : []), ...toCount.map((names) => line('count_first', lang, { names }))].join(' ');
   } else {
     // The low-stock sentence counts every product, also those after the 50 that are shown.
     answer = compose({ tool: tool.name, args, rows: tool.name === 'low_stock' ? found : rows, lang, locationName: loc, window: window ?? undefined });

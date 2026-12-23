@@ -1,4 +1,5 @@
 const categoryModel = require('../models/categoryModel');
+const countModel = require('../models/countModel');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { logActivity } = require('../src/utils/logger');
 const { requireId, checkText } = require('../src/utils/input');
@@ -19,7 +20,7 @@ const normalizeColor = (raw) => {
  */
 exports.getAll = async (req, res, next) => {
   try {
-    const categories = await categoryModel.getAll(scopeLocation(req, res).locationId);
+    const categories = await categoryModel.getAll(scopeLocation(req, res).locationId, (await countModel.hidden(req.user)).size > 0);
 
     return res.json({
       success: true,
@@ -39,7 +40,7 @@ exports.getAll = async (req, res, next) => {
 exports.getById = async (req, res, next) => {
   try {
     const id = requireId(req.params.id, 'category');
-    const category = await categoryModel.getById(id, scopeLocation(req, res).locationId);
+    const category = await categoryModel.getById(id, scopeLocation(req, res).locationId, (await countModel.hidden(req.user)).size > 0);
 
     if (!category) {
       return res.status(404).json({

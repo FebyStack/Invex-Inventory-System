@@ -1,5 +1,6 @@
 const { query } = require('../src/config/db');
 const { manilaDate } = require('./askModel');
+const { known } = require('./countModel');
 
 // The dashboard numbers take a `locationId` that keeps them to one site; null means every site.
 const AT_SITE = (column) => `($1::int IS NULL OR ${column} = $1)`;
@@ -38,15 +39,15 @@ const getStockStatusCounts = async (locationId) => {
 };
 
 /**
- * Total inventory value across all stocked locations.
+ * Total inventory value across all stocked locations; with `hide` without what is still to be counted today.
  */
-const getTotalInventoryValue = async (locationId) => {
+const getTotalInventoryValue = async (locationId, hide = false) => {
   const result = await query(`
     SELECT COALESCE(SUM(p.unit_price * ps.quantity), 0)::numeric AS total_value
     FROM invex.active_products p
     JOIN invex.product_stock ps ON p.id = ps.product_id
-    WHERE ${AT_SITE('ps.location_id')}
-  `, [locationId]);
+    WHERE ${AT_SITE('ps.location_id')} AND ${known('ps', '$2')}
+  `, [locationId, hide]);
   return parseFloat(result.rows[0].total_value);
 };
 
@@ -100,9 +101,9 @@ const getRecentActivity = async (locationId, limit) => {
 };
 
 /**
- * Pieces that can be used, by category.
+ * Pieces that can be used, by category; with `hide` without what is still to be counted today.
  */
-const getStockByCategory = async (locationId) => {
+const getStockByCategory = async (locationId, hide = false) => {
   const result = await query(`
     SELECT
       c.name AS category_name,
@@ -110,11 +111,11 @@ const getStockByCategory = async (locationId) => {
       COALESCE(SUM(ps.usable), 0)::bigint AS total_quantity
     FROM invex.categories c
     LEFT JOIN invex.products p ON c.id = p.category_id AND p.is_deleted = FALSE
-    LEFT JOIN invex.vw_usable_stock ps ON p.id = ps.product_id AND ${AT_SITE('ps.location_id')}
+    LEFT JOIN invex.vw_usable_stock ps ON p.id = ps.product_id AND ${AT_SITE('ps.location_id')} AND ${known('ps', '$2')}
     WHERE c.is_deleted = FALSE
     GROUP BY c.id, c.name, c.color
     ORDER BY total_quantity DESC, c.name ASC
-  `, [locationId]);
+  `, [locationId, hide]);
   return result.rows;
 };
 
@@ -288,6 +289,23 @@ const exportStockReport = async ({ location_id } = {}) => {
 };
 
 /**
+ * What was lost in the last `months` months, this one included: damaged and expired pieces in the month they left the stock, and pieces
+ * lost on the way in the month an admin said so, at the site that sent them (they left its stock then: nothing moves again).
+ */
+const getWriteOffs = async ({ location_id, months }) => (await query(`
+    SELECT to_char(x.month, 'YYYY-MM') AS month, x.location_id, l.name AS location_name, x.reason, sum(x.pieces)::int AS pieces, count(*)::int AS records
+      FROM (SELECT date_trunc('month', ${manilaDate('sa.adjustment_date')}) AS month, sa.location_id, lower(rc.code) AS reason, sa.quantity_change AS pieces
+              FROM invex.stock_adjustments sa JOIN invex.reason_codes rc ON rc.id = sa.reason_code_id
+             WHERE sa.is_deleted = FALSE AND sa.adjustment_type = 'DECREASE' AND rc.code IN ('DAMAGED', 'EXPIRED')
+            UNION ALL
+            SELECT date_trunc('month', (i.resolved_at AT TIME ZONE 'Asia/Manila')::date), t.from_location_id, 'lost', i.sent - i.received
+              FROM invex.transfer_items i JOIN invex.transfers t ON t.id = i.transfer_id WHERE i.missing_outcome = 'lost') x
+      JOIN invex.locations l ON l.id = x.location_id
+     WHERE ${AT_SITE('x.location_id')} AND x.month > date_trunc('month', (now() AT TIME ZONE 'Asia/Manila')::date) - make_interval(months => $2)
+     GROUP BY x.month, x.location_id, l.name, x.reason
+     ORDER BY x.month DESC, l.name, x.location_id, x.reason`, [location_id || null, months])).rows;
+
+/**
  * Full movement log for export (no pagination). Optionally scoped to a location.
  */
 const exportMovementLog = async ({ location_id } = {}) => {
@@ -333,6 +351,7 @@ module.exports = {
   getExpiringBatches,
   getStockSummary,
   getMovementLog,
+  getWriteOffs,
   exportProducts,
   exportStockReport,
   exportMovementLog,

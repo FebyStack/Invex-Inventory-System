@@ -1,4 +1,5 @@
 const batchModel = require('../models/batchModel');
+const countModel = require('../models/countModel');
 const activityLogModel = require('../models/activityLogModel');
 const labelModel = require('../models/labelModel');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
@@ -15,7 +16,7 @@ exports.getAllBatches = async (req, res, next) => {
     const scope = scopeLocation(req, res, req.query.location_id);
     if (!scope) return;
     const batches = await batchModel.getAllBatches(scope.locationId);
-    return res.json({ success: true, data: batches });
+    return res.json({ success: true, data: await countModel.hide(req.user, batches, ['quantity']) });
   } catch (error) {
     return next(error);
   }
@@ -31,10 +32,17 @@ exports.getExpiringBatches = async (req, res, next) => {
     if (!scope) return;
     const days = parseInt(req.query.days, 10) || 30;
     const expiring = await batchModel.getExpiringBatches(days, scope.locationId);
-    return res.json({ success: true, data: expiring });
+    return res.json({ success: true, data: await countModel.hide(req.user, expiring, ['quantity']) });
   } catch (error) {
     return next(error);
   }
+};
+
+/** GET /api/batches/expired?location_id= : expired lots that still have pieces. `left` of them nobody reported yet. */
+exports.getExpiredBatches = async (req, res) => {
+  const scope = scopeLocation(req, res, req.query.location_id);
+  if (!scope) return undefined;
+  return res.json({ success: true, data: await countModel.hide(req.user, await batchModel.getExpiredBatches(scope.locationId), ['quantity', 'reported', 'left']) });
 };
 
 /**
@@ -46,7 +54,8 @@ exports.getBatchById = async (req, res, next) => {
     if (!batch || !seesSite(req.user, batch.location_id)) {
       return res.status(404).json({ success: false, message: 'Batch not found.' });
     }
-    return res.json({ success: true, data: batch });
+    const [data] = await countModel.hide(req.user, [batch], ['quantity']);
+    return res.json({ success: true, data });
   } catch (error) {
     return next(error);
   }
@@ -109,7 +118,7 @@ exports.changeExpiry = async (req, res) => {
     const same = (a, b) => a.toLowerCase() === b.toLowerCase();
     const other = lots.find((l) => l !== lot && ((l.expiry === expiry && same(bareName(l), bareName({ lot: name, expiry }))) || (name !== lot.lot && same(l.lot, name))));
     if (other && lot.expiry) {
-      throw new HttpError(409, `Lot ${other.lot} is already here with ${showDate(other.expiry)}. To make them one lot, take these pieces out with Stock out, then add them to that lot on the Adjustments page.`,
+      throw new HttpError(409, `Lot ${other.lot} is already here with ${showDate(other.expiry)}. To make them one lot, take these pieces out with Stock out, then record them as Stock in with that lot.`,
         { code: 'LOT_EXISTS' });
     }
     const to = { id, product_id, location_id, batch_no: name, expiry_date: expiry };

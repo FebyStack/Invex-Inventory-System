@@ -23,10 +23,12 @@ function optional(value, ok, message) {
   return value;
 }
 
-/** A whole number from `min` up: a number, or a string of digits. */
-function wholeNumber(raw, label, min = 0) {
+/** A whole number from `min` up, or up to `max`: a number, or a string of digits. */
+function wholeNumber(raw, label, min = 0, max = null) {
   const n = typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw)) ? Number(raw) : NaN;
-  if (!Number.isInteger(n) || n < min) throw new HttpError(400, `${label} must be a whole number, ${min} or more.`);
+  if (!Number.isInteger(n) || n < min || (max !== null && n > max)) {
+    throw new HttpError(400, `${label} must be a whole number, ${max === null ? `${min} or more` : `from ${min} to ${max}`}.`);
+  }
   if (n > MAX_INT) throw new HttpError(400, `${label} is too large.`);
   return n;
 }

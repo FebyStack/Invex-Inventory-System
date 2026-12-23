@@ -4,9 +4,8 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { inflateSync } = require('node:zlib');
 const { kit, GOOD } = require('./transferKit');
-const { routes } = require('./api');
+const { routes, pdfText } = require('./api');
 const { shareDevice, setPin } = require('./pins');
 const { pushBox } = require('./pushBox');
 const transferReminder = require('../../backend/services/transferReminder');
@@ -52,11 +51,6 @@ test('the sending side and admins do see it', async () => {
   assert.match((await k.t.call(k.token.a, 'GET', '/records')).text, SECRET);
   assert.match((await k.t.call(k.token.a, 'GET', '/export/movement-log?format=csv')).text, SECRET);
 });
-
-/** What is written in a PDF, as far as numbers go. */
-const pdfText = (bytes) => bytes.toString('latin1').split(/\nstream\r?\n/).slice(1).map((part) => {
-  try { return inflateSync(Buffer.from(part.split('\nendstream')[0], 'latin1')).toString('latin1'); } catch { return ''; }
-}).join('\n');
 
 test('no page, list, file or search of the receiving side holds the number', async () => {
   const { storeA, storeB } = k.ids;

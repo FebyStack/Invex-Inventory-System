@@ -1,6 +1,7 @@
 const { createHash } = require('node:crypto');
 const syncService = require('../services/syncService');
 const snapshotModel = require('../models/snapshotModel');
+const countModel = require('../models/countModel');
 const reviewModel = require('../models/reviewModel');
 const sessionModel = require('../models/sessionModel');
 const userModel = require('../models/userModel');
@@ -35,6 +36,7 @@ exports.snapshot = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
   if (!scope) return undefined;
   if (!scope.locationId) throw new HttpError(400, 'Choose a site.', { code: 'INVALID_SITE' });
+  await countModel.choose(scope.locationId);
   const snapshot = await snapshotModel.read(scope.locationId);
   if (!snapshot) throw new HttpError(404, 'This site no longer exists.', { code: 'INVALID_SITE' });
   if (req.user.device) Object.assign(snapshot, { people: await userModel.peopleAt(scope.locationId), pin_key: pinKey });

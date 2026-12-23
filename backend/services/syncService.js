@@ -266,7 +266,7 @@ const settle = (user, key) => withTransaction(async (client) => {
   await client.query(`INSERT INTO invex.submissions (user_id, device_id, key, request_hash) VALUES ($1, $2, $3, 'closed') ON CONFLICT DO NOTHING`, own);
   const { rows: [{ result }] } = await client.query('SELECT result FROM invex.submissions WHERE (user_id = $1 OR device_id = $2) AND key = $3', own);
   return result && { id: key, ...result };
-});
+}).then(async (result) => result && (await forEars(user, [result]))[0]);
 
 /** The number under which a record is held when its own belongs to something else: the same each time it is sent. */
 const otherKey = ({ user, key, hash }) => sha256(JSON.stringify([ownerOf(user), key, hash]));
@@ -402,8 +402,23 @@ async function each(values, user, device_time, one) {
   return results.map(({ after, ...result }) => result);
 }
 
+/** These results as `user` may hear them: not how many there are of what is still to be counted (countModel.hidden). */
+async function forEars(user, results) {
+  const closed = await countModel.hidden(user);
+  if (!closed.size) return results;
+  return results.map((result) => {
+    if (result.code === 'NOT_ENOUGH' && closed.has(result.product_id)) {
+      const { left, ...rest } = result;
+      return { ...rest, message: `There are not that many pieces of ${closed.get(result.product_id)} here. Count it first.` };
+    }
+    if (!Array.isArray(result.record?.items)) return result;
+    const fields = result.record.kind === 'count' ? ['on_hand', 'expected', 'difference', 'reported'] : ['on_hand'];
+    return { ...result, record: { ...result.record, items: countModel.blank(result.record.items, closed, fields) } };
+  });
+}
+
 /** Saves the records of the signed-in person. Returns one result for each, in order. */
-const saveAll = (user, values, device_time) => each(values, user, device_time, saveOne);
+const saveAll = async (user, values, device_time) => forEars(user, await each(values, user, device_time, saveOne));
 
 /** Keeps records for an admin without saving any: `why` is { code, message, sent_by? }. Answers id and status only, and the code of a refused one. */
 const holdAll = async (user, values, device_time, why) =>

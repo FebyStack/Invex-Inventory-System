@@ -80,7 +80,7 @@ async function scanLowStock() {
       title: `${isOut ? 'Out of stock' : 'Low stock'} — ${r.name}`,
       body: isOut
         ? `${r.name} (${r.sku}) is out of stock at ${r.location_name}. Low level is ${r.low_level}.`
-        : `${r.name} (${r.sku}) is at ${r.usable} units at ${r.location_name} (low level ${r.low_level}).`,
+        : `${r.name} (${r.sku}) is low at ${r.location_name}. Low level is ${r.low_level}.`, // not how many are left: somebody may have to count them
       link: '/reports#low-stock',
     };
   });
@@ -94,7 +94,6 @@ async function scanExpiring(daysAhead = 7) {
     SELECT
       pb.id           AS batch_id,
       pb.batch_no,
-      pb.quantity,
       pb.expiry_date,
       (pb.expiry_date - (now() AT TIME ZONE 'Asia/Manila')::date)::int AS days_until_expiry,
       invex.fn_product_label(p.name, p.strength) AS product_name,
@@ -127,7 +126,7 @@ async function scanExpiring(daysAhead = 7) {
       severity: expired || r.days_until_expiry <= 2 ? 'critical' : 'warning',
       dedup_key: `${expired ? 'EXPIRED' : 'EXPIRING'}:batch:${r.batch_id}`,
       title: `${expired ? 'Expired' : 'Expiring'} — ${r.product_name}`,
-      body: `Batch ${r.batch_no} (${r.quantity} units) at ${r.location_name} ${dayLabel} (${exp}).`,
+      body: `Lot ${r.batch_no} at ${r.location_name} ${dayLabel} (${exp}).`,
       location_id: r.location_id,
       link: '/batches',
     };

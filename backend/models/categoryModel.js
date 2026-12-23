@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const { known } = require('./countModel');
 
 /**
  * Category Model
@@ -10,14 +11,15 @@ const DEFAULT_COLOR = '#7C7CFF';
 /**
  * Get all active (non-deleted) categories WITH their per-category aggregates:
  *   product_count — number of active products in the category
- *   total_value   — Σ(unit_price × on-hand quantity), at one site with `locationId`
+ *   total_value   — Σ(unit_price × on-hand quantity), at one site with `locationId`, and with `hide` without what is
+ *                   still to be counted today
  *
  * Returned in a single round-trip so the frontend doesn't need to fetch
  * /api/products separately just to compute card stats.
  *
  * @returns {Promise<Array>} List of categories
  */
-const getAll = async (locationId) => {
+const getAll = async (locationId, hide = false) => {
   const result = await query(
     `SELECT
         c.id,
@@ -36,8 +38,8 @@ const getAll = async (locationId) => {
        FROM invex.products p
        LEFT JOIN (
          SELECT product_id, SUM(quantity) AS on_hand
-         FROM invex.product_stock
-         WHERE $1::int IS NULL OR location_id = $1
+         FROM invex.product_stock ps
+         WHERE ($1::int IS NULL OR location_id = $1) AND ${known('ps', '$2')}
          GROUP BY product_id
        ) stock ON stock.product_id = p.id
        WHERE p.is_deleted = FALSE
@@ -45,7 +47,7 @@ const getAll = async (locationId) => {
      ) stats ON stats.category_id = c.id
      WHERE c.is_deleted = FALSE
      ORDER BY c.name ASC`,
-    [locationId]
+    [locationId, hide]
   );
   return result.rows;
 };
@@ -55,7 +57,7 @@ const getAll = async (locationId) => {
  * @param {number} id - Category ID
  * @returns {Promise<Object|null>} Category object or null
  */
-const getById = async (id, locationId = null) => {
+const getById = async (id, locationId = null, hide = false) => {
   const result = await query(
     `SELECT
         c.id,
@@ -74,8 +76,8 @@ const getById = async (id, locationId = null) => {
        FROM invex.products p
        LEFT JOIN (
          SELECT product_id, SUM(quantity) AS on_hand
-         FROM invex.product_stock
-         WHERE $2::int IS NULL OR location_id = $2
+         FROM invex.product_stock ps
+         WHERE ($2::int IS NULL OR location_id = $2) AND ${known('ps', '$3')}
          GROUP BY product_id
        ) stock ON stock.product_id = p.id
        WHERE p.is_deleted = FALSE
@@ -83,7 +85,7 @@ const getById = async (id, locationId = null) => {
      ) stats ON stats.category_id = c.id
      WHERE c.id = $1 AND c.is_deleted = FALSE
      LIMIT 1`,
-    [id, locationId]
+    [id, locationId, hide]
   );
   return result.rows[0] || null;
 };

@@ -1,8 +1,9 @@
 const { query } = require('../src/config/db');
+const { known } = require('./countModel');
 
 // open_time and close_time are Manila clock times: the restock notifications go out between them.
 const COLUMNS = `id, name, code, address_line, barangay, city, province, postal_code, type, color, created_at,
-     to_char(open_time, 'HH24:MI') AS open_time, to_char(close_time, 'HH24:MI') AS close_time`;
+     to_char(open_time, 'HH24:MI') AS open_time, to_char(close_time, 'HH24:MI') AS close_time, daily_counts`;
 
 /**
  * Get all active locations.
@@ -45,12 +46,13 @@ const createLocation = async ({
   color,
   open_time,
   close_time,
+  daily_counts,
 }) => {
   const result = await query(
-    `INSERT INTO invex.locations (name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::time, '09:00'), COALESCE($11::time, '18:00'))
+    `INSERT INTO invex.locations (name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time, daily_counts)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::time, '09:00'), COALESCE($11::time, '18:00'), COALESCE($12::int, 5))
      RETURNING ${COLUMNS}`,
-    [name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time]
+    [name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time, daily_counts]
   );
   return result.rows[0];
 };
@@ -78,7 +80,7 @@ const locationCodeExists = async (code) => {
  */
 const updateLocation = async (
   id,
-  { name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time }
+  { name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time, daily_counts }
 ) => {
   const fields = [];
   const values = [];
@@ -96,6 +98,7 @@ const updateLocation = async (
     color,
     open_time,
     close_time,
+    daily_counts,
   };
 
   for (const [col, val] of Object.entries(columns)) {
@@ -129,7 +132,7 @@ const updateLocation = async (
  * location (or distinct active products for the global row).
  * `value` is sum of qty * unit_price.
  */
-const getLocationSummary = async (locationId) => {
+const getLocationSummary = async (locationId, hide = false) => {
   const perLocResult = await query(
     `WITH stock AS (
        SELECT ps.location_id,
@@ -141,6 +144,7 @@ const getLocationSummary = async (locationId) => {
        FROM invex.vw_usable_stock ps
        JOIN invex.products p ON p.id = ps.product_id AND p.is_deleted = FALSE
        LEFT JOIN invex.fn_restock($1) r ON r.product_id = ps.product_id AND r.location_id = ps.location_id
+       WHERE ${known('ps', '$2')}
      )
      SELECT l.id, l.name, l.code, l.color, l.type,
             l.address_line AS city, l.province AS region,
@@ -154,7 +158,7 @@ const getLocationSummary = async (locationId) => {
      WHERE l.is_deleted = FALSE AND ($1::int IS NULL OR l.id = $1)
      GROUP BY l.id
      ORDER BY l.created_at DESC`,
-    [locationId]
+    [locationId, hide]
   );
 
   const globalResult = await query(
@@ -163,14 +167,14 @@ const getLocationSummary = async (locationId) => {
               COALESCE(SUM(ps.quantity), 0)::bigint AS qty
        FROM invex.products p
        LEFT JOIN invex.product_stock ps ON ps.product_id = p.id
-       WHERE p.is_deleted = FALSE AND ($1::int IS NULL OR ps.location_id = $1)
+       WHERE p.is_deleted = FALSE AND ($1::int IS NULL OR ps.location_id = $1) AND ${known('ps', '$2')}
        GROUP BY p.id
      )
      SELECT COALESCE(SUM(qty), 0)::bigint AS units,
             COUNT(*)::int AS skus,
             COALESCE(SUM(qty * unit_price), 0)::numeric AS value
      FROM per_product`,
-    [locationId]
+    [locationId, hide]
   );
 
   const g = globalResult.rows[0];

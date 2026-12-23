@@ -3,6 +3,7 @@ const stockModel = require('../src/models/stockModel');
 const locationModel = require('../models/locationModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
+const countModel = require('../models/countModel');
 const { can } = require('../src/utils/capabilities');
 const { requireId, wholeNumber } = require('../src/utils/input');
 const { SIDES, readFields, readLevels, readPhotos, readBarcodes, packSize } = require('../src/utils/productInput');
@@ -56,7 +57,7 @@ exports.getAllProducts = async (req, res, next) => {
       supplier_id,
       location_id: scope.locationId,
     });
-    return res.json({ success: true, data: products });
+    return res.json({ success: true, data: await countModel.hide(req.user, products, ['location_stock', 'total_stock'].filter((field) => field in (products[0] ?? {}))) });
   } catch (err) {
     return next(err);
   }
@@ -74,7 +75,8 @@ exports.getProductById = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
 
-    return res.json({ success: true, data: product });
+    const [data] = await countModel.hide(req.user, [product], ['total_stock']);
+    return res.json({ success: true, data });
   } catch (err) {
     return next(err);
   }
@@ -313,7 +315,7 @@ exports.getProductStock = async (req, res, next) => {
     }
 
     const stock = await stockModel.getStockByProduct(id, locationId);
-    return res.json({ success: true, data: stock });
+    return res.json({ success: true, data: await countModel.hide(req.user, stock, ['quantity']) });
   } catch (err) {
     return next(err);
   }

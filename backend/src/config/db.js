@@ -58,6 +58,10 @@ const setActor = (client, { user_id, device_id }) => client.query(
 /** No answer came in time (query_timeout). The connection still waits for it, so it takes no ROLLBACK: throw it away. */
 const isStuck = (err) => err?.message === 'Query read timeout';
 
+/** The database cannot be reached, or closed the connection: nothing is wrong with what was asked. */
+const isAway = (err) => /^(08|57P0|53300|55000$)/.test(err?.code) || /^(ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH)$/.test(err?.code)
+  || /^(Connection terminated|Client has encountered a connection error|timeout exceeded when trying to connect)/.test(err?.message);
+
 // One person gets at most half of the connections, whatever they ask for at the same time; the rest of it waits.
 const share = slots({ each: Math.ceil(config.db.poolMax / 2), ms: 10_000 });
 /** A place for one more connection, given back by calling the result. Inside a transaction (`holds`) there is one already. */
@@ -108,4 +112,4 @@ const run = async (text, params) => {
   return result;
 };
 
-module.exports = { pool, query, isStuck, hasDbConfig, actor, setActor, takeShare };
+module.exports = { pool, query, isStuck, isAway, hasDbConfig, actor, setActor, takeShare };

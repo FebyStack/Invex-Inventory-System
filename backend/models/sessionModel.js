@@ -26,12 +26,12 @@ const toDevice = ({ device_id, device_name, location_id, location_name }) => ({
   device: { id: device_id, name: device_name }, capabilities: capabilitiesOf('staff'),
 });
 
-/** The open session where `condition` holds for $1: { id, user }, or null. */
+/** The open session where `condition` holds for $1: { id, user, last_sync_at }, or null. */
 async function find(condition, value, db = pool) {
   const { rows: [row] } = await db.query(
-    `SELECT s.id AS session_id, u.id, u.username, u.full_name, u.email, u.role, u.pin_hash IS NOT NULL AS has_pin,
+    `SELECT s.id AS session_id, s.last_sync_at, u.id, u.username, u.full_name, u.email, u.role, u.pin_hash IS NOT NULL AS has_pin,
             d.id AS device_id, d.name AS device_name, l.id AS location_id, l.name AS location_name ${FROM} AND ${condition}`, [value]);
-  return row ? { id: row.session_id, user: row.device_id ? toDevice(row) : toUser(row) } : null;
+  return row ? { id: row.session_id, last_sync_at: row.last_sync_at, user: row.device_id ? toDevice(row) : toUser(row) } : null;
 }
 
 /** Opens a session of a person, or of a shared device: that one lasts until it is removed. Returns { id, token }; the token is given out this once. */
@@ -66,7 +66,7 @@ const stillValid = async (client, user, sessionId) => (await client.query(
 /** The person or shared device behind session `id`, or null when it ended, expired, or they may not use it any more. */
 const findUser = async (id) => (await find('s.id = $1', id))?.user ?? null;
 
-/** The session behind a cookie token: { id, user }, or null as above. */
+/** The session behind a cookie token, or null as above. */
 const findByToken = (token) => find('s.token_hash = $1', hash(token));
 
 /** The same, marked as used now. It is read last, so what comes back is what holds at this moment. */

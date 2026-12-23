@@ -99,6 +99,7 @@ add('Auth', '/auth/login', 'post', 'Sign in', {
 });
 add('Auth', '/auth/refresh', 'post', 'Get a new access token for the session in the cookie', {
   publicRoute: true, response: signedIn, failures: [401],
+  description: 'last_sync_at: when this session last got the stock of its site, or null.',
 });
 add('Auth', '/auth/logout', 'post', 'Sign out: end the session in the cookie', { publicRoute: true });
 add('Auth', '/auth/me', 'get', 'Get the signed-in account');
@@ -257,6 +258,10 @@ add('Records from devices', '/sync', 'post', 'Save stock in and stock out record
     stockOut: { summary: 'Stock out', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0002', kind: 'stock_out', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { reason: 'used', items: [{ product_id: 1, quantity: 2 }] } }] } },
   } }),
   failures: [400, 413, 503],
+});
+add('Records from devices', '/sync/settle', 'post', 'Ask what became of a record that was sent without an answer', {
+  description: 'Only about a record of the signed-in person or shared device. saved: true gives the answer that got lost in record, as in the results of POST /sync. saved: false: Invex does not have it, and from now on a request with this id that is still on its way comes too late. Enter it again under a new id.',
+  requestBody: body(object({ id: { ...text, description: 'The id the record was sent with.' } }, ['id'])), failures: [400, 503],
 });
 add('Records from devices', '/sync/snapshot', 'get', 'Get the stock of one site, as a device keeps it', {
   description: 'Answers 304 when If-None-Match holds the ETag of the last answer.',

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from '@/components/Toast';
+import { isInView } from '@/lib/inView';
 
 /**
  * Centered dialog using the app's `.modal` styles. Escape and a click on the backdrop close it, after asking
@@ -90,10 +91,16 @@ export function DiscardBar({ onKeep, onDiscard }: { onKeep: () => void; onDiscar
 /** Red error line used inside dialogs and pages. Renders nothing when `message` is empty.
  *  With `onRetry` (a failed load), it offers "Try again" so the user has a way forward. */
 export function ErrorText({ message, onRetry }: { message?: string; onRetry?: () => void }) {
-  useEffect(() => { if (message) toast(message, 'error'); }, [message]);
+  const line = useRef<HTMLDivElement>(null);
+  // Said once, where it stands: a pop-up would cover it, or the Save button. Only a page that was scrolled away gets one.
+  useLayoutEffect(() => {
+    if (!message) return;
+    if (line.current!.closest('form, .modal')) line.current!.scrollIntoView({ block: 'nearest' });
+    else if (!isInView(line.current!.getBoundingClientRect(), innerHeight)) toast(message, 'error');
+  }, [message]);
   if (!message) return null;
   return (
-    <div role="alert" style={{ margin: '0 0 12px', color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+    <div ref={line} role="alert" style={{ margin: '0 0 12px', scrollMargin: '80px 0 100px' /* clear of the bars at the top and the bottom */, color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
       <span>{message}</span>
       {onRetry && <button type="button" className="btn btn-ghost btn-sm" onClick={onRetry}>Try again</button>}
     </div>

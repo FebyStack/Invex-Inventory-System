@@ -175,6 +175,52 @@ test('one record sent ten times at the same moment is saved once', async () => {
   assert.equal(await stock(id), 47);
 });
 
+test('a record without an answer: the device asks what became of it, and one that was not saved never is', async () => {
+  const id = await product([['L1', day(30), 100]]);
+  const ask = async (key, token = staff) => { const r = await t.call(token, 'POST', '/sync/settle', { id: key }); assert.equal(r.status, 200, r.text); return r.body; };
+  const take = (quantity, extra, data) => used([{ product_id: id, quantity }], extra, data);
+
+  const saved = take(2);
+  const first = await save(saved);
+  for (let i = 0; i < 2; i += 1) assert.deepEqual(await ask(saved.id), { success: true, saved: true, record: first });
+  const review = take(3, {}, { reason: 'damaged' });
+  assert.deepEqual([(await save(review)).status, (await ask(review.id)).record.status], ['review', 'review']);
+  const held = take(1, { ...later, kind: 'nonsense' });
+  assert.deepEqual([(await save(held)).status, (await ask(held.id)).saved, (await ask(held.id)).record.status], ['held', true, 'held']);
+
+  // The request comes only now: too late, whatever it says.
+  const lost = take(5);
+  for (let i = 0; i < 2; i += 1) assert.deepEqual(await ask(lost.id), { success: true, saved: false, record: null });
+  await refused(lost, 'ID_TAKEN');
+  assert.deepEqual(await ask(lost.id), { success: true, saved: false, record: null });
+  assert.equal(await stock(id), 98);
+
+  // Somebody else hears nothing about it, and cannot stop it either.
+  const mine = take(4);
+  assert.equal((await ask(mine.id, admin)).saved, false);
+  assert.equal((await save(mine)).status, 'saved');
+  assert.deepEqual(await ask(mine.id, admin), { success: true, saved: false, record: null });
+  assert.equal(await stock(id), 94);
+
+  for (const key of [undefined, null, 7, {}, 'short', 'x'.repeat(65), "' OR 1=1 -- and more"]) {
+    const r = await t.call(staff, 'POST', '/sync/settle', { id: key });
+    assert.deepEqual([r.status, r.body.code], [400, 'INVALID_ID'], String(key));
+  }
+});
+
+test('asked at the moment the record is being saved: the answer is what happened to it', async () => {
+  const id = await product([['L1', day(30), 100]]);
+  let taken = 0;
+  for (let i = 0; i < 12; i += 1) {
+    const rec = used([{ product_id: id, quantity: 1 }]);
+    const [result, { body }] = await Promise.all([save(rec), t.call(staff, 'POST', '/sync/settle', { id: rec.id })]);
+    taken += result.status === 'saved' ? 1 : 0;
+    assert.equal(body.saved, result.status === 'saved');
+    if (!body.saved) assert.equal(result.code, 'ID_TAKEN');
+  }
+  assert.equal(await stock(id), 100 - taken);
+});
+
 test('different records at the same moment never take more than there is, live or later', async () => {
   const [a, b] = [await product([['L1', day(30), 5], ['L2', day(40), 5]]), await product([['M1', day(30), 10]])];
   const take = (live) => Array.from({ length: 8 }, (_, i) => used(
@@ -760,6 +806,15 @@ test('the session remembers when a device last synced and how much it still hold
   assert.equal((await session()).waiting, 0);
   const { body } = await t.call(token, 'GET', '/auth/sessions');
   assert.equal(body.data.find((s) => s.current).waiting, 0);
+});
+
+test('refresh says when this browser synced last, so that it notices when its storage was cleared', async () => {
+  const { id, headers } = await cookieFor(staffId);
+  const refresh = async () => (await t.call(null, 'POST', '/auth/refresh', undefined, headers)).body.last_sync_at;
+  assert.equal(await refresh(), null);
+  const at = new Date(Date.now() - HOUR);
+  await t.db.query('UPDATE invex.sessions SET last_sync_at = $2 WHERE id = $1', [id, at]);
+  assert.equal(await refresh(), at.toISOString());
 });
 
 // ---- signed out from afar: handing over ----

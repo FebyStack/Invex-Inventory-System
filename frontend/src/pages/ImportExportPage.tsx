@@ -202,8 +202,6 @@ export default function ImportExportPage() {
   );
 }
 
-const scrollTo = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
-
 function ReviewDialog({ parsed, refs, onClose, onImported }: {
   parsed: Parsed; refs: Refs; onClose: () => void; onImported: (message: string) => void;
 }) {
@@ -291,8 +289,7 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
               <button type="button" className="btn btn-secondary btn-sm" onClick={applyBulk}>Apply</button>
             </div>
           </div>
-          {/* Only here: ErrorText says it in a toast too, which covers the Import button. */}
-          {error && <p role="alert" className="review-error" ref={scrollTo}>{error}</p>}
+          {error && <div className="review-error"><ErrorText message={error} /></div>}
           {(parsed.note || parsed.unknown.length > 0 || wrong.length > 0 || warnings.length > 0) && (
             <div className="review-notes">
               {parsed.note && <p><b>{parsed.note}</b></p>}

@@ -228,6 +228,20 @@ const sentBefore = async (db, { user_id, device_id }, key, hash) => (await db.qu
   `SELECT request_hash, result, user_id IS NOT DISTINCT FROM $2 AND device_id IS NOT DISTINCT FROM $3 AS own FROM invex.submissions
     WHERE key = $1 AND (user_id = $2 OR device_id = $3 OR result IS NOT NULL) ORDER BY request_hash = $4 DESC LIMIT 1`, [key, user_id, device_id, hash])).rows[0];
 
+/**
+ * What became of the record `key`, for whoever sent it without getting an answer: its first answer, or null. Then its
+ * number is used up, so that a request that is still on its way can no longer save it.
+ */
+const settle = (user, key) => withTransaction(async (client) => {
+  if (!isId(key)) throw noId();
+  const { user_id, device_id } = ownerOf(user);
+  const own = [user_id, device_id, key];
+  // One that is being saved at this moment is waited for, as in `once`.
+  await client.query(`INSERT INTO invex.submissions (user_id, device_id, key, request_hash) VALUES ($1, $2, $3, 'closed') ON CONFLICT DO NOTHING`, own);
+  const { rows: [{ result }] } = await client.query('SELECT result FROM invex.submissions WHERE (user_id = $1 OR device_id = $2) AND key = $3', own);
+  return result && { id: key, ...result };
+});
+
 /** The number under which a record is held when its own belongs to something else: the same each time it is sent. */
 const otherKey = ({ user, key, hash }) => sha256(JSON.stringify([ownerOf(user), key, hash]));
 
@@ -248,13 +262,15 @@ const marksOf = (user, values) => values.map((value) => {
   return { key: record.key, other: otherKey(record), hash: record.hash };
 });
 
+const isId = (id) => typeof id === 'string' && /^[\w-]{16,64}$/.test(id);
+
 /** What the service needs to know about one record as it was sent. The PIN (`who`) is taken off: it is never kept. */
 function read(value, user, device_time, now) {
   const cleaned = clean(value);
   const isRecord = cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned);
   const { who, ...raw } = isRecord ? cleaned : {};
   const sent = isRecord ? raw : cleaned;
-  const valid = typeof raw.id === 'string' && /^[\w-]{16,64}$/.test(raw.id);
+  const valid = isId(raw.id);
   const contents = JSON.stringify([raw.kind, raw.location_id, raw.made_at, raw.data]);
   return {
     user, who, sent, raw, valid, now, contents: [value?.kind, value?.location_id, value?.made_at, value?.data], id: typeof raw.id === 'string' ? raw.id : null,
@@ -430,4 +446,4 @@ async function refuseHeld(filter, upTo, note, user) {
   return refused;
 }
 
-module.exports = { saveAll, holdAll, marksOf, decide, refuseHeld };
+module.exports = { saveAll, settle, holdAll, marksOf, decide, refuseHeld };

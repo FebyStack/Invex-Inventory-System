@@ -29,11 +29,14 @@ export const notSaved = (result: { status: string; left_out?: LeftOut[] }, lines
 /** Deleted products that are in Products again. */
 export const backText = (names: string[]) => `${names.join(' and ')} ${names.length === 1 ? 'was deleted. It is' : 'were deleted. They are'} back in Products, because there are pieces of ${names.length === 1 ? 'it' : 'them'}. Barcodes have to be added again.`;
 
-/** What an admin saved later of a record: it stays when the record is undone. */
+/** What an admin saved later of a record: it stays when the record is undone. Empty when they could not save any of it. */
 export type SavedLater = { reference_no: string | null; items: { name: string; quantity: number }[] };
-export const staysText = (later: SavedLater[]) => `What an admin saved of it later stays: ${later.flatMap((l) => l.items).map(itemText).join('; ')}. To undo that too, look for ${later.map((l) => l.reference_no).join(' and ')} in Records.`;
+export function staysText(saved: SavedLater[]) {
+  const later = saved.filter((l) => l.items.length);
+  return later.length ? `What an admin saved of it later stays: ${later.flatMap((l) => l.items).map(itemText).join('; ')}. To undo that too, look for ${later.map((l) => l.reference_no).join(' and ')} in Records.` : '';
+}
 /** After an undo. `record` is the answer, if there was one. */
-export const undoneText = (record?: { saved_later: SavedLater[]; back?: string[] }) => [
-  record?.saved_later.length ? `This part is as it was before. ${staysText(record.saved_later)}` : 'The stock is as it was before.',
-  record?.back && backText(record.back),
-].filter(Boolean).join(' ');
+export function undoneText(record?: { saved_later: SavedLater[]; back?: string[] }) {
+  const stays = staysText(record?.saved_later ?? []);
+  return [stays ? `This part is as it was before. ${stays}` : 'The stock is as it was before.', record?.back && backText(record.back)].filter(Boolean).join(' ');
+}

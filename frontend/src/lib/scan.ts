@@ -168,6 +168,12 @@ export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, ap
   }));
 }
 
+/** The list with this many pieces less on that line; without any left, without the line. */
+export const takeOff = (rows: Row[], key: number, pieces: number): Row[] => rows.flatMap((r) => {
+  const left = (Math.floor(Number(r.quantity)) || 0) - pieces;
+  return r.key !== key ? r : left > 0 ? { ...r, quantity: String(left), error: undefined } : [];
+});
+
 /** The lot printed on the box, when Invex has pieces of it here. */
 export const lotOf = ({ product, lot }: Pick<Box, 'product' | 'lot'>) => product.lots.find((l) => !!lot && sameName(l.lot, lot)) ?? null;
 

@@ -31,6 +31,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
   const [questions, setQuestions] = useState<{ box: Box; again: boolean }[]>([]);
   const [removed, setRemoved] = useState(0);
   const [asking, setAsking] = useState(false);
+  const [ofTransfer, askOfTransfer] = useState(''); // Invex asks an admin who counts: are the extra pieces those of a transfer?
   const last = useRef<{ before: Row[]; after: Row[]; product: number }>(null); // a box read better a moment later is not counted twice
   const unsaved = kind === 'count' ? !!rows[0]?.quantity : rows.length > 0;
   useEffect(() => {
@@ -117,6 +118,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
       if (!refused) return;
       void syncNow(); // the numbers on this screen, or the names, were old
       if (pin && ABOUT_PIN.test(refused.code)) return refused.message;
+      if (refused.transfers) { setAsking(false); askOfTransfer(refused.message); return; }
       const row = refused.item === undefined || kind === 'count' ? undefined : rows[refused.item];
       if (row) { setRow(row.key, { error: refused.message }); setTimeout(() => document.getElementById(`quantity-${row.key}`)?.scrollIntoView({ block: 'center' })); } // after the error above the list came into view
       setError(row ? 'Not saved. Check the item marked below.' : `Not saved. ${refused.message}`);
@@ -132,7 +134,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
     kind, form, change, setRow, remove, add, onBox, save, decide, found,
     /** Going to another page with items on the list. */
     leaves: blocker.state === 'blocked', leave, stay,
-    saving, error, setError, status, removed, asking, setAsking, saved, closeSaved, twin, answerTwin,
+    saving, error, setError, status, removed, asking, setAsking, saved, closeSaved, twin, answerTwin, ofTransfer, askOfTransfer,
     /** A box that waits for an answer. */
     question, answered: () => setQuestions((q) => q.slice(1)),
     /** Something else is on screen than the list. */

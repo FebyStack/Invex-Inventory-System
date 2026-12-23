@@ -16,7 +16,7 @@ import UndoDialog from '@/components/UndoDialog';
 
 // Field names follow GET /api/records.
 type Kind = 'stock_in' | 'stock_out' | 'correction' | 'transfer' | 'write_off' | 'count';
-type Status = 'saved' | 'waiting' | 'approved' | 'refused' | 'undone';
+type Status = 'saved' | 'waiting' | 'approved' | 'refused' | 'closed' | 'undone';
 type RecordRow = {
   kind: Kind; id: string; at: string; made_at: string | null; location_name: string | null; to_location_name: string | null;
   by: string | null; picked_by: string | null; sent_by: string | null; device: string | null; reference_no: string | null; reason: string | null; note: string | null;
@@ -32,7 +32,7 @@ type Filters = { location_id: string; kind: string; user_id: string; from: strin
 const KIND: Record<Kind, [string, string]> = {
   stock_in: ['Stock in', 'success'], stock_out: ['Stock out', 'info'], correction: ['Correction', 'warning'], transfer: ['Transfer', 'info'], write_off: ['Write-off', 'danger'], count: ['Count', 'warning'],
 };
-const STATUS: Record<Status, [string, Tone]> = { saved: ['Saved', 'ok'], waiting: ['Waiting for an admin', 'warn'], approved: ['Approved', 'ok'], refused: ['Refused', 'neutral'], undone: ['Undone', 'neutral'] };
+const STATUS: Record<Status, [string, Tone]> = { saved: ['Saved', 'ok'], waiting: ['Waiting for an admin', 'warn'], approved: ['Approved', 'ok'], refused: ['Refused', 'neutral'], closed: ['Closed', 'neutral'], undone: ['Undone', 'neutral'] };
 const NO_FILTERS: Filters = { location_id: '', kind: '', user_id: '', from: '', to: '' };
 const PAGE = 50;
 

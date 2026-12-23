@@ -65,14 +65,20 @@ const twiceText = (twice?: { counted: number; expected: number; counted_by: stri
 export const countedTwiceText = (who: string, { counted, expected, twice }: any) => `${twiceText(twice)} ${counted === undefined ? 'Nobody counted it again by the end of the next day. Count this item.'
   : `Then ${who} counted ${counted}, and Invex expected ${expected}. The stock says ${counted} for that moment. Look at the shelf if you are not sure.`}`;
 
+/** Transfers whose pieces a count may have found on the shelf before anybody pressed their step, for an admin. */
+export const openText = (transfers?: { id: number; from: { name: string }; to: { name: string }; pieces: number }[]) => (transfers ?? []).map((t) =>
+  `${some(t.pieces)} of transfer ${t.id} from ${t.from.name} to ${t.to.name} ${t.pieces === 1 ? 'was' : 'were'} not in any stock then.`).join(' ');
+
 /** The review of a count that waits, or waited, by `who`. The numbers are null for who still has to count. */
 export function countOffText(who: string, { quantity, status, details: d }: { quantity: number | null; status: string; details: any }) {
   if (d.counted === null || quantity === null) return `${who} counted this product, and the number was far from what Invex expected.`;
-  const then = d.was && `${d.was.expected} then${d.was.approved ? `, and an admin approved ${off(d.was.difference)}` : ''}. A record from before the count was refused or undone later, so it is ${d.expected} now`;
+  const then = d.was && d.was.expected !== d.expected && `${d.was.expected} then${d.was.approved ? `, and an admin approved ${off(d.was.difference)}` : ''}. A record from before the count was added, refused or undone later, so it is ${d.expected} now`;
   const verb = quantity === 1 ? 'is' : 'are';
   return [twiceText(d.twice), `${d.twice ? `Then ${who}` : who} counted ${d.counted}. Invex expected ${then || d.expected}${d.reported ? `, without ${d.reported} that ${d.reported === 1 ? 'waits' : 'wait'} to be written off` : ''}: ${off(d.difference)}.`,
     d.week && `With the counts of the last 7 days: ${off(d.week)}.`,
-    status === 'waiting' && `If you approve it, ${some(quantity)} ${verb} ${d.difference < 0 ? `taken off${d.as_used ? ' and recorded as used' : ''}` : 'added'}.`,
+    openText(d.transfers),
+    status === 'waiting' && (d.transfers?.length ? 'If the extra pieces are those, the transfer puts them in the stock, now or already: choose "Those of the transfer", and they are not added twice. If they are really extra, add them.' : `If you approve it, ${some(quantity)} ${verb} ${d.difference < 0 ? `taken off${d.as_used ? ' and recorded as used' : ''}` : 'added'}.`),
+    status === 'waiting' && d.transfers?.length > 0 && d.transfers.reduce((sum: number, t: { pieces: number }) => sum + t.pieces, 0) !== quantity && 'The two numbers are not the same, so count this item again once the transfer is done.',
     status === 'waiting' && (d.was?.difference ? untilThen(d.was.difference) : 'Until then the stock stays as it is.')].filter(Boolean).join(' ');
 }
 /** What refusing it does. */

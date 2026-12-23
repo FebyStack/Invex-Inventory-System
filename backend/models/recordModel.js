@@ -76,12 +76,14 @@ const ITEMS = `
 const ORDER = 'ORDER BY r.made_at DESC, r.at DESC, r.source, r.row_id DESC';
 const name = (table) => `COALESCE(NULLIF(${table}.full_name, ''), ${table}.username)`;
 // What of record `r` an admin has to look at first, so it is not saved, and what an admin saved of it later: records of their
-// own, which stay when `r` is undone (a write-off is one record with its rest). `rest_of` is the order that was saved first.
+// own, which stay when `r` is undone (a write-off is one record with its rest). `rest_of` is the order that was saved first. What is
+// saved later of a transfer is another transfer.
 const REST = `
   SELECT (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', i -> 'name', 'quantity', i -> 'quantity', 'lot', i -> 'lot', 'label_code', i -> 'label_code') ORDER BY h.id, n), '[]')
             FROM invex.stock_reviews h, jsonb_array_elements(h.details -> 'items') WITH ORDINALITY AS e(i, n)
            WHERE h.kind = 'held' AND h.status = 'waiting'
-             AND ((r.source = 'orders' AND h.details ->> 'rest_of' = r.row_id::text) OR (r.source = 'stock_reviews' AND h.submission_id = r.id))) AS not_saved,
+             AND ((r.source = 'orders' AND h.details ->> 'rest_of' = r.row_id::text) OR (r.source = 'stock_reviews' AND h.submission_id = r.id)
+               OR (r.source = 'transfers' AND h.transfer_id = r.row_id AND h.details ? 'partly' AND h.details ->> 'kind' = 'transfer_send'))) AS not_saved,
          (SELECT COALESCE(jsonb_agg(jsonb_build_object('kind', r.kind, 'id', o.id::text, 'reference_no', o.reference_no, 'items',
                     (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', invex.fn_product_label(p.name, p.strength), 'quantity', i.quantity) ORDER BY i.id), '[]')
                        FROM invex.order_items i JOIN invex.products p ON p.id = i.product_id WHERE i.order_id = o.id AND i.quantity > 0)) ORDER BY o.id), '[]')

@@ -57,7 +57,8 @@ async function apply(client, { user, who, record, mode, override_reason }) {
   const override = requireTwoPeople(t, { user, who, record, mode, override_reason });
 
   const sent = await transferModel.sentItems(client, t.id);
-  const stock = await openStock(client, record.location_id, [...items, ...sent], mode);
+  // A product may have been deleted since it was sent: its pieces are here all the same.
+  const stock = await openStock(client, record.location_id, [...items, ...sent], 'held');
   await openLabels(client, items);
   const unknown = items.find((line) => !sent.some((i) => i.product_id === line.product_id));
   if (live && unknown) {
@@ -82,13 +83,13 @@ async function apply(client, { user, who, record, mode, override_reason }) {
   }
 
   const parts = rows.filter((row) => row.received).map((row) => ({ row, pieces: row.received }));
-  await transferService.bring(client, t.to_location_id, parts, 'to_batch_id');
+  const back = await transferService.bring(client, t.to_location_id, parts, 'to_batch_id', who.id);
   await transferModel.noteArrived(client, rows);
   await labelModel.arrive(client, transferService.boxes(parts, 'to_batch_id'), t.to_location_id);
   await transferModel.saveReceived(client, t.id, sent.map((i) => ({ product_id: i.product_id, quantity: results.find((r) => r.product_id === i.product_id).received })));
   const status = results.some((r) => r.missing) ? 'short' : 'received';
   await transferModel.update(client, t.id, { status, received_by: user.id, received_device_id: user.device?.id ?? null, received_at: record.made_at, ...override });
-  return { transfer: { id: t.id }, log: 'RECEIVE_TRANSFER', reviews, result: { id: t.id, status, items: results } };
+  return { transfer: { id: t.id }, log: 'RECEIVE_TRANSFER', reviews, back, result: { id: t.id, status, items: results } };
 }
 
 module.exports = { capability: 'transfers.move', validate, apply };

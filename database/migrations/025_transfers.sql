@@ -120,6 +120,7 @@ ALTER TABLE invex.stock_reviews
     ADD CONSTRAINT stock_reviews_kind_check
         CHECK (kind IN ('short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held', 'person', 'no_barcode', 'label_used',
                         'other_product', 'pack_size', 'transfer_difference', 'separate_delivery'));
+CREATE INDEX IF NOT EXISTS idx_stock_reviews_transfer ON invex.stock_reviews (transfer_id) WHERE transfer_id IS NOT NULL;
 
 ALTER TABLE invex.box_labels
     DROP CONSTRAINT IF EXISTS box_labels_status_check,

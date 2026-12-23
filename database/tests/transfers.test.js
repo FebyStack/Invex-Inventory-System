@@ -250,7 +250,7 @@ test('a request can be declined where it was asked, and taken back by who asked'
   assert.equal((await k.step('admin', (await k.request([[p, 1]])).id, 'withdraw')).body.data.status, 'cancelled');
   k.refused(await k.send([[p, 2]], { request_id: two.id }), 'TRANSFER_CANCELLED');
   k.no(await k.step('a', 999999, 'decline'), 404, 'TRANSFER_NOT_FOUND');
-  k.no(await k.step('a', 'x', 'decline'), 404, 'TRANSFER_NOT_FOUND');
+  assert.equal((await k.step('a', 'x', 'decline')).status, 400);
   await k.whole(p);
 });
 

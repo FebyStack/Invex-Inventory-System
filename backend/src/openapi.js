@@ -258,7 +258,7 @@ const deviceRecords = (max) => ({
 });
 add('Records from devices', '/sync', 'post', 'Save stock in, stock out and transfer records made on this device', {
   needs: 'stock.move',
-  description: 'Each record is saved once, however often it is sent, and has at most 100,000 pieces. Results come in the order of the records: saved, review, held or refused. left_out names the items of a saved record that wait for an admin: [{ item, product_id, code, message }]. Refused with TRY_LATER: keep the record, send it again and go on with the next. ID_TAKEN: another record has this id; save it under a new one. 503 TRY_AGAIN: keep them all. Sending and receiving a transfer: with `live`, SAME_PERSON when the same person did both, OWN_REQUEST when they send what they asked for; made earlier, it is held for an admin. The number sent is in the result of the count, never before it.',
+  description: 'Each record is saved once, however often it is sent, and has at most 100,000 pieces. Results come in the order of the records: saved, review, held or refused. left_out names the items of a saved record that wait for an admin: [{ item, product_id, code, message }]. Refused with TRY_LATER: keep the record, send it again and go on with the next. ID_TAKEN: another record has this id; save it under a new one. 503 TRY_AGAIN: keep them all. Sending and receiving a transfer: with `live`, SAME_PERSON when the same person did both, OWN_REQUEST when they send what they asked for; made earlier, it is held for an admin. The number sent is in the result of the count, never before it. back names deleted products that are back in Products, because pieces of them arrived.',
   requestBody: body(object({ ...deviceRecords(50), waiting: count }, ['device_time', 'records']), { examples: {
     stockIn: { summary: 'Stock in', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0001', kind: 'stock_in', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { items: [{ product_id: 1, quantity: 5, lot: 'LX1', expiry: '2027-12-31' }] } }] } },
     stockOut: { summary: 'Stock out', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0002', kind: 'stock_out', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { reason: 'used', items: [{ product_id: 1, quantity: 2 }] } }] } },
@@ -289,7 +289,7 @@ add('Scan', '/scan/photo', 'post', 'Find the product on a photo', {
 
 add('Records', '/records', 'get', 'List every record that moved stock, newest first', {
   needs: 'records.view',
-  description: 'by is null when nobody confirmed the record with a PIN: picked_by is then who was chosen. sent_by handed it over for them. not_saved: items of the record that wait for an admin. saved_later: records an admin made of such items; undoing this record leaves them.',
+  description: 'by is null when nobody confirmed the record with a PIN: picked_by is then who was chosen. sent_by handed it over for them. not_saved: items of the record that wait for an admin. saved_later: records an admin made of such items; undoing this record leaves them. For a transfer it is always empty: such items are a transfer of their own.',
   parameters: [location, query('kind', recordKind), query('user_id', id), query('from', date), query('to', date), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
   failures: [400],
 });
@@ -336,20 +336,21 @@ add('Transfers', '/transfers', 'get', 'List transfers between sites, newest firs
   failures: [400],
 });
 add('Transfers', '/transfers/count', 'get', 'Count the transfers that wait for this person', { needs: 'records.view', parameters: [location] });
-add('Transfers', '/transfers/{id}', 'get', 'Get a transfer with what happened to it', { needs: 'records.view', failures: [404] });
+add('Transfers', '/transfers/{id}', 'get', 'Get a transfer with what happened to it', { needs: 'records.view', failures: [400, 404] });
 add('Transfers', '/transfers/request', 'post', 'Ask another site for stock', {
   needs: 'transfers.move', status: 201, failures: [400, 409], parameters: [requestKey],
   description: 'to_location_id: the own site, so only an admin has to say it. Somebody else sends it (OWN_REQUEST).',
   requestBody: body(object({ from_location_id: id, to_location_id: id, note: reason, items: { ...list(object({ product_id: id, quantity: id }, ['product_id', 'quantity'])), maxItems: 100 }, who }, ['from_location_id', 'items'])),
 });
+const BACK = 'back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back.';
 for (const [step, needs, summary, description, properties = { reason }, required = []] of [
   ['decline', 'transfers.move', 'Decline a request', 'Somebody at the site that was asked.'],
   ['withdraw', 'transfers.move', 'Take a request back', 'Who asked, or an admin: else 403 NOT_YOURS.'],
   ['cancel', 'transfers.manage', 'Cancel a transfer on its way', 'The pieces are back in stock only after confirm-back.', { reason }, ['reason']],
-  ['confirm-back', 'transfers.move', 'Say that the stock of a cancelled transfer is back', 'Somebody at the sending site.', {}],
-  ['resolve', 'transfers.manage', 'Say what became of missing pieces', 'Some products or all; the last one closes the transfer. found: at the receiving site. returned: at the sending site.',
+  ['confirm-back', 'transfers.move', 'Say that the stock of a cancelled transfer is back', `Somebody at the sending site. ${BACK}`, {}],
+  ['resolve', 'transfers.manage', 'Say what became of missing pieces', 'Some products or all; the last one closes the transfer. found: at the receiving site. returned: at the sending site. ' + BACK,
     { items: list(object({ product_id: id, outcome: choice('found', 'returned', 'lost') }, ['product_id', 'outcome'])) }, ['items']],
-  ['reverse', 'transfers.manage', 'Take a received transfer back', 'What arrived goes back to the lots it came from. Answers the new transfer. 409 ALREADY_USED when some of it was used.', { reason }, ['reason']],
+  ['reverse', 'transfers.manage', 'Take a received transfer back', 'What arrived goes back to the lots it came from. Answers the new transfer. 409 ALREADY_USED when some of it was used. ' + BACK, { reason }, ['reason']],
 ]) {
   add('Transfers', `/transfers/{id}/${step}`, 'post', summary, { needs, description, failures: [400, 404, 409], requestBody: body(object({ ...properties, who }, required), { required: required.length > 0 }) });
 }

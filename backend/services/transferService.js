@@ -3,6 +3,7 @@
 const transferModel = require('../models/transferModel');
 const labelModel = require('../models/labelModel');
 const activityLogModel = require('../models/activityLogModel');
+const productModel = require('../models/productModel');
 const stockModel = require('../src/models/stockModel');
 const { can, everySite } = require('../src/utils/capabilities');
 const { seesSite } = require('../src/utils/locationScope');
@@ -98,9 +99,8 @@ const list = async (user, filter, page) => {
   return { total, data: data.map((t) => show(user, t)) };
 };
 
-async function get(user, rawId) {
-  const id = toId(rawId);
-  const t = id && await transferModel.get(id);
+async function get(user, id) {
+  const t = await transferModel.get(id);
   if (!t || !seesSite(user, t.from.id, t.to.id)) throw notFound();
   return { ...show(user, t), timeline: timelineOf(t) };
 }
@@ -116,18 +116,31 @@ const moved = (type, row, batch_id, quantity) => ({
   lots: batch_id ? [{ batch_id, quantity: type === 'IN' ? quantity : -quantity }] : row.track_expiry ? null : [],
 });
 
+/** Locks the stock of what is in `parts` at these sites. The catalog goes first: a deleted product may come back. */
+async function lockProducts(client, parts, sites) {
+  const ids = [...new Set(parts.map(({ row }) => row.product_id))];
+  await productModel.lockIfDeleted(client, ids);
+  await stockModel.lockStock(client, ids, sites);
+}
+
 /**
- * Puts pieces of a transfer in the stock of one of its sites: in the lot with their name and date there, made when it is new (an
- * emptied lot may have taken another date since they left). `parts`: [{ row (transferModel.lots), pieces }]; notes the lot in
- * `row[lot]`: `to_batch_id` at the receiving site, `batch_id` back at the sending one. The caller holds the transfer.
+ * Puts pieces of a transfer in the stock of one of its sites: in the lot they were in there (hidden meanwhile, it shows again),
+ * unless its date was corrected since; else in the one with their name and date, made when it is new. `parts`: [{ row
+ * (transferModel.lots), pieces }]; notes the lot in `row[lot]`: `to_batch_id` at the receiving site, `batch_id` back at the sending
+ * one. Returns the names of deleted products that are in Products again (productModel.bringBack). The caller holds the transfer.
  */
-async function bring(client, locationId, parts, lot) {
-  await stockModel.lockStock(client, [...new Set(parts.map(({ row }) => row.product_id))], [locationId]);
+async function bring(client, locationId, parts, lot, userId) {
+  await lockProducts(client, parts, [locationId]);
   for (const { row } of parts) {
     const name = row.lot ?? (row.track_expiry ? 'No date' : null);
-    if (name) row[lot] = (await client.query('SELECT invex.fn_lot_for($1, $2, $3, $4) AS id', [row.product_id, locationId, name, row.expiry])).rows[0].id;
+    if (name) {
+      row[lot] = (await client.query(
+        `SELECT COALESCE((SELECT id FROM invex.product_batches WHERE id = $5 AND expiry_date IS NOT DISTINCT FROM $4::date), invex.fn_lot_for($1, $2, $3, $4)) AS id`,
+        [row.product_id, locationId, name, row.expiry, row[lot]])).rows[0].id;
+    }
   }
   await putBack(client, locationId, parts.map(({ row, pieces }) => moved('OUT', row, row[lot], pieces)));
+  return productModel.bringBack(client, parts.map(({ row }) => row), locationId, userId);
 }
 
 const boxes = (parts, lot) => parts.filter(({ row }) => row.label_id).map(({ row, pieces }) => ({ id: row.label_id, batch_id: row[lot], pieces }));
@@ -144,18 +157,20 @@ function requireReason(value, message) {
 const log = (client, user, action, id, locationId, details) => activityLogModel.insertLog(client, {
   user_id: user.id, action, entity_type: 'transfers', entity_id: id, location_id: locationId, details: details && JSON.stringify(details) });
 
-/** Runs one step on a transfer that this person can see, while nobody else can change it, and answers how it is then. */
-async function change(user, rawId, action, work) {
-  const id = toId(rawId);
-  const shown = await withTransaction(async (client) => {
-    const t = id ? await transferModel.lock(client, id) : undefined;
+/**
+ * Runs one step on a transfer that this person can see, while nobody else can change it, and answers how it is then, with `back`:
+ * the names of deleted products that are in Products again (bring). `work` returns { id?, details?, back? } or nothing.
+ */
+async function change(user, id, action, work) {
+  const done = await withTransaction(async (client) => {
+    const t = await transferModel.lock(client, id);
     if (!t || !seesSite(user, t.from_location_id, t.to_location_id)) throw notFound();
-    const other = await work(client, t);
-    await log(client, user, action, id, t.from_location_id, other?.details);
-    return other?.id ?? id;
+    const result = await work(client, t);
+    await log(client, user, action, id, t.from_location_id, result?.details);
+    return result;
   });
   notificationService.requestScan();
-  return get(user, shown);
+  return { ...await get(user, done?.id ?? id), ...(done?.back?.length && { back: done.back }) };
 }
 
 const requireSender = (user, t) => {
@@ -224,9 +239,10 @@ const confirmBack = (user, id) => change(user, id, 'CONFIRM_TRANSFER_BACK', asyn
   if (t.status === 'cancelled') throw wrongState(t);
   if (t.status !== 'cancelling') throw new HttpError(409, 'This transfer is not being cancelled.', { code: 'NOT_CANCELLING' });
   const parts = (await transferModel.lots(client, t.id)).map((row) => ({ row, pieces: row.sent }));
-  await bring(client, t.from_location_id, parts, 'batch_id');
+  const back = await bring(client, t.from_location_id, parts, 'batch_id', user.id);
   await labelModel.arrive(client, boxes(parts, 'batch_id'), t.from_location_id);
   await transferModel.update(client, t.id, { status: 'cancelled', back_by: user.id, back_device_id: user.device?.id ?? null, back_at: new Date() });
+  return { back };
 });
 
 /** Says what became of missing pieces: `items` [{ product_id, outcome }]. The last one closes the transfer. */
@@ -247,23 +263,23 @@ async function resolve(user, id, { items }) {
     for (const product_id of outcomes.keys()) {
       if (!open.some((i) => i.product_id === product_id)) throw done(all.find((i) => i.product_id === product_id)?.name ?? 'this product');
     }
-    await stockModel.lockStock(client, [...outcomes.keys()], [t.from_location_id, t.to_location_id]);
     const parts = (await transferModel.lots(client, t.id)).filter((row) => outcomes.has(row.product_id) && row.received < row.sent)
       .map((row) => ({ row, pieces: row.sent - row.received }));
+    await lockProducts(client, parts, [t.from_location_id, t.to_location_id]);
     const [found, returned, lost] = OUTCOMES.map((outcome) => parts.filter(({ row }) => outcomes.get(row.product_id) === outcome));
     // A box of which something arrived is at the receiving site already; one of which nothing did goes where its pieces go.
     const closed = (some) => some.filter(({ row }) => !row.received);
+    const back = await bring(client, t.to_location_id, found, 'to_batch_id', user.id);
     if (found.length) {
-      await bring(client, t.to_location_id, found, 'to_batch_id');
       await transferModel.noteArrived(client, found.map(({ row }) => row));
       await labelModel.arrive(client, boxes(closed(found), 'to_batch_id'), t.to_location_id);
       await labelModel.putBack(client, found.filter(({ row }) => row.received && row.label_id).map(({ row, pieces }) => ({ id: row.label_id, quantity: pieces })), t.to_location_id);
     }
-    await bring(client, t.from_location_id, returned, 'batch_id');
+    back.push(...await bring(client, t.from_location_id, returned, 'batch_id', user.id));
     await labelModel.arrive(client, [...boxes(closed(returned), 'batch_id'), ...boxes(closed(lost), 'batch_id').map((box) => ({ ...box, pieces: 0 }))], t.from_location_id);
     for (const i of open) if (outcomes.has(i.product_id)) await transferModel.resolveItem(client, i.id, outcomes.get(i.product_id), user.id);
     if (outcomes.size === open.length) await transferModel.update(client, t.id, { status: 'received' });
-    return { details: { items: Object.fromEntries(outcomes) } };
+    return { details: { items: Object.fromEntries(outcomes) }, back };
   });
 }
 
@@ -277,12 +293,12 @@ async function reverse(user, id, body) {
     const parts = (await transferModel.lots(client, t.id))
       .map((row) => ({ row, pieces: outcomes.get(row.product_id) === 'found' ? row.sent : row.received })).filter((part) => part.pieces);
     if (!parts.length) throw new HttpError(409, 'Nothing of this transfer arrived.', { code: 'CANNOT_REVERSE' });
-    await stockModel.lockStock(client, [...new Set(parts.map(({ row }) => row.product_id))], [t.from_location_id, t.to_location_id]);
+    await lockProducts(client, parts, [t.from_location_id, t.to_location_id]);
     await putBack(client, t.to_location_id, parts.map(({ row, pieces }) => moved('IN', row, row.to_batch_id, pieces)));
-    await bring(client, t.from_location_id, parts, 'batch_id');
-    const back = boxes(parts, 'batch_id');
-    if (!await labelModel.allThere(client, back, t.to_location_id)) throw used();
-    await labelModel.arrive(client, back, t.from_location_id);
+    const back = await bring(client, t.from_location_id, parts, 'batch_id', user.id);
+    const labelled = boxes(parts, 'batch_id');
+    if (!await labelModel.allThere(client, labelled, t.to_location_id)) throw used();
+    await labelModel.arrive(client, labelled, t.from_location_id);
 
     const [now, device] = [new Date(), user.device?.id ?? null];
     const added = await transferModel.insert(client, {
@@ -296,7 +312,7 @@ async function reverse(user, id, body) {
     await transferModel.saveLots(client, added, parts.map(({ row, pieces }) => (
       { ...row, batch_id: row.to_batch_id, to_batch_id: row.batch_id, sent: pieces, received: pieces })));
     await transferModel.update(client, t.id, { status: 'reversed' });
-    return { id: added, details: { reason, reversal: added } };
+    return { id: added, details: { reason, reversal: added }, back };
   });
 }
 

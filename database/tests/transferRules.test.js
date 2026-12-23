@@ -16,6 +16,7 @@ after(() => k?.t.stop());
 const later = { live: false };
 const post = (who, url, body) => k.t.call(k.token[who], 'POST', url, body);
 const heldOf = async (r) => (await k.reviews(r)).find((x) => x.kind === 'held');
+const nameOf = async (id) => (await k.rows('SELECT invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = $1', [id]))[0].name;
 const statusOf = async (id) => (await k.details('admin', id)).status;
 
 // ---------------------------------------------------------------- lots
@@ -33,15 +34,101 @@ test('pieces without a date travel as such, and join what has no date there', as
   await k.whole(p);
 });
 
-test('a lot that was emptied and took another date meanwhile does not get the old pieces back', async () => {
-  const p = await k.product({ L1: [5, GOOD] });
-  const { id } = k.saved(await k.send([[p, 5]]));
-  k.saved(await k.sync('stock_in', { items: [{ product_id: p, quantity: 2, lot: 'L1', expiry: LATER }] }, { by: 'a', site: k.ids.storeA }));
-  assert.deepEqual(await k.lots(p, k.ids.storeA), [`2 L1 ${LATER}`]);
-  await k.step('admin', id, 'cancel', { reason: 'x' });
-  assert.equal((await k.step('a', id, 'confirm-back')).status, 200);
-  assert.deepEqual(await k.lots(p, k.ids.storeA), [`5 L1 (${GOOD}) ${GOOD}`, `2 L1 ${LATER}`]);
-  await k.whole(p, 2);
+test('a lot keeps its date: one that made room for another date is there again when its pieces come back', async () => {
+  const { storeA, storeB } = k.ids;
+  const p = await k.product({ L1: [9, GOOD] });
+  const lot = async (site) => (await k.rows(`SELECT id, batch_no, quantity, expiry_date::text AS expiry, is_deleted AS hidden FROM invex.product_batches
+     WHERE product_id = $1 AND location_id = $2 ORDER BY id LIMIT 1`, [p, site]))[0];
+  const { id: first } = await lot(storeA);
+  const ids = [];
+  for (const pieces of [4, 3, 2]) ids.push(k.saved(await k.send([[p, pieces]])).id);
+  k.saved(await k.sync('stock_in', { items: [{ product_id: p, quantity: 2, lot: 'L1', expiry: LATER }] }, { by: 'a', site: storeA }));
+  const there = (quantity, hidden) => ({ id: first, batch_no: `L1 (${GOOD})`, quantity, expiry: GOOD, hidden });
+  assert.deepEqual(await lot(storeA), there(0, true));
+  // Its old name is free again: the pieces go to their own lot all the same.
+  k.saved(await k.sync('stock_out', { reason: 'used', items: [{ product_id: p, quantity: 2 }] }, { by: 'a', site: storeA }));
+
+  await k.step('admin', ids[0], 'cancel', { reason: 'x' });
+  assert.equal((await k.step('a', ids[0], 'confirm-back')).status, 200);
+  assert.deepEqual(await lot(storeA), there(4, false));
+  k.saved(await k.receive(ids[1], [[p, 1]]));
+  assert.equal((await k.step('admin', ids[1], 'resolve', { items: [{ product_id: p, outcome: 'returned' }] })).status, 200);
+  assert.deepEqual([await lot(storeA), await k.lots(p, storeA)], [there(6, false), [`6 L1 (${GOOD}) ${GOOD}`]]);
+
+  // The same at the receiving site: what is found later joins what arrived, also when that was used up and made room.
+  k.saved(await k.receive(ids[2], [[p, 1]]));
+  const { id: arrived } = await lot(storeB);
+  k.saved(await k.sync('stock_out', { reason: 'used', items: [{ product_id: p, quantity: 2 }] }, { by: 'b', site: storeB }));
+  k.saved(await k.sync('stock_in', { items: [{ product_id: p, quantity: 5, lot: 'L1', expiry: LATER }] }, { by: 'b', site: storeB }));
+  assert.equal((await k.step('admin', ids[2], 'resolve', { items: [{ product_id: p, outcome: 'found' }] })).status, 200);
+  assert.deepEqual(await lot(storeB), { ...there(1, false), id: arrived });
+  assert.deepEqual(await k.lots(p, storeB), [`1 L1 (${GOOD}) ${GOOD}`, `5 L1 ${LATER}`]);
+  await k.whole(p, 2 - 2 - 2 + 5);
+});
+
+test('a chosen lot gives all of it or the sending is refused: nothing comes from another lot', async () => {
+  const p = await k.product({ SOON: [2, GOOD], L1: [9, LATER] });
+  const [{ id: batch_id }] = await k.rows(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND batch_no = 'SOON'`, [p]);
+  k.refused(await k.send([[p, 3, { batch_id }]]), 'NOT_ENOUGH', { left: 2, lot: 'SOON' });
+  assert.deepEqual(await k.lots(p, k.ids.storeA), [`2 SOON ${GOOD}`, `9 L1 ${LATER}`]);
+  await k.whole(p);
+});
+
+test('pieces of a deleted product that arrive or come back bring it back', async () => {
+  const { storeA, storeB } = k.ids;
+  const isGone = async (id) => (await k.rows('SELECT is_deleted FROM invex.products WHERE id = $1', [id]))[0].is_deleted;
+  const remove = (id) => k.rows('UPDATE invex.products SET is_deleted = TRUE WHERE id = $1', [id]);
+  /** Sent, and deleted while it is on its way: only data from before that was refused looks like this. */
+  const away = async (pieces) => {
+    const p = await k.product({ L1: [pieces, GOOD] });
+    const { id } = k.saved(await k.send([[p, pieces]]));
+    await remove(p);
+    return { p, id, name: await nameOf(p) };
+  };
+
+  const came = await away(5);
+  const r = await k.receive(came.id, [[came.p, 3]]);
+  k.saved(r);
+  assert.deepEqual([r.back, await isGone(came.p), await k.stock(came.p, storeB)], [[came.name], false, 3]);
+  await remove(came.p);
+  const found = await k.step('admin', came.id, 'resolve', { items: [{ product_id: came.p, outcome: 'found' }] });
+  assert.deepEqual([found.status, found.body.data.back, await isGone(came.p)], [200, [came.name], false], found.text);
+  await k.whole(came.p);
+
+  const stopped = await away(4);
+  await k.step('admin', stopped.id, 'cancel', { reason: 'x' });
+  const home = await k.step('a', stopped.id, 'confirm-back');
+  assert.deepEqual([home.status, home.body.data.back, await isGone(stopped.p), await k.stock(stopped.p, storeA)], [200, [stopped.name], false, 4], home.text);
+  assert.equal((await k.details('a', stopped.id)).back, undefined);
+  await k.whole(stopped.p);
+
+  // Another product has its name now: nothing arrives until an admin changes that. A late count waits, and says what it will do.
+  const taken = await away(2);
+  const twin = await k.product();
+  const own = await nameOf(twin);
+  await k.rows('UPDATE invex.products SET name = $2 WHERE id = $1', [twin, taken.name.toLowerCase()]);
+  k.refused(await k.receive(taken.id, [[taken.p, 2]]), 'PRODUCT_NAME_TAKEN');
+  const late = await k.receive(taken.id, [[taken.p, 2]], later);
+  assert.deepEqual([late.status, late.code, await statusOf(taken.id)], ['held', 'PRODUCT_NAME_TAKEN', 'in_transit']);
+  const { id: review } = await heldOf(late);
+  assert.deepEqual((await k.t.call(k.token.admin, 'GET', '/reviews?kind=held&limit=100')).body.data.find((x) => x.id === review).comes_back, [taken.name]);
+  await k.rows('UPDATE invex.products SET name = $2 WHERE id = $1', [twin, own]);
+  const done = await k.decide(review, { action: 'apply' });
+  assert.deepEqual([done.status, done.body.result.back, done.body.data.details.back, await isGone(taken.p)], [200, [taken.name], [taken.name], false], done.text);
+  await k.whole(taken.p);
+});
+
+test('sent late when its product was deleted already: nothing of it was in stock, and it can still be counted', async () => {
+  const p = await k.product({ L1: [0, GOOD] });
+  assert.equal((await k.t.call(k.token.admin, 'DELETE', `/products/${p}`)).status, 200);
+  const sent = await k.send([[p, 3]], later);
+  assert.deepEqual([sent.status, sent.code], ['held', 'PRODUCT_NOT_FOUND']);
+  const done = await k.decide((await heldOf(sent)).id, { action: 'apply' });
+  assert.deepEqual([done.status, done.body.result.record.items[0].short, done.body.result.back], [200, 3, undefined], done.text);
+  const got = await k.receive(done.body.result.record.id, [[p, 3]]);
+  assert.deepEqual([got.status, got.reviews, got.back], ['review', ['transfer_difference'], undefined]);
+  assert.deepEqual([await k.stock(p, k.ids.storeB), await statusOf(done.body.result.record.id)], [0, 'received']);
+  await k.whole(p);
 });
 
 test('expired: not sent live, asked about when it left already, and received when it expired on the way', async () => {
@@ -86,10 +173,14 @@ test('a late sending with one bad item: the rest is on its way, and what the adm
   assert.deepEqual([r.status, r.record.id, r.left_out.map((x) => x.product_id)], ['review', asked.id, [q]], JSON.stringify(r));
   assert.deepEqual([await k.stock(p), await k.stock(q)], [3, 5]);
   const review = await heldOf(r);
+  // Its record names what is missing, but not to who still has to count.
+  const missing = async (who) => (await k.t.call(k.token[who], 'GET', '/records?kind=transfer&limit=100')).body.data.find((x) => x.transfer_id === asked.id).not_saved;
+  assert.deepEqual([await missing('a'), await missing('b')], [[{ name: await nameOf(q), quantity: 2, lot: null, label_code: 'IVX-AAAABBBBCCCCDDDD' }], []]);
   k.no(await k.decide(review.id, { action: 'apply' }), 409, 'LABEL_UNKNOWN');
   await k.rows(`INSERT INTO invex.box_labels (code, product_id, pieces, pieces_left, created_by) VALUES ('IVX-AAAABBBBCCCCDDDD', $1, 9, 9, $2)`, [q, k.people.admin]);
   const added = (await k.decide(review.id, { action: 'apply' })).body.result.record.id;
   assert.notEqual(added, asked.id);
+  assert.deepEqual(await missing('a'), []);
   // A count that names the record of the sending is of the first one.
   assert.equal(k.saved(await k.receive(undefined, [[p, 2]], { send_id: id, ...later })).id, asked.id);
   assert.equal(await statusOf(added), 'in_transit');
@@ -145,6 +236,18 @@ test('a PIN counts for the transfer as the person saw it: another number, reason
   assert.equal((await step(front, 'resolve', found, found)).status, 200);
   k.no(await step(front, 'reverse', { reason: 'Broken' }, { reason: 'Other' }), 400, 'PIN_UNREADABLE');
   assert.equal((await step(front, 'reverse', { reason: 'Broken' }, { reason: 'Broken' })).status, 200);
+
+  // The same for why one person may send and receive.
+  const { id: own } = k.saved(await k.send([[p, 1]]));
+  await k.rows('UPDATE invex.users SET location_id = $2 WHERE id = $1', [k.people.a, k.ids.storeB]);
+  const { id: review } = await heldOf(await k.receive(own, [[p, 1]], { by: 'a', ...later }));
+  await k.rows('UPDATE invex.users SET location_id = $2 WHERE id = ANY($1)', [[k.people.a, k.people.admin], k.ids.storeA]);
+  await k.rows('UPDATE invex.users SET location_id = $2 WHERE id = $1', [k.people.admin, k.ids.storeB]);
+  const decide = async (...seen) => k.t.call(back.token, 'POST', `/reviews/${review}/decide`,
+    { action: 'apply', override_reason: 'Alone', who: await back.who(k.people.admin, `decide:${review}`, PIN, ['apply', null, null, null, ...seen]) });
+  k.no(await decide(), 400, 'PIN_UNREADABLE');
+  k.no(await decide('Sick'), 400, 'PIN_UNREADABLE');
+  assert.equal((await decide('Alone')).status, 200);
   await k.whole(p);
 });
 

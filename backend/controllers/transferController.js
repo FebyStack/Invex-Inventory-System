@@ -1,6 +1,6 @@
 const transferModel = require('../models/transferModel');
 const transferService = require('../services/transferService');
-const { empty } = require('../src/utils/input');
+const { empty, requireId } = require('../src/utils/input');
 const { toId } = require('../src/utils/ids');
 const { scopeLocation } = require('../src/utils/locationScope');
 
@@ -26,7 +26,7 @@ exports.count = async (req, res) => {
 };
 
 /** GET /api/transfers/:id */
-exports.get = async (req, res) => res.json({ success: true, data: await transferService.get(req.user, req.params.id) });
+exports.get = async (req, res) => res.json({ success: true, data: await transferService.get(req.user, requireId(req.params.id, 'transfer')) });
 
 /** POST /api/transfers/request { from_location_id, to_location_id?, note?, items: [{ product_id, quantity }], who? } */
 exports.request = async (req, res) => {
@@ -36,4 +36,4 @@ exports.request = async (req, res) => {
 };
 
 /** POST /api/transfers/:id/<step>: `step` is a function of transferService. */
-exports.step = (step) => async (req, res) => res.json({ success: true, data: await transferService[step](req.user, req.params.id, req.body) });
+exports.step = (step) => async (req, res) => res.json({ success: true, data: await transferService[step](req.user, requireId(req.params.id, 'transfer'), req.body) });

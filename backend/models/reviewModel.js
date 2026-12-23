@@ -38,11 +38,14 @@ const decide = (client, id, { status, user_id, note = null, adjustment_id = null
           order_id = COALESCE($6, order_id), transfer_id = COALESCE($7, transfer_id), details = details || $8::jsonb WHERE id = $1`,
   [id, status, user_id, note, adjustment_id, order_id, transfer_id, JSON.stringify(back ? { back } : {})]);
 
-// The names of the deleted products of a held record that will have pieces once it is applied, so that they come back.
+// The names of the deleted products of a held record that will have pieces once it is applied, so that they come back: of a transfer
+// that is counted those that were sent.
 const COMES_BACK = `SELECT jsonb_agg(invex.fn_product_label(p.name, p.strength) ORDER BY p.id) FROM invex.products p
     JOIN (SELECT (i ->> 'product_id')::int AS id, sum((i ->> 'quantity')::bigint) AS asked FROM jsonb_array_elements(r.details -> 'items') i GROUP BY 1) t ON t.id = p.id
     LEFT JOIN invex.product_stock ps ON ps.product_id = p.id AND ps.location_id = r.location_id
-   WHERE p.is_deleted AND (r.details ->> 'kind' = 'stock_in' OR ps.quantity > t.asked)`;
+   WHERE p.is_deleted AND CASE r.details ->> 'kind' WHEN 'stock_in' THEN TRUE
+     WHEN 'transfer_receive' THEN EXISTS (SELECT 1 FROM invex.transfer_items i WHERE i.transfer_id = r.transfer_id AND i.product_id = p.id AND i.sent > 0)
+     ELSE ps.quantity > t.asked END`;
 // `record` is what the device sent, unchecked: it never leaves the server. `pack_size` is the number the barcode has now.
 const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku,
          p.unit_of_measure, b.batch_no AS lot, b.expiry_date::text AS expiry, x.code AS label_code, r.quantity, r.reason, r.note, r.order_id,

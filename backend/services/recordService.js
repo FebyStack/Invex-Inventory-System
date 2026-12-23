@@ -33,7 +33,7 @@ const withoutNumbers = (items) => [...new Map(items.map((i) => [i.product_id, { 
 
 /** A record as the API shows it. On a shared device nobody is known yet: `can_undo` is what any of its people could do. */
 function show(user, { source, row_id, uncounted, ...record }) {
-  if (uncounted && !seesSite(user, record.location_id)) record.items = withoutNumbers(record.items);
+  if (uncounted && !seesSite(user, record.location_id)) Object.assign(record, { items: withoutNumbers(record.items), not_saved: [] });
   const asked = user.id ? user : { ...user, id: record.by_id };
   try {
     check(asked, record);

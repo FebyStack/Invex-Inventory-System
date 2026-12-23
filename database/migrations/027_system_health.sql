@@ -4,9 +4,10 @@
 --      Both keep 90 days, and only so many rows an hour and a day (backend/models/eventModel.js).
 --   3. invex.push_failures: messages that did not reach a browser, counted per hour and reason.
 --   4. invex.backup_runs: one row per backup. `day` (Manila) is empty for one somebody asked for. Two unique indexes do the
---      claiming: one a night, and one at a time. `set_up` is false when the server had no key or folder for it, so that server
---      does not take the night from the one that has. `time_zone`: what the columns without a zone were written in; restoring
---      sets it again.
+--      claiming: one a night, and one at a time. `stopped`: cut off by a server that stopped, so the night is free for another try.
+--      `folder`: BACKUP_DIR of a good one, to see that its disk is missing. `set_up` is false when the server had no key or
+--      folder for it, so that server does not take the night from the one that has. `time_zone`: what the columns without a zone
+--      were written in; restoring sets it again.
 --   5. users.guide_seen_at: when someone closed the first-use guide.
 --   6. notifications: the type BACKUP, added to the types there are.
 -- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
@@ -55,10 +56,12 @@ CREATE TABLE IF NOT EXISTS invex.backup_runs (
     bytes       BIGINT,
     file        VARCHAR(60),
     message     VARCHAR(300),
+    stopped     BOOLEAN     NOT NULL DEFAULT FALSE,
+    folder      TEXT,
     time_zone   VARCHAR(60) NOT NULL DEFAULT current_setting('TimeZone'),
     CONSTRAINT backup_runs_finished_check CHECK ((finished_at IS NULL) = (ok IS NULL))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS backup_runs_one_a_night ON invex.backup_runs (day, set_up);
+CREATE UNIQUE INDEX IF NOT EXISTS backup_runs_one_a_night ON invex.backup_runs (day, set_up) WHERE NOT stopped;
 CREATE UNIQUE INDEX IF NOT EXISTS backup_runs_one_at_a_time ON invex.backup_runs ((finished_at IS NULL)) WHERE finished_at IS NULL;
 
 ALTER TABLE invex.users ADD COLUMN IF NOT EXISTS guide_seen_at TIMESTAMPTZ;

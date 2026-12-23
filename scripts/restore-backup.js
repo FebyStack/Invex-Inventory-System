@@ -74,6 +74,7 @@ async function main() {
   // pg_restore would read more than a name as a whole address.
   if (!/^\w[\w-]{0,62}$/.test(database)) throw new Error('The second word must be the name of a database: letters, numbers, - and _.');
   if (!fs.existsSync(file)) throw new Error(`${file} was not found.`);
+  if (!fs.statSync(file).isFile()) throw new Error(`${file} is a folder, not a backup. Name the file in it, like invex-2027-01-31.dump.enc.`);
   readKey(config.backup.key);
   const app = connection();
   if (database === app.database) throw new Error(`${database} is the database Invex uses. Restore into a new, empty one, then let Invex use that.`);
@@ -96,10 +97,12 @@ async function main() {
     console.log('Restoring…');
     await restore(file, config.backup.key, ['--no-owner', '--single-transaction', '--exit-on-error', '--no-password', `--dbname=${database}`], { database });
 
-    // The run that made this file was still open in it. It also knows which time zone the older columns were written in.
+    // The run that made this file was still open in it: the backup is as old as its start, not as this copy. It also knows which
+    // time zone the older columns were written in. The folder of the backups may be another one from now on.
     const { rows: [run] } = await db.query(
-      `UPDATE invex.backup_runs SET finished_at = now(), ok = TRUE, file = $1, bytes = $2 WHERE finished_at IS NULL RETURNING time_zone`,
+      `UPDATE invex.backup_runs SET finished_at = started_at, ok = TRUE, file = $1, bytes = $2 WHERE finished_at IS NULL RETURNING time_zone`,
       [path.basename(file).slice(0, 60), fs.statSync(file).size]);
+    await db.query('UPDATE invex.backup_runs SET folder = NULL');
     if (run) await db.query(`ALTER DATABASE ${db.escapeIdentifier(database)} SET timezone TO ${db.escapeLiteral(run.time_zone)}`);
     await report(db);
     const setting = config.db.connectionString ? `end the address in DATABASE_URL with /${database}` : `set DB_NAME=${database}`;

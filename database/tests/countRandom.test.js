@@ -16,6 +16,8 @@ const dice = (seed) => {
   return { upTo, chance: (part) => next() < part, one: (list) => list[upTo(list.length)] };
 };
 const isSmall = ({ difference, expected }) => Math.abs(difference) <= 5 && Math.abs(difference) * 10 <= expected;
+/** `difference` is not more than what was approved, nor the other way. */
+const within = (difference, approved = 0) => difference * approved > 0 && Math.abs(difference) <= Math.abs(approved);
 
 /** One product at one site. `at` orders what happened: late records by the time they were made, live ones after all of those. */
 class Shelf {
@@ -28,8 +30,10 @@ class Shelf {
     for (const e of this.events) {
       if (e.type === 'move') stock += e.pieces;
       if (e.type !== 'count') continue;
-      e.expected = Math.max(stock - this.reported(e.at), Math.min(e.counted, stock));
+      e.expected = Math.max(stock - this.reported(e.at) - e.gone, Math.min(e.counted, stock));
       e.difference = e.counted - e.expected;
+      // An approval is for as many pieces as were approved: one that goes beyond that is not theirs.
+      if (!within(e.difference, e.approved)) e.approved = 0;
       if (e.waits && !e.difference) e.waits = false;
       if (!e.waits) stock += e.difference;
     }
@@ -51,6 +55,31 @@ class Shelf {
   waiting() { return this.events.find((e) => e.type === 'count' && e.waits); }
 
   drop(event) { this.events.splice(this.events.indexOf(event), 1); }
+
+  /** Reports that never left after all: refused or taken back. A count that stands goes on without them until it is looked at. */
+  withdraw(reports, by) {
+    for (const e of this.events) {
+      if (e.type === 'count' && !e.waits) for (const r of reports) if (r.at <= e.at && !(r.decided <= e.at)) e.gone += r.pieces;
+    }
+    reports.forEach((r) => this.drop(r));
+    this.settle(by);
+  }
+
+  /**
+   * The last count says how many there are now, unless one waits: if it left out what is still there, that is a difference like any other. It
+   * waits when it is large and nobody who may decide has seen it (`by`, who does this now, or who approved as many), or when there are not
+   * that many.
+   */
+  settle(by) {
+    this.play();
+    const last = this.events.findLast((e) => e.type === 'count');
+    if (this.waiting() || !last?.gone) return;
+    const { difference, approved } = last;
+    last.gone = 0;
+    const stock = this.play();
+    const seen = within(last.difference, approved) || (by === 'admin' && last.by === 'admin');
+    if (last.difference !== difference && ((!isSmall(last) && !seen) || stock < 0)) last.waits = true;
+  }
 }
 
 async function run(seed, steps) {
@@ -59,16 +88,19 @@ async function run(seed, steps) {
   const staff = { [storeA]: 'a', [storeB]: 'b' };
   const other = { [storeA]: storeB, [storeB]: storeA };
   const shelves = new Map();
+  // Late records were made two seconds apart, the last one five minutes before this started, however long it takes.
+  const first = Date.now() - (steps * 2 + 300) * 1000;
   for (const [start, lots] of [[60], [25], [0], [50, { L1: [30, GOOD], L2: [20, LATER] }], [64, { L1: [9, SOON], L2: [40, GOOD], L3: [15, LATER] }], [50, { L1: [50, GOOD] }]]) {
-    const p = await k.product(lots ?? start);
+    // The first pieces are a delivery, so that all there is came in some way.
+    const p = await k.product(lots ? {} : 0);
+    const came = Object.entries(lots ?? { none: [start] }).filter(([, [pieces]]) => pieces);
+    if (came.length) k.saved(await k.move('stock_in', came.map(([lot, [pieces, expiry]]) => [p, pieces, expiry && { lot, expiry }]), { live: false, made_at: new Date(first - 60_000).toISOString() }));
     if (lots) await k.boxes(p, 9, 'L1');
     await k.rows('INSERT INTO invex.product_stock (product_id, location_id, quantity) VALUES ($1, $2, 0)', [p, storeB]);
     shelves.set(`${p}:${storeA}`, Object.assign(new Shelf(start), { p, site: storeA, lots }));
     shelves.set(`${p}:${storeB}`, Object.assign(new Shelf(0), { p, site: storeB, lots }));
   }
   const all = [...shelves.values()];
-  // Late records were made two seconds apart, the last one five minutes before this started, however long it takes.
-  const first = Date.now() - (steps * 2 + 300) * 1000;
   let clock = 0;
   let live = 1e6;
   let queue = []; // made, and still on the device
@@ -81,6 +113,7 @@ async function run(seed, steps) {
     const [item] = data.items;
     const [stock, free, reported, waits] = [s.play(), s.free(at), s.reported(), s.waiting()];
     const r = await k.sync(kind, data, { by, site: s.site, live: isLive, ...(!isLive && { made_at: new Date(first + made * 1000).toISOString() }) });
+    s.settle(by);
     const what = `${kind} ${JSON.stringify(data)} at ${at} by ${by}, had ${stock} (free ${free}, reported ${reported}) → ${JSON.stringify(r)}`;
     const [got] = r.record?.items ?? [];
     if (kind === 'count' && waits) {
@@ -92,7 +125,7 @@ async function run(seed, steps) {
       return seen('not enough');
     }
     if (kind === 'count') {
-      const e = { type: 'count', at, counted: item.counted, id: got.count_id, waits: true };
+      const e = { type: 'count', at, counted: item.counted, id: got.count_id, waits: true, gone: 0, by };
       s.events.push(e);
       s.play();
       e.waits &&= !(free + e.difference >= 0 && (isSmall(e) || by === 'admin'));
@@ -109,7 +142,7 @@ async function run(seed, steps) {
         // One review for each lot.
         const parts = (await k.reviews(r)).filter((review) => review.kind === 'write_off');
         assert.equal(parts.reduce((sum, review) => sum + review.quantity, 0), pieces, what);
-        for (const review of parts) s.events.push({ type: 'report', at, pieces: review.quantity, review: review.id });
+        for (const review of parts) s.events.push({ type: 'report', at, pieces: review.quantity, review: review.id, kind: 'write_off', id: r.id, maker: by });
         return seen('reported');
       }
       s.events.push({ type: 'move', at, pieces: -pieces, kind, id: r.record.id });
@@ -118,47 +151,91 @@ async function run(seed, steps) {
     return seen(kind);
   };
 
-  const decide = async (s) => {
+  const decide = async (s, approve = chance(0.65)) => {
     const review = one(await k.rows(`SELECT id, kind, quantity FROM invex.stock_reviews
       WHERE product_id = $1 AND location_id = $2 AND status = 'waiting' AND kind IN ('count_difference', 'write_off') ORDER BY id`, [s.p, s.site]));
-    if (!review) return;
-    const approve = chance(0.65);
+    if (!review) return false;
     const e = review.kind === 'write_off' ? s.events.find((x) => x.review === review.id) : s.waiting();
     const left = review.kind === 'write_off' ? s.play() - e.pieces : s.free(e.at) + e.difference;
-    const r = await k.decide(review.id, { action: approve ? 'approve' : 'refuse', note: 'x' });
+    const by = one(['admin', 'admin2']);
+    const again = e.type === 'count' && (await k.rows(`SELECT details -> 'was' ->> 'approved' AS yes FROM invex.stock_reviews WHERE id = $1`, [review.id]))[0].yes;
+    const r = await k.decide(review.id, { action: approve ? 'approve' : 'refuse', note: 'x' }, by);
     // Pieces of a write-off are of one lot: that one can have fewer than the product.
-    if (r.status === 409 && approve && (left < 0 || (s.lots && review.kind === 'write_off'))) return void seen('approve refused');
+    if (r.status === 409 && approve && (left < 0 || (s.lots && review.kind === 'write_off'))) {
+      seen('approve refused');
+      return true;
+    }
     assert.equal(r.status, 200, `${approve ? 'approve' : 'refuse'} ${JSON.stringify(review)}, leaves ${left} → ${r.text}`);
     if (e.type === 'count') {
-      if (approve) e.waits = false; else s.drop(e);
-    } else {
+      if (approve) Object.assign(e, { waits: false, approved: e.difference, approver: by }); else s.drop(e);
+    } else if (approve) {
       e.decided = (live += 1);
-      if (approve) s.events.push({ type: 'move', at: e.decided, pieces: -e.pieces, kind: 'write_off' });
+      e.left = { type: 'move', at: e.decided, pieces: -e.pieces, kind: 'written off' };
+      s.events.push(e.left);
+    } else {
+      s.withdraw([e], by);
+      if (r.body.result.counts.length) seen(`refuse write_off after a count: ${r.body.result.counts.at(-1).status}`);
     }
-    seen(`${approve ? 'approve' : 'refuse'} ${review.kind}`);
+    s.settle(by);
+    seen(`${approve ? 'approve' : 'refuse'} ${review.kind}${again ? ' again' : ''}`);
+    return true;
   };
 
   const undo = async (s) => {
     s.play();
-    const e = one(s.events.filter((x) => (x.type === 'count' && !x.waits && x.difference) || ['stock_out', 'stock_in'].includes(x.kind) && x.id));
+    const e = one(s.events.filter((x) => (x.type === 'count' && !x.waits && x.difference) || ['stock_out', 'stock_in', 'write_off'].includes(x.kind) && x.id));
     if (!e) return;
     const [c] = e.type === 'count' ? await k.rows('SELECT order_id, adjustment_id FROM invex.counts WHERE id = $1', [e.id]) : [];
     const ref = !c ? e : c.order_id ? { kind: 'stock_out', id: c.order_id } : { kind: 'correction', id: c.adjustment_id };
-    const r = await k.undo('admin', ref, 'x');
-    if (r.status === 200) s.drop(e);
+    // Who reported it can take it back for five minutes, until an admin approved a part of it.
+    const own = e.type === 'report' && e.maker && e.at >= 1e6 && !s.events.some((x) => x.type === 'report' && x.id === e.id && x.left);
+    const by = own ? e.maker : one(['admin', 'admin2']);
+    const r = await k.undo(by, ref, 'x');
+    if (r.status === 200 && e.type === 'report') {
+      // All lots of that record that were not refused, with what was approved of them.
+      const reports = s.events.filter((x) => x.type === 'report' && x.id === e.id);
+      reports.forEach((x) => x.left && s.drop(x.left));
+      s.withdraw(reports, by);
+      if (r.body.data.counts.length) seen(`undo write_off after a count: ${r.body.data.counts.at(-1).status}`);
+    } else if (r.status === 200) s.drop(e);
     else assert.ok(r.status === 409 && (e.kind === 'stock_in' || e.difference > 0), `undo ${JSON.stringify(e)} → ${r.text}`); // those pieces are used
+    s.settle(by);
     seen(`undo ${e.kind ?? 'count'}${r.status === 200 ? '' : ' refused'}`);
   };
+
+  /** Pieces of an import come in like any others, while records from before it are still on their way. */
+  const bring = async (s) => {
+    const [row] = await k.rows('SELECT name, category_id FROM invex.products WHERE id = $1', [s.p]);
+    const pieces = 1 + upTo(25);
+    const send = () => k.t.call(k.token.admin, 'POST', '/import/products/commit', { rows: [{ ...row, unit_price: 1, initial_quantity: pieces, location_id: s.site, ...(s.lots && { expiry_date: GOOD }) }] });
+    let r = await send();
+    while (r.status === 429) { await new Promise((again) => { setTimeout(again, r.body.retry_after_seconds * 1000); }); r = await send(); } // more than a person imports in a minute
+    assert.equal(r.status, 201, r.text);
+    s.events.push({ type: 'move', at: (live += 1), pieces, kind: 'stock_in', id: r.body.records[0].id });
+    seen('import');
+  };
+
+  /** Everything there is came in some way: the history of the product says the same as the stock. */
+  const moved = async (s, since = '-infinity') => (await k.rows(`SELECT COALESCE(sum(quantity_change), 0)::int AS n FROM invex.stock_movements
+    WHERE product_id = $1 AND location_id = $2 AND movement_date::timestamptz > $3::timestamptz`, [s.p, s.site, since]))[0].n;
 
   const same = async () => {
     for (const s of all) {
       const stock = s.play();
       assert.ok(stock >= 0);
       await k.right(s.p, stock, s.site);
+      assert.equal(await moved(s), stock, 'the movements add up to the stock');
       const inOrder = (list) => list.sort((a, b) => a[0] - b[0]);
       const saved = (await k.counts(s.p, s.site)).filter((c) => !['refused', 'undone'].includes(c.status));
       assert.deepEqual(inOrder(saved.map((c) => [c.id, c.expected, c.difference, c.status === 'waiting'])),
         inOrder(s.events.filter((e) => e.type === 'count').map((e) => [e.id, e.expected, e.difference, e.waits])));
+      // In whose name each correction is, and that every count that waits, and no other, waits once.
+      const books = await k.rows(`SELECT c.id, COALESCE(o.user_id, a.user_id) AS user_id FROM invex.counts c LEFT JOIN invex.orders o ON o.id = c.order_id
+        LEFT JOIN invex.stock_adjustments a ON a.id = c.adjustment_id WHERE c.product_id = $1 AND c.location_id = $2 AND c.status IN ('corrected', 'approved')`, [s.p, s.site]);
+      assert.deepEqual(inOrder(books.map((c) => [c.id, c.user_id])),
+        inOrder(s.events.filter((e) => e.type === 'count' && !e.waits && e.difference).map((e) => [e.id, k.people[e.approved ? e.approver : e.by]])));
+      const open = (await k.waiting(s.p, 'count_difference')).filter((r) => saved.some((c) => c.id === r.details.count_id));
+      assert.deepEqual(open.map((r) => [r.details.count_id, r.details.difference]), s.events.filter((e) => e.type === 'count' && e.waits).map((e) => [e.id, e.difference]));
     }
   };
 
@@ -185,6 +262,7 @@ async function run(seed, steps) {
     if (roll === 0) await decide(one(all));
     else if (roll === 2) await decide(one(all.filter((s) => s.waiting())) ?? one(all));
     else if (roll === 1) await undo(one(all));
+    else if (roll === 3 && chance(0.4)) await bring(one(all));
     else {
       const rec = make();
       if (rec) queue.push({ rec, due: rec.isLive || chance(0.5) ? n : n + upTo(25) });
@@ -194,6 +272,19 @@ async function run(seed, steps) {
     for (const { rec } of due) await save(rec);
     await same();
   }
+  // Then admins decide all that waits, and what was counted last, with what moved since, is what there is. Only pieces that waited to be
+  // written off then, and were, may have been left out of that count: nobody knows how many of those were on the shelf.
+  for (const s of all) {
+    for (let n = 0; await decide(s); n += 1) assert.ok(n < 500);
+    await same();
+    const [last] = await k.rows(`SELECT counted, made_at::text FROM invex.counts WHERE product_id = $1 AND location_id = $2 AND status NOT IN ('refused', 'undone')
+      ORDER BY made_at DESC, id DESC LIMIT 1`, [s.p, s.site]);
+    if (!last) continue;
+    const [{ n: written }] = await k.rows(`SELECT COALESCE(sum(r.quantity), 0)::int AS n FROM invex.stock_reviews r JOIN invex.stock_adjustments a ON a.id = r.adjustment_id
+      WHERE r.product_id = $1 AND r.location_id = $2 AND r.status = 'approved' AND r.made_at <= $3 AND a.adjustment_date::timestamptz > $3`, [s.p, s.site, last.made_at]);
+    const over = await k.stock(s.p, s.site) - last.counted - await moved(s, last.made_at);
+    assert.ok(over >= 0 && over <= written, `the last count and what moved since: ${over} too many, ${written} were written off since`);
+  }
   return done;
 }
 
@@ -201,7 +292,7 @@ for (const seed of [1, 2, 3, 4, 5, 6]) {
   test(`a random day, seed ${seed}`, async (ctx) => {
     const done = await run(seed, 200);
     ctx.diagnostic(JSON.stringify(done));
-    for (const what of ['matched', 'corrected', 'waiting', 'approve count_difference', 'stock_out', 'stock_in', 'transfer_send', 'transfer_receive']) assert.ok(done[what], what);
+    for (const what of ['matched', 'corrected', 'waiting', 'approve count_difference', 'stock_out', 'stock_in', 'import', 'transfer_send', 'transfer_receive']) assert.ok(done[what], what);
   });
 }
 

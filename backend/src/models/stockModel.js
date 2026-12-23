@@ -16,18 +16,6 @@ const getStockByProduct = async (productId, locationId) => {
   return result.rows;
 };
 
-/** Add to a stock row, creating it the first time the product is stocked there. */
-const incrementStock = async (client, productId, locationId, qty) => {
-  await client.query(
-    `INSERT INTO invex.product_stock (product_id, location_id, quantity)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (product_id, location_id)
-     DO UPDATE SET quantity = invex.product_stock.quantity + EXCLUDED.quantity,
-                   last_updated = CURRENT_TIMESTAMP`,
-    [productId, locationId, qty]
-  );
-};
-
 /**
  * Sets what is low and what to fill up to at some sites: [{ location_id, low_level, fill_level }]. A site that never had the
  * product gets a stock row only when there is a level to keep.
@@ -90,7 +78,6 @@ const undatedLots = (client, productId) => client.query('SELECT invex.fn_undated
 module.exports = {
   syncBatches,
   getStockByProduct,
-  incrementStock,
   setLevels,
   undatedLots,
   lockStock,

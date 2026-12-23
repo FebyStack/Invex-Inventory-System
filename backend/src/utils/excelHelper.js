@@ -1,3 +1,7 @@
+const { once } = require('node:events');
+const { PassThrough } = require('node:stream');
+const { buffer } = require('node:stream/consumers');
+const { setImmediate } = require('node:timers/promises');
 const { Worker } = require('node:worker_threads');
 const ExcelJS = require('exceljs');
 const { HttpError } = require('./transaction');
@@ -14,30 +18,27 @@ const parseExcel = (file) => new Promise((resolve, reject) => {
 });
 
 /**
- * Convert an array of objects to an Excel workbook buffer
- * @param {Array} data - Array of objects
- * @param {Array} [names] - of the columns, so that a file without rows still has them
- * @returns {Promise<Buffer>} Excel file buffer
+ * An Excel file with one sheet: `rows` (any iterable of objects) under `names`. Each row is written and forgotten, and others get
+ * their turn in between: a whole workbook in memory is many times the size of its file.
  */
-const toExcel = async (data, names = data?.length ? Object.keys(data[0]) : []) => {
-  const workbook = new ExcelJS.Workbook();
-  const worksheet = workbook.addWorksheet('Data');
-
-  if (names.length > 0) {
-    const columns = names.map((key) => ({
-      header: key,
-      key: key,
-      width: 20,
-    }));
-    worksheet.columns = columns;
-
-    // Add rows
-    data.forEach((item) => {
-      worksheet.addRow(item);
-    });
+const toExcel = async (rows, names) => {
+  const out = new PassThrough();
+  const file = buffer(out);
+  const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: out, useStyles: true }); // dates need a style
+  const sheet = workbook.addWorksheet('Data');
+  sheet.columns = names.map((key) => ({ header: key, key, width: 20 }));
+  let n = 0;
+  for (const row of rows) {
+    sheet.addRow(row).commit();
+    n += 1;
+    if (n % 200 === 0) {
+      await setImmediate();
+      const [zip] = sheet.stream.pipes; // exceljs does not wait for it, and what is not packed yet piles up
+      if (zip?.writableNeedDrain) await once(zip, 'drain');
+    }
   }
-
-  return await workbook.xlsx.writeBuffer();
+  await workbook.commit();
+  return file;
 };
 
 module.exports = {

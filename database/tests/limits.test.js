@@ -66,6 +66,21 @@ test('files and reports: only a few at the same time, and the daily work goes on
   assert.equal(count(await exports, 200), 30); // the others waited for their turn
 });
 
+test('files are made one at a time: a large one takes much memory', async () => {
+  const importExport = require('../../backend/models/reportModel');
+  const { exportProducts } = importExport;
+  let now = 0; let most = 0;
+  importExport.exportProducts = async (...args) => {
+    now += 1; most = Math.max(most, now);
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    try { return await exportProducts(...args); } finally { now -= 1; }
+  };
+  try {
+    assert.equal(count(await statuses(6, (i) => t.call(i % 2 ? admin : staff, 'GET', `/export/products?format=${i % 3 ? 'csv' : 'xlsx'}`)), 200), 6);
+  } finally { importExport.exportProducts = exportProducts; }
+  assert.equal(most, 1);
+});
+
 test('one person never has all database connections, also inside a transaction', async () => {
   const as = (user_id, work) => actor.run({ user_id, device_id: null }, work);
   const half = Math.ceil(pool.options.max / 2);

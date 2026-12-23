@@ -1,12 +1,12 @@
 import { useSyncExternalStore } from 'react';
 import { toast } from '@/components/Toast';
-import { ApiError, apiFetch, apiJson, friendlyError, lastSyncAt, newSubmitKey, refreshSession } from '@/lib/api';
+import { ApiError, apiFetch, apiJson, friendlyError, lastSyncAt, newSubmitKey, refreshSession, REVIEWS_EVENT } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 import { needsHomeScreen } from '@/lib/homeScreen';
 import { isOnline } from '@/lib/online';
 import { sealPin, type Pin } from '@/lib/pin';
 import { dropPush, renewPush } from '@/lib/push';
-import { notSaved, undoneText, type SavedLater } from '@/lib/records';
+import { notSaved, undoneText, type CountAfter, type SavedLater } from '@/lib/records';
 import { can, canAtSite, getToken, getUser, isShared, LEAVING_EVENT, needsLocation, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
 import {
   addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, lockDevice, readDevice, readMark, removeUnsent, settle, StorageError, takeBatch,
@@ -510,8 +510,9 @@ export async function takeBack(id: string): Promise<Undo | 'later' | null> {
 /** `pin`: on a shared device, who undoes it. Gives the record as it is now, if this undid it. */
 export async function undoRecord({ kind, id }: Undo, { reason, pin }: { reason?: string; pin?: Pin }) {
   const who = pin && await sealPin(state.snapshot?.pin_key, pin, `undo:${kind}:${id}`, [reason]);
-  const answer = await apiJson<{ data: { saved_later: SavedLater[]; back?: string[] } }>(`/records/${kind}/${id}/undo`, { method: 'POST', body: JSON.stringify({ reason, who }) })
+  const answer = await apiJson<{ data: { saved_later: SavedLater[]; back?: string[]; counts?: CountAfter[] } }>(`/records/${kind}/${id}/undo`, { method: 'POST', body: JSON.stringify({ reason, who }) })
     .catch((e) => { if (e.code !== 'ALREADY_UNDONE') throw e; }); // the answer to an earlier try got lost, or somebody was first
+  window.dispatchEvent(new Event(REVIEWS_EVENT)); // what waited of it, or a count made since
   void syncNow();
   return answer?.data;
 }

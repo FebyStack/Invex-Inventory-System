@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS invex.counts (
     counted       INTEGER     NOT NULL CHECK (counted >= 0),
     stock         INTEGER     NOT NULL, -- below 0: more was recorded as taken before the count than Invex knew of
     reported      INTEGER     NOT NULL DEFAULT 0 CHECK (reported >= 0),
+    returned      INTEGER     NOT NULL DEFAULT 0 CHECK (returned >= 0), -- of `reported`: not written off after all, and not compared with that yet
     expected      INTEGER     GENERATED ALWAYS AS (GREATEST(stock - reported, LEAST(counted, stock))) STORED,
     difference    INTEGER     GENERATED ALWAYS AS (counted - GREATEST(stock - reported, LEAST(counted, stock))) STORED,
     as_used       BOOLEAN     NOT NULL DEFAULT FALSE,

@@ -33,8 +33,8 @@
 .cabinet-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 @media print { /* only the code, as big as a hand, on one page */
   html:has(.cabinet-code), html:has(.cabinet-code) body { height: 100vh; overflow: hidden; background: #fff !important; }
-  body:has(.cabinet-code) * { visibility: hidden; transition: none !important; }
-  .cabinet-code, .cabinet-code * { visibility: visible !important; }
+  body:has(.cabinet-code) * { visibility: hidden !important; transition: none !important; }
+  .cabinet-page .cabinet-code, .cabinet-page .cabinet-code * { visibility: visible !important; }
   .cabinet-code { position: fixed; top: 15mm; left: 15mm; width: 80mm; font-size: 24pt; }
 }
 

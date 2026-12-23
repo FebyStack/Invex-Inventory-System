@@ -14,7 +14,7 @@ const photoModel = require('../models/productPhotoModel');
 const barcodeModel = require('../models/productBarcodeModel');
 const reviewModel = require('../models/reviewModel');
 const { readBox } = require('../services/photoReadService');
-const { packSizeReview } = require('../services/records/stock');
+const { packSizeReview, movePieces, deliver } = require('../services/records/stock');
 const notificationService = require('../services/notificationService');
 
 const CODE_MESSAGE = 'The code must have 1 to 50 characters.';
@@ -157,6 +157,8 @@ exports.createProduct = async (req, res, next) => {
       await photoModel.save(client, created.id, photos, req.user.id);
 
       if (locationId) {
+        // Also at 0: the product then shows at this site, as out of stock.
+        await stockModel.lockStock(client, [created.id], [locationId]);
         // If an expiry date was provided, create an initial batch (with 0 quantity)
         // to "auto-track" that specific expiry date for this product at this location.
         const first = firstExpiry && await productModel.insertInitialBatch(client, {
@@ -165,9 +167,10 @@ exports.createProduct = async (req, res, next) => {
           sku: created.sku,
           expiry_date: firstExpiry,
         });
-        // Also at 0: the product then shows at this site, as out of stock.
-        await stockModel.incrementStock(client, created.id, locationId, initQty);
-        await stockModel.syncBatches(client, 'add', created.id, locationId, initQty, first);
+        const batch_id = first?.id ?? (created.track_expiry && initQty ? await countModel.undatedLot(client, created.id, locationId) : null);
+        const lines = [{ location_id: locationId, product_id: created.id, batch_id, quantity: initQty }];
+        await movePieces(client, lines, locationId, 1);
+        await deliver(client, req.user, 'First stock', lines, new Map([[created.id, created]]));
       }
       await saveLevels(client, created.id, levels);
 

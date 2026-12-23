@@ -19,7 +19,7 @@ const { scopeLocation } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
 const { MAX_INT, MAX_PRICE, optional, optionalId, isDate, cleanText } = require('../src/utils/input');
 const { nameKey } = require('../src/utils/strength');
-const { MAX_QUANTITY } = require('../services/records/stock');
+const { MAX_QUANTITY, deliver } = require('../services/records/stock');
 const { MAX_ROWS, isEmpty } = require('../src/utils/importLimits');
 const { manilaToday, manilaTime } = require('../services/askTime');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
@@ -185,6 +185,8 @@ function readRows({ headers, rows }) {
 // in it; `unknown` columns are not read, `note` says when its letters are a
 // guess, `warnings` need a yes in step 2 (also a row that goes to a product
 // with its name written in another way), and `file` is its fingerprint.
+// `product` of a row: the one its pieces are added to, with its stock at
+// each site, or null when it is a new one.
 // Nothing is written to the database yet.
 const importProducts = async (req, res, next) => {
   if (!req.file) {
@@ -219,8 +221,17 @@ const importProducts = async (req, res, next) => {
           : count > MAX_ROWS && tooMany(count);
   if (wrong) return res.status(400).json({ success: false, message: wrong });
   const { unknown, data } = readRows(parsed);
+  const products = await importModel.getProducts();
   const read = data.filter((r) => !r.errors.length);
-  matchRows(read, await importModel.getProducts());
+  matchRows(read, products);
+  const all = data.map((r) => ({ ...r, errors: [] })); // also what still has to be corrected
+  matchRows(all, products);
+  const stock = await importModel.getStock(all.flatMap((r) => r.product.id ?? []));
+  const closed = await countModel.hidden(req.user);
+  const known = ({ id, name, strength, unit_of_measure }) => ({
+    id, name, strength, unit_of_measure,
+    stock: Object.fromEntries(Object.entries(stock.get(id) ?? {}).map(([site, pieces]) => [site, closed.has(id) ? null : pieces])),
+  });
 
   return res.json({
     success: true,
@@ -230,14 +241,14 @@ const importProducts = async (req, res, next) => {
     note: older ? 'This file was saved in an older format. Check names with accents.' : null,
     warnings: doubtsAbout(read.filter((r) => !r.errors.length), await activityLogModel.fileImportedOn(file)),
     file,
-    data: data.map(({ product, ...r }) => r),
+    data: data.map((r, i) => ({ ...r, product: all[i].product.id ? known(all[i].product) : null })),
   });
 };
 
 // POST /api/import/products/commit
 // Step 2: takes the reviewed rows (each with location_id + category_id +
-// optional supplier_id), gives new products a code, creates them, seeds
-// initial stock, and creates an initial batch when an expiry_date is given.
+// optional supplier_id), gives new products a code, creates them, and saves
+// the pieces as deliveries (`records`), in the lot of their expiry_date.
 // `checked` are the warnings somebody said yes to: 409 CHECK_ROWS names them
 // all when there is another one.
 const commitImportedProducts = async (req, res, next) => {
@@ -298,14 +309,14 @@ const commitImportedProducts = async (req, res, next) => {
       const fresh = products.filter((p) => !p.id);
       const codes = await productModel.getNextCodes(fresh.length, client);
       fresh.forEach((p, i) => { p.sku = codes[i]; });
-      await importModel.saveRows(client, cleaned);
+      const records = await deliver(client, req.user, 'Import', await importModel.saveRows(client, cleaned), new Map(products.map((p) => [p.id, p])));
       const what = productsAndRows(products.length, cleaned.length);
       // In the same transaction: the next import of this file asks first.
       await activityLogModel.insertLog(client, {
         user_id: req.user.id, action: 'IMPORT_PRODUCTS', entity_type: 'products',
         details: { count: products.length, rows: cleaned.length, message: `Imported ${what} via file`, ...(file && { file }) },
       });
-      return what;
+      return { what, records };
     });
 
     // Trigger notification scan
@@ -313,7 +324,8 @@ const commitImportedProducts = async (req, res, next) => {
 
     return res.status(201).json({
       success: true,
-      message: `Successfully imported ${imported}.`,
+      message: `Successfully imported ${imported.what}.`,
+      records: imported.records,
       data: cleaned.map(({ product, name }) => ({ id: product.id, sku: product.sku, name })),
     });
   } catch (err) {
@@ -321,17 +333,17 @@ const commitImportedProducts = async (req, res, next) => {
   }
 };
 
-// Helper for exporting
+/** Sends `rows` (any iterable: made one by one, they never are all in memory) as a file. Without `columns` they have to be an array. */
 const sendExportFile = async (res, rows, format, filenameBase, columns) => {
-  const data = rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, v]) => [key, typeof v === 'string' ? cleanText(v) : v])));
+  const clean = (row) => Object.fromEntries(Object.entries(row).map(([key, v]) => [key, typeof v === 'string' ? cleanText(v) : v]));
   if (format === 'xlsx') {
-    const buffer = await excelHelper.toExcel(data, columns);
+    const buffer = await excelHelper.toExcel(Iterator.from(rows).map(clean), columns ?? Object.keys(rows[0] ?? {}));
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.xlsx"`);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     return res.send(buffer);
   } else {
     // Default to CSV
-    const csvStr = csvHelper.toCSV(data, columns);
+    const csvStr = `\ufeff${csvHelper.toCSV(Array.from(rows, clean), columns)}`; // the mark of UTF-8: without it Excel takes ñ for two letters
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.csv"`);
     res.setHeader('Content-Type', 'text/csv');
     return res.send(csvStr);
@@ -391,7 +403,8 @@ const exportRecords = async (req, res) => {
     throw new HttpError(400, `That is more than ${MOST_RECORDS.toLocaleString('en-US')} records. Choose a shorter period.`, { code: 'TOO_MANY_ROWS' });
   }
   const columns = Object.entries(RECORD_COLUMNS);
-  const rows = records.map((record) => recordService.show(req.user, record)).flatMap((record) => record.items.map((item) => Object.fromEntries(columns.map(([name, read]) => [name, read(record, item)]))));
+  const rows = Iterator.from(records).map((record) => recordService.show(req.user, record))
+    .flatMap((record) => record.items.map((item) => Object.fromEntries(columns.map(([name, read]) => [name, read(record, item)]))));
   const base = kind ? `records-${kind.replace('_', '-')}` : 'records';
   await sendExportFile(res, rows, format, scope.locationId ? await appendLocationToFilename(base, scope.locationId) : base, columns.map(([name]) => name));
 };
@@ -434,7 +447,7 @@ const exportTransfers = async (req, res) => {
     throw new HttpError(400, `That is more than ${MOST_TRANSFERS.toLocaleString('en-US')} transfers. Choose one site, or fewer kinds.`, { code: 'TOO_MANY_ROWS' });
   }
   const columns = Object.entries(TRANSFER_COLUMNS);
-  const rows = transfers.flatMap((t) => t.items.flatMap((item) => (item.lots?.length ? item.lots : [{}])
+  const rows = Iterator.from(transfers).flatMap((t) => t.items.flatMap((item) => (item.lots?.length ? item.lots : [{}])
     .map((lot, n) => Object.fromEntries(columns.map(([name, read]) => [name, read(t, item, lot, n)])))));
   await sendExportFile(res, rows, format, scope.locationId ? await appendLocationToFilename('transfers', scope.locationId) : 'transfers', columns.map(([name]) => name));
 };

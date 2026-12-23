@@ -140,11 +140,11 @@ const COLUMNS = ['name', 'strength', 'form', 'maker', 'sku', 'category_id', 'sup
   'unit_of_measure', 'track_expiry', 'is_controlled', 'notes', 'front_text', 'back_text'];
 const given = (data) => COLUMNS.filter((column) => data[column] !== undefined);
 
-/** Saves a new product: { id, name, sku }. A column left undefined gets the database's default. */
+/** Saves a new product: { id, name, sku, track_expiry }. A column left undefined gets the database's default. */
 const createProduct = async (client, data) => {
   const columns = given(data);
   return (await client.query(
-    `INSERT INTO invex.products (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id, name, sku`,
+    `INSERT INTO invex.products (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id, name, sku, track_expiry`,
     columns.map((column) => data[column]))).rows[0];
 };
 

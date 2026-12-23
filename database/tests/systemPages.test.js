@@ -51,6 +51,7 @@ test('a guide says nothing about what somebody cannot do', () => {
   assert.match(said('super_admin'), /backup/i);
   assert.doesNotMatch(said('super_admin'), /Press \+|Restock/);
   assert.match(said('admin'), /To review/);
+  assert.doesNotMatch(said('admin'), /Until you decide, the stock stays as it is/); // not true for "Not enough"
   assert.doesNotMatch(said('admin'), /System|Back up now/);
   assert.doesNotMatch(said('staff'), /To review|Cabinet links|System/);
   assert.match(said('staff', true), /your PIN/);

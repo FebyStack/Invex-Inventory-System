@@ -574,24 +574,27 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   - **A count is blind, not secret:** people who count see no finished stock figure of a product that is still to be counted, and no
     number that gives it in one step. `countBlind.test.js` walks every route; a new field of a record, refusal or review is hidden until
     `countModel.js` names it. Adding up movements stays possible.
-  - **What changes the stock of an earlier moment** (late records, undo, decisions) goes through `countService.around()`, or a later count is
-    applied twice.
+  - **What changes the stock of an earlier moment** (late records, undo, decisions, also refusing a write-off) goes through
+    `countService.around()`, or a later count is applied twice, or is right about pieces that never left and nobody is told.
+  - **Pieces come in only with a movement.** Also those of an import and the first stock of a new product (`deliver` in `records/stock.js`).
   - 026 is **not applied on Supabase**. It goes first, then the code: the older code works with it. After 025, by whoever owns the
     database: `psql -v ON_ERROR_STOP=1 -d "<connection string>" -f database/migrations/026_counts.sql`. When one of 021 to 025 runs
     again later, 026 has to run again after it.
   - **The app half** (branch `clinic-8-app`): Count in the + sheet (`/scan/count/:product?`), the Counts page (today's list from the
     snapshot, history from the server), Lots instead of Batches with the expired ones and the write-off totals, both kinds of count reviews,
-    the dashboard card, "Products to count each day" on Sites. The Adjustments and Reason codes pages are gone; `/adjustments` and
-    `/batches` lead to Counts and Lots. The rules are in `frontend/src/lib/counts.ts`. A product to be counted has no number for who may count
+    the dashboard card, "Products to count each day" on Sites. The Adjustments and Reason codes pages are gone; `/adjustments`, `/reason-codes`
+    and `/batches` lead to Counts and Lots. The rules are in `frontend/src/lib/counts.ts`. A product to be counted has no number for who may count
     it: the server sends `null`, the device stores `null` (`isCounted`), pages show "Count it first" (`CountFirst.tsx`); never turn that
-    `null` into 0. A count is saved through `useSaveList.ts` like every list. Device database version 5.
+    `null` into 0. A count is saved through `useSaveList.ts` like every list. Device database version 5. What becomes of a
+    count after a refusal or an undo (`counts` in the answers) is said by `countsText` in `lib/records.ts`; what an import does with
+    each row by `whatHappens` in `lib/importRows.ts`. No + button on pages with a camera or a Save bar (`OWN_BUTTONS` in `AppLayout.tsx`).
 - Clinic 9 of 11 (branch `clinic-9-system-exports-backups`, migration `027_system_health.sql`), the server half: `GET /api/system/health` for the super admin (hourly messages, push, photo readings,
   wrong sign-ins, errors, database size, what waits, backups, devices that did not sync for a day; one block that fails leaves
   the others), wrong sign-ins and server errors noted without any value (`eventModel.js`, `describeError.js`), unlocking a PIN,
   `users.guide_seen_at`, `GET /api/export/records` and `/export/transfers` (what a person may not know yet is empty there too: both go through
   `show` of their service), `GET /api/reports/site-comparison`, names for every log action (`actionNames.js`). Nightly backup at 02:00 (`backupService.js`): `pg_dump` of the schema, AES-256-GCM, read back, 30 days;
   `BACKUP_KEY` and `BACKUP_DIR` on the clinic's server, `BACKUP_HOUR=off` on every other. `scripts/restore-backup.js` puts one into
-  an empty database; README has the steps. Losing `BACKUP_KEY` loses the backups. 027 is **not applied on Supabase**; it goes
+  an empty database; README has the steps. Losing `BACKUP_KEY` loses the backups. 027 got the columns `stopped` and `folder` of `backup_runs` before it went anywhere: a test database made with the first form has to be made again. `pnpm start` keeps node's memory for short-lived objects small (`--max-semi-space-size=8`): large exports need half as much. 027 is **not applied on Supabase**; it goes
   before the code, after 026, by whoever owns the database: `psql -v ON_ERROR_STOP=1 -d "<connection string>" -f
   database/migrations/027_system_health.sql`. When 023, 024 or 025 runs again later, 027 has to run again after it. A new migration goes on
   top of `MIGRATIONS` in `systemModel.js` (a test says so).

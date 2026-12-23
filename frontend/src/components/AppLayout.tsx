@@ -72,6 +72,9 @@ const navGroups = (phone: boolean): { label?: string; items: NavItem[] }[] => [
 /** All there is on a shared device; the server refuses the rest there. */
 const SHARED_LINKS = ['/today', '/stock', '/restock', '/scan/out', '/scan/in', '/counts', '/transfers', '/records'];
 
+/** Pages with a camera or a Save bar where the + would be: no + there. */
+const OWN_BUTTONS = /^\/(scan\/|transfers\/new$|products\/(new|\d+\/edit)$)/;
+
 export default function AppLayout() {
   const user = getUser();
   const shared = isShared();
@@ -101,6 +104,13 @@ export default function AppLayout() {
   useEffect(() => { window.addEventListener(TRANSFERS_EVENT, recountTransfers); return () => window.removeEventListener(TRANSFERS_EVENT, recountTransfers); }, [recountTransfers]);
   const badges: Record<string, [n: number | null, what: string]> = { '/transfers': [transfers.data, 'to do'], '/reviews': [reviews.data, 'waiting'], '/restock': [restock.toOrder, 'to order'] };
   const menuRef = useRef<HTMLDivElement>(null);
+  const account = useRef<HTMLButtonElement>(null);
+  const openMenu = useRef<HTMLButtonElement>(null);
+  /** A dialog gives the focus back to what had it, and the menu it was opened from is gone by then; on a phone the sidebar too. */
+  function openGuide() {
+    (openMenu.current?.getClientRects().length ? openMenu : account).current?.focus();
+    setMenuOpen(false); setMobileOpen(false); setGuide(true);
+  }
   const groups = navGroups(phone).map((g) => ({ ...g, items: g.items.filter(([, to, , needs]) => (!needs || can(needs)) && (!shared || SHARED_LINKS.includes(to))) })).filter((g) => g.items.length);
   const links = groups.flatMap((g) => g.items);
   const barLink = (to: string): BarLink => { const [label, , icon] = links.find((l) => l[1] === to)!; return { to, label, icon: <Icon>{icons[icon]}</Icon> }; };
@@ -144,7 +154,7 @@ export default function AppLayout() {
     <>
     <div className="min-h-screen flex" inert={noLocation}>
       <div className="mobile-topbar">
-        {!phone && <button className="mobile-menu-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
+        {!phone && <button ref={openMenu} className="mobile-menu-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>}
         <div className="mobile-brand"><img draggable={false} src="/icons/icon-192.png" alt="Invex" /><span aria-hidden="true">Invex</span></div>
@@ -173,7 +183,7 @@ export default function AppLayout() {
           {menuOpen && (
             <div className="user-menu" role="menu" aria-label="Account">
               {!shared && <NavLink to="/profile" role="menuitem" className="user-menu-item" onClick={() => setMobileOpen(false)}><Icon>{icons.profile}</Icon><span>Profile</span></NavLink>}
-              <button role="menuitem" className="user-menu-item" onClick={() => { setMenuOpen(false); setMobileOpen(false); setGuide(true); }}><Icon>{icons.guide}</Icon><span>Guide</span></button>
+              <button role="menuitem" className="user-menu-item" onClick={openGuide}><Icon>{icons.guide}</Icon><span>Guide</span></button>
               <button role="menuitem" className="user-menu-item" onClick={() => setThemeState(theme === 'dark' ? 'light' : 'dark')}>
                 <Icon>{theme === 'dark' ? icons.sun : icons.moon}</Icon><span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
               </button>
@@ -184,7 +194,7 @@ export default function AppLayout() {
               </>}
             </div>
           )}
-          <button className="user-profile-card" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={`Menu for ${name}`} onClick={() => setMenuOpen((o) => !o)}>
+          <button ref={account} className="user-profile-card" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={`Menu for ${name}`} onClick={() => setMenuOpen((o) => !o)}>
             <div className="user-avatar" aria-hidden="true">{initials}</div>
             <div className="user-info"><div className="user-name">{name}</div><div className="user-role">{shared ? user?.location_name : roleLabel(user?.role)}</div></div>
             <svg className="user-chevron" viewBox="0 0 24 24" aria-hidden="true">{icons.chevrons}</svg>
@@ -200,9 +210,9 @@ export default function AppLayout() {
     {noLocation && !signingOut && <NoLocationDialog onSignOut={() => setSigningOut(true)} />}
     {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}
     {!noLocation && phone && <BottomBar start={barLink(can('stock.move') ? '/today' : '/dashboard')} stock={barLink('/stock')} last={shared ? barLink('/records') : undefined}
-      waiting={(transfers.data ?? 0) + (reviews.data ?? 0)} menuOpen={mobileOpen} onMenu={() => setMobileOpen(true)} />}
+      waiting={(transfers.data ?? 0) + (reviews.data ?? 0)} menuOpen={mobileOpen} menuButton={openMenu} onMenu={() => setMobileOpen(true)} />}
     {!noLocation && phone && pathname.startsWith('/scan/') && <ModeBar />}
-    {!noLocation && !phone && can('stock.move') && !pathname.startsWith('/scan/') && pathname !== '/transfers/new' && <PlusButton />}
+    {!noLocation && !phone && can('stock.move') && !OWN_BUTTONS.test(pathname) && <PlusButton />}
     <UpdateBar />
     </>
   );

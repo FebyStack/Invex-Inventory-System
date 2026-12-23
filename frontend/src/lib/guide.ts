@@ -46,7 +46,7 @@ const ADMIN: GuideCard[] = [
   plus('A mistake? Press Undo in Records, on any record.'),
   { title: 'To review waits for you', lines: [
     'Write-offs, counts that are far off, and records that Invex could not save. The number in the menu says how many.',
-    'Until you decide, the stock stays as it is.',
+    'Those change nothing until you decide. With "Not enough", "Expired lot" and the like the stock has changed already: look what happened, and correct it with a count.',
     'Missing pieces of a transfer are on the Transfers page. Open the transfer and say what became of them.',
   ] },
   { title: 'Restock and orders', lines: [

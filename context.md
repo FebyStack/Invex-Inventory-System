@@ -36,7 +36,7 @@ did what.
 2. `authenticate` reads the session, the person, their role and their site from the database on every request, so a
    change works at once. `req.user` has `id, username, role, location_id, capabilities`.
    Then `backend/middleware/limits.js`: how often one person or shared device may ask for what costs much, and how many
-   reports and files are made at the same time. 429 `TOO_MANY_REQUESTS` with `retry_after_seconds`; the app sends waiting
+   reports are made at the same time; exports one by one, because of their memory. 429 `TOO_MANY_REQUESTS` with `retry_after_seconds`; the app sends waiting
    records again by itself. One person also gets at most half of the database connections (`takeShare` in `db.js`).
 3. `requireCan('<capability>')` on the route: 403 `NOT_ALLOWED`.
 4. The controller validates, then `scopeLocation(req, res, id)` holds staff to their own site: 403
@@ -219,8 +219,10 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **A transfer made offline** is saved as far as it can be; what no longer fits (received or cancelled meanwhile, the same person) is held for
   an admin. More counted than sent is not added to the stock: review `transfer_difference`.
 - **Stock in of a product that is on its way** asks first (409 `TRANSFER_ON_WAY`, or `comingWith` from the list on the device); a separate delivery gets a review, and refusing that undoes it.
-- **The stock changes in no other way** than stock in, stock out, a transfer, a count, an approved write-off, or the undo of one of them. A new
-  product and an import bring first pieces. `counts.test.js` tries every old address.
+- **The stock changes in no other way** than stock in, stock out, a transfer, a count, an approved write-off, or the undo of one of them. The first
+  pieces of a new product and those of an import are stock in too (`deliver` in `backend/services/records/stock.js`: one order for each site,
+  note "First stock" or "Import"), so stock is always the sum of its movements. Only pieces from
+  before 026 can be without one. `counts.test.js` tries every old address.
 - **A count** (`services/records/count.js`, `services/countService.js`) is a record like stock in. It is compared with the stock at the moment it was
   made: pieces that are reported damaged or expired and wait for an admin may be in it or not. Up to 5 pieces and up to 10% off is corrected at
   once, more waits (`count_difference`), and approving applies the difference, so what moved since stays. Missing pieces come off the lots that
@@ -228,6 +230,12 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what
   was counted, and an admin gets a `count_changed`. `countRandom.test.js` plays random days against a model of its own.
+- **A count that left out pieces of a waiting write-off** believed that they go. When that write-off is refused or taken back, they are noted in
+  `counts.returned`, and the last count that stands is compared again (`settle` in `countService.js`): a small difference, one that is
+  no larger than an admin approved, or a count of the admin who ends the write-off, is corrected at once; any other waits
+  (`count_difference`). A correction is never larger under the name of who approved it than what they approved, and once an admin approved a count, only who may undo
+  the records of others undoes its correction. The answer names it in `counts`. Earlier counts keep the
+  note, and are looked at when the ones after them are refused or undone.
 - **A count is blind.** Five products a day per site (chosen once, `countModel.today`), and until one is counted, staff and shared devices see
   `null` for how many there are: no finished stock figure, and no number that gives it in one step (what a stock out was short of). `countModel.told`
   lists what an answer may keep; a new field is hidden until it is named there. A new route that shows stock uses `open_counts`, and one that
@@ -260,7 +268,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Push** names no site: the message is read on a locked screen. It (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address
   or a key. A message has a number and a link, never a product.
 - **Backups** (`backend/services/backupService.js`, looked at every minute): from `BACKUP_HOUR` on, whoever inserts the night's row in
-  `backup_runs` makes it; one runs at a time. `pg_dump` is encrypted on its way to the disk and read back before it counts. A
+  `backup_runs` makes it; one runs at a time. Who makes it holds a database lock on a connection of its own: an open row without
+  that lock is of a server that stopped, whoever looks next closes it (`stopped`), and that night is free again. `pg_dump` is encrypted on its way to the disk and read back before it counts. A
   failure is a row and an alert to the super admin, never a crash. `scripts/restore-backup.js` writes only to an empty database that
   is not the app's. A new migration goes on top of `MIGRATIONS` in `systemModel.js`.
 - **What is noted about trouble** (`backend/models/eventModel.js`, `describeError.js`) holds no password, PIN, token, photo, request

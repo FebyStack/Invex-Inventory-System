@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { friendlyError } from '@/lib/api';
 import { count, tryAgain, useSync } from '@/lib/offline/sync';
 import { isOnline } from '@/lib/online';
@@ -43,6 +43,7 @@ import TodayPage from '@/pages/TodayPage';
 import CabinetLinksPage from '@/pages/CabinetLinksPage';
 
 export default function App() {
+  const { search } = useLocation();
   const { phase, waiting } = useSync(); // lib/offline/sync.ts opens the app: with the server, or from the device
   const phone = usePhone();
   if (phase === 'opening') return <div className="boot-screen" role="status"><img src="/icons/icon-192.png" alt="" width="40" height="40" /><span className="sr-only">Loading Invex…</span></div>;
@@ -79,8 +80,9 @@ export default function App() {
           <Route element={<ProtectedRoute capability="stock.count" />}><Route path="scan/count/:product?" element={<CountPage />} /></Route>
           <Route path="stock/out" element={<Navigate to="/scan/out" replace />} />
           <Route path="stock/in" element={<Navigate to="/scan/in" replace />} />
-          <Route path="adjustments" element={<Navigate to="/counts" replace />} />
-          <Route path="batches" element={<Navigate to="/lots" replace />} />
+          <Route path="adjustments/*" element={<Navigate to="/counts" replace />} />
+          <Route path="reason-codes/*" element={<Navigate to="/counts" replace />} />
+          <Route path="batches" element={<Navigate to={{ pathname: '/lots', search }} replace />} />
           <Route path="orders" element={<Navigate to="/records" replace />} />
           <Route path="products/:id" element={<ProductPage />} />
           <Route element={<OnlinePage />}>

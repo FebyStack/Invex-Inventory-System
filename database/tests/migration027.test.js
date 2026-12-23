@@ -56,6 +56,10 @@ test('one backup at a time, and one a night', async () => {
   await end();
   await start(null);
   await end();
+  // One that a stopping server cut off leaves the night free.
+  await db.query(`UPDATE invex.backup_runs SET stopped = TRUE, ok = FALSE WHERE day = '2026-01-01' AND set_up`);
+  await start('2026-01-01');
+  await end();
   await assert.rejects(db.query('INSERT INTO invex.backup_runs (finished_at) VALUES (now())'), /check/, 'a finished one went well or not');
 });
 

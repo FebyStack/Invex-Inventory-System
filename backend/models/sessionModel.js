@@ -2,6 +2,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const { pool } = require('../src/config/db');
 const { capabilitiesOf } = require('../src/utils/capabilities');
 const { deviceLabel } = require('../src/utils/deviceLabel');
+const { withTransaction } = require('../src/utils/transaction');
 
 // One row per browser that is signed in (migration 019), as a person or as a shared device (022). The browser's cookie
 // holds a random token; only its sha256 is stored.
@@ -26,8 +27,8 @@ const toDevice = ({ device_id, device_name, location_id, location_name }) => ({
 });
 
 /** The open session where `condition` holds for $1: { id, user }, or null. */
-async function find(condition, value) {
-  const { rows: [row] } = await pool.query(
+async function find(condition, value, db = pool) {
+  const { rows: [row] } = await db.query(
     `SELECT s.id AS session_id, u.id, u.username, u.full_name, u.email, u.role, u.pin_hash IS NOT NULL AS has_pin,
             d.id AS device_id, d.name AS device_name, l.id AS location_id, l.name AS location_name ${FROM} AND ${condition}`, [value]);
   return row ? { id: row.session_id, user: row.device_id ? toDevice(row) : toUser(row) } : null;
@@ -43,19 +44,30 @@ async function create({ userId = null, deviceId = null }, userAgent, db = pool) 
   return { id, token };
 }
 
+/**
+ * Opens a session for the person whose password was just checked: { id, token, user }, with the role and site of this
+ * moment. Null when the password or the account changed since `user` was read. The row stays locked meanwhile, so a change
+ * at the same moment either comes first or finds this session and ends it.
+ */
+const signIn = (user, userAgent) => withTransaction(async (client) => {
+  const { rowCount } = await client.query(
+    'SELECT 1 FROM invex.users WHERE id = $1 AND password = $2 AND is_deleted = FALSE AND disabled_at IS NULL FOR SHARE', [user.id, user.password]);
+  if (!rowCount) return null;
+  const session = await create({ userId: user.id }, userAgent, client);
+  return { ...session, user: (await find('s.id = $1', session.id, client)).user };
+});
+
 /** The person or shared device behind session `id`, or null when it ended, expired, or they may not use it any more. */
 const findUser = async (id) => (await find('s.id = $1', id))?.user ?? null;
 
 /** The session behind a cookie token: { id, user }, or null as above. */
 const findByToken = (token) => find('s.token_hash = $1', hash(token));
 
-/** The same, marked as used now. */
+/** The same, marked as used now. It is read last, so what comes back is what holds at this moment. */
 async function use(token) {
+  await pool.query(`UPDATE invex.sessions s SET last_used_at = now() WHERE s.token_hash = $1 AND ${OPEN}`, [hash(token)]);
   const session = await findByToken(token);
-  if (session) {
-    await pool.query('UPDATE invex.sessions SET last_used_at = now() WHERE id = $1', [session.id]);
-    await seen(session.user.device?.id);
-  }
+  await seen(session?.user.device?.id);
   return session;
 }
 const seen = async (deviceId) => deviceId && pool.query('UPDATE invex.devices SET last_seen_at = now() WHERE id = $1', [deviceId]);
@@ -113,4 +125,4 @@ async function endByToken(token) {
   return rows[0];
 }
 
-module.exports = { FROM, toUser, create, findUser, findByToken, use, whyClosed, synced, list, end, endDevice, endByToken };
+module.exports = { FROM, create, signIn, findUser, findByToken, use, whyClosed, synced, list, end, endDevice, endByToken };

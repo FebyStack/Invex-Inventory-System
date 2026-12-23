@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import { ApiError, apiJson, newSubmitKey } from '@/lib/api';
+import { changed } from '@/lib/changed';
 import { codeKey, codeText, productNumber, readCodes } from '@/lib/barcode';
 import { fullName } from '@/lib/format';
 import { clearFieldErrors, fieldError } from '@/lib/formErrors';
@@ -97,6 +98,11 @@ const startForm = (product: ProductDetails | null, refs: Refs): Form => ({
   levels: product ? product.levels.map((l) => ({ site: { id: l.location_id, name: l.location_name }, low: String(l.low_level), fill: String(l.fill_level) }))
     : refs.sites.map((site) => ({ site, low: '', fill: '' })),
   photos: {}, texts: {}, read: [], strengthChecked: false,
+});
+
+/** What the server gets of the plain fields. */
+const fieldsOf = ({ values: { sku: _sku, category_id, supplier_id, unit_price, ...rest }, track, controlled }: Form) => ({
+  ...rest, category_id: Number(category_id), supplier_id: Number(supplier_id) || null, unit_price: Number(unit_price), track_expiry: track, is_controlled: controlled,
 });
 
 function ProductForm({ product, refs }: { product: ProductDetails | null; refs: Refs }) {
@@ -243,13 +249,10 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
         const photo = photos[side];
         if (photo) images[side] = { image: await toBase64(photo.image), thumb: await toBase64(photo.thumb) };
       }
-      const { sku, ...rest } = values;
       const body = JSON.stringify({
-        ...rest, ...(!product && sku.trim() && { sku: sku.trim() }),
-        category_id: Number(values.category_id), supplier_id: Number(values.supplier_id) || null,
-        unit_price: Number(values.unit_price),
+        ...changed(fieldsOf(form), product && fieldsOf(start)), ...(!product && values.sku.trim() && { sku: values.sku.trim() }),
         levels: form.levels.filter((l) => !start.levels.includes(l)).map((l) => ({ location_id: l.site.id, low_level: Number(l.low), fill_level: Number(l.fill) })),
-        track_expiry: form.track, is_controlled: form.controlled, photos: images,
+        photos: images,
         ...(photos.front && { front_text: form.texts.front ?? null }), ...(photos.back && { back_text: form.texts.back ?? null }),
         ...(all !== start.codes && { barcodes: all.map(({ code, pack, savedPack }) => ({ code, ...(pack !== savedPack && { pack_size: Number(pack) || null }) })) }),
       });

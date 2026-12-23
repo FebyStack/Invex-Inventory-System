@@ -66,6 +66,7 @@ function details(raw: unknown, action: string): ReactNode {
     case 'CREATE_USER': return <>Created new user account: {b('username')} with role {b('role', 'staff')}.</>;
     case 'UPDATE_USER': return <>Updated account details for {b('username')}.</>;
     case 'DELETE_USER': return 'Deactivated user account.';
+    case 'RESET_PASSWORD': return <>New password for {b('username')}, set on the server itself.</>;
     case 'CHANGE_PASSWORD': return 'Successfully changed account password.';
     case 'REGISTER': return <>New user account registered: {b('username')}.</>;
     case 'SECURITY_VIOLATION': return <span style={{ color: 'var(--danger)' }}>Security alert: {v('message', 'Suspicious activity detected')}.</span>;

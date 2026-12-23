@@ -29,7 +29,8 @@ export type Snapshot = {
   site: Site; products: StockProduct[]; restock_orders: RestockOrder[]; labels: StockLabel[]; sites: Site[];
   people?: Person[]; pin_key?: string; etag: string | null;
 };
-export type Person = { id: number; full_name: string };
+/** `username` only when somebody else on the list has the same name. */
+export type Person = { id: number; full_name: string; username?: string };
 
 export type OfflineRecord = { id: string; kind: string; location_id: number; made_at: string; v: number; data: any; who?: Who };
 export type Entry = {

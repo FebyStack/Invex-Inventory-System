@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
+import { changed } from '@/lib/changed';
 import { useLoad } from '@/lib/useLoad';
 import { can } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -328,7 +329,7 @@ export default function LocationsPage() {
         {editing && <HoursDialog site={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast('Opening hours saved'); reload(); }} />}
         {deleting && (
           <ConfirmDialog title="Delete site?" danger confirmLabel="Delete"
-            text={<>Delete <strong>{deleting.name}</strong>? Only a site with no stock left can be deleted.</>}
+            text={<>Delete <strong>{deleting.name}</strong>? This works only when nobody and nothing belongs to it any more: no accounts, shared iPads, stock, open orders or records to review.</>}
             onConfirm={async () => { await apiJson(`/locations/${deleting.id}`, { method: 'DELETE' }); toast(`Site “${deleting.name}” deleted`); select('all'); reload(); }}
             onClose={() => setDeleting(null)} />
         )}
@@ -357,9 +358,11 @@ function HoursDialog({ site, onClose, onSaved }: { site: Hours; onClose: () => v
   const [saving, setSaving] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault();
+    const body = changed({ open_time: open, close_time: close }, site);
+    if (!Object.keys(body).length) return onClose();
     setSaving(true); setError('');
     try {
-      await apiJson(`/locations/${site.id}`, { method: 'PUT', body: JSON.stringify({ open_time: open, close_time: close }) });
+      await apiJson(`/locations/${site.id}`, { method: 'PUT', body: JSON.stringify(body) });
       onSaved();
     } catch (err: any) { setError(err.message); setSaving(false); }
   }

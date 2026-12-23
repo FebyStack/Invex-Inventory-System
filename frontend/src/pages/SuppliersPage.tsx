@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
+import { changed } from '@/lib/changed';
 import { useLoad } from '@/lib/useLoad';
 import { can } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -145,9 +146,11 @@ function SupplierDialog({ supplier, onClose, onSaved }: { supplier: Supplier | n
     e.preventDefault();
     const payload = Object.fromEntries(FIELDS.map((k) => [k, f[k].trim() || null]));
     if (!payload.name) return;
+    const body = changed(payload, supplier && Object.fromEntries(FIELDS.map((k) => [k, supplier[k] || null])));
+    if (!Object.keys(body).length) return onClose();
     setSaving(true); setError('');
     try {
-      await apiJson(supplier ? `/suppliers/${supplier.id}` : '/suppliers', { method: supplier ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      await apiJson(supplier ? `/suppliers/${supplier.id}` : '/suppliers', { method: supplier ? 'PUT' : 'POST', body: JSON.stringify(body) });
       toast(`Supplier “${payload.name}” ${supplier ? 'updated' : 'added'}`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save supplier.'); setSaving(false); }

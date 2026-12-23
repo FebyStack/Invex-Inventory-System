@@ -329,15 +329,15 @@ req('Clean-up', 'Delete product', 'DELETE', '/products/{{productId}}', 200)
 req('Clean-up', 'Delete reason code', 'DELETE', '/reason-codes/{{reasonCodeId}}', 200, token=BOSS)
 req('Clean-up', 'Delete supplier', 'DELETE', '/suppliers/{{supplierId}}', 200)
 req('Clean-up', 'Delete category (409 while products still use it)', 'DELETE', '/categories/{{categoryId}}', [200, 409])
-req('Clean-up', 'Delete site B (409 while it holds stock)', 'DELETE', '/locations/{{locationId2}}', [200, 409],
-    token=BOSS)
-req('Clean-up', 'Delete site A (409 while it holds stock)', 'DELETE', '/locations/{{locationId}}', [200, 409],
-    token=BOSS)
 req('Clean-up', 'Sign an account out everywhere', 'DELETE', '/users/{{staffUserId}}/sessions', 200)
 req('Clean-up', 'Get me – signed-out staff token (401)', 'GET', '/auth/me', 401, token='staffToken')
 req('Clean-up', 'Disable the staff account', 'PUT', '/users/{{staffUserId}}', 200, {'disabled': True})
 req('Clean-up', 'Login – disabled account (403)', 'POST', '/auth/login', 403,
     {'username': f'pm_staff_{RUN}', 'password': '{{staffPasswordNew}}'}, token=None)
+req('Clean-up', 'Delete site B (409 while something still belongs to it)', 'DELETE', '/locations/{{locationId2}}', [200, 409],
+    token=BOSS)
+req('Clean-up', 'Delete site A (409 while something still belongs to it)', 'DELETE', '/locations/{{locationId}}', [200, 409],
+    token=BOSS)
 req('Clean-up', 'Disable the admin account', 'PUT', '/users/{{adminUserId}}', 200, {'disabled': True}, token=BOSS)
 req('Auth', 'Log out', 'POST', '/auth/logout', 200, token=None)
 

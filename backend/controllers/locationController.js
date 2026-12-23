@@ -3,7 +3,7 @@ const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
 const { checkText } = require('../src/utils/input');
-const { HttpError } = require('../src/utils/transaction');
+const { HttpError, withTransaction } = require('../src/utils/transaction');
 
 const LIMITS = { name: 100, code: 20, address_line: 255, barangay: 100, city: 100, province: 100, postal_code: 10, color: 7 };
 
@@ -180,27 +180,29 @@ exports.getInventoryMatrix = async (req, res, next) => {
   }
 };
 
+// What keeps a site from being deleted, as locationModel.countInUse names it: the words for one and for more, and what to do.
+const IN_USE = {
+  accounts: ['account', 'accounts', 'Move or disable the accounts on the Accounts page.'],
+  devices: ['shared iPad', 'shared iPads', 'Remove the shared iPads on the Shared iPads page.'],
+  products: ['product in stock', 'products in stock', 'Ask an admin to transfer the stock or adjust it to 0.'],
+  orders: ['open order', 'open orders', 'Ask an admin to cancel the open orders on the Restock page.'],
+  reviews: ['record to review', 'records to review', 'Ask an admin to decide the records on the To review page.'],
+};
+
 exports.deleteLocation = async (req, res, next) => {
   try {
-    // Block deletion when products still hold stock at this location.
-    // Stock has to be moved out (transfer) or zeroed (adjustment) before
-    // the location can be retired.
     const id = siteId(req.params.id);
-    const productsHere = await locationModel.countProductsAtLocation(id);
-    if (productsHere > 0) {
-      return res.status(409).json({
-        success: false,
-        message: `Cannot delete: ${productsHere} product${productsHere === 1 ? '' : 's'} still hold stock at this site. Transfer or adjust the stock to zero first.`,
-      });
-    }
-
-    const deleted = await locationModel.softDeleteLocation(id);
-
-    if (!deleted) {
-      return res.status(404).json({ success: false, message: 'Site not found.' });
-    }
-
-    void logActivity(req.user.id, 'DELETE_LOCATION', 'locations', deleted.id, null, deleted.id);
+    await withTransaction(async (client) => {
+      const counts = await locationModel.countInUse(client, id);
+      if (!counts) throw new HttpError(404, 'Site not found.');
+      const left = Object.keys(IN_USE).filter((what) => counts[what]);
+      if (left.length) {
+        const there = left.map((what) => `${counts[what]} ${IN_USE[what][counts[what] === 1 ? 0 : 1]}`).join(', ');
+        throw new HttpError(409, `This site is still in use: ${there}. ${left.map((what) => IN_USE[what][2]).join(' ')}`, { code: 'SITE_IN_USE', ...counts });
+      }
+      await locationModel.softDeleteLocation(client, id);
+    });
+    void logActivity(req.user.id, 'DELETE_LOCATION', 'locations', id, null, id);
 
     return res.json({ success: true, message: 'Site deleted successfully.' });
   } catch (err) {

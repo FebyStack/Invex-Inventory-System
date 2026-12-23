@@ -101,21 +101,21 @@ exports.login = async (req, res) => {
   }
 
   const user = await userModel.findForSignIn(typed);
-  if (!(await tryPassword(req, res, user, typed, password))) {
+  const matches = await tryPassword(req, res, user, typed, password);
+  const session = matches && await sessionModel.signIn(user, req.get('user-agent'));
+  if (!session) {
+    if (matches && (await userModel.getUserById(user.id))?.disabled_at) {
+      return res.status(403).json({ success: false, code: 'ACCOUNT_DISABLED', message: 'This account is disabled. Ask an admin.' });
+    }
     return res.status(401).json({ success: false, code: 'INVALID_LOGIN', message: 'Wrong username or password.' });
   }
-  if (user.disabled_at) {
-    return res.status(403).json({ success: false, code: 'ACCOUNT_DISABLED', message: 'This account is disabled. Ask an admin.' });
-  }
-
-  const session = await sessionModel.create({ userId: user.id }, req.get('user-agent'));
-  setSession(req, res, session.token, user);
+  setSession(req, res, session.token, session.user);
   void logActivity(user.id, 'LOGIN', 'users', user.id, {
     username: user.username,
     full_name: user.full_name,
     message: 'User logged in successfully.',
   });
-  return res.json(signedIn({ id: session.id, user: sessionModel.toUser(user) }));
+  return res.json(signedIn(session));
 };
 
 /** POST /api/auth/refresh: a new access token for the session in the cookie. The cookie stays: tabs share it. */
@@ -171,8 +171,10 @@ exports.changePassword = async (req, res) => {
   }
 
   // Kept in both modes, so switching modes never strands a user. The person's other devices are signed out.
+  const hashed = await userModel.hashPassword(new_password);
   const ended = await withTransaction(async (client) => {
-    await userModel.updateUser(client, user.id, { password: new_password });
+    await userModel.updateUser(client, user.id, { password: hashed });
+    await signInTryModel.forget(client, user.id);
     return sessionModel.end(user.id, { exceptId: req.sessionId }, client);
   });
   realtimeService.closeSessions(ended);

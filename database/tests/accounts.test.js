@@ -97,3 +97,79 @@ test('bad details are refused with a reason', async () => {
   assert.equal((await update(admin, 'abc', {})).status, 404);
   assert.equal((await t.db.query(`SELECT 1 FROM invex.users WHERE username = 'nurse2'`)).rowCount, 0);
 });
+
+// ---- two people change one account at the same moment ----
+
+const SET = 'UPDATE invex.users SET role = $2, location_id = $3 WHERE id = $1';
+
+test('an edit leaves alone what it does not name, also when somebody else changes that at the same moment', async () => {
+  const id = await addUser(t.db, 'busy', 'staff', t.ids.storeA);
+  const now = async () => { const u = await row(id); return [u.full_name, u.role, u.location_id]; };
+  const details = { full_name: 'Busy Person', password: PASSWORD };
+
+  assert.equal((await t.during(SET, [id, 'staff', t.ids.storeB], () => update(admin, id, details))).status, 200);
+  assert.deepEqual(await now(), ['Busy Person', 'staff', t.ids.storeB]); // moved meanwhile, and stays there
+  const moved = await t.during(SET, [id, 'admin', null], () => update(boss, id, { full_name: 'Busy Boss' }));
+  assert.deepEqual([moved.status, moved.body.data.role], [200, 'admin']);
+  assert.deepEqual(await now(), ['Busy Boss', 'admin', null]);
+  assert.equal((await t.during(SET, [id, 'staff', t.ids.storeA], () => update(boss, id, details))).status, 200);
+  assert.deepEqual(await now(), ['Busy Person', 'staff', t.ids.storeA]);
+});
+
+test('who may change an account is decided by the roles of that moment', async () => {
+  const id = await addUser(t.db, 'rising', 'staff', t.ids.storeA);
+  const before = (await row(id)).password;
+  // The account became an admin's: another admin has no say over it any more.
+  is(await t.during(SET, [id, 'admin', null], () => update(admin, id, { full_name: 'Changed', password: PASSWORD })), 403, 'NOT_ALLOWED');
+  assert.deepEqual([(await row(id)).password, (await row(id)).full_name], [before, 'rising']);
+  await t.db.query(SET, [id, 'staff', t.ids.storeA]);
+
+  // The admin who asks is one no longer, or was disabled.
+  const falling = await addUser(t.db, 'falling', 'admin');
+  const token = await signIn(t.db, falling);
+  is(await t.during(SET, [falling, 'staff', t.ids.storeA], () => update(token, id, { password: PASSWORD })), 403, 'NOT_ALLOWED');
+  await t.db.query(SET, [falling, 'admin', null]);
+  is(await t.during('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [falling], () => update(token, id, { password: PASSWORD })), 403, 'NOT_ALLOWED');
+  assert.equal((await row(id)).password, before);
+});
+
+// ---- usernames ----
+
+const signInAs = async (username) => (await t.call(null, 'POST', '/auth/login', { username, password: PASSWORD })).body.user?.id;
+
+test('a username has no @, no spaces around it and one spelling; two that look the same are refused', async () => {
+  const nurse = { location_id: t.ids.storeA };
+  for (const username of ['rene@example.com', '@rene', 're\u200bne']) is(await create(admin, { ...nurse, username }), 400, 'INVALID_USERNAME');
+
+  const made = await create(admin, { ...nurse, username: '  Rene\u0301e\u00a0 Cruz ' }); // é as two characters, a hard space
+  assert.deepEqual([made.status, made.body.data.username], [201, 'Ren\u00e9e Cruz']);
+  const { id } = made.body.data;
+  for (const typed of ['Ren\u00e9e Cruz', 'rene\u0301e cruz', ' REN\u00c9E CRUZ ']) assert.equal(await signInAs(typed), id, typed);
+  for (const username of ['ren\u00e9e cruz', 'REne\u0301e CRUZ']) is(await create(admin, { ...nurse, username }), 409, 'USERNAME_TAKEN');
+  is(await update(admin, staffId, { username: 'Rene\u0301e Cruz' }), 409, 'USERNAME_TAKEN');
+  is(await update(admin, staffId, { username: 'helper@example.com' }), 400, 'INVALID_USERNAME');
+  assert.equal((await update(admin, id, { username: 'RENE\u0301E Cruz' })).body.data.username, 'REN\u00c9E Cruz'); // their own, with other capitals
+
+  const twins = await Promise.all(['Zo\u00eb', 'zoe\u0308', 'ZO\u00cb'].map((username) => create(admin, { ...nurse, username })));
+  assert.deepEqual(twins.map((r) => r.status).sort(), [201, 409, 409]);
+});
+
+test('an account that already has another kind of username keeps working, and keeps it until somebody changes it', async () => {
+  const hash = (await row((await create(admin, { username: 'pattern', location_id: t.ids.storeA })).body.data.id)).password;
+  for (const old of ['old@example.com', 'Rene\u0301', ' spaced ']) {
+    const id = await addUser(t.db, old, 'staff', t.ids.storeA);
+    await t.db.query('UPDATE invex.users SET password = $2 WHERE id = $1', [id, hash]);
+    for (const typed of [old, old.toUpperCase(), old.normalize('NFC')]) assert.equal(await signInAs(typed), id, JSON.stringify(typed));
+    assert.equal((await update(admin, id, { username: old, full_name: 'Older Account' })).status, 200); // as an older app sends it
+    assert.deepEqual([(await row(id)).username, (await row(id)).full_name], [old, 'Older Account']);
+    const token = (await t.call(null, 'POST', '/auth/login', { username: old, password: PASSWORD })).body.token;
+    assert.equal((await t.call(token, 'PUT', '/auth/change-password', { current_password: PASSWORD, new_password: `${PASSWORD}2` })).status, 200);
+  }
+});
+
+test('an account is added only by somebody who may do that at that very moment', async () => {
+  const id = await addUser(t.db, 'was-admin', 'admin');
+  const token = await signIn(t.db, id);
+  is(await t.during(SET, [id, 'staff', t.ids.storeA], () => create(token, { username: 'too-late', location_id: t.ids.storeA })), 403, 'NOT_ALLOWED');
+  assert.equal((await t.db.query("SELECT 1 FROM invex.users WHERE username = 'too-late'")).rowCount, 0);
+});

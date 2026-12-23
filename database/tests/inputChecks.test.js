@@ -245,3 +245,27 @@ test('usernames and emails ignore capitals, at sign-in and when taken', async ()
   }
   assert.equal((await login({ username: 'CARA' })).status, 401);
 });
+
+test('an edit of a supplier, a category, a site or a product changes what was sent and leaves the rest alone', async () => {
+  const site = { name: 'Site C', code: 'SITE-C', city: 'Town' };
+  const product = { name: 'Edited thing', category_id, supplier_id, unit_price: 5, unit_of_measure: 'box', photos: photos() };
+  for (const [token, path, first, one, other] of [
+    [admin, '/suppliers', { name: 'Supplier C', phone: '123', city: 'Town' }, { phone: '456' }, { city: 'City' }],
+    [admin, '/categories', { name: 'Category C', description: 'Old', color: '#112233' }, { description: 'New' }, { color: '#445566' }],
+    [boss, '/locations', site, { open_time: '08:00' }, { close_time: '20:00' }],
+    [admin, '/products', product, { unit_price: 7 }, { maker: 'Maker' }],
+  ]) {
+    const made = await t.call(token, 'POST', path, first);
+    assert.equal(made.status, 201, made.text);
+    const url = `${path}/${made.body.data.id}`;
+    const read = async () => { const { data, supplier, category } = (await t.call(token, 'GET', url)).body; return data ?? supplier ?? category; };
+    const before = await read();
+    for (const change of [one, other]) assert.equal((await t.call(token, 'PUT', url, change)).status, 200, `${url} ${JSON.stringify(change)}`);
+    const now = await read();
+    for (const key of Object.keys(before)) {
+      const sent = { ...one, ...other }[key];
+      if (key !== 'updated_at') assert.deepEqual(typeof sent === 'number' ? Number(now[key]) : now[key], sent ?? before[key], `${url} ${key}`);
+    }
+    if (path !== '/locations' && path !== '/products') await refused(token, 'PUT', url, { name: ' ' });
+  }
+});

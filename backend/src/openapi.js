@@ -107,7 +107,7 @@ add('Auth', '/auth/pin', 'put', 'Set my PIN for the shared devices', {
 });
 add('Auth', '/auth/change-password', 'put', 'Change the signed-in account password', {
   requestBody: body(object({ current_password: password, new_password: newPassword }, ['current_password', 'new_password'])),
-  description: 'Signs out the other devices. A wrong current password counts as a wrong sign-in try: 429 after 5.',
+  description: 'Signs out the other devices and ends the wait after wrong tries. A wrong current password counts as a wrong sign-in try: 429 after 5.',
   failures: [400, 429, 503],
 });
 const devices = { response: { description: 'Open sessions, last used first.', content: json(object({
@@ -154,6 +154,7 @@ const locationFields = { name: text, code: text, type: choice('warehouse', 'stor
 resource('Sites', '/locations', 'site', {
   needs: 'settings.manage', fields: locationFields, required: ['name'], updateFields: locationFields,
 });
+paths['/locations/{id}'].delete.description = 'Only an empty site. 409 SITE_IN_USE says what is still there: accounts that are not disabled, shared devices, products in stock, open orders, records to review.';
 add('Sites', '/locations/summary', 'get', 'Get stock totals per site');
 add('Sites', '/locations/inventory-matrix', 'get', 'Get every product with its stock per site');
 const upTo = (maxLength, example) => ({ type: 'string', maxLength, nullable: true, ...(example && { example }) });
@@ -306,6 +307,7 @@ add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
 });
 
 add('Transfers', '/transfers', 'get', 'List between-site transfers', {
+  description: 'current_stock_at_source and current_stock_at_destination come only for a site you may see.',
   parameters: ['product_id', 'from_location_id', 'to_location_id', 'transferred_by'].map(name => query(name, id)).concat(dates),
 });
 add('Transfers', '/transfers/{id}', 'get', 'Get an between-site transfer', { failures: [404] });
@@ -333,8 +335,9 @@ add('Adjustments', '/adjustments', 'post', 'Increase, decrease or transfer stock
   }, ['product_id', 'location_id', 'adjustment_type', 'quantity_change', 'reason_code_id'])),
 });
 
+const username = { ...text, description: 'Without @, saved in one spelling (Unicode NFC) with no spaces around it. One that looks like another is refused. Older accounts keep theirs until it is changed.' };
 const account = {
-  username: text, full_name: text, email, password: newPassword, role: choice('staff', 'admin'), location_id: { ...id, nullable: true },
+  username, full_name: text, email, password: newPassword, role: choice('staff', 'admin'), location_id: { ...id, nullable: true },
 };
 const accounts = {
   needs: 'users.staff',
@@ -347,7 +350,8 @@ add('Accounts', '/users', 'post', 'Create an account', {
   requestBody: body(object(account, ['username', 'full_name', 'password'])),
 });
 add('Accounts', '/users/{id}', 'put', 'Update, disable or enable an account', {
-  ...accounts, failures: [400, 404, 409, 503], requestBody: body(object({ ...account, disabled: boolean })),
+  ...accounts, failures: [400, 404, 409, 503],
+  description: `${accounts.description} Only what is sent changes. A new password signs the person out everywhere and ends the wait after wrong tries. When staff become admin their PIN is removed.`, requestBody: body(object({ ...account, disabled: boolean })),
 });
 add('Accounts', '/users/{id}/pin', 'put', 'Set or remove the PIN of an account', {
   ...accounts, failures: [400, 404], requestBody: body(object({ pin: { ...pin, nullable: true } }, ['pin'])),

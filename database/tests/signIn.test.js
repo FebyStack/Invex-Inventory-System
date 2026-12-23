@@ -222,6 +222,32 @@ test('a changed role or site reaches open sockets: they reconnect', async () => 
   assert.equal((await me(d)).body.user.location_name, 'Store B'); // still signed in, at the new site
 });
 
+// ---- something changes at the very moment somebody signs in ----
+
+const sessions = async () => (await t.db.query('SELECT count(*)::int AS n FROM invex.sessions WHERE user_id = $1', [userId])).rows[0].n;
+
+test('no session is opened with a password or an account that stopped being right while it was checked', async () => {
+  const reset = await t.during('UPDATE invex.users SET password = $2 WHERE id = $1', [userId, await bcrypt.hash('Another-Horse-2', 4)], () => login());
+  assert.deepEqual([reset.status, reset.body.code, reset.headers.get('set-cookie')], [401, 'INVALID_LOGIN', null]);
+  const disabled = await t.during('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [userId], () => login({ password: 'Another-Horse-2' }));
+  assert.deepEqual([disabled.status, disabled.body.code, disabled.headers.get('set-cookie')], [403, 'ACCOUNT_DISABLED', null]);
+  assert.equal(await sessions(), 0);
+});
+
+test('a sign-in and a refresh answer with the role and the site of that moment', async () => {
+  const promoted = await t.during("UPDATE invex.users SET role = 'admin', location_id = NULL WHERE id = $1", [userId], () => login());
+  assert.deepEqual([promoted.status, promoted.body.user.role, promoted.body.user.location_id], [200, 'admin', null]);
+  assert.ok(promoted.body.user.capabilities.includes('sites.all'));
+
+  const d = { cookie: promoted.headers.get('set-cookie').split(';')[0], token: promoted.body.token };
+  const change = (sql) => t.during(`WITH used AS (UPDATE invex.sessions SET waiting = 0 WHERE user_id = $1) UPDATE invex.users SET ${sql} WHERE id = $1`,
+    [userId], () => refresh(d));
+  const demoted = await change(`role = 'staff', location_id = ${t.ids.storeB}`);
+  assert.deepEqual([demoted.status, demoted.body.user.role, demoted.body.user.location_name], [200, 'staff', 'Store B']);
+  assert.ok(!demoted.body.user.capabilities.includes('sites.all'));
+  assert.equal((await change('disabled_at = now()')).status, 401);
+});
+
 // ---- wrong tries ----
 
 const from = (ip) => ({ 'X-Forwarded-For': ip });
@@ -288,6 +314,28 @@ test('a right password clears the count', async () => {
     for (let i = 0; i < 4; i += 1) assert.equal((await login({ password: 'wrong' }, from('10.0.0.4'))).status, 401);
     assert.equal((await login({}, from('10.0.0.4'))).status, 200);
   }
+});
+
+test('a new password ends the wait of that account at every address, and of nothing else', async () => {
+  const wait = async (ip) => { for (let i = 0; i < 5; i += 1) await login({ password: 'wrong' }, from(ip)); };
+  const status = async (password, ip) => (await login({ password }, from(ip))).status;
+  for (const ip of ['10.0.3.1', '10.0.3.2']) await wait(ip);
+  const { token } = await device();
+  assert.equal(await status(PASSWORD, '10.0.3.1'), 429);
+  assert.equal((await t.call(boss, 'PUT', `/users/${userId}`, { full_name: 'Same password' })).status, 200);
+  assert.equal(await status(PASSWORD, '10.0.3.1'), 429); // any other change says nothing about the tries
+
+  assert.equal((await t.call(token, 'PUT', '/auth/change-password', { current_password: PASSWORD, new_password: 'Another-Horse-2' })).status, 200);
+  for (const ip of ['10.0.3.1', '10.0.3.2']) assert.equal(await status('Another-Horse-2', ip), 200);
+
+  await wait('10.0.3.1');
+  assert.equal((await t.call(boss, 'PUT', `/users/${userId}`, { password: 'Third-Horse-3' })).status, 200);
+  assert.equal(await status('Third-Horse-3', '10.0.3.1'), 200);
+
+  // The wait of a whole address stays, whoever gets a new password.
+  for (let i = 0; i < 30; i += 1) await login({ username: `somebody-${i}`, password: 'wrong' }, from('10.0.3.4'));
+  assert.equal((await t.call(boss, 'PUT', `/users/${userId}`, { password: PASSWORD })).status, 200);
+  assert.equal(await status(PASSWORD, '10.0.3.4'), 429);
 });
 
 test('tries sent at the same moment cannot slip past the limit', async () => {
@@ -358,6 +406,18 @@ test('with Supabase, only the password check changes: the session, the cookie an
   for (let i = 0; i < 7; i += 1) assert.equal((await login({}, from('10.0.0.8'))).status, 503);
   const change = { current_password: PASSWORD, new_password: 'Another-Horse-2' };
   for (let i = 0; i < 7; i += 1) assert.equal((await t.call(r.body.token, 'PUT', '/auth/change-password', change, from('10.0.0.8'))).status, 503);
+});
+
+test('with Supabase, a sign-in with the old password while it is being changed there does not last', async (ctx) => {
+  const supabase = require('../../backend/services/supabaseAuthService');
+  ctx.mock.method(supabase, 'isSupabaseAuthConfigured', () => true);
+  ctx.mock.method(supabase, 'signInWithPassword', async () => ({ user: { app_metadata: { invex_user_id: userId } }, session: { access_token: 'theirs' } }));
+  ctx.mock.method(supabase, 'signOut', async () => {});
+  ctx.mock.method(supabase, 'findByInvexId', async () => ({ id: 'theirs', email: `user${n}@example.com` }));
+  let early;
+  ctx.mock.method(supabase, 'updateUser', async () => { early = await device(); });
+  assert.equal((await t.call(boss, 'PUT', `/users/${userId}`, { password: 'Another-Horse-2' })).status, 200);
+  await signedOut(early);
 });
 
 // ---- the outside world ----

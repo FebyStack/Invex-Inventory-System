@@ -104,6 +104,22 @@ test('a device needs a name and a site that exists', async () => {
   assert.equal((await t.call(admin, 'GET', '/auth/me')).status, 200, 'a refused try signs nobody out');
 });
 
+test('a device is set up only by somebody who may do that, and is signed in, at that very moment', async () => {
+  const id = await addUser(t.db, 'leaving', 'admin');
+  const made = async () => (await one('SELECT count(*)::int AS n FROM invex.devices')).n;
+  const before = await made();
+  const during = async (sql) => {
+    const token = await signIn(t.db, id);
+    const r = await t.during(sql, [id], () => t.call(token, 'POST', '/devices', { name: 'Too late', location_id: ids.storeA }));
+    return [r.status, r.body.code, r.headers.get('set-cookie')];
+  };
+  assert.deepEqual(await during('UPDATE invex.sessions SET ended_at = now() WHERE user_id = $1'), [401, 'AUTH_FAILED', null]);
+  assert.deepEqual(await during(`UPDATE invex.users SET role = 'staff', location_id = ${ids.storeA} WHERE id = $1`), [403, 'NOT_ALLOWED', null]);
+  await t.db.query("UPDATE invex.users SET role = 'admin', location_id = NULL WHERE id = $1", [id]);
+  assert.deepEqual(await during('UPDATE invex.users SET disabled_at = now() WHERE id = $1'), [403, 'NOT_ALLOWED', null]);
+  assert.equal(await made(), before);
+});
+
 test('nobody signs in or out on a shared device', async () => {
   const headers = { Cookie: ipad.cookie };
   const login = await t.call(null, 'POST', '/auth/login', { username: 'manager', password: 'whatever' }, headers);
@@ -148,6 +164,27 @@ test('an admin sets, removes and unlocks the PIN of staff, not of another admin'
   assert.equal((await t.call(await signIn(t.db, people.ben), 'GET', '/auth/me')).body.user.has_pin, true);
 });
 
+test('a PIN that somebody else may know does not stay when the person becomes an admin', async () => {
+  const id = await addUser(t.db, 'promoted', 'staff', ids.storeA);
+  const top = await signIn(t.db, ids.user);
+  const give = (body) => t.call(top, 'PUT', `/users/${id}`, body);
+  const pin = async () => (await one('SELECT pin_hash FROM invex.users WHERE id = $1', [id])).pin_hash;
+  const byAdmin = () => t.call(admin, 'PUT', `/users/${id}/pin`, { pin: '6184' });
+
+  assert.equal((await byAdmin()).body.data.has_pin, true);
+  await t.db.query("UPDATE invex.users SET pin_failed = 5, pin_locked_until = now() + INTERVAL '5 minutes' WHERE id = $1", [id]);
+  assert.equal((await give({ full_name: 'Still staff', location_id: ids.storeB })).body.data.has_pin, true); // only the role matters
+  const up = (await give({ role: 'admin' })).body.data;
+  assert.deepEqual([up.role, up.has_pin, up.pin_locked_until], ['admin', false, null]);
+  const own = await signIn(t.db, id);
+  assert.equal((await t.call(own, 'PUT', '/auth/pin', { pin: '7315' })).status, 200);
+  assert.equal((await give({ role: 'staff', location_id: ids.storeA })).body.data.has_pin, true); // nobody else knows this one
+
+  // Promoted at the very moment an admin sets it.
+  const late = await t.during("UPDATE invex.users SET role = 'admin', location_id = NULL, pin_hash = NULL WHERE id = $1", [id], byAdmin);
+  assert.deepEqual([late.status, late.body.code, await pin()], [403, 'NOT_ALLOWED', null]);
+});
+
 test('the snapshot of a shared device names who can be picked, and nothing else about them', async () => {
   await addUser(t.db, 'no-pin', 'staff', ids.storeA);
   const snapshot = async (token, site = '') => (await t.call(token, 'GET', `/sync/snapshot${site}`)).body;
@@ -159,6 +196,23 @@ test('the snapshot of a shared device names who can be picked, and nothing else 
   for (const own of [await snapshot(admin, `?location_id=${ids.storeA}`), await snapshot(await signIn(t.db, people.ana))]) {
     assert.deepEqual(['people' in own, 'pin_key' in own], [false, false]);
   }
+});
+
+test('two people with the same name on one shared device can be told apart: their usernames come along', async () => {
+  const named = async (username, full_name, site = ids.storeA) => {
+    const id = await addUser(t.db, username, 'staff', site);
+    await t.db.query('UPDATE invex.users SET full_name = $2 WHERE id = $1', [id, full_name]);
+    await setPin(t, id, '2468');
+    return id;
+  };
+  const listed = async () => (await t.call(ipad.token, 'GET', '/sync/snapshot')).body.people.filter((p) => /ren/i.test(p.full_name));
+  const first = await named('rene.a', 'Ren\u00e9 Cruz');
+  await named('rene.c', 'Ren\u00e9 Cruz', ids.storeB); // is not on this list
+  assert.deepEqual(await listed(), [{ id: first, full_name: 'Ren\u00e9 Cruz' }]);
+  const second = await named('rene.b', ' rene\u0301  cruz ');
+  assert.deepEqual((await listed()).sort((a, b) => a.id - b.id),
+    [{ id: first, full_name: 'Ren\u00e9 Cruz', username: 'rene.a' }, { id: second, full_name: ' rene\u0301  cruz ', username: 'rene.b' }]);
+  await t.db.query('UPDATE invex.users SET pin_hash = NULL WHERE id = ANY($1)', [[first, second]]);
 });
 
 // ---- whose record it is

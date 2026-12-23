@@ -7,6 +7,13 @@ const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
 const { requireId, optionalId, wholeNumber } = require('../src/utils/input');
 
+/** A transfer names both sites; how much a site has now is only for somebody who may see that site. */
+const forUser = (user, { current_stock_at_source, current_stock_at_destination, ...transfer }) => ({
+  ...transfer,
+  ...(seesSite(user, transfer.from_location_id) && { current_stock_at_source }),
+  ...(seesSite(user, transfer.to_location_id) && { current_stock_at_destination }),
+});
+
 /**
  * GET /api/transfers
  */
@@ -23,7 +30,7 @@ exports.getAllTransfers = async (req, res, next) => {
       date_from,
       date_to,
     });
-    return res.json({ success: true, count: rows.length, data: rows });
+    return res.json({ success: true, count: rows.length, data: rows.map((row) => forUser(req.user, row)) });
   } catch (error) {
     return next(error);
   }
@@ -38,7 +45,7 @@ exports.getTransferById = async (req, res, next) => {
     if (!transfer || !seesSite(req.user, transfer.from_location_id, transfer.to_location_id)) {
       return res.status(404).json({ success: false, message: 'Transfer not found.' });
     }
-    return res.json({ success: true, data: transfer });
+    return res.json({ success: true, data: forUser(req.user, transfer) });
   } catch (error) {
     return next(error);
   }

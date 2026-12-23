@@ -66,6 +66,8 @@ const withTransaction = async (work) => {
     } catch (e) {
       rollbackError = e;
     }
+    // trg_site_open (migration 024): something was on its way to a site that was deleted meanwhile.
+    if (err.code === 'SITE1') throw new HttpError(400, 'That site was deleted, so nothing can be added there. Choose another site.', { code: 'INVALID_SITE' });
     throw err;
   } finally {
     // A connection whose ROLLBACK failed is in an unknown state: passing the error makes the pool discard it.

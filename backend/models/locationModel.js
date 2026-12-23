@@ -242,18 +242,16 @@ const getInventoryMatrix = async (locationId) => {
   }));
 };
 
-/**
- * Count distinct products that currently hold stock (qty > 0) at this location.
- * Used to block deletion of a non-empty location.
- */
-const countProductsAtLocation = async (id) => {
-  const result = await query(
-    `SELECT COUNT(DISTINCT product_id)::int AS count
-     FROM invex.product_stock
-     WHERE location_id = $1 AND quantity > 0`,
-    [id]
-  );
-  return result.rows[0].count;
+/** What still belongs to a site. Locks the site first, so nothing new arrives until the transaction ends. Null: no such site. */
+const countInUse = async (client, id) => {
+  const { rows } = await client.query('SELECT 1 FROM invex.locations WHERE id = $1 AND is_deleted = FALSE FOR UPDATE', [id]);
+  if (!rows.length) return null;
+  return (await client.query(
+    `SELECT (SELECT COUNT(*)::int FROM invex.users WHERE location_id = $1 AND is_deleted = FALSE AND disabled_at IS NULL) AS accounts,
+            (SELECT COUNT(*)::int FROM invex.devices WHERE location_id = $1 AND revoked_at IS NULL) AS devices,
+            (SELECT COUNT(DISTINCT product_id)::int FROM invex.product_stock WHERE location_id = $1 AND quantity > 0) AS products,
+            (SELECT COUNT(*)::int FROM invex.restock_orders WHERE location_id = $1 AND status = 'open') AS orders,
+            (SELECT COUNT(*)::int FROM invex.stock_reviews WHERE location_id = $1 AND status = 'waiting') AS reviews`, [id])).rows[0];
 };
 
 /**
@@ -271,8 +269,8 @@ const getNameById = async (id) => {
 /**
  * Soft-delete a location.
  */
-const softDeleteLocation = async (id) => {
-  const result = await query(
+const softDeleteLocation = async (client, id) => {
+  const result = await client.query(
     `UPDATE invex.locations SET is_deleted = TRUE
      WHERE id = $1 AND is_deleted = FALSE
      RETURNING id, color`,
@@ -290,7 +288,7 @@ module.exports = {
   locationCodeExists,
   updateLocation,
   softDeleteLocation,
-  countProductsAtLocation,
+  countInUse,
   getLocationSummary,
   getInventoryMatrix,
 };

@@ -46,10 +46,13 @@ async function clear(account, ip) {
     'DELETE FROM invex.sign_in_tries WHERE (account_hash = $1 AND ip = $2) OR reset_at <= now()', row(account, ip));
 }
 
+/** This account has a new password: tries of the old one count nowhere any more. What an address has to wait stays. */
+const forget = (client, userId) => client.query('DELETE FROM invex.sign_in_tries WHERE account_hash = $1', [row(accountKey({ id: userId }))[0]]);
+
 /** The password could not be checked (sign-in service down): that was not a wrong try. */
 async function giveBack(account, ip) {
   await takeBack(account, ip);
   await takeBack(ANY_ACCOUNT, ip);
 }
 
-module.exports = { accountKey, count, clear, giveBack };
+module.exports = { accountKey, count, clear, forget, giveBack };

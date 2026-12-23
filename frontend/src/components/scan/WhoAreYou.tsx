@@ -4,6 +4,7 @@ import type { Pin } from '@/lib/pin';
 import { Modal } from '@/components/Modal';
 
 const FAST_MS = 30;
+const Name = ({ of: { full_name, username } }: { of: Person }) => <>{full_name}{username && <small> ({username})</small>}</>;
 
 /**
  * On a shared device: tap your name, enter your PIN. `onPin` gives back what is wrong, to try again. The digits are
@@ -57,12 +58,12 @@ export default function WhoAreYou({ people, onPin, onClose }: { people: Person[]
         {!person ? (
           people.length ? (
             <ul className="who-list">
-              {people.map((p) => <li key={p.id}><button type="button" className="btn btn-secondary btn-lg" onClick={() => setPerson(p)}>{p.full_name}</button></li>)}
+              {people.map((p) => <li key={p.id}><button type="button" className="btn btn-secondary btn-lg" onClick={() => setPerson(p)}><Name of={p} /></button></li>)}
             </ul>
           ) : <p>Nobody at this site has a PIN yet. Set one in your Profile on your own phone, or ask an admin.</p>
         ) : (
           <>
-            <p className="who-name">{person.full_name}</p>
+            <p className="who-name"><Name of={person} /></p>
             <p className="pin-dots" role="status" aria-label={busy ? 'Checking' : `${entered} of 4 digits`}>
               {[0, 1, 2, 3].map((i) => <span key={i} className={i < entered ? 'on' : ''} />)}
             </p>

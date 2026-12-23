@@ -5,6 +5,7 @@
  *   cp clinic.setup.example.json clinic.setup.json    # then fill it in; git ignores it
  *   node scripts/setup-clinic.js [file]               # shows which database it would write to, changes nothing
  *   node scripts/setup-clinic.js [file] --yes         # does it
+ *   node scripts/setup-clinic.js --new-password --yes # only this: a new password for the super admin who lost theirs
  *
  * It asks for the super admin's password without showing it. Scripts and tests may put it in SETUP_PASSWORD instead;
  * it is never read from the file or the command line, and never printed. Reads backend/.env for the database.
@@ -16,9 +17,13 @@ const { Writable } = require('stream');
 process.env.NODE_ENV = 'production'; // no query log between the questions
 const config = require('../backend/src/config/env');
 const { query, pool } = require('../backend/src/config/db');
-const { createAccount } = require('../backend/services/accountService');
-const { emailTaken } = require('../backend/models/userModel');
+const { createAccount, syncSignIn } = require('../backend/services/accountService');
+const { isSupabaseAuthConfigured } = require('../backend/services/supabaseAuthService');
+const { emailTaken, hashPassword, updateUser } = require('../backend/models/userModel');
+const sessionModel = require('../backend/models/sessionModel');
+const signInTryModel = require('../backend/models/signInTryModel');
 const { validatePassword } = require('../backend/src/utils/passwordPolicy');
+const { readUsername, sameUsername } = require('../backend/src/utils/username');
 const { withTransaction } = require('../backend/src/utils/transaction');
 
 function readSetup(file) {
@@ -69,17 +74,52 @@ async function newPassword(username) {
   return password;
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const files = args.filter((arg) => arg !== '--yes');
-  if (files.length > 1 || files[0]?.startsWith('-')) throw new Error('Usage: node scripts/setup-clinic.js [file] [--yes]');
-  const { sites, owner } = readSetup(path.resolve(files[0] ?? path.join(__dirname, '../clinic.setup.json')));
-
+const showDatabase = () => {
   const { connectionString, host, database } = config.db;
   const target = connectionString ? new URL(connectionString) : { hostname: host, pathname: `/${database}` };
   console.log(`Database: ${target.pathname.slice(1)} on ${target.hostname}`);
+};
+const ASK_YES = 'Nothing was changed. Is that the right database? Run it again with --yes.';
+
+/** The way back for a super admin who lost the password. Whoever can run this on the server can read the database anyway. */
+async function resetPassword(username, yes) {
+  showDatabase();
+  const { rows } = await query("SELECT id, username, email FROM invex.users WHERE role = 'super_admin' AND is_deleted = FALSE AND disabled_at IS NULL ORDER BY id");
+  if (!rows.length) throw new Error('This database has no super admin yet. Set the clinic up first, without --new-password.');
+  const [owner, ...others] = username ? rows.filter((row) => sameUsername(row.username, username)) : rows;
+  if (!owner || others.length) {
+    throw new Error(`Say whose password: node scripts/setup-clinic.js --new-password <username>. Super admins: ${rows.map((row) => row.username).join(', ')}.`);
+  }
+  console.log(`Super admin: ${owner.username}`);
+  if (!yes) return console.log(ASK_YES);
+
+  const password = await newPassword(owner.username);
+  const hashed = await hashPassword(password);
+  const signOut = (client) => sessionModel.end(owner.id, {}, client);
+  await withTransaction(async (client) => {
+    await updateUser(client, owner.id, { password: hashed });
+    await signInTryModel.forget(client, owner.id);
+    await signOut(client);
+    await client.query("INSERT INTO invex.activity_logs (user_id, action, entity_type, entity_id, details) VALUES ($1, 'RESET_PASSWORD', 'users', $1, $2)",
+      [owner.id, JSON.stringify({ username: owner.username })]);
+  });
+  if (isSupabaseAuthConfigured()) {
+    await syncSignIn(owner, password).catch((err) => { throw new Error(`saved here, but not at Supabase (${err.message}). Run it again.`); });
+    await signOut();
+  }
+  console.log(`Done. ${owner.username} is signed out everywhere and signs in with the new password.`);
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const files = args.filter((arg) => !['--yes', '--new-password'].includes(arg));
+  if (files.length > 1 || files[0]?.startsWith('-')) throw new Error('Usage: node scripts/setup-clinic.js [file] [--yes], or --new-password [username] [--yes]');
+  if (args.includes('--new-password')) return resetPassword(files[0], args.includes('--yes'));
+  const { sites, owner } = readSetup(path.resolve(files[0] ?? path.join(__dirname, '../clinic.setup.json')));
+
+  showDatabase();
   console.log(`Sites: ${sites.map((site) => `${site.name} (${site.code})`).join(', ')}\nSuper admin: ${owner.username}`);
-  if (!args.includes('--yes')) return console.log('Nothing was changed. Is that the right database? Run it again with --yes.');
+  if (!args.includes('--yes')) return console.log(ASK_YES);
 
   if (!(await query("SELECT to_regclass('invex.restock_sends') AS found")).rows[0].found) {
     throw new Error('This database is missing migrations. Apply database/migrations up to 023 first.');
@@ -87,7 +127,10 @@ async function main() {
   const { rows: [existing] } = await query(
     "SELECT id, username FROM invex.users WHERE role = 'super_admin' AND is_deleted = FALSE ORDER BY username = $1 DESC, id LIMIT 1",
     [owner.username]);
-  if (!existing && await emailTaken(owner.email)) throw new Error('Another account already uses that email.');
+  if (!existing) {
+    owner.username = readUsername(owner.username);
+    if (await emailTaken(owner.email)) throw new Error('Another account already uses that email.');
+  }
   const password = existing ? null : await newPassword(owner.username);
 
   await withTransaction(async (client) => {

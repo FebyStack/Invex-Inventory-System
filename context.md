@@ -69,7 +69,7 @@ did what.
 | `logs.view`: activity log and audit trail | no | yes | yes |
 
 Staff need `users.location_id`; it is NULL for the others. Nobody can change their own role or disable themselves. The
-API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
+API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and gives them a new password when it is lost.
 
 ## 5. Sign-in and accounts
 
@@ -79,8 +79,16 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
   `POST /api/sync/handover` keeps what the device had not sent, for an admin to decide.
 - A session ends at sign-out, when the account is disabled, when an admin sets a new password, or from the list of
   signed-in devices. Changing your own password ends your other sessions. Open sockets close with code 4401.
+- A session is opened by `sessionModel.signIn`, on the locked account: only while the password that was checked is still the
+  current one. Who may change an account, and what is changed, is decided the same way (`userModel.lockAccounts`).
+- An edit sends and changes only what was changed (`frontend/src/lib/changed.ts`); of two people who change the same field, the
+  last one wins.
+- A username has no `@`, one spelling (NFC) and no spaces around it (`backend/src/utils/username.js`). Older ones keep working;
+  the Accounts page asks to change them.
+- When staff become admin their PIN is removed: whoever set it may know it.
 - Wrong passwords are counted in `invex.sign_in_tries`: 5 in 15 minutes for one account from one address, 30 for all
-  accounts from one address. Then 429 `TOO_MANY_TRIES` for 15 minutes. The address is right only when `TRUST_PROXY`
+  accounts from one address. Then 429 `TOO_MANY_TRIES` for 15 minutes. A new password ends the wait of that account, not that of
+  the address. The address is right only when `TRUST_PROXY`
   matches the number of proxies in front of the server.
 - There is no sign-up. Accounts are disabled (`users.disabled_at`), never deleted.
 - **Shared devices.** `POST /api/devices` ends the admin's session in that browser and starts one of the device (`sessions.device_id`,
@@ -89,6 +97,8 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 - **Who did it** comes as `who`: a person and their PIN in an envelope that fits one request (`pinBox.js`). `pinService.check`
   opens it, counts wrong tries on `users` outside the transaction of the save (a refused save keeps the count) and gives back the
   person; `asPerson` does this for the routes, `syncService` for records. A PIN is never returned, logged or saved in clear.
+- On a shared device a list that nobody touched for 10 minutes asks before it goes on (`frontend/src/lib/offline/leftList.ts`),
+  and people with the same name are shown with their username.
 - Passwords need 12 characters or more, with upper case, lower case and a number.
 
 ## 6. Database
@@ -124,6 +134,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 
 ## 7. Business rules
 
+- **A deleted site stays empty.** Deleting is refused while accounts, shared devices, stock, open orders or records to review
+  belong to it. `trg_site_open` refuses whatever arrives after that (400 `INVALID_SITE`), at the same moment too.
 - **Stock never goes below zero.** The column has a CHECK, and stock rows are locked in product order before a change.
 - **One code per product**, the same at every site. Without one, a new product gets the next free `P-00001`.
 - **Strengths are never mixed up.** `backend/src/utils/strength.js` is the only judge of "the same strength"; unsure means no.

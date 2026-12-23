@@ -54,6 +54,16 @@ node scripts/setup-clinic.js --yes               # does it; asks for the passwor
 It is safe to run again: it updates names and the opening hours in the file, and never makes a second super admin. The super admin then adds the admins,
 and admins add the staff, on the Accounts page (admins see it as Staff).
 
+**A lost password.** Staff ask an admin, admins ask the super admin: a new password is set on the Accounts page. When the super
+admin loses theirs, whoever runs the server gives them a new one there. It cannot be done from the app or over the web:
+
+```bash
+node scripts/setup-clinic.js --new-password        # shows the database and the super admin, changes nothing
+node scripts/setup-clinic.js --new-password --yes  # asks for the new password twice, without showing it
+```
+
+The super admin is then signed out everywhere and signs in with the new password. The activity log shows that it was done.
+
 ### Hourly restock messages and push
 
 From opening to closing time of a site, every full hour in Manila, its people and the admins hear how many items are to order:
@@ -103,7 +113,7 @@ after it, in name order.
 | 021 | Products: strength, form, maker, photos (`product_photos`), barcodes (`product_barcodes`), the count of photo readings (`photo_reads`). `fn_product_label`: name and strength together. New products track expiry unless told otherwise |
 | 022 | Undo (who, when, why), shared devices (`devices`), PINs (`users.pin_hash`), which device made a record, the reviews `person` and `no_barcode` |
 | 023 | Stock levels per site (`low_level`, `fill_level`) instead of `products.reorder_level`; the restock list (`fn_restock`, `restock_orders`), opening hours, `restock_sends`, notifications read per person, `push_subscriptions`, `box_labels` |
-| 024 | What can be used (`vw_usable_stock`) behind the restock list, forecast and Ask Invex; orders stay open until all of it came (`open_restock_orders`); a product in use cannot be deleted; another date is another lot (`fn_lot_for`), also in a transfer; lots without a date yet (`fn_undated_lots`); "today" is the date in Manila; barcodes on more than one product; more kinds of review |
+| 024 | What can be used (`vw_usable_stock`) behind the restock list, forecast and Ask Invex; orders stay open until all of it came (`open_restock_orders`); a product in use cannot be deleted; another date is another lot (`fn_lot_for`), also in a transfer; lots without a date yet (`fn_undated_lots`); "today" is the date in Manila; barcodes on more than one product; more kinds of review; a deleted site stays empty (`trg_site_open`) |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
@@ -178,7 +188,9 @@ of record is a file in `backend/services/records` with `capability`, `validate` 
 - **PIN.** On a shared iPad each record names a person, with their 4-digit PIN encrypted for that record only
   (`backend/src/utils/pinBox.js`; the key comes from `JWT_SECRET`, so a new secret makes waiting PINs unreadable). Five
   wrong ones lock the person for 15 minutes. A record made without a connection is saved even when its PIN is wrong; an
-  admin then sees "person not confirmed".
+  admin then sees "person not confirmed". People with the same name are shown with their username.
+- **A list somebody left.** When nobody touched a list on a shared iPad for 10 minutes, or somebody finished a record there since,
+  Invex asks whether to go on or start again.
 
 ## Tests
 
@@ -219,4 +231,7 @@ scripts/                clinic set-up, checks and evaluation runs
 `backend/src/utils/capabilities.js` is the only place that says what a role may do.
 
 Accounts are disabled, never deleted: the person is signed out everywhere at once, and their records keep their name.
-After 5 wrong passwords in 15 minutes an account waits 15 minutes on that network; after 30, the whole network does.
+After 5 wrong passwords in 15 minutes an account waits 15 minutes on that network; after 30, the whole network does. A new
+password ends the wait of that account.
+A site can be deleted when nothing belongs to it any more: no accounts that can sign in, shared iPads, stock, open orders or
+records to review.

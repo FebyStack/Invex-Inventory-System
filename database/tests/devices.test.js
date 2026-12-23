@@ -439,7 +439,7 @@ test('an admin on a shared device keeps their rights, at this site only', async 
   const { id } = await one(`SELECT id FROM invex.stock_reviews WHERE submission_id = $1`, [waiting.sent.id]);
 
   const decide = async (name, pin = PIN[name], about = `decide:${id}`, review = id) => t.call(ipad.token, 'POST', `/reviews/${review}/decide`,
-    { action: 'approve', ...(name && { who: await ipad.who(people[name], about, pin, ['approve', null, null]) }) });
+    { action: 'approve', ...(name && { who: await ipad.who(people[name], about, pin, ['approve', null, null, null]) }) });
   assert.deepEqual((await decide(null)).body.code, 'WHO_REQUIRED');
   assert.deepEqual((await decide('manager', '1112')).body.tries_left, 4);
   assert.deepEqual((await decide('manager', PIN.manager, 'decide:1')).body.code, 'PIN_UNREADABLE');
@@ -566,7 +566,7 @@ test('a PIN for a decision or an undo counts only for that decision, with its no
   };
   const id = await waiting();
   const decide = (body, who) => t.call(ipad.token, 'POST', `/reviews/${id}/decide`, { ...body, who });
-  const who = await ipad.who(ids.admin, `decide:${id}`, PIN.manager, ['refuse', 'Counted twice', null]);
+  const who = await ipad.who(ids.admin, `decide:${id}`, PIN.manager, ['refuse', 'Counted twice', null, null]);
   for (const body of [{ action: 'approve' }, { action: 'approve', note: 'Counted twice' }, { action: 'refuse' }, { action: 'refuse', note: 'x' }]) {
     const r = await decide(body, who);
     assert.deepEqual([r.status, r.body.code], [400, 'PIN_UNREADABLE'], JSON.stringify(body));
@@ -583,6 +583,24 @@ test('a PIN for a decision or an undo counts only for that decision, with its no
   assert.equal((await undoIt('Something else', sealed)).body.code, 'PIN_UNREADABLE');
   assert.equal((await undoIt('Wrong box', await ipad.who(people.ana, about, PIN.ana))).body.code, 'PIN_OLD_APP');
   assert.equal((await undoIt('Wrong box', sealed)).status, 200);
+});
+
+test('a PIN for a decision counts for its number of pieces too', async () => {
+  const { id: barcode_id } = await one(`INSERT INTO invex.product_barcodes (product_id, code, pack_size) VALUES ($1, 'BOX-3', 10) RETURNING id`, [ids.widget]);
+  const { id } = await one(`INSERT INTO invex.stock_reviews (kind, location_id, user_id, product_id, details) VALUES ('pack_size', $1, $2, $3, $4) RETURNING id`,
+    [ids.storeA, people.ana, ids.widget, { barcode_id, pack_size: 10 }]);
+  const decide = (body) => t.call(ipad.token, 'POST', `/reviews/${id}/decide`, body);
+  const size = async () => (await one('SELECT pack_size FROM invex.product_barcodes WHERE id = $1', [barcode_id])).pack_size;
+  const seal = (pack_size) => ipad.who(ids.admin, `decide:${id}`, PIN.manager, ['checked', null, null, pack_size]);
+  for (const [seen, sent] of [[null, 1000], [20, 1000], [20, undefined]]) {
+    const r = await decide({ action: 'checked', pack_size: sent, who: await seal(seen) });
+    assert.deepEqual([r.status, r.body.code], [400, 'PIN_UNREADABLE'], `${seen} seen, ${sent} sent`);
+  }
+  assert.equal(await size(), 10);
+  assert.equal((await one('SELECT status FROM invex.stock_reviews WHERE id = $1', [id])).status, 'waiting');
+  const r = await decide({ action: 'checked', pack_size: 20, who: await seal(20) });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(await size(), 20);
 });
 
 test('a PIN for a pack size counts for that number, on that device, once', async () => {

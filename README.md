@@ -177,7 +177,8 @@ Stock in and stock out are saved on the device first and sent with `POST /api/sy
   connection, and a message says how that went. When the browser deleted waiting records, a message names them to the person who made them. After 7 days
   without a connection the app locks and keeps only what waits.
 - **iPhone and iPad.** Safari deletes what a site keeps, so there records wait only in Invex on the Home Screen
-  (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection. iOS 16.4 or newer.
+  (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection. When the answer to a list gets lost there, Invex
+  first finds out whether that list is saved, and says so, before it saves another one. iOS 16.4 or newer.
 - **New versions** are taken only when every file is exactly the one of the build (`frontend/vite.config.ts`), so nothing between
   the server and the device may change them. A version that raised the number of the device database (`db.ts`) cannot be
   rolled back: publish a corrected one.

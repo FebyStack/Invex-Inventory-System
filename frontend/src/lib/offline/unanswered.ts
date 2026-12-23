@@ -1,19 +1,32 @@
-type Sent = { id: string; made_at: string; data: string };
+import { read, write, type Note } from './waiting';
 
-// Lists sent to Invex without an answer, by person, kind and site. In memory, like the lists themselves (drafts.ts).
-const sent = new Map<string, Sent>();
+// In a browser on an iPhone or iPad a list is sent at once and never waits (lib/homeScreen.ts). When no answer comes,
+// nobody knows whether Invex has it. Its number is kept here, also when the page is loaded again, until Invex was asked
+// what became of it (sync.ts, settleLists).
 
-export const isUnanswered = (key: string) => sent.has(key);
-export const answered = (key: string) => { sent.delete(key); };
+/** `list`: the kind of record and the site, as the key of its draft. `who`: the person who entered their PIN, on a shared device. */
+export type SentList = { id: string; owner: number; list: string; who: { id: number; name: string } | null; made_at: string; title: string; lines: string[] };
 
-/**
- * The id and time to send this list with. Until Invex answers, every next try has the same id, also after going to
- * another page and back: the server then saves it once, and says so when the list was changed in between.
- */
-export function sameRecord(key: string, data: object, newId: () => string): Pick<Sent, 'id' | 'made_at'> {
-  const text = JSON.stringify(data);
-  const last = sent.get(key);
-  const next = last?.data === text ? last : { id: last?.id ?? newId(), made_at: new Date().toISOString(), data: text };
-  sent.set(key, next);
-  return { id: next.id, made_at: next.made_at };
+const KEY = 'invex_unanswered';
+const all = () => read<SentList[]>(KEY) ?? [];
+const keep = (lists: SentList[]) => write(KEY, lists.length && lists);
+
+export const unansweredOf = (owner: number) => all().filter((l) => l.owner === owner);
+export const keepList = (list: SentList) => keep([...all(), list]);
+/** True for whoever is first: another tab may have asked at the same moment. */
+export function forget(id: string) {
+  const lists = all();
+  keep(lists.filter((l) => l.id !== id));
+  return lists.some((l) => l.id === id);
 }
+
+/** What to say about a list that is no longer on the screen as it was sent. */
+export const outcomeNote = (sent: SentList, saved: boolean, when: string): Omit<Note, 'id'> => ({
+  owner: sent.owner, lines: sent.lines, ...(saved && { saved: sent }),
+  title: `${sent.who ? `The list of ${sent.who.name}` : 'Your list'} ${saved ? 'is saved' : 'was not saved'}`,
+  text: `${sent.title}, ${when}. ${saved ? 'Invex did not answer in time, but it has this list. Enter only what is not in it.' : 'It did not reach Invex. Enter it again, unless you did that already.'}`,
+});
+
+/** The message that this person's list before the one on the screen is saved, when they began this one without knowing that: it may be the same. */
+export const maybeSame = (notes: Note[], list: string, started: number, who?: number) =>
+  notes.find((n) => n.saved && n.id > started && n.saved.list === list && n.saved.who?.id === who) ?? null;

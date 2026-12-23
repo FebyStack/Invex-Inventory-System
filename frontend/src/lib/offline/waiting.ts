@@ -1,4 +1,5 @@
 import type { Entry } from './db';
+import type { SentList } from './unanswered';
 
 // About the records that wait on this device: when one that fails is tried again, how the device notices that some are
 // gone, and the messages that stay on the screen until somebody ticks them.
@@ -11,14 +12,15 @@ export const restUntil = (fails: number, now = Date.now()) => now + Math.min(LON
 export const isResting = ({ retry_at = 0 }: Pick<Entry, 'retry_at'>, now = Date.now()) => retry_at > now && retry_at <= now + LONGEST_REST_MS;
 
 // Only words for a person, in the other storage of the browser. Without it the app still works.
-const read = <T>(key: string): T | null => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
-const write = (key: string, value: unknown) => { try { if (value) localStorage.setItem(key, JSON.stringify(value)); else localStorage.removeItem(key); } catch { /* full or blocked */ } };
+export const read = <T>(key: string): T | null => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
+export const write = (key: string, value: unknown) => { try { if (value) localStorage.setItem(key, JSON.stringify(value)); else localStorage.removeItem(key); } catch { /* full or blocked */ } };
 
 // ---- Messages ----
 
 const NOTES = 'invex_notes';
 const KEEP_MS = 14 * 24 * 60 * 60_000;
-export type Note = { id: number; owner: number; title: string; lines: string[]; text: string };
+/** `id` is when it was added. `saved`: it says that this list is in Invex (unanswered.ts). */
+export type Note = { id: number; owner: number; title: string; lines: string[]; text: string; saved?: SentList };
 let notes: Note[] | null = null;
 let shown: { from: Note[]; owner: number; notes: Note[] } | null = null;
 const listeners = new Set<() => void>();

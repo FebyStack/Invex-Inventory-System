@@ -233,6 +233,23 @@ test('the right PIN: the record is that person\'s, on that device, in the order,
   assert.equal(await stock(ids.gadget), 99);
 });
 
+test('a record without an answer: the device it was made on hears what became of it, whoever made it; nobody else does', async () => {
+  const ask = async (key, token = ipad.token) => (await t.call(token, 'POST', '/sync/settle', { id: key })).body;
+  const other = await shareDevice(t, { name: 'Another iPad' });
+  const r = await save('ana');
+  const { sent, ...first } = r;
+  assert.deepEqual(await ask(r.id), { success: true, saved: true, record: first });
+  for (const token of [other.token, admin, await signIn(t.db, people.ana)]) assert.deepEqual(await ask(r.id, token), { success: true, saved: false, record: null });
+  assert.deepEqual(await ask(r.id), { success: true, saved: true, record: first });
+
+  const late = record();
+  assert.equal((await ask(late.id)).saved, false);
+  late.who = await ipad.sign(late, people.ben, PIN.ben);
+  const [refused] = await send([late]);
+  assert.deepEqual([refused.status, refused.code], ['refused', 'ID_TAKEN']);
+  assert.equal(await stock(ids.gadget), 99);
+});
+
 test('online, a record without a confirmed person is refused and nothing is saved', async () => {
   const n = (await one('SELECT count(*)::int AS n FROM invex.orders')).n;
   const sendAs = async (make, code) => {

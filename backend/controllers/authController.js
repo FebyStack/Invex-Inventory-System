@@ -36,11 +36,13 @@ const cookieToken = (req) => /(?:^|;\s*)invex_session=([0-9a-f]{64})(?:;|$)/.exe
 
 const CLOSED = { SESSION_ENDED: 'You were signed out on this device.', SESSION_EXPIRED: 'Please sign in again.' };
 
-const signedIn = ({ id, user }) => ({
+/** `last_sync_at`: so that a browser notices that its storage was cleared since. */
+const signedIn = ({ id, user, last_sync_at }) => ({
   success: true,
   token: jwt.sign({ sid: id }, config.jwt.secret, { expiresIn: ACCESS_SECONDS }),
   expires_in: ACCESS_SECONDS,
   user,
+  last_sync_at,
 });
 
 // Compared against when the account does not exist, so that answer takes as long as a wrong password does.

@@ -9,6 +9,7 @@ import {
   type Entry, type Kept, type OfflineRecord, type Snapshot,
 } from './db';
 import { applyRecords } from './stock';
+import { answered, isUnanswered, sameRecord } from './unanswered';
 
 // Every daily action is a record: kept on the device first (db.ts), then sent from here, online or not. A record leaves
 // the device only after the server's answer for it arrived. Whatever happens in between, it is sent again: the server
@@ -242,22 +243,19 @@ export function syncNow(): Promise<void> {
   return (next ||= running.then(() => { next = null; return syncNow(); }));
 }
 
-/** Sent to Invex without an answer, and its list is still on the screen: the next try is the same record. */
-let unanswered: Pick<OfflineRecord, 'id' | 'made_at'> | null = null;
-
 /** Where nothing may wait on the device (lib/homeScreen.ts): in Invex now, or an error that says what to do. */
-async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | 'data'>, left: AbortSignal): Promise<Saved> {
+async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | 'data'>): Promise<Saved> {
+  const key = `${getUser()!.id} ${record.kind} ${record.location_id}`;
   const noAnswer = 'Invex did not answer, so this list may be saved already. Keep this page open and press Done again when there is a connection: it is never counted twice.';
   await apiJson('/health', { signal: AbortSignal.timeout(LIVE_MS) }).catch(() => {
-    throw new Error(unanswered ? noAnswer : 'Not saved: in this browser Invex saves only with a connection, and there is none. Open Invex from the Home Screen and enter it there, or press Done again when the connection is back.');
+    throw new Error(isUnanswered(key) ? noAnswer : 'Not saved: in this browser Invex saves only with a connection, and there is none. Open Invex from the Home Screen and enter it there, or press Done again when the connection is back.');
   });
-  const { id, made_at } = (unanswered ??= { id: newSubmitKey(), made_at: new Date().toISOString() });
-  left.addEventListener('abort', () => { unanswered = null; });
+  const { id, made_at } = sameRecord(key, record.data, newSubmitKey);
   const { results } = await post('/sync', { waiting: state.waiting.length, records: [{ ...record, id, made_at, v: 1, live: true }] })
     .catch((e) => { throw e.status >= 400 && e.status < 500 ? e : new Error(noAnswer); });
   const result = results.find((r) => r.id === id);
   if (!result) throw new Error(noAnswer);
-  unanswered = null;
+  answered(key);
   void syncNow();
   return result.status === 'refused' && result.code === 'ALREADY_SAVED'
     ? { ...result, message: 'Invex already has this list as it was before you changed it. Look in Records, then enter only what is missing.' } : result;
@@ -270,7 +268,7 @@ async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | '
  * record then stays and is sent like one made earlier.
  */
 export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal): Promise<Saved> {
-  if (needsHomeScreen()) return saveOnline({ kind, location_id, data }, left);
+  if (needsHomeScreen()) return saveOnline({ kind, location_id, data });
   void navigator.storage?.persist?.(); // so the browser does not clear records to free space
   const id = newSubmitKey();
   const online = isOnline();

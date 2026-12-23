@@ -61,7 +61,7 @@ Since 2026-11-27 `backend/.env` points at Supabase, so `DB_NAME` alone is NOT en
 `node scripts/stock-behaviour-check.js` (64 steps; run before and after a change to stock code and diff the output).
 
 Database: PostgreSQL, schema `invex`. From 2026-11-27 the team uses one shared Supabase database (`invex-sg`, see State;
-setup in `docs/TEAM-SETUP.md`); Febriel's old local database is `inventory_db` (user `postgres`). Whole-system description: `context.md`. Config in `backend/.env` (gitignored): `PORT`, `NODE_ENV`,
+setup in `docs/TEAM-SETUP.md`); the owner's old local database is `inventory_db` (user `postgres`). Whole-system description: `context.md`. Config in `backend/.env` (gitignored): `PORT`, `NODE_ENV`,
 `DB_*`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `UPLOAD_DIR`, `MAX_FILE_SIZE`. Fresh setup: restore the team's
 pgAdmin script (schema + data, not committed). Building from `database/database.sql` + every file in
 `database/migrations/` (including `004b`) gives the same schema, with "already exists" noise from `database.sql`.
@@ -88,7 +88,7 @@ Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `as
   `invex.users` by `app_metadata.invex_user_id` (server-only), never by email: `users.email` is nullable and not unique.
   Role and location are read from `invex.users` on every Supabase request. A Supabase account with no linked active
   row gets 403 `NO_PROFILE`. **Public sign-up is open** (closed 2026-12-01 by PR #10, reopened
-  2026-12-02 by Febriel): a self-registered account is staff with no location, so the super admin assigning a location
+  2026-12-02 by the owner): a self-registered account is staff with no location, so the super admin assigning a location
   is the approval step. Known gap: no email confirmation, so someone can register with a coworker's email and block
   them; admins check who a waiting user is before assigning. Register and admin create insert the row, then `admin.createUser` (already confirmed; refuses an email Supabase already has) and
   deletes the new row if that fails; no DB connection is held during Supabase calls. Admin edits sync password/email
@@ -116,7 +116,7 @@ Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `as
   runbook `~/Desktop/Invex/supabase-014.sql`; `vw_batch_drift` exists on Supabase 2026-12-04, so 014 was run).
 - **Notification scans**: stock writes call `notificationService.requestScan()` (never throws). `runScan` runs one scan
   at a time and queues at most one rerun.
-- **Frontend**: React + Vite + TypeScript in `frontend/src` (Leo, 2026-11-30; the old HTML pages in `frontend-legacy/`
+- **Frontend**: React + Vite + TypeScript in `frontend/src` (teammate 1, 2026-11-30; the old HTML pages in `frontend-legacy/`
   were deleted 2026-12-05, see git history). Token, refresh token and user live in `sessionStorage` (`src/lib/session.ts`). Every call goes
   through `src/lib/api.ts`: a 401 `TOKEN_*`/`AUTH_FAILED` refreshes once (one refresh at a time) and retries, else ends
   the session; 403 `NO_LOCATION_ASSIGNMENT` raises the blocking pop-up (`src/components/NoLocationDialog.tsx`, shown
@@ -163,7 +163,7 @@ Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `as
   cropped from a screenshot, low-res). 29 pages. Word asks "Grant File Access" the first time it writes the PDF.
 - 2026-11-27: proposal 8.4 and 9.2 now embed 14 screenshots from `docs/proposal/screenshots/` (36 pages). Template:
   `~/Downloads/Advanced_Database_Systems_Final_Project_Proposal_Template.docx`. API shots are a Postman-style render
-  of real responses (Febriel chose that over driving Postman.app): `node docs/proposal/screenshots/src/capture_api.js`;
+  of real responses (the owner chose that over driving Postman.app): `node docs/proposal/screenshots/src/capture_api.js`;
   pages: `capture_gui.js` (headless Chrome over DevTools, dark theme by default; INVEX_THEME=light to switch); both need INVEX_URL/USER/PASS and a server on
   a COPY of the database (they add an order, a transfer and a deleted product). Captions describe the current system;
   the text says procedure versions get retaken Dec 3. Audit Trail is a wireframe (`src/audit-trail-wireframe.html`);
@@ -172,10 +172,10 @@ Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `as
 - 2026-11-27: team moves to one shared Supabase database (decision: schema + current data, switch now). Guide:
   `docs/supabase-setup.md`; one-time copy: `scripts/supabase-push.sh`; backend reads DB_SSL / DB_SSL_CA /
   DB_POOL_MAX (`backend/.env.example`). Use the Session pooler (port 5432), never the transaction pooler.
-  Only Febriel runs the alert scanner; others set NOTIF_SCAN_INTERVAL_MS=0 (0 now really disables it; before
+  Only the owner runs the alert scanner; others set NOTIF_SCAN_INTERVAL_MS=0 (0 now really disables it; before
   this fix env.js turned 0 into 15 minutes). Project created
-  2026-11-27: `invex-sg`, ref `usnbvoxklowgfhanhjrr`, Singapore (ap-southeast-1), empty. The first project
-  `Invex-Inventory-System` (Tokyo, ref `nmtnmafpfoirmrdopukk`) was empty and is paused; delete it in the dashboard
+  2026-11-27: `invex-sg`, Singapore (ap-southeast-1), empty. The first project
+  `Invex-Inventory-System` (Tokyo) was empty and is paused; delete it in the dashboard
   (the MCP has no delete). Free plan allows 2 active projects (Portfolio + invex-sg). Pushed 2026-11-27 with
   `scripts/supabase-push.sh`; verified identical to local `inventory_db` (row counts + md5 of every table, 14 sequences,
   7 functions, 9 views, 16 triggers, 53 indexes, 65 constraints). `anon`/`authenticated` have no access to schema invex.
@@ -183,10 +183,10 @@ Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `as
 - 2026-11-27 (later): `.gitignore` hardened (`.env`, `.env.*` except the two `.env.example`, `*.pem/*.key/*.p12`, dumps
   `invex_supabase_*.sql`/`*.dump`/`*.backup`; checked with `git check-ignore`). CA cert saved as
   `backend/certs/supabase-ca.crt` (Supabase Root 2021 CA, valid to 2031-04-26; TLS handshake to the pooler verified,
-  hostname OK; it is public, commit it). Febriel's `backend/.env` now points at `invex-sg` (old local `inventory_db`
-  settings kept commented in the file), `DB_PASSWORD` left blank for Febriel to fill. Member guide:
+  hostname OK; it is public, commit it). the owner's `backend/.env` now points at `invex-sg` (old local `inventory_db`
+  settings kept commented in the file), `DB_PASSWORD` left blank for the owner to fill. Member guide:
   `docs/TEAM-SETUP.md` (`docs/supabase-setup.md` is now the admin notes). Read-only check passed 2026-11-27 with
-  Febriel's password (not equal to any password in git history): through `db.js` 19 users, 26 products,
+  the owner's password (not equal to any password in git history): through `db.js` 19 users, 26 products,
   `search_path` = `invex, public`; laptop→pooler is TLSv1.3, cert `*.pooler.supabase.com` verified against our CA
   (`pg_stat_ssl` shows false because it sees the pooler→Postgres hop). `node server.js` logged "Connected",
   `GET /api/health` 200, `/` 200, `/api/products` without token 401 (test run used `NOTIF_SCAN_INTERVAL_MS=0` so it wrote
@@ -196,11 +196,11 @@ Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `as
   passed against Supabase: every GET 200 as super_admin. Staff get 403 "no location assigned": on Supabase none of
   the 13 staff (7 soft-deleted) or 6 super_admins has `location_id`, so a super_admin must assign locations before
   staff can use products/orders/reports. npm 11 skips bcrypt's install script; its prebuilt binary still loads.
-  Not done yet: send the password privately to Leo/Aaron/Lev, delete the empty Tokyo project in the dashboard.
+  Not done yet: send the password privately to teammate 1/teammate 2/teammate 3, delete the empty Tokyo project in the dashboard.
   Left untracked on purpose: older duplicates `docs/Invex_Advanced_Database_Systems_Proposal.{docx,pdf}`,
   `docs/Invex_Proposal_Diagrams.zip`.
 
-- `docs/` is never pushed (Febriel, 2026-11-27): it is gitignored and lives only on Febriel's disk. Teammates get
+- `docs/` is never pushed (the owner, 2026-11-27): it is gitignored and lives only on the owner's disk. Teammates get
   `docs/TEAM-SETUP.md` privately. The earlier docs commit 46a304e was dropped from main. Commits never credit Claude.
 - 2026-11-27 (state machines + dead code, on branch `febriel`, merged into main 2026-11-27 as a3d7d3d, PR #4): the 10 hand-written transactions in 6 controllers now go
   through `withTransaction`; stock effects go through `stockModel.applyMovement`; scanner is single-flight; session end
@@ -214,8 +214,8 @@ Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `as
   (all 5 procedures) and `backend/src/utils/callProcedure.js` written test-first; 26 tests in `database/tests/` pass
   (`npm test`). `sp_transfer_stock` is token-identical to proposal 5.4. `callProcedure` throws `HttpError`: P0001 and
   CHECK (23514) → 400, foreign key (23503) → 409. `sp_process_stock_out` checks stock inline (`WHERE quantity >= n`)
-  because Aaron's `006_functions` is not on main; swap in `fn_validate_stock_out` at the TODO when it lands (tests
-  unchanged). Audit `changed_by` tests wait for Leo's `005_audit_logs` (also not on main). 007 applied to
+  because teammate 2's `006_functions` is not on main; swap in `fn_validate_stock_out` at the TODO when it lands (tests
+  unchanged). Audit `changed_by` tests wait for teammate 1's `005_audit_logs` (also not on main). 007 applied to
   `inventory_db` 2026-11-29 (a transfer checked inside BEGIN/ROLLBACK) and to Supabase `invex-sg` the same day
   (MCP `execute_sql`, one transaction; source md5 of all 5 identical to `inventory_db`; not SECURITY DEFINER;
   anon/authenticated still have no USAGE on `invex`). Security advisor: "Function Search Path Mutable" WARN on the
@@ -228,9 +228,9 @@ Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `as
   run-out date and suggested reorder per product and location, plus a Groq-written summary on request. Design
   (approved): `docs/superpowers/specs/2026-11-29-ai-forecasting-design.md`; plan (7 tasks):
   `docs/superpowers/plans/2026-11-29-ai-forecasting.md`; copies in Obsidian as `Invex AI Forecasting Design` and
-  `Invex AI Forecasting Implementation Plan`. Migration will be `010_forecast.sql`. Waiting on: PR 7 merged, Febriel's
+  `Invex AI Forecasting Implementation Plan`. Migration will be `010_forecast.sql`. Waiting on: PR 7 merged, the owner's
   free Groq key in `backend/.env` (`GROQ_API_KEY`), and a choice of how to run the plan. The proposal's Limitations
-  line ("No demand forecasting") is Febriel's to change.
+  line ("No demand forecasting") is the owner's to change.
 
 - 2026-11-30 (Ask Invex, designed and planned, **nothing built**): a page where users ask questions in plain language;
   Groq picks one of nine fixed queries, the server checks role and location, Groq words the answer, the table is
@@ -238,23 +238,22 @@ Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `as
   `docs/superpowers/plans/2026-11-30-ask-invex.md`; Obsidian copies `Invex Ask Invex Design` / `Invex Ask Invex
   Implementation Plan`. Migration will be `011_ask.sql`. Built **after** forecasting (it reuses its Groq service).
 
-- 2026-12-01 (Forecast UI mockup): draft PR 8 (Leo: React + Vite + Tailwind in `frontend/`, old pages to
+- 2026-12-01 (Forecast UI mockup): draft PR 8 (teammate 1: React + Vite + Tailwind in `frontend/`, old pages to
   `frontend-legacy/`, Supabase Auth) is open with 6 blockers, so which frontend gets the Forecast and Ask Invex pages
-  is **undecided**; both plans assume the plain HTML pages. Febriel chose a standalone mockup first:
+  is **undecided**; both plans assume the plain HTML pages. the owner chose a standalone mockup first:
   `~/Desktop/Invex/forecast-mockup/index.html` (outside the repo; `python3 build.py` there rebuilds it and inlines the
-  real `style.css`, `sidebar.css`, `reports.css` and sidebar). Febriel asked for it minimal (2026-12-01): only a
+  real `style.css`, `sidebar.css`, `reports.css` and sidebar). the owner asked for it minimal (2026-12-01): only a
   short AI summary and one table (Product, On hand, Used/day, Runs out as "In N days" + date, Reorder, Status).
-  No Trend or Days-left columns, no filters, CSV is a link under the table. Febriel approved this look 2026-12-01; design 5.5 and plan Task 6 now follow it, and
+  No Trend or Days-left columns, no filters, CSV is a link under the table. the owner approved this look 2026-12-01; design 5.5 and plan Task 6 now follow it, and
   a frozen copy of the mockup is in `docs/superpowers/mockups/forecast/` (the plan ports from there). Sample data only.
   Preview: launch entry `invex-forecast-mockup` (port 8766) in `~/Desktop/Invex/.claude/launch.json`.
 
-- 2026-12-01 (frontend decided: React; Supabase Auth live): Febriel chose to finish Leo's React + Supabase Auth.
+- 2026-12-01 (frontend decided: React; Supabase Auth live): the owner chose to finish teammate 1's React + Supabase Auth.
   Fixes are PR #9 (`leo-fixes` → `leo`, worktree `~/Developer/Invex-leo-fixes`). The 11 users with an email were
-  imported into Supabase Auth the same day (same passwords; bong #8 has no email, staff_user #11 shares staff #10's
-  email: fix both, then re-run `node scripts/import-users-to-supabase.js`). Forecast plan rewritten for React:
+  imported into Supabase Auth the same day (same passwords; one account has no email and two share one: fix those, then re-run `node scripts/import-users-to-supabase.js`). Forecast plan rewritten for React:
   `docs/forecasting-plan.md` (+ .pdf) in this checkout's gitignored `docs/` (moved from the removed leo-fixes worktree 2026-12-04); Obsidian
   `Invex AI Forecasting Implementation Plan (React)`. Nothing built yet. Local branch `admin-only-accounts` (closes
-  sign-up in Supabase mode + React Users page) is committed but not pushed. Do not run Leo's original `leo` branch
+  sign-up in Supabase mode + React Users page) is committed but not pushed. Do not run teammate 1's original `leo` branch
   with the Supabase keys set: it hands out super_admin (fixed only in PR #9).
 
 - 2026-12-05 cleanup: removed `frontend-legacy/`, the Postman app exports (`postman/collections`, `postman/globals`,
@@ -265,7 +264,7 @@ Ask Invex reads the same view through its `run_out` tool (2026-12-07, branch `as
 
 The repo `FebyStack/Invex-Inventory-System` is **public**. `backend/.env` was committed in c65faa5 through 9864ddc and
 removed in a1305bd (all on origin/main), so the old files are readable in history: local `postgres` password and
-`JWT_SECRET`. The password and JWT secret in 9864ddc match the current local `backend/.env`. Nothing else tracked
+`JWT_SECRET`. None of them is in use any more (checked 2026-12-23). Nothing else tracked
 holds a secret (grep of tracked files: only env-var names). To do: never reuse the local postgres password for
 Supabase; rotate `JWT_SECRET` (and the local postgres password) and treat the old values as public. Rewriting
 history was not done. 2026-11-30: literal passwords also sat in the Postman YAML collections (`postman/collections/…`,
@@ -308,7 +307,7 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
 
 ## Decisions
 
-- 2026-11-23: team is Febriel (procedures, PM), Leo (schema, audit, triggers, views), Aaron (functions, API), Lev
+- 2026-11-23: team is the owner (procedures, PM), teammate 1 (schema, audit, triggers, views), teammate 2 (functions, API), teammate 3
   (diagrams, proposal, frontend, QA). Procedures do not generate location SKUs; the API calls `ensureLocationSku`
   in the same transaction before `CALL` (`backend/src/utils/callProcedure.js`, planned).
 - 2026-11-23: moved from `~/Desktop/Invex` to `~/Developer/Invex` because iCloud kept offloading the Desktop copy.
@@ -321,11 +320,11 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   never gets user names, prices, suppliers or notes; the query-choosing call never sees database text; no money
   questions; conversations are not saved.
 
-- 2026-12-01: Leo's React frontend + Supabase Auth (PR #8, branch `leo`) is kept; Febriel chose to finish Supabase
+- 2026-12-01: teammate 1's React frontend + Supabase Auth (PR #8, branch `leo`) is kept; the owner chose to finish Supabase
   Auth rather than fall back to the JWT login, and to import existing users into Supabase. Fixes live on branch
   `leo-fixes` (PR into `leo`): pool export, no super_admin fallback, id-based account link, safe register, refresh,
   `/ws`, change password, admin user sync, server-side location gate, no-location pop-up, pnpm workspace.
-- 2026-12-02: PR #8 (`leo` → `main`) merged as `8745521` with the admin bypass (Febriel; the ruleset needs 1 approval
+- 2026-12-02: PR #8 (`leo` → `main`) merged as `8745521` with the admin bypass (the owner; the ruleset needs 1 approval
   and no teammate could approve). It carries #9 (Supabase Auth fixes), #10 (sign-up closed in Supabase mode, Users
   page) and #11 (every page ported to React, original Dashboard restored). `main` is now React + Supabase Auth, run
   with pnpm. Tested against Supabase 2026-12-01 (login, every page, notifications, refresh; reads only). The
@@ -348,20 +347,20 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     the number check accepts any digit run in the rows, so a wrong small number can pass (table always shown); audit
     "changed by" is "System" for app edits (nothing sets `app.user_id`); JWT mode keeps a user's location in the token
     until they sign in again.
-  - **Voice:** kit `~/Obsidian/Humanize/brands/invex.md` (Febriel approved all six test lines 2026-12-02; they are the
+  - **Voice:** kit `~/Obsidian/Humanize/brands/invex.md` (the owner approved all six test lines 2026-12-02; they are the
     prompt examples in `askText.js`; the kit file itself never goes in the repo).
   - **PR #7** reviewed and fixed (83020c1: paging order, 400s, lock_timeout, honest TEST_CASES.md). Claude Code blocks Claude
-    from admin-bypass merges: Febriel merges #7 and #14 himself. (Without `011` Ask still works, memory off; `011` is now on Supabase.)
+    from admin-bypass merges: the owner merges #7 and #14 himself. (Without `011` Ask still works, memory off; `011` is now on Supabase.)
   - **2026-12-02 merged:** PR #7 (audit logs + Ask, #14 was stacked into it) is on `main` as `b0f18c4`. `005` + `009` applied to
-    local `inventory_db`; on Supabase Febriel ran them in the SQL editor (verified 2026-12-02: table, 3 views, 21 triggers; anon still has no USAGE on `invex`). Check:
+    local `inventory_db`; on Supabase the owner ran them in the SQL editor (verified 2026-12-02: table, 3 views, 21 triggers; anon still has no USAGE on `invex`). Check:
     `audit_logs` and `vw_audit_trail` exist, 21 non-internal triggers in schema `invex` (16 before).
   - **Open (old list, partly done):** merge PR #7, then retarget the Ask PR to `main`; after PR #13 (redesign) merges, move the Ask button into its
-    `topbar-actions` slot and restyle the Audit Logs page; `011` applied to Supabase by Febriel 2026-12-02 (verified: `ask_history`, `fn_top_movers` returns rows, no anon/authenticated access).
+    `topbar-actions` slot and restyle the Audit Logs page; `011` applied to Supabase by the owner 2026-12-02 (verified: `ask_history`, `fn_top_movers` returns rows, no anon/authenticated access).
   - **Local launch entries** in `~/Desktop/Invex/.claude/launch.json` now all carry the full local override (they used to
     set only `DB_NAME`, which connects to Supabase).
 
 - 2026-12-02 (Ask accuracy + answers everything, branch `ask-overlay-tweaks`, worktree `~/Developer/Invex-askfix`,
-  PR #15, merged 2026-12-04): layered answers per Febriel: (1) phrase rules `askRules.js` (+ exact time words `askTime.js`,
+  PR #15, merged 2026-12-04): layered answers per the owner: (1) phrase rules `askRules.js` (+ exact time words `askTime.js`,
   location shorthands like "lab 2", typo-tolerant products) → fixed queries; (2) AI pick reviewed by a second AI call,
   disagreement → user picks between two readings (`clarify`); (3) other data questions → AI-written read-only SQL over
   branch-scoped `invex.ask_v_*` views (migration `012`), run on its own login `invex_ask_reader` (migration `013`,
@@ -375,15 +374,15 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     real-model run `node scripts/ask-eval-full.js` (resumes; results in `scripts/eval-out/`, git-ignored): **120/120 pass** on 2026-12-04 (rules 49, AI-checked, refusals, SQL, help).
   - **Supabase:** run `~/Desktop/Invex/supabase-012-013.sql` (views + reader login), then set the reader's password
     (manual line in that file) and put `ASK_DB_USER=invex_ask_reader.<project-ref>` + password in each `backend/.env`.
-    **Applied on `invex-sg` 2026-12-05** (Febriel said to). Verified: `invex_ask_reader` reads only the ten `ask_v_*`
+    **Applied on `invex-sg` 2026-12-05** (the owner said to). Verified: `invex_ask_reader` reads only the ten `ask_v_*`
     views, writes nothing, belongs to no role, read-only + 3 s timeout. **It has no password yet**, so custom
-    AI-written questions stay off until Febriel sets one and fills `ASK_DB_USER` / `ASK_DB_PASSWORD`. Also confirmed:
+    AI-written questions stay off until the owner sets one and fills `ASK_DB_USER` / `ASK_DB_PASSWORD`. Also confirmed:
     no anon/authenticated access to `invex`, schema not exposed through the Supabase API.
 
 - 2026-12-04 cleanup: GitHub keeps only `main`, `ask-overlay-tweaks` (PR #15), `batch-quantities` (PR #16),
-  `apple-redesign` (PR #13), plus Lev's `feature/stock-forecast` (no PR yet) and stale `my-new-feature`. Worktrees:
+  `apple-redesign` (PR #13), plus teammate 3's `feature/stock-forecast` (no PR yet) and stale `my-new-feature`. Worktrees:
   `~/Developer/Invex-askfix` (#15), `~/Developer/Invex-batches` (#16), `~/Developer/Invex-redesign` (#13).
-  Claude Code blocks Claude from admin-bypass merges: Febriel merges.
+  Claude Code blocks Claude from admin-bypass merges: the owner merges.
 
 - 2026-12-02: Ask Invex answers in layers: phrase rules, then a fixed query checked by a review call, then
   `query_data` (Groq writes one SELECT over the `invex.ask_v_*` views, a second call reviews it, `askSql.validateSql`
@@ -391,7 +390,7 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   free answer from `backend/services/askHelpGuide.md`, no data). Money views return rows for super admins only.
   The reader role is only a hard wall while no function call gets through: the app login can `SET ROLE` back via
   `set_config('role', ...)`, so validation allow-lists functions and runSql re-checks role and scope after the query.
-  Migration 012 (also `~/Desktop/Invex/supabase-012.sql`) must be run on Supabase by Febriel.
+  Migration 012 (also `~/Desktop/Invex/supabase-012.sql`) must be run on Supabase by the owner.
 
 - 2026-12-05, branch `finish-gaps` (the "What is not finished" list in the system documentation):
   - **Procedures wired in.** Migration `015_procedures_v2.sql` rewrites the five procedures to match the app (batch
@@ -404,7 +403,7 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     `withTransaction` and single audited writes set `app.user_id`, so `audit_logs.changed_by` is the signed-in user.
   - Wrong codes fixed: adjustment undo with stock gone → 400; stock import with an unknown location → 409.
   - `database.sql` cleaned (above); test setup now builds it with `ON_ERROR_STOP=1`. `README.md` added.
-  - Sign-up left as is (Febriel: the location assignment is the approval step). Old secrets: Febriel rotates
+  - Sign-up left as is (the owner: the location assignment is the approval step). Old secrets: the owner rotates
     `DB_PASSWORD`, `JWT_SECRET` from the old `backend/.env` and the committed Postman environment passwords; history
     is not rewritten.
   - Tests: 417/417 (new `database/tests/wiring.test.js`). `015` is on Supabase `invex-sg` (seen 2026-12-05 read-only:
@@ -413,7 +412,7 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     That REVOKE and its test in `procedures.test.js` are still uncommitted on local `finish-gaps`.
 
 - 2026-12-04 (all merged except the redesign): `main` is `ad4238d` with PR #15 (Ask layers), #16 (batch syncing)
-  and #17 (forecast). **PR #13 `apple-redesign` stays open: Febriel said do not merge it.** Supabase `invex-sg`
+  and #17 (forecast). **PR #13 `apple-redesign` stays open: the owner said do not merge it.** Supabase `invex-sg`
   checked read-only the same day: `010`, `011` and `014`'s `vw_batch_drift` are present; `012`/`013` are not
   (17 tables, 14 views, 21 triggers, 5 procedures, 10 functions). Whole-system write-up:
   `~/Desktop/Invex/Invex-Documentation.md`; Obsidian `Invex System Documentation`.
@@ -473,7 +472,7 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   `security_barrier` (012 edited + new `017_ask_views_barrier.sql`) so a 1/0 in the asker's WHERE cannot probe other
   locations. Tests: `database/tests/locationScope.test.js` + one in `askSql.test.js` (fail on old code, pass now);
   `pnpm test` 442/443, the one failure (askService "location shorthands", Bisaya vs English line) is already on main.
-  017 applied to Supabase `invex-sg` 2026-12-09 (Febriel said to; verified: 10 views security_barrier, reader still
+  017 applied to Supabase `invex-sg` 2026-12-09 (the owner said to; verified: 10 views security_barrier, reader still
   reads all 10, anon/authenticated none, EXPLAIN puts the asker's WHERE above the location filter). The other 10 medium / 14 low findings are not fixed.
 
 - 2026-12-22 (clinic version, eleven stacked PRs "Clinic N of 11", merge in order): Invex becomes the stock system of one

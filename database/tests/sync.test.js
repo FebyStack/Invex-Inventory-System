@@ -884,6 +884,15 @@ test('somebody signed in hands over at most 1,000 records of others that no admi
   // What Invex has already may leave the device: the answer to it was lost before.
   const again = await many(first);
   assert.deepEqual([again.status, again.body.results?.every((x) => x.status === 'held' && x.duplicate)], [200, true]);
+  // Known is the number with the same contents. Anything else would be held as a new one, so it counts.
+  const waiting = async () => (await t.db.query("SELECT count(*)::int AS n FROM invex.stock_reviews WHERE status = 'waiting' AND details->>'sent_by' = $1", [String(id)])).rows[0].n;
+  const changed = await many(first.map((x) => ({ ...x, data: { note: 'other contents' } })));
+  assert.deepEqual([changed.status, await waiting()], [429, 1000]);
+  // Also one that is held under another number, because its own belongs to something else.
+  await t.db.query("UPDATE invex.stock_reviews SET status = 'refused', decided_at = now(), decided_by = $2 WHERE id = (SELECT max(id) FROM invex.stock_reviews WHERE details->>'sent_by' = $1)", [String(id), ids.admin]);
+  const other = [{ ...first[0], data: { note: 'other contents' } }];
+  assert.deepEqual([(await many(other)).status, await waiting()], [200, 1000]);
+  assert.deepEqual([(await many(other)).status, await waiting()], [200, 1000]);
   assert.equal((await t.call(token, 'GET', '/auth/me')).status, 200); // still signed in, and their own records go on
   await t.db.query("UPDATE invex.stock_reviews SET status = 'refused', decided_at = now(), decided_by = $2 WHERE details->>'sent_by' = $1", [String(id), ids.admin]);
   assert.equal((await many()).status, 200);

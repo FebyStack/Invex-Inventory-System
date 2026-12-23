@@ -242,6 +242,12 @@ async function keep(record, problem) {
   }
 }
 
+/** The numbers and the contents by which `once` knows these records again. */
+const marksOf = (user, values) => values.map((value) => {
+  const record = read(value, user, null, new Date());
+  return { key: record.key, other: otherKey(record), hash: record.hash };
+});
+
 /** What the service needs to know about one record as it was sent. The PIN (`who`) is taken off: it is never kept. */
 function read(value, user, device_time, now) {
   const cleaned = clean(value);
@@ -424,4 +430,4 @@ async function refuseHeld(filter, upTo, note, user) {
   return refused;
 }
 
-module.exports = { saveAll, holdAll, decide, refuseHeld };
+module.exports = { saveAll, holdAll, marksOf, decide, refuseHeld };

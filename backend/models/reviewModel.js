@@ -79,12 +79,14 @@ const refuseHeld = async (client, filter, { upTo, user_id, note }) => (await cli
 
 /**
  * How many records of others that `user` (a person or a shared device) handed over still `wait` for an admin, and how many
- * of `keys` are `new` to Invex. Counted before saving, so requests at the same moment may go a little over the limit.
+ * of `records` [{ key, other, hash }] would be held as `new` ones: no submission has these contents under either number.
+ * Counted before saving, so requests at the same moment may go a little over the limit.
  */
-const leftBy = async ({ id, device }, keys) => (await query(
+const leftBy = async ({ id, device }, records) => (await query(
   `SELECT (SELECT count(*)::int FROM invex.stock_reviews
             WHERE status = 'waiting' AND kind = 'held' AND details->>'sent_by' IS NOT DISTINCT FROM $1::text AND ($1::text IS NOT NULL OR details->>'sent_by_name' = $2)) AS wait,
-          (SELECT count(*)::int FROM unnest($3::text[]) k WHERE NOT EXISTS (SELECT 1 FROM invex.submissions s WHERE s.key = k AND s.result IS NOT NULL)) AS new`,
-  [id == null ? null : String(id), device?.name ?? null, keys])).rows[0];
+          (SELECT count(*)::int FROM unnest($3::text[], $4::text[], $5::text[]) AS r(key, other, hash)
+            WHERE NOT EXISTS (SELECT 1 FROM invex.submissions s WHERE s.key IN (r.key, r.other) AND s.request_hash = r.hash AND s.result IS NOT NULL)) AS new`,
+  [id == null ? null : String(id), device?.name ?? null, ...['key', 'other', 'hash'].map((k) => records.map((r) => r[k]))])).rows[0];
 
 module.exports = { statusAfter, insert, lock, decide, get, count, list, refuseHeld, leftBy };

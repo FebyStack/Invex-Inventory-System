@@ -87,11 +87,11 @@ async function handOverLeft(req, res) {
     throw new HttpError(400, 'This person or device is not in Invex.', { code: 'INVALID_PERSON' });
   }
   // One request may name anybody, so there is a limit here as well. What does not fit stays on the device.
-  const left = await reviewModel.leftBy(req.user, records.map((r) => String(r?.id).slice(0, 64)));
+  const from = person ? { id: person } : { id: null, device: { id: device } };
+  const left = await reviewModel.leftBy(req.user, syncService.marksOf(from, records));
   if (left.new && left.wait + left.new > sessionModel.HANDOVER.records) {
     throw new HttpError(429, 'Too many records of others wait for an admin. An admin decides them on To review first, then the rest is sent.', { code: 'TOO_MANY_HELD' });
   }
-  const from = person ? { id: person } : { id: null, device: { id: device } };
   return answer(res, await syncService.holdAll(from, records, req.body.device_time,
     { code: 'LEFT_ON_DEVICE', message: 'Another person was signed in on the device when the record was sent.', sent_by: req.user }));
 }

@@ -19,7 +19,7 @@ exports.today = async (req, res) => {
 
 /** How `user` can undo this count now, or null. */
 const undoFor = (user, count) => (['corrected', 'approved'].includes(count.status)
-  && recordService.mayUndo(user, { kind: 'correction', status: 'saved', by_id: count.by_id, made_at: count.made_at, items: [] }) ? undoOf(count) : null);
+  && recordService.mayUndo(user, { kind: 'correction', status: 'saved', by_id: count.by_id, decided: count.decided, made_at: count.made_at, items: [] }) ? undoOf(count) : null);
 
 /** GET /api/counts?location_id=&product_id=&status=&from=&to=&page=&limit= */
 exports.list = async (req, res) => {
@@ -36,6 +36,6 @@ exports.list = async (req, res) => {
   const limit = Math.min(toId(req.query.limit) || 50, 200);
   const { total, data: rows } = await countModel.list(filter, { limit, offset: (page - 1) * limit });
   const data = await countModel.hide(req.user, rows, ['counted', 'expected', 'difference', 'reported']); // what is to be counted again today
-  return res.json({ success: true, total, page, limit, data: data.map(({ order_id, adjustment_id, by_id, ...count }) =>
-    ({ ...count, undo: undoFor(req.user, { ...count, order_id, adjustment_id, by_id }) })) });
+  return res.json({ success: true, total, page, limit, data: data.map(({ order_id, adjustment_id, by_id, decided, ...count }) =>
+    ({ ...count, undo: undoFor(req.user, { ...count, order_id, adjustment_id, by_id, decided }) })) });
 };

@@ -407,8 +407,21 @@ async function each(values, user, device_time, one) {
   return results.map(({ after, ...result }) => result);
 }
 
+/** A first answer can be given again after an admin decided the count: undoing it is not for `user` then. */
+async function withoutDecided(user, results) {
+  const ids = results.flatMap((result) => (result.record?.kind === 'count' ? result.record.items : [])).filter((item) => item.undo).map((item) => item.count_id);
+  const decided = ids.length && !can(user.role, 'records.undo') ? await countModel.decidedOf(ids) : new Set();
+  if (!decided.size) return results;
+  return results.map((result) => {
+    if (result.record?.kind !== 'count') return result;
+    const items = result.record.items.map((item) => (decided.has(item.count_id) ? { ...item, undo: null } : item));
+    return { ...result, record: { ...result.record, items, undo: items.some((item) => item.undo) ? result.record.undo : null } };
+  });
+}
+
 /** These results as `user` may hear them: not how many there are of what is still to be counted (countModel.hidden). */
-async function forEars(user, results) {
+async function forEars(user, answers) {
+  const results = await withoutDecided(user, answers);
   const closed = await countModel.hidden(user);
   if (!closed.size) return results;
   return results.map((result) => {

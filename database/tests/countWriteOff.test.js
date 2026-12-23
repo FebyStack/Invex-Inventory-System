@@ -211,6 +211,51 @@ test('a late record keeps the stock at what was counted, but not under the name 
   assert.deepEqual([await booked(q), await now(q)], [[[k.people.a2, 6]], ['corrected 30 of 24, 6']]);
 });
 
+test('what an admin decided about a count is only undone by an admin, whoever has the correction in their name', async () => {
+  const list = async (who, p) => (await k.t.call(k.token[who], 'GET', `/counts?product_id=${p}&location_id=${k.ids.storeA}`)).body.data;
+  const recordOf = async (who, { kind, id }) => (await k.t.call(k.token[who], 'GET', `/records?kind=${kind}&location_id=${k.ids.storeA}&limit=100`)).body.data.find((r) => r.id === id);
+  for (const as_used of [false, true]) {
+    const p = await k.product(40);
+    const sent = await k.count([[p, 30, { as_used }]], { by: 'a2', ...later(ago(1)) });
+    assert.equal(sent.record.undo, null);
+    await decide((await k.waiting(p))[0], 'approve');
+    await k.move('stock_in', [[p, 50]], later(ago(20)));
+    assert.deepEqual(await now(p), ['corrected 30 of 90, -60']);
+    const [{ order_id, adjustment_id }] = await k.counts(p);
+    const ref = as_used ? { kind: 'stock_out', id: String(order_id) } : { kind: 'correction', id: String(adjustment_id) };
+    const [offered] = await list('a2', p);
+    const record = await recordOf('a2', ref);
+    assert.deepEqual([offered.undo, 'decided' in offered, record.by, record.can_undo, 'decided' in record], [null, false, 'staff-a2', false, false]);
+    const again = await k.t.call(k.token.a2, 'POST', '/sync/settle', { id: sent.id });
+    assert.deepEqual([again.body.record.record.undo, again.body.record.record.items[0].undo], [null, null]);
+    k.no(await k.undo('a2', ref), 409, 'ALREADY_DECIDED');
+    await k.right(p, 30);
+    assert.deepEqual([(await list('admin', p))[0].undo, (await recordOf('admin', ref)).can_undo], [ref, true]);
+    assert.equal((await k.undo('admin', ref, 'wrong')).status, 200);
+    await k.right(p, 90);
+  }
+});
+
+test('a first answer that is given again offers no undo of what an admin decided since', async () => {
+  const [p, q] = [await k.product(100), await k.product(100)];
+  const review = await report(p, 5);
+  const record = { id: crypto.randomUUID(), v: 1, kind: 'count', location_id: k.ids.storeA, made_at: ago(0), live: true, data: { items: [{ product_id: p, counted: 92 }] } };
+  const send = async (r) => (await k.t.call(k.token.a2, 'POST', '/sync', { device_time: new Date().toISOString(), records: [r] })).body.results[0];
+  const first = await send(record);
+  assert.equal(first.record.undo.kind, 'correction');
+  const other = await k.count([[q, 98]], { by: 'a2' });
+  assert.deepEqual(said(await refuse(review)), ['waiting 92 of 100, -8']);
+  await decide((await k.waiting(p, 'count_difference'))[0], 'approve');
+  for (const answer of [await send(record), (await k.t.call(k.token.a2, 'POST', '/sync/settle', { id: record.id })).body.record]) {
+    assert.deepEqual([answer.record.undo, answer.record.items[0].undo], [null, null]);
+  }
+  assert.equal((await k.undo('a2', first.record.undo)).status, 409);
+  await k.right(p, 92);
+  // One that nobody decided can still be undone.
+  assert.deepEqual((await k.t.call(k.token.a2, 'POST', '/sync/settle', { id: other.id })).body.record.record.undo, other.record.undo);
+  assert.equal((await k.undo('a2', other.record.undo)).status, 200);
+});
+
 test('the count of an admin decides at once only when that admin ends the write-off', async () => {
   for (const [end, status] of [[(r) => k.undo('a', r.record.undo), 'waiting'], [async (r, review) => k.decide(review.id, { action: 'refuse', note: 'x' }, 'admin2'), 'waiting'],
     [async (r, review) => k.decide(review.id, { action: 'refuse', note: 'x' }, 'admin'), 'corrected'], [(r) => k.undo('admin', r.record.undo, 'x'), 'corrected']]) {

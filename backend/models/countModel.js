@@ -123,6 +123,13 @@ const known = (row, param) => `NOT (${param}::boolean AND EXISTS (SELECT 1 FROM 
 
 // ---------------------------------------------------------------- counts
 
+/** In SQL: an admin approved this row of `counts` once, whoever has its correction in their name now. */
+const decided = (count) => `EXISTS (SELECT 1 FROM invex.stock_reviews v WHERE v.submission_id = ${count}.submission_id AND v.kind = 'count_difference'
+  AND v.status = 'approved' AND v.details ->> 'count_id' = ${count}.id::text)`;
+
+/** Which of these counts an admin approved once: a Set of ids. */
+const decidedOf = async (ids) => new Set((await query(`SELECT c.id FROM invex.counts c WHERE c.id = ANY($1::int[]) AND ${decided('c')}`, [ids])).rows.map((c) => c.id));
+
 const insert = async (client, count) => (await client.query(
   `INSERT INTO invex.counts (location_id, product_id, made_at, counted, stock, reported, as_used, status, submission_id, counted_by, device_id)
    VALUES ($1, $2, $3, $4, $5, $6, $7, 'matched', $8, $9, $10) RETURNING *`,
@@ -199,18 +206,18 @@ const answerShort = (client, { product_id, location_id, made_at, counted_by }) =
 const FILTER = `($1::int IS NULL OR c.location_id = $1) AND ($2::int IS NULL OR c.product_id = $2) AND ($3::text IS NULL OR c.status = $3)
   AND ($4::date IS NULL OR (c.made_at AT TIME ZONE 'Asia/Manila')::date >= $4) AND ($5::date IS NULL OR (c.made_at AT TIME ZONE 'Asia/Manila')::date <= $5)`;
 
-/** Newest first: { total, data }. `by_id`: whose correction it is. */
+/** Newest first: { total, data }. `by_id`: whose correction it is, `decided`: see above. */
 async function list({ locationId, productId, status, from, to }, { limit, offset }) {
   const filter = [locationId, productId, status, from, to];
   const { rows: [{ total }] } = await query(`SELECT count(*)::int AS total FROM invex.counts c WHERE ${FILTER}`, filter);
   const { rows: data } = await query(
     `SELECT c.id, c.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku, p.unit_of_measure, c.location_id, l.name AS location_name,
             c.counted, c.expected, c.difference, c.stock - c.expected AS reported, c.as_used, c.status, c.made_at, ${name('u')} AS counted_by, v.name AS device,
-            c.review_id, c.order_id, c.adjustment_id, CASE c.status WHEN 'approved' THEN r.decided_by ELSE c.counted_by END AS by_id
+            c.review_id, c.order_id, c.adjustment_id, CASE c.status WHEN 'approved' THEN r.decided_by ELSE c.counted_by END AS by_id, ${decided('c')} AS decided
        FROM invex.counts c JOIN invex.products p ON p.id = c.product_id JOIN invex.locations l ON l.id = c.location_id
        LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id LEFT JOIN invex.stock_reviews r ON r.id = c.review_id
       WHERE ${FILTER} ORDER BY c.made_at DESC, c.id DESC LIMIT $6 OFFSET $7::bigint`, [...filter, limit, offset]);
   return { total, data };
 }
 
-module.exports = { choose, today, hidden, blank, hide, told, tookAll, movedAll, known, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, answerShort, list };
+module.exports = { choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, answerShort, list };

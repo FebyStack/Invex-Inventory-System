@@ -228,7 +228,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **A count that left out pieces of a waiting write-off** believed that they go. When that write-off is refused or taken back, they are noted in
   `counts.returned`, and the last count that stands is compared again (`settle` in `countService.js`): a small difference, one that is
   no larger than an admin approved, or a count of the admin who ends the write-off, is corrected at once; any other waits
-  (`count_difference`). A correction is never larger under the name of who approved it than what they approved. The answer names it in `counts`. Earlier counts keep the
+  (`count_difference`). A correction is never larger under the name of who approved it than what they approved, and once an admin approved a count, only who may undo
+  the records of others undoes its correction. The answer names it in `counts`. Earlier counts keep the
   note, and are looked at when the ones after them are refused or undone.
 - **A count is blind.** Five products a day per site (chosen once, `countModel.today`), and until one is counted, staff and shared devices see
   `null` for how many there are: no finished stock figure, and no number that gives it in one step (what a stock out was short of). `countModel.told`

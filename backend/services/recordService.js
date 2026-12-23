@@ -15,7 +15,8 @@ const { withTransaction, HttpError } = require('../src/utils/transaction');
 const OWN_FOR = 5 * 60_000; // how long people can undo what they made themselves
 
 const recent = (record) => Date.now() - record.made_at <= OWN_FOR;
-const approved = (record) => record.items.some((item) => item.status === 'approved');
+// An admin decided it, or the count whose correction it is.
+const approved = (record) => record.decided || record.items.some((item) => item.status === 'approved');
 
 /** Throws unless `user` may undo this record now. */
 function check(user, record) {
@@ -49,11 +50,11 @@ function mayUndo(user, record) {
 }
 
 /** A record as the API shows it. */
-function show(user, { source, row_id, uncounted, ...record }) {
+function show(user, { source, row_id, uncounted, decided, ...record }) {
   if (uncounted && !seesSite(user, record.location_id)) Object.assign(record, { items: withoutNumbers(record.items), not_saved: [] });
   const lines = (items) => readable(user, record.location_id, items);
   Object.assign(record, { items: lines(record.items), saved_later: record.saved_later.map((later) => ({ ...later, items: lines(later.items) })) });
-  return { ...record, can_undo: mayUndo(user, record) };
+  return { ...record, can_undo: mayUndo(user, { ...record, decided }) };
 }
 
 /**

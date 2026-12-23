@@ -5,8 +5,9 @@ import { Modal } from '@/components/Modal';
 
 /** What Done saved, and where: on the device or in Invex. `lines` are the items in words, for a record not sent yet. */
 export default function SavedSheet({ saved, lines, onAnother }: { saved: Saved; lines: string[]; onAnother: () => void }) {
-  const later = useSync().sent[saved.id]; // sent while this sheet is open
-  const status = later ?? saved.status;
+  const { sent } = useSync();
+  const later = saved.status === 'waiting' ? sent[saved.id] : undefined; // sent while this sheet is open
+  const status = later?.status ?? saved.status;
   return (
     <Modal title={saved.status === 'waiting' ? 'Saved on this device' : status === 'held' ? 'Sent to an admin' : 'Saved'} onClose={onAnother} width={440}>
       <div className="modal-body saved-sheet">

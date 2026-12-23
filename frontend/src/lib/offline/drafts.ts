@@ -12,6 +12,9 @@ function mine() {
   return drafts;
 }
 
+/** Every form that is being filled in. */
+export const openDrafts = () => [...mine().values()];
+
 /** Like useState for a form, kept under `key` while the app is open. Change to null to empty it. */
 export function useDraft<T>(key: string, empty: T) {
   const [draft, setDraft] = useState<T>(() => (mine().get(key) as T | undefined) ?? empty);

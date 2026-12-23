@@ -43,6 +43,7 @@ Products, Orders and Batches show each row as a card with labelled fields; the s
 
 ## Without internet
 Stock, Stock out and Stock in keep working. What you record is kept on the device and sent when the connection is back; the label at the top says how many records wait, and opening it shows them, with "Sync now". Every record is saved only once, also when it is sent again. Other pages need the internet. Sync before you log out: records that were not sent are only on that device.
+On an iPhone or iPad this works only in Invex on the Home Screen: in Safari press Share, then "Add to Home Screen", open Invex from there and sign in. In the browser, saving needs the internet. If Invex does not answer there after Done, the list may be saved already: keep the page open and press Done again when there is a connection, it is never counted twice. If you left the page, a message at the top says whether that list was saved: if it was, enter only what is not in it. Invex needs iOS 16.4 or newer.
 
 ## Common tasks
 - Add a product: Products, New product, fill in the name, category, unit and reorder level.

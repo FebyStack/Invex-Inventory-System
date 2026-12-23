@@ -126,10 +126,9 @@ the PostgreSQL tools on it.
    It shows the file and the database, and changes nothing.
 4. The same line with ` --yes` at the end does it. It checks the whole file before it writes anything, and either everything goes
    in or nothing does. At the end it lists the rows in every table and the pieces in stock at each site: see whether that looks right.
-5. **Keep every shared iPad offline**, in flight mode or switched off, also one that was removed since the backup: they send what
-   they still have as soon as Invex runs. Is there one you cannot get at, a lost one for example? Then let nobody reach Invex from
-   outside until step 7 is done, and do that step on the server itself.
-6. Start Invex with the new database:
+   Then it lists the shared iPads with their site and the day they were set up, and asks which are still in use. Name only those you
+   are sure of, or press Enter for none: a removed iPad would work again, and you can confirm the others later in Invex.
+5. Start Invex with the new database:
    - A backup from before an update of Invex lacks the newer files of `database/migrations/`. The script names them, each with its
      command, like `psql -h localhost -p 5432 -U postgres -d invex_restored -v ON_ERROR_STOP=1 -f database/migrations/028_name.sql`.
      Run them in the folder of Invex, in that order. When it names none, there is nothing to do.
@@ -137,15 +136,17 @@ the PostgreSQL tools on it.
      `backend/.env`: `BACKUP_KEY` before step 3, and `BACKUP_DIR` and the other settings now.
    - Copy the older backup files into `BACKUP_DIR` if they are not in it.
    - Start Invex: `pnpm start` in the folder of Invex, or start its service. If it still runs, stop it first (step 1).
-7. Everything is as it was when the backup was made; the script says when that was. **Before the others start, do again what was
+6. Everything is as it was when the backup was made; the script says when that was. **Before the others start, do again what was
    changed after it:**
    - Stock in, stock out, transfers and counts that were sent after that time are gone, also from the devices. Enter them again, or
      count every product. Until then the stock in Invex is not what is on the shelf.
-   - Everybody is signed out and signs in again. Shared iPads stay set up.
+   - Everybody is signed out and signs in again.
    - Accounts that were disabled since then work again. Disable them. Make new accounts again.
    - Roles, sites, passwords and PINs are the old ones. Change again what was changed.
-   - Shared iPads that were removed since then work again. Remove them. Set up new ones again.
-8. Now the iPads may go online. Look at **To review**. Devices send the records they still have. What belongs to a product or a
+7. Then the shared iPads. One that is not confirmed reads and sends nothing, says so on its screen, and keeps what waits on it. An
+   admin confirms those that are still in use on the page **Shared iPads**. An iPad that was removed since the backup is on that page
+   again: remove it. Set up new ones again. One you confirmed in step 4 sends what it has as soon as Invex runs.
+8. Look at **To review**. Devices send the records they still have. What belongs to a product or a
    transfer that is lost waits there: make the product or the transfer again by hand, then refuse it. What was saved under an
    account or an iPad that is not in the backup stays on the device ("Needs attention"). Enter it by hand.
 

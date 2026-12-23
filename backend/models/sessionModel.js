@@ -10,6 +10,9 @@ const hash = (token) => createHash('sha256').update(token).digest('hex');
 
 // An open session of someone who may still sign in, or of a shared device nobody removed, as the database has it now.
 const OPEN = 's.ended_at IS NULL AND s.expires_at > now()';
+// After a restore a shared device waits until an admin confirms it: one that was removed since the backup would work again. Its
+// session is not open, so nothing answers it, but not over either: the app must not hear that, or it clears the device.
+const UNCONFIRMED = "s.ended_at = 'infinity'";
 const FROM = `FROM invex.sessions s
    LEFT JOIN invex.users u ON u.id = s.user_id AND u.is_deleted = FALSE AND u.disabled_at IS NULL
    LEFT JOIN invex.devices d ON d.id = s.device_id AND d.revoked_at IS NULL
@@ -81,15 +84,20 @@ const seen = async (deviceId) => deviceId && pool.query('UPDATE invex.devices SE
 // What was still on a device when its session was ended can be handed over for this long, and this many records of it.
 const HANDOVER = { days: 14, records: 1000 };
 
+/** Whether a cookie token belongs to a shared device in use, confirmed or not: nobody signs in over it, or out. */
+const isShared = async (token) => (await pool.query(
+  `SELECT 1 FROM invex.sessions s JOIN invex.devices d ON d.id = s.device_id AND d.revoked_at IS NULL WHERE s.token_hash = $1 AND (${OPEN} OR ${UNCONFIRMED})`, [hash(token)])).rowCount > 0;
+
 /** Why the session behind a cookie token is not open: { code, id?, userId?, deviceId? }. `code` is null when it is open after all. */
 async function whyClosed(token) {
   const { rows: [row] } = token ? await pool.query(
-    `SELECT s.id, s.user_id, s.device_id,
+    `SELECT s.id, s.user_id, s.device_id, d.revoked_at IS NULL AND ${UNCONFIRMED} AS unconfirmed,
             s.expires_at <= now() OR COALESCE(s.ended_at, u.disabled_at, d.revoked_at) < now() - make_interval(days => $2) AS expired,
             s.ended_at IS NOT NULL OR COALESCE(u.is_deleted OR u.disabled_at IS NOT NULL, d.revoked_at IS NOT NULL) AS ended
        FROM invex.sessions s LEFT JOIN invex.users u ON u.id = s.user_id LEFT JOIN invex.devices d ON d.id = s.device_id
       WHERE s.token_hash = $1`, [hash(token), HANDOVER.days]) : { rows: [] };
   if (!row) return { code: 'NO_SESSION' };
+  if (row.unconfirmed) return { code: 'DEVICE_UNCONFIRMED' };
   if (row.expired) return { code: 'SESSION_EXPIRED' };
   return row.ended ? { code: 'SESSION_ENDED', id: row.id, userId: row.user_id, deviceId: row.device_id } : { code: null };
 }
@@ -134,9 +142,12 @@ async function end(userId, { id = null, exceptId = null } = {}, db = pool) {
 
 /** Ends the session of a shared device. Returns the ids, as above. */
 async function endDevice(deviceId, db = pool) {
-  const { rows } = await db.query(`UPDATE invex.sessions s SET ended_at = now() WHERE s.device_id = $1 AND ${OPEN} RETURNING s.id`, [deviceId]);
+  const { rows } = await db.query(`UPDATE invex.sessions s SET ended_at = now() WHERE s.device_id = $1 AND (${OPEN} OR ${UNCONFIRMED}) RETURNING s.id`, [deviceId]);
   return rows.map((row) => row.id);
 }
+
+/** After a restore, before anybody uses that database: no shared device may do anything until it is confirmed. */
+const doubtDevices = (db) => db.query('UPDATE invex.sessions SET ended_at = $1 WHERE device_id IS NOT NULL AND ended_at IS NULL', ['infinity']);
 
 /** Someone signs out: ends and expires the session behind a cookie token, so a copy of the cookie is worth nothing. Returns { id, user_id }, or undefined when it was not open. */
 async function endByToken(token) {
@@ -145,4 +156,4 @@ async function endByToken(token) {
   return rows[0];
 }
 
-module.exports = { HANDOVER, FROM, create, signIn, stillValid, findUser, findByToken, use, whyClosed, finish, handsOver, synced, list, end, endDevice, endByToken };
+module.exports = { HANDOVER, FROM, create, signIn, stillValid, findUser, use, whyClosed, finish, handsOver, synced, list, end, endDevice, doubtDevices, endByToken, UNCONFIRMED, isShared };

@@ -11,6 +11,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const readline = require('node:readline');
 process.env.NODE_ENV = 'production'; // no query log
 const { Client } = require('pg');
 const config = require('../backend/src/config/env');
@@ -19,6 +20,8 @@ const { connection, version, misfit, restore } = require('../backend/services/pg
 const { readKey } = require('../backend/src/utils/backupBox');
 const { getNextCode } = require('../backend/models/productModel');
 const systemModel = require('../backend/models/systemModel');
+const deviceModel = require('../backend/models/deviceModel');
+const sessionModel = require('../backend/models/sessionModel');
 
 /** A connection to `database` on the server the app uses. */
 async function open(database) {
@@ -56,7 +59,8 @@ async function addRoles(db, sql) {
 /**
  * What makes the copy safe to use, all of it or nothing. A device can hold records made after the backup, and a browser a sign-in:
  * the numbers in them must never mean something new. So everything that counts up goes on far ahead, further with every second
- * that passes (the same file may be put back twice), and people sign in again. Shared devices stay set up.
+ * that passes (the same file may be put back twice), people sign in again, and shared devices wait until they are
+ * confirmed: one that was removed since the backup would work again.
  * An id ends at 2,147,483,647. A restore takes 1,000,000 of that and 10 for each second since the backup: 26 million for a backup
  * of a month ago, so about 80 of those, or one of a file that is 6 years old. Then this must become bigint.
  * Returns when the backup was made, as text, when the file says so.
@@ -71,6 +75,7 @@ async function makeSafe(db, database, file) {
               floor(extract(epoch FROM now() - COALESCE((SELECT max(started_at) FROM invex.backup_runs WHERE finished_at IS NULL), '2026-12-01'))))::bigint)
        FROM pg_sequences WHERE schemaname = 'invex'`);
   await db.query('DELETE FROM invex.sessions WHERE device_id IS NULL');
+  await sessionModel.doubtDevices(db);
 
   // The run that made this file was still open in it: the backup is as old as its start, not as this copy. It also knows which
   // time zone the older columns were written in. Without a folder the next backup looks for the older files first (backupModel.wroteTo).
@@ -96,6 +101,31 @@ async function report(db) {
       WHERE NOT l.is_deleted GROUP BY l.id ORDER BY l.name`);
   console.log(`\nPieces in stock: ${sites.reduce((sum, site) => sum + site.pieces, 0)}`);
   for (const { name, pieces } of sites) console.log(`  ${name}: ${pieces}`);
+}
+
+/** Asks in a terminal which shared iPads are still in use, and confirms those. Without a terminal, or without an answer: none. */
+async function askDevices(db) {
+  const devices = await deviceModel.list(db);
+  if (!devices.length) return;
+  const day = (at) => at.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+  console.log(`\nShared iPads. None can read or send anything until it is confirmed:\n${
+    devices.map((d, i) => `  ${i + 1}. ${d.name}, ${d.location_name}, set up ${day(d.created_at)}`).join('\n')}`);
+  let chosen = [];
+  if (process.stdin.isTTY) {
+    const input = readline.createInterface({ input: process.stdin, output: process.stdout });
+    input.setPrompt('Which are still in use, and were not removed since the backup? Type their numbers, like 1 3, or only press Enter for none: ');
+    input.prompt();
+    for await (const line of input) {
+      chosen = line.split(/[\s,]+/).filter(Boolean).map((n) => devices[Number(n) - 1]);
+      if (chosen.every(Boolean)) break;
+      console.log('That is not on the list.');
+      chosen = [];
+      input.prompt();
+    }
+    input.close();
+  }
+  for (const { id } of chosen) await deviceModel.confirm(id, db);
+  console.log(chosen.length ? `Confirmed: ${chosen.map((d) => d.name).join(', ')}.` : 'None was confirmed.');
 }
 
 async function main() {
@@ -133,6 +163,7 @@ async function main() {
       throw new Error(`${err.message}\n${database} is filled but NOT ready. Never let Invex use it: delete it, make a new one and run this again.`);
     });
     await report(db);
+    await askDevices(db);
     const setting = config.db.connectionString ? `end the address in DATABASE_URL with /${database}` : `set DB_NAME=${database}`;
     const newer = systemModel.newerThan(await systemModel.migration(db));
     const time = made ? `${made} (Manila)` : 'the time of the backup';
@@ -140,23 +171,22 @@ async function main() {
 Done. Everything is as it was ${made ? `on ${time}` : `at ${time}`}. What was changed after that is not in it.
 
 First:
-  - Keep every shared iPad offline, also one that was removed since then: they send what they still have as soon as Invex runs.
-    Is there one you cannot get at? Then let nobody reach Invex from outside until the list below is done.${newer.length ? `
-  - This backup is older than this Invex. Run these in the folder of Invex, in this order:
-${newer.map((name) => `      psql -h ${app.host} -p ${app.port} -U ${app.user} -d ${database} -v ON_ERROR_STOP=1 -f database/migrations/${name}`).join('\n')}` : ''}
-  - In backend/.env, ${setting}. BACKUP_KEY and BACKUP_DIR must be in it too, on a new computer as well.
+${newer.length ? `  - This backup is older than this Invex. Run these in the folder of Invex, in this order:
+${newer.map((name) => `      psql -h ${app.host} -p ${app.port} -U ${app.user} -d ${database} -v ON_ERROR_STOP=1 -f database/migrations/${name}`).join('\n')}
+` : ''}  - In backend/.env, ${setting}. BACKUP_KEY and BACKUP_DIR must be in it too, on a new computer as well.
   - Copy the backup files into BACKUP_DIR if they are not in it: the next backup looks for them there.
   - Stop Invex if it runs (Ctrl+C in its window) and start Invex again (pnpm start).
 
 Then, before the others start:
   - Stock in, stock out, transfers and counts that were sent after ${time} are gone, also from the devices. Enter them
     again, or count every product.
-  - Everybody is signed out and signs in again. Shared iPads stay set up.
+  - Everybody is signed out and signs in again.
   - Accounts that were disabled since then work again: disable them again. Make new accounts again.
   - Roles, sites, passwords or PINs that were changed since then are the old ones again: change them again.
-  - Shared iPads that were removed since then work again: remove them again. Set up new ones again.
 
-Now the iPads may go online:
+Then the shared iPads. One that is not confirmed reads and sends nothing, and keeps what waits on it:
+  - Confirm those that are still in use, on the page Shared iPads. Every iPad that was removed since then is on that page again:
+    remove it. Set up new ones again.
   - Look at To review: devices send what they still have. What belongs to a product or transfer that is lost waits there: make
     the product or the transfer again by hand, then refuse it.
   - What was saved under an account or iPad that is not in the backup stays on the device ("Needs attention"): enter it by hand.`);

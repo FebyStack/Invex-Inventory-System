@@ -321,6 +321,9 @@ add('Shared devices', '/devices', 'post', 'Turn the browser that asks into a sha
   description: 'Ends the session of the admin here and puts the device in its cookie. It belongs to one site and stays signed in until it is removed.',
   requestBody: body(object({ name: { ...text, maxLength: 60, example: 'Front desk iPad' }, location_id: id }, ['name', 'location_id'])),
 });
+add('Shared devices', '/devices/{id}/confirm', 'post', 'After a restore: this shared device is still in use', {
+  ...manageDevices, failures: [404], description: 'A restored database lets no shared device read or send anything until it is confirmed (unconfirmed in the list). Its records wait on it meanwhile.',
+});
 add('Shared devices', '/devices/{id}', 'delete', 'Remove a shared device', { ...manageDevices, failures: [404] });
 
 add('Reviews', '/reviews', 'get', 'List things an admin has to look at', {

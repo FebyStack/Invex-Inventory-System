@@ -3,6 +3,10 @@ export const esc = (s: unknown) => String(s ?? '').replace(/&/g,'&amp;').replace
 export const fmtDate = (d?: string | number | Date | null) => d ? new Date(d).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '—';
 export const fmtTime = (d: string | number | Date) => new Date(d).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
 export const fmtDateTime = (d?: string | number | Date | null) => d ? `${fmtDate(d)} · ${fmtTime(d)}` : '—';
+/** A date without a time ("2028-03-31", as expiry dates are stored): the same day in every time zone. */
+export const fmtDay = (d?: string | null) => fmtDate(d && `${d}T00:00`);
+/** "3:04 PM" today, else with the date. */
+export const fmtRecent = (d: number) => new Date(d).toDateString() === new Date().toDateString() ? fmtTime(d) : fmtDateTime(d);
 export const timeAgo = (date?: string | number | Date | null) => {
   if (!date) return '—'; const s = Math.floor((Date.now() - new Date(date).getTime())/1000);
   if (s < 60) return 'just now'; if (s < 3600) return `${Math.floor(s/60)}m ago`; if (s < 86400) return `${Math.floor(s/3600)}h ago`; return `${Math.floor(s/86400)}d ago`;

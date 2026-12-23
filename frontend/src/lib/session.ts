@@ -1,6 +1,6 @@
 /** Mirrors backend/src/utils/capabilities.js. The server decides what each role can do and sends the list with the user. */
 export type Capability = 'stock.move' | 'records.view' | 'records.undo' | 'products.edit' | 'users.staff' | 'users.admins'
-  | 'settings.manage' | 'sites.all' | 'analytics.view' | 'logs.view';
+  | 'settings.manage' | 'sites.all' | 'analytics.view' | 'logs.view' | 'reviews.decide';
 export type InvexUser = {
   id: number; username: string; full_name: string | null; email: string | null; role: string;
   location_id: number | null; location_name: string | null; capabilities: Capability[];
@@ -12,7 +12,16 @@ let user: InvexUser | null = null;
 
 export const getToken = () => token;
 export const getUser = () => user;
-export const setSession = (newToken: string, newUser: InvexUser) => { token = newToken; user = newUser; };
+/** Whose records are made here. 0 is nobody. */
+export const ownerId = () => user?.id ?? 0;
+/** Without a token the app was opened offline: the person is known from the device and the server has not confirmed it yet. */
+export const setSession = (newToken: string | null, newUser: InvexUser) => { token = newToken; user = newUser; leaving = false; };
+
+/** The app is about to start again: this person's role or site changed, or they are signed out. */
+let leaving = false;
+export const isLeaving = () => leaving;
+export const startsAgain = () => { leaving = true; };
+
 export const clearSession = () => {
   token = null;
   user = null;
@@ -22,7 +31,8 @@ export const clearSession = () => {
 // All tabs share one session, so signing out in one signs out the others.
 const tabs = new BroadcastChannel('invex_session');
 tabs.onmessage = () => {
-  if (!token) return;
+  if (!user) return;
+  startsAgain();
   clearSession();
   window.location.replace('/login');
 };

@@ -8,6 +8,14 @@ const errorHandler = (err, req, res, next) => {
     return res.status(err.statusCode).json({ success: false, message: err.message, ...err.extra });
   }
 
+  // What was sent could not be read (express.json). Its text is not logged: the message quotes it.
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ success: false, code: 'TOO_LARGE', message: 'That is too much to send at once.' });
+  }
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, code: 'INVALID_REQUEST', message: 'The request could not be read.' });
+  }
+
   const [status, message] = answerFor(err);
   console.error('❌ Error:', err.message);
   if (process.env.NODE_ENV === 'development') {

@@ -184,11 +184,9 @@ const updateProduct = async (
   return result.rows[0] || null;
 };
 
-/** Just a product's name or code, where loading the full row would be wasteful (activity log, order reference). */
+/** Just a product's name, where loading the full row would be wasteful (activity log). */
 const getProductName = async (id, client) =>
   (await client.query('SELECT name FROM invex.products WHERE id = $1', [id])).rows[0]?.name;
-const getProductCode = async (id, client) =>
-  (await client.query('SELECT sku FROM invex.products WHERE id = $1', [id])).rows[0]?.sku;
 
 /**
  * Find an active product by case-insensitive name match. Used by the
@@ -319,7 +317,6 @@ module.exports = {
   createProduct,
   updateProduct,
   getProductName,
-  getProductCode,
   findActiveByName,
   applyImportUpdate,
   insertProductMinimal,

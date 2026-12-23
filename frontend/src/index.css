@@ -7,7 +7,6 @@
 @import "./styles/lists.css";
 @import "./styles/dashboard.css";
 @import "./styles/products.css";
-@import "./styles/orders.css";
 @import "./styles/locations.css";
 @import "./styles/categories.css";
 @import "./styles/reports.css";
@@ -16,6 +15,7 @@
 @import "./styles/reason-codes.css";
 @import "./styles/alerts.css";
 @import "./styles/ask.css";
+@import "./styles/stock.css";
 @import "./styles/animations.css";
 @import "./styles/tailwind.css";
 

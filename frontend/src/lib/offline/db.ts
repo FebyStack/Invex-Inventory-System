@@ -1,0 +1,180 @@
+import type { InvexUser } from '@/lib/session';
+
+// Everything Invex keeps on the device (IndexedDB `invex`), and nothing else: the signed-in person, the last contact
+// with the server, the chosen site with that one site's stock, and the records still waiting to be sent.
+
+export type Site = { id: number; name: string };
+/** `id` is null for a lot made on this device by a stock in that has not been sent yet. `expiry` is YYYY-MM-DD. */
+export type Lot = { id: number | null; lot: string; expiry: string | null; quantity: number };
+export type StockProduct = {
+  id: number; name: string; sku: string; unit_of_measure: string | null; track_expiry: boolean;
+  low: number | null; on_hand: number; lots: Lot[];
+};
+export type Snapshot = { site: Site; products: StockProduct[]; sites: Site[]; etag: string | null };
+
+export type OfflineRecord = { id: string; kind: string; location_id: number; made_at: string; v: number; data: any };
+export type Entry = {
+  seq: number;
+  user_id: number;
+  /** Sent exactly as it was saved, whatever version of the app made it. */
+  record: OfflineRecord;
+  /** Words for the waiting list, so it can be shown without knowing the kind. */
+  label: { title: string; lines: string[] };
+  /** Times it was sent without an answer. Above 0 the server may already have it. */
+  tries: number;
+  message: string | null;
+  /** Until then the tab that made it is asking the server while the person looks; other senders leave it alone. */
+  live_until: number;
+};
+export type Kept = {
+  user: InvexUser | null; lastContact: number | null; syncedAt: number | null; siteId: number | null;
+  /** The person of an ended session whose records could not be handed over yet. */
+  endedUserId: number | null;
+  snapshot: Snapshot | null; entries: Entry[];
+};
+
+/** The device refused to keep something: storage full, blocked or broken. */
+export class StorageError extends Error {
+  constructor() { super('This device could not save it. Free some space and try again.'); }
+}
+
+type StoreName = 'meta' | 'snapshot' | 'outbox';
+const STORES: StoreName[] = ['meta', 'snapshot', 'outbox'];
+let opening: Promise<IDBDatabase> | null = null;
+
+const open = () => (opening ||= new Promise<IDBDatabase>((resolve, reject) => {
+  const request = indexedDB.open('invex', 1);
+  request.onupgradeneeded = () => {
+    const db = request.result;
+    db.createObjectStore('meta');
+    db.createObjectStore('snapshot');
+    db.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
+  };
+  request.onsuccess = () => {
+    const db = request.result;
+    db.onclose = () => { opening = null; };
+    db.onversionchange = () => { db.close(); opening = null; };
+    resolve(db);
+  };
+  request.onerror = () => reject(request.error);
+}).catch((e) => { opening = null; throw e; }));
+
+const ask = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+
+async function begin(mode: IDBTransactionMode) {
+  // `strict`: written to the disk before the transaction counts as done, so a dead battery loses nothing.
+  const start = async () => (await open()).transaction(STORES, mode, { durability: 'strict' });
+  // iOS can drop the connection while the app is in the background: open it once more.
+  return start().catch(() => { opening = null; return start(); });
+}
+
+/** Runs `work` in one transaction and resolves only when the device has kept all of it. */
+async function tx<T>(mode: IDBTransactionMode, work: (store: (name: StoreName) => IDBObjectStore) => Promise<T>): Promise<T> {
+  const t = await begin(mode);
+  const finished = new Promise<void>((resolve, reject) => {
+    t.oncomplete = () => resolve();
+    t.onabort = () => reject(t.error ?? new Error('Not saved'));
+  });
+  finished.catch(() => {}); // when `work` fails first, its error is the one to report
+  try {
+    const result = await work((name) => t.objectStore(name));
+    await finished;
+    return result;
+  } catch (e) {
+    try { t.abort(); } catch { /* already over */ }
+    throw e;
+  }
+}
+
+export const readDevice = (): Promise<Kept> => tx('readonly', async (store) => {
+  const meta = (key: string) => ask(store('meta').get(key)).then((value) => value ?? null);
+  const [user, lastContact, syncedAt, siteId, endedUserId, snapshots, entries] = await Promise.all([
+    meta('user'), meta('last_contact'), meta('synced_at'), meta('site'), meta('ended_user'),
+    ask<Snapshot[]>(store('snapshot').getAll()), ask<Entry[]>(store('outbox').getAll()),
+  ]);
+  return { user, lastContact, syncedAt, siteId, endedUserId, snapshot: snapshots[0] ?? null, entries };
+});
+
+/** The server confirmed who is signed in here. Another person, role or site: the stock kept for the old one goes. */
+export const keepUser = (user: InvexUser) => tx('readwrite', async (store) => {
+  const before: InvexUser | undefined = await ask(store('meta').get('user'));
+  if (before && (before.id !== user.id || before.role !== user.role || before.location_id !== user.location_id)) {
+    store('meta').clear();
+    store('snapshot').clear();
+  }
+  store('meta').put(user, 'user');
+  store('meta').delete('ended_user');
+  await ask(store('meta').put(Date.now(), 'last_contact'));
+});
+
+export const keepSynced = (at: number) => tx('readwrite', async (store) => {
+  store('meta').put(at, 'last_contact');
+  await ask(store('meta').put(at, 'synced_at'));
+});
+
+/** The device keeps one site: its stock replaces whatever was here. */
+export const keepSnapshot = (snapshot: Snapshot) => tx('readwrite', async (store) => {
+  store('snapshot').clear();
+  store('meta').put(snapshot.site.id, 'site');
+  await ask(store('snapshot').put(snapshot, snapshot.site.id));
+});
+
+/** Resolves once the record is on the device's disk. Throws StorageError when it could not be kept. */
+export const addEntry = (entry: Omit<Entry, 'seq'>): Promise<number> =>
+  tx('readwrite', (store) => ask(store('outbox').add(entry)) as Promise<number>).catch(() => { throw new StorageError(); });
+
+/**
+ * The next records of `userId` to send, in the order they were made, marked as sent once more. Stops before a record
+ * that another tab is asking about at this moment, so that nothing overtakes it.
+ */
+export function takeBatch(userId: number, limit: number, skip: Set<number>, liveSeq?: number): Promise<Entry[]> {
+  const take = async (store: (name: StoreName) => IDBObjectStore, mark: boolean) => {
+    const now = Date.now();
+    const batch: Entry[] = [];
+    for (const entry of await ask<Entry[]>(store('outbox').getAll())) {
+      if (entry.user_id !== userId || skip.has(entry.seq)) continue;
+      // The upper bound is for a clock that was set back meanwhile.
+      if (entry.seq !== liveSeq && entry.live_until > now && entry.live_until < now + 60_000) break;
+      batch.push({ ...entry, tries: entry.tries + 1 });
+      if (batch.length === limit) break;
+    }
+    if (mark) for (const entry of batch) await ask(store('outbox').put(entry));
+    return batch;
+  };
+  // A full device may refuse even the mark. Sending is what frees it, so send without.
+  return tx('readwrite', (store) => take(store, true)).catch(() => tx('readonly', (store) => take(store, false)));
+}
+
+/** The server answered: `done` leaves the device, `notes` stay, with what changed about them, `change` updates the stock kept here. */
+export const settle = (done: number[], notes: (Pick<Entry, 'seq'> & Partial<Entry>)[] = [], change?: (stock: Snapshot) => Snapshot) => tx('readwrite', async (store) => {
+  for (const seq of done) await ask(store('outbox').delete(seq));
+  for (const note of notes) {
+    const entry = await ask<Entry | undefined>(store('outbox').get(note.seq));
+    if (entry) await ask(store('outbox').put({ ...entry, ...note }));
+  }
+  const [stock] = change ? await ask<Snapshot[]>(store('snapshot').getAll()) : [];
+  if (stock) await ask(store('snapshot').put(change!(stock), stock.site.id));
+});
+
+/** Takes a record off the device, only while it was never sent. False: it is (or was) on its way to the server. */
+export const removeUnsent = (seq: number, userId: number) => tx('readwrite', async (store) => {
+  const entry = await ask<Entry | undefined>(store('outbox').get(seq));
+  if (!entry || entry.tries > 0 || entry.user_id !== userId) return false;
+  await ask(store('outbox').delete(seq));
+  return true;
+});
+
+/**
+ * Signed out: the person and the stock leave the device. Waiting records stay unless they are listed, so one made in
+ * another tab a moment ago is never thrown away with the rest.
+ */
+export const clearDevice = (deleting: number[] = [], endedUserId: number | null = null) => tx('readwrite', async (store) => {
+  store('meta').clear();
+  store('snapshot').clear();
+  if (endedUserId !== null) store('meta').put(endedUserId, 'ended_user');
+  for (const seq of deleting) store('outbox').delete(seq);
+  await ask(store('outbox').count());
+});

@@ -3,10 +3,13 @@
 // Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const { addUser, setStock, signIn } = require('./setup');
 const { start, routes } = require('./api');
 
-const PUBLIC = ['POST /api/auth/login', 'POST /api/auth/refresh', 'POST /api/auth/logout', 'GET /api/health', 'GET *'];
+// Handing over what a signed-out device still holds works with that session's cookie (sync.test.js), or signed in.
+const HANDOVER = 'POST /api/sync/handover';
+const PUBLIC = ['POST /api/auth/login', 'POST /api/auth/refresh', 'POST /api/auth/logout', 'GET /api/health', 'GET *', HANDOVER];
 
 // Written out by role on purpose, not read from capabilities.js: this is the approved table, the code has to match it.
 const STAFF_UP = ['staff', 'admin', 'super_admin'];
@@ -18,12 +21,13 @@ const ROUTES = [
     GET /transfers, GET /transfers/:id, GET /locations, GET /locations/summary, GET /locations/inventory-matrix,
     GET /locations/:id, GET /reports/dashboard, GET /reports/low-stock, GET /dashboard/urgent-batches,
     GET /export/products, GET /export/stock-report, GET /export/movement-log, GET /reason-codes, GET /reason-codes/:id,
-    GET /notifications, POST /notifications/read-all, POST /notifications/:id/read, GET /ask, POST /ask`],
-  [['staff', 'admin'], `POST /orders, POST /adjustments, POST /transfers, POST /products/:id/set-stock,
+    GET /notifications, POST /notifications/read-all, POST /notifications/:id/read, GET /ask, POST /ask,
+    POST /sync, POST /sync/settle, GET /sync/snapshot, GET /reviews, GET /reviews/count`],
+  [['staff', 'admin'], `POST /adjustments, POST /transfers, POST /products/:id/set-stock,
     POST /products/:id/adjust-stock, POST /locations/import-stock`],
   [['admin'], `POST /products, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
     DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, POST /batches, PUT /batches/:id,
-    DELETE /batches/:id, POST /import/products, POST /import/products/commit`],
+    DELETE /batches/:id, POST /import/products, POST /import/products/commit, POST /reviews/:id/decide`],
   [['admin', 'super_admin'], `PUT /orders/:id, DELETE /orders/:id, DELETE /adjustments/:id, DELETE /transfers/:id,
     GET /reports/expiring, GET /reports/stock-summary, GET /reports/movement-log, GET /export/forecast, GET /forecast,
     GET /forecast/summary, POST /forecast/summary, GET /activity-logs, GET /activity-logs/facets, GET /audit-logs,
@@ -60,7 +64,7 @@ test('every route is in the table', () => {
 });
 
 test('without a sign-in only signing in, refreshing, signing out and the health check answer', async () => {
-  const all = routes().filter((route) => !PUBLIC.includes(route)).map((route) => route.replace('/api', ''));
+  const all = routes().filter((route) => !PUBLIC.includes(route) || route === HANDOVER).map((route) => route.replace('/api', ''));
   assert.ok(all.length > 80);
   for (const route of [...all, 'GET /no-such-page', 'POST /auth/register', 'DELETE /users/1']) {
     assert.equal((await send(null, route)).status, 401, route);
@@ -96,10 +100,11 @@ for (const role of STAFF_UP) {
   });
 }
 
-test('staff without a site can see their own account and nothing else', async () => {
+// Sending is the exception: what they made before their site was taken away must not be lost (it is held, sync.test.js).
+test('staff without a site can see their own account and send what their device holds, nothing else', async () => {
   for (const [route, roles] of ROUTES) {
     const r = await send(lost, route);
-    if (route.includes(' /auth/')) assert.notEqual(r.status, 403, route);
+    if (route.includes(' /auth/') || /^POST \/sync(\/settle)?$/.test(route)) assert.notEqual(r.status, 403, route);
     else assert.equal(r.status, 403, route);
     if (roles.includes('staff') && r.status === 403) assert.equal(r.body.code, 'NO_LOCATION_ASSIGNMENT', route);
   }
@@ -120,8 +125,11 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   const storeC = (await db.query(`INSERT INTO invex.locations (name, code, type) VALUES ('Store C', 'C', 'store') RETURNING id`)).rows[0].id;
   const reason = (await db.query(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`)).rows[0].id;
   await db.query('UPDATE invex.products SET reorder_level = 9000 WHERE id = $1', [gadget]);
-  const order = await ok('POST', '/orders', { order_type: 'IN', destination_location_id: storeB, reference_no: 'SECRET-IN', notes: 'SECRET',
-    items: [{ product_id: gadget, quantity: 7780, unit_price: 1, batch_no: 'SECRET-LOT', expiry_date: '2027-01-05' }] });
+  const { results: [{ record: order }] } = (await call(boss, 'POST', '/sync', { device_time: new Date().toISOString(), records: [record('stock_in', storeB,
+    { items: [{ product_id: gadget, quantity: 7781, lot: 'SECRET-LOT', expiry: '2099-01-05' }] })] })).body;
+  await ok('PUT', `/orders/${order.id}`, { reference_no: 'SECRET-IN', notes: 'SECRET' });
+  // Reviews of Store B too: one odd time, one write-off.
+  await call(boss, 'POST', '/sync', { records: [{ ...record('stock_out', storeB, { reason: 'other', note: 'SECRET', items: [{ product_id: gadget, quantity: 1 }] }), live: false }] });
   const adjustment = await ok('POST', '/adjustments', { product_id: gadget, location_id: storeB, adjustment_type: 'DECREASE',
     quantity_change: 1, reason_code_id: reason, notes: 'SECRET' });
   const transfer = await ok('POST', '/transfers', { product_id: gadget, from_location_id: storeB, to_location_id: storeC, quantity: 2, notes: 'SECRET' });
@@ -141,7 +149,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
     if (/SECRET|7777/.test((await call(boss, 'GET', url)).text)) seenByAdmin.push(url);
   }
   // The same calls do show it to an admin, so the search above looks for the right thing.
-  for (const url of ['/orders', '/adjustments', '/transfers', '/batches', '/batches/expiring', '/notifications', '/locations/summary',
+  for (const url of ['/orders', '/reviews', '/adjustments', '/transfers', '/batches', '/batches/expiring', '/notifications', '/locations/summary',
     '/locations/inventory-matrix', '/export/movement-log', '/export/stock-report', '/dashboard/urgent-batches', `/products/${gadget}/stock`]) {
     assert.ok(seenByAdmin.includes(url), `${url} does not show Store B to an admin`);
   }
@@ -161,6 +169,9 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   assert.doesNotMatch((await call(tokens.staff, 'GET', `/transfers?from_location_id=${storeB}`)).text, /SECRET/);
 });
 
+/** A record as a device sends it. */
+const record = (kind, location_id, data) => ({ id: randomUUID(), kind, location_id, made_at: new Date().toISOString(), live: true, data });
+
 const stockAt = async (product, location) => (await t.db.query(
   'SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [product, location])).rows[0]?.quantity ?? 0;
 
@@ -168,13 +179,9 @@ const stockAt = async (product, location) => (await t.db.query(
 const moves = async (site, elsewhere, token) => {
   const { widget } = t.ids;
   const reason = async (code) => (await t.db.query('SELECT id FROM invex.reason_codes WHERE code = $1', [code])).rows[0].id;
-  const items = [{ product_id: widget, quantity: 1, unit_price: 1 }];
   const now = await stockAt(widget, site);
   const total = Number((await t.call(token, 'GET', `/products/${widget}`)).body.data.total_stock); // of the sites they see
   return [
-    ['/orders', { order_type: 'IN', destination_location_id: site, items }],
-    ['/orders', { order_type: 'OUT', source_location_id: site, items }],
-    ['/orders', { order_type: 'TRANSFER', source_location_id: site, destination_location_id: elsewhere, items }],
     ['/adjustments', { product_id: widget, location_id: site, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: await reason('RECOUNT') }],
     ['/adjustments', { product_id: widget, location_id: site, to_location_id: elsewhere, adjustment_type: 'TRANSFER', quantity_change: 1, reason_code_id: await reason('TRANSFER') }],
     ['/transfers', { product_id: widget, from_location_id: site, to_location_id: elsewhere, quantity: 1 }],

@@ -1961,10 +1961,10 @@
       ]
     },
     {
-      "name": "Orders",
+      "name": "Stock in and out",
       "item": [
         {
-          "name": "Stock-in order",
+          "name": "Stock in",
           "request": {
             "method": "POST",
             "header": [
@@ -1973,7 +1973,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/orders",
+            "url": "{{baseUrl}}/sync",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1986,7 +1986,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"order_type\": \"IN\",\n  \"destination_location_id\": \"{{locationId}}\",\n  \"supplier_id\": \"{{supplierId}}\",\n  \"notes\": \"Postman stock-in\",\n  \"items\": [\n    {\n      \"product_id\": \"{{productId}}\",\n      \"quantity\": 10,\n      \"unit_price\": 25.5\n    }\n  ]\n}",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"stock_in\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 10,\n            \"lot\": \"PML-{{run}}\",\n            \"expiry\": \"2099-01-31\"\n          }\n        ]\n      }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2000,15 +2000,16 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
-                  "if ([201].includes(pm.response.code)) pm.environment.set('orderId', String(pm.response.json().data.id));"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) pm.environment.set('orderId', String(pm.response.json().results[0].record.id));",
+                  "pm.test('the record is saved', () => pm.expect(pm.response.json().results[0].status).to.eql('saved'));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Stock-out order",
+          "name": "Stock out (staff)",
           "request": {
             "method": "POST",
             "header": [
@@ -2017,20 +2018,20 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/orders",
+            "url": "{{baseUrl}}/sync",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{adminToken}}",
+                  "value": "{{staffToken}}",
                   "type": "string"
                 }
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"order_type\": \"OUT\",\n  \"source_location_id\": \"{{locationId}}\",\n  \"notes\": \"Postman stock-out\",\n  \"items\": [\n    {\n      \"product_id\": \"{{productId}}\",\n      \"quantity\": 2,\n      \"unit_price\": 30\n    }\n  ]\n}",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"stock_out\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"reason\": \"used\",\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 2\n          }\n        ]\n      }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2044,14 +2045,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is saved', () => pm.expect(pm.response.json().results[0].status).to.eql('saved'));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Stock-out – insufficient stock (400)",
+          "name": "Stock out – more than there is, refused",
           "request": {
             "method": "POST",
             "header": [
@@ -2060,7 +2062,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/orders",
+            "url": "{{baseUrl}}/sync",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2073,7 +2075,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"order_type\": \"OUT\",\n  \"source_location_id\": \"{{locationId}}\",\n  \"items\": [\n    {\n      \"product_id\": \"{{productId}}\",\n      \"quantity\": 999999,\n      \"unit_price\": 30\n    }\n  ]\n}",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"stock_out\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"reason\": \"used\",\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 99999\n          }\n        ]\n      }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2087,14 +2089,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 400', () => pm.expect(pm.response.code).to.be.oneOf([400]));"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is refused', () => pm.expect(pm.response.json().results[0].status).to.eql('refused'));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Transfer order",
+          "name": "Damaged pieces (staff) wait for an admin",
           "request": {
             "method": "POST",
             "header": [
@@ -2103,20 +2106,20 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/orders",
+            "url": "{{baseUrl}}/sync",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{adminToken}}",
+                  "value": "{{staffToken}}",
                   "type": "string"
                 }
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"order_type\": \"TRANSFER\",\n  \"source_location_id\": \"{{locationId}}\",\n  \"destination_location_id\": \"{{locationId2}}\",\n  \"items\": [\n    {\n      \"product_id\": \"{{productId}}\",\n      \"quantity\": 3,\n      \"unit_price\": 25.5\n    }\n  ]\n}",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"stock_out\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"reason\": \"damaged\",\n        \"note\": \"Postman\",\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 1\n          }\n        ]\n      }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2130,12 +2133,364 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is review', () => pm.expect(pm.response.json().results[0].status).to.eql('review'));"
                 ]
               }
             }
           ]
         },
+        {
+          "name": "Another site – staff token, refused",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"stock_in\",\n      \"location_id\": \"{{locationId2}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 10,\n            \"lot\": \"PML-{{run}}\",\n            \"expiry\": \"2099-01-31\"\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is refused', () => pm.expect(pm.response.json().results[0].status).to.eql('refused'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Was a record without an answer saved? No, and now it never will be",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync/settle",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{$guid}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('it was not saved', () => pm.expect(pm.response.json().saved).to.eql(false));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "What a device keeps of one site",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/sync/snapshot",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hand over records – still signed in (409 in the Postman app, 401 without the cookie)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync/handover",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"records\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401/409', () => pm.expect(pm.response.code).to.be.oneOf([401, 409]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Reviews",
+      "item": [
+        {
+          "name": "How many wait",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/reviews/count",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List waiting write-offs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/reviews?status=waiting&kind=write_off",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) pm.environment.set('reviewId', String(pm.response.json().data[0].id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Decide – staff token (403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/reviews/{{reviewId}}/decide",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"approve\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve the write-off",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/reviews/{{reviewId}}/decide",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"approve\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve again (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/reviews/{{reviewId}}/decide",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"approve\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 409', () => pm.expect(pm.response.code).to.be.oneOf([409]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Orders",
+      "item": [
         {
           "name": "Get all orders",
           "request": {

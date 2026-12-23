@@ -33,17 +33,6 @@ it('fn_get_available_stock returns what is on hand, 0 where there is no stock ro
   assert.equal(await one('SELECT invex.fn_get_available_stock($1, $2)', [-1, -1]), 0);
 });
 
-it('fn_calculate_order_total sums quantity x unit price over live items only', async () => {
-  const order = (await rows(`INSERT INTO invex.orders (order_type, destination_location_id, user_id)
-                             VALUES ('IN', $1, $2) RETURNING id`, [ids.storeA, ids.user]))[0].id;
-  assert.equal(await one('SELECT invex.fn_calculate_order_total($1)', [order]), '0.00');
-  await db.query(`INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price)
-                  VALUES ($1, $2, 3, 12.50), ($1, $3, 2, 4.25)`, [order, ids.widget, ids.gadget]);
-  assert.equal(await one('SELECT invex.fn_calculate_order_total($1)', [order]), '46.00');
-  await db.query('UPDATE invex.order_items SET is_deleted = TRUE WHERE order_id = $1 AND product_id = $2', [order, ids.gadget]);
-  assert.equal(await one('SELECT invex.fn_calculate_order_total($1)', [order]), '37.50');
-});
-
 it('fn_get_low_stock lists stocked products at or below reorder level, worst first, by location', async () => {
   await db.query('UPDATE invex.products SET reorder_level = 8 WHERE id = ANY($1)', [[ids.widget, ids.gadget]]);
 
@@ -86,8 +75,8 @@ it('only the app\'s login may run the read functions; the Ask login and Supabase
   const callable = await rows(`SELECT r.rolname, p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                                 CROSS JOIN pg_roles r
                                 WHERE n.nspname = 'invex'
-                                  AND p.proname IN ('fn_get_available_stock', 'fn_calculate_order_total',
-                                                    'fn_get_low_stock', 'fn_get_expiring_batches')
+                                  AND p.proname IN ('fn_get_available_stock', 'fn_get_low_stock',
+                                                    'fn_get_expiring_batches')
                                   AND r.rolname IN ('invex_ask_reader', 'anon', 'authenticated')
                                   AND has_function_privilege(r.oid, p.oid, 'EXECUTE')`);
   assert.deepEqual(callable, []);

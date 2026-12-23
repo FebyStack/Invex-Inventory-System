@@ -150,20 +150,47 @@ req('Batches', 'Get batch by id', 'GET', '/batches/{{batchId}}', 200)
 req('Batches', 'Update batch', 'PUT', '/batches/{{batchId}}', 200,
     {'batch_no': f'PMB-{RUN}', 'quantity': 12, 'expiry_date': '2027-02-28'})
 
-# ── Orders ──
-req('Orders', 'Stock-in order', 'POST', '/orders', 201,
-    {'order_type': 'IN', 'destination_location_id': '{{locationId}}', 'supplier_id': '{{supplierId}}',
-     'notes': 'Postman stock-in', 'items': [{'product_id': '{{productId}}', 'quantity': 10, 'unit_price': 25.5}]},
-    save={'orderId': f'{J}.data.id'})
-req('Orders', 'Stock-out order', 'POST', '/orders', 201,
-    {'order_type': 'OUT', 'source_location_id': '{{locationId}}', 'notes': 'Postman stock-out',
-     'items': [{'product_id': '{{productId}}', 'quantity': 2, 'unit_price': 30}]})
-req('Orders', 'Stock-out – insufficient stock (400)', 'POST', '/orders', 400,
-    {'order_type': 'OUT', 'source_location_id': '{{locationId}}',
-     'items': [{'product_id': '{{productId}}', 'quantity': 999999, 'unit_price': 30}]})
-req('Orders', 'Transfer order', 'POST', '/orders', 201,
-    {'order_type': 'TRANSFER', 'source_location_id': '{{locationId}}', 'destination_location_id': '{{locationId2}}',
-     'items': [{'product_id': '{{productId}}', 'quantity': 3, 'unit_price': 25.5}]})
+# ── Stock in and out: records made on a device ──
+NOW = '{{$isoTimestamp}}'
+
+
+def record(kind, data, record_id='{{$guid}}', site='{{locationId}}', **extra):
+    """The body of POST /sync with one record."""
+    return {'device_time': NOW, 'waiting': 0, 'records': [
+        {'id': record_id, 'kind': kind, 'location_id': site, 'made_at': NOW, 'live': True, 'data': data, **extra}]}
+
+
+def result(status, extra=''):
+    return f"pm.test('the record is {status}', () => pm.expect({J}.results[0].status).to.eql('{status}'));{extra}"
+
+
+ITEM = {'product_id': '{{productId}}', 'quantity': 10, 'lot': f'PML-{RUN}', 'expiry': '2099-01-31'}
+req('Stock in and out', 'Stock in', 'POST', '/sync', 200, record('stock_in', {'items': [ITEM]}),
+    save={'orderId': f'{J}.results[0].record.id'}, script=result('saved'))
+req('Stock in and out', 'Stock out (staff)', 'POST', '/sync', 200, token='staffToken',
+    body=record('stock_out', {'reason': 'used', 'items': [{'product_id': '{{productId}}', 'quantity': 2}]}), script=result('saved'))
+req('Stock in and out', 'Stock out – more than there is, refused', 'POST', '/sync', 200,
+    record('stock_out', {'reason': 'used', 'items': [{'product_id': '{{productId}}', 'quantity': 99999}]}), script=result('refused'))
+req('Stock in and out', 'Damaged pieces (staff) wait for an admin', 'POST', '/sync', 200, token='staffToken',
+    body=record('stock_out', {'reason': 'damaged', 'note': 'Postman', 'items': [{'product_id': '{{productId}}', 'quantity': 1}]}),
+    script=result('review'))
+req('Stock in and out', 'Another site – staff token, refused', 'POST', '/sync', 200, token='staffToken',
+    body=record('stock_in', {'items': [ITEM]}, site='{{locationId2}}'), script=result('refused'))
+req('Stock in and out', 'Was a record without an answer saved? No, and now it never will be', 'POST', '/sync/settle', 200, {'id': '{{$guid}}'},
+    token='staffToken', script=f"pm.test('it was not saved', () => pm.expect({J}.saved).to.eql(false));")
+req('Stock in and out', 'What a device keeps of one site', 'GET', '/sync/snapshot', 200, token='staffToken')
+req('Stock in and out', 'Hand over records – still signed in (409 in the Postman app, 401 without the cookie)', 'POST', '/sync/handover',
+    [401, 409], {'device_time': NOW, 'records': []}, token=None)
+
+# ── Reviews ──
+req('Reviews', 'How many wait', 'GET', '/reviews/count', 200)
+req('Reviews', 'List waiting write-offs', 'GET', '/reviews', 200, query={'status': 'waiting', 'kind': 'write_off'},
+    save={'reviewId': f'{J}.data[0].id'})
+req('Reviews', 'Decide – staff token (403)', 'POST', '/reviews/{{reviewId}}/decide', 403, {'action': 'approve'}, token='staffToken')
+req('Reviews', 'Approve the write-off', 'POST', '/reviews/{{reviewId}}/decide', 200, {'action': 'approve'})
+req('Reviews', 'Approve again (409)', 'POST', '/reviews/{{reviewId}}/decide', 409, {'action': 'approve'})
+
+# ── Orders: the saved stock ins and stock outs ──
 req('Orders', 'Get all orders', 'GET', '/orders', 200)
 req('Orders', 'Get order by id', 'GET', '/orders/{{orderId}}', 200)
 req('Orders', 'Update order', 'PUT', '/orders/{{orderId}}', 200,

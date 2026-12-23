@@ -29,8 +29,8 @@ did what.
 
 ## 3. How a request travels
 
-1. `backend/src/app.js` lets only `POST /api/auth/login`, `/refresh`, `/logout` and `GET /api/health` through without
-   an access token. Everything else is 401.
+1. `backend/src/app.js` lets only `POST /api/auth/login`, `/refresh`, `/logout`, `/api/sync/handover` and
+   `GET /api/health` through without an access token. Everything else is 401.
 2. `authenticate` reads the session, the person, their role and their site from the database on every request, so a
    change works at once. `req.user` has `id, username, role, location_id, capabilities`.
 3. `requireCan('<capability>')` on the route: 403 `NOT_ALLOWED`.
@@ -47,9 +47,10 @@ did what.
 
 | Capability | staff | admin | super_admin |
 | --- | --- | --- | --- |
-| `stock.move`: orders, adjustments, transfers, stock edits | own site | yes | no |
+| `stock.move`: stock in, stock out, adjustments, transfers, stock edits | own site | yes | no |
 | `records.view` | own site | yes | yes |
 | `records.undo`: edit or delete an order, delete an adjustment or a transfer | no | yes | yes |
+| `reviews.decide`: write-offs, held records and the rest of the review list | no | yes | no |
 | `products.edit`: products, categories, suppliers, batches, product import | no | yes | no |
 | `users.staff`: staff accounts | no | yes | yes |
 | `users.admins`: admin accounts, changing a role | no | no | yes |
@@ -64,7 +65,9 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 ## 5. Sign-in and accounts
 
 - `POST /api/auth/login` (username or email) answers a 15-minute access token and sets the cookie `invex_session`
-  (HttpOnly, SameSite=Strict, 30 days). `POST /api/auth/refresh` trades the cookie for a new token.
+  (HttpOnly, SameSite=Strict, 30 days, sent to `/api`). `POST /api/auth/refresh` trades the cookie for a new token, or says
+  why not: `SESSION_ENDED`, `SESSION_EXPIRED`, `NO_SESSION`. The cookie of an ended session still works for one thing:
+  `POST /api/sync/handover` keeps what the device had not sent, for an admin to decide.
 - A session ends at sign-out, when the account is disabled, when an admin sets a new password, or from the list of
   signed-in devices. Changing your own password ends your other sessions. Open sockets close with code 4401.
 - Wrong passwords are counted in `invex.sign_in_tries`: 5 in 15 minutes for one account from one address, 30 for all
@@ -83,10 +86,11 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 | `products` | `name`, `sku` (unique; the app calls it Code), `unit_price`, `reorder_level`, `track_expiry` |
 | `product_stock` | quantity of one product at one site, never below 0. No row: never stocked there |
 | `product_batches` | batches with an expiry date, per product and site |
-| `orders`, `order_items` | stock in, stock out and transfer orders |
+| `orders`, `order_items` | saved stock ins and stock outs, one line per lot (older rows can be transfers). `short_quantity`: pieces taken that Invex did not have |
+| `stock_reviews` | what an admin has to look at: write-offs, held records, and records that did not match the stock |
 | `stock_adjustments` | corrections, each with a reason code |
 | `location_transfer_logs` | transfers |
-| `submissions` | one row per saved form, so a form sent twice moves the stock once |
+| `submissions` | one row per saved form or device record, so sending it twice moves the stock once. `result`: the first answer to a device record |
 | `activity_logs` | what people did, written by the API |
 | `audit_logs` | old and new row as JSON, written only by triggers |
 | `notifications` | low-stock and expiry alerts, each for one site |
@@ -99,8 +103,17 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 
 - **Stock never goes below zero.** The column has a CHECK, and stock rows are locked in product order before a change.
 - **One code per product**, the same at every site. Without one, a new product gets the next free `P-00001`.
-- **Batches follow the stock.** Stock out takes the batch that expires first.
-- **Transfers** happen three ways: `POST /api/transfers`, an order of type TRANSFER, an adjustment of type TRANSFER.
+- **Batches follow the stock.** Stock out takes the lot that expires first and never an expired one, unless the record was
+  made offline: then it is saved and an admin looks at it. A product that does not track expiry is never blocked by a date.
+- **Stock in and stock out** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,
+  person and site from the session. `live` records can be refused; earlier ones are saved with a review, or held.
+- **Write-offs.** Pieces reported damaged or expired stay in stock until an admin approves; then a stock adjustment takes
+  them out. An admin's own are approved at once.
+- **On the device** (`frontend/src/lib/offline/sync.ts`) records wait on an iPhone or iPad only in Invex on the Home Screen, not in the browser.
+  There a list is kept with its id (`unanswered.ts`) from before it is sent until somebody was told what became of it, and
+  nothing else is saved before `POST /api/sync/settle` said whether Invex has it. If it has not, that id is closed for good.
+  Every page that saves a list does it through `useSaveList.ts`.
+- **Transfers** happen two ways: `POST /api/transfers` and an adjustment of type TRANSFER.
   Staff can send only from their own site.
 - **Adjustments** need a reason code whose type is `BOTH` or equals the adjustment type.
 - **Soft delete.** `DELETE` sets `is_deleted`; undoing an order, a transfer or an adjustment puts the stock back.

@@ -1,5 +1,4 @@
-// Staff move stock only at their own site: stock in lands there, stock out and transfers leave
-// from there. Drives the real Express app against the throwaway test database. Run: pnpm test
+// Staff move stock only at their own site: transfers leave from there (stock in and out: sync.test.js). Drives the real Express app against the throwaway test database. Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { DB, rebuild, seed, connect, setStock, signIn, addUser } = require('./setup');
@@ -56,15 +55,6 @@ const refused = (r) => {
   assert.equal(r.status, 403, JSON.stringify(r.body));
   assert.equal(r.body.code, 'LOCATION_FORBIDDEN');
 };
-const line = (quantity) => [{ product_id: ids.widget, quantity, unit_price: 10 }];
-
-test('staff at A cannot move stock at B by naming A on the other side of an order', async () => {
-  refused(await api('POST', '/orders', { order_type: 'OUT', source_location_id: ids.storeB, destination_location_id: ids.storeA, items: line(5) }));
-  refused(await api('POST', '/orders', { order_type: 'IN', source_location_id: ids.storeA, destination_location_id: ids.storeB, items: line(5) }));
-  refused(await api('POST', '/orders', { order_type: 'TRANSFER', source_location_id: ids.storeB, destination_location_id: ids.storeA, items: line(5) }));
-  assert.equal(await stockAt(ids.widget, ids.storeB), 20);
-  assert.equal(await stockAt(ids.widget, ids.storeA), 10);
-});
 
 test('staff at A cannot pull stock from B with a transfer or a transfer adjustment', async () => {
   refused(await api('POST', '/transfers', { product_id: ids.widget, from_location_id: ids.storeB, to_location_id: ids.storeA, quantity: 20 }));
@@ -75,11 +65,9 @@ test('staff at A cannot pull stock from B with a transfer or a transfer adjustme
   assert.equal(await stockAt(ids.widget, ids.storeB), 20);
 });
 
-test('staff at A can still receive into A and send from A to B', async () => {
-  const stockIn = await api('POST', '/orders', { order_type: 'IN', destination_location_id: ids.storeA, items: line(2) });
-  assert.equal(stockIn.status, 201, JSON.stringify(stockIn.body));
+test('staff at A can still send from A to B', async () => {
   const send = await api('POST', '/transfers', { product_id: ids.widget, from_location_id: ids.storeA, to_location_id: ids.storeB, quantity: 1 });
   assert.equal(send.status, 201, JSON.stringify(send.body));
-  assert.equal(await stockAt(ids.widget, ids.storeA), 11);
+  assert.equal(await stockAt(ids.widget, ids.storeA), 9);
   assert.equal(await stockAt(ids.widget, ids.storeB), 21);
 });

@@ -1,0 +1,121 @@
+// What stock in and stock out share: reading the items, the stock of one site by lot, and saving the order.
+const { HttpError } = require('../../src/utils/transaction');
+const { toId } = require('../../src/utils/ids');
+const stockModel = require('../../src/models/stockModel');
+
+const MAX_ITEMS = 100;
+const MAX_QUANTITY = 100_000;
+
+const invalid = (message, item) => new HttpError(400, message, { code: 'INVALID_RECORD', item });
+
+/** A text of at most `max` characters, or null when there is none. */
+const readText = (value, max, what, item) => {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || value.trim().length > max) throw invalid(`${what} must be text of at most ${max} characters.`, item);
+  return value.trim() || null;
+};
+
+/** The items of a record; `more(raw, item)` reads the fields of one kind. The same item twice is added up. */
+function readItems(data, more) {
+  if (!Array.isArray(data?.items) || !data.items.length) throw invalid('Add at least one item.');
+  if (data.items.length > MAX_ITEMS) throw invalid(`Save at most ${MAX_ITEMS} items at a time.`);
+  const items = new Map();
+  data.items.forEach((raw, item) => {
+    const product_id = toId(raw?.product_id);
+    if (!product_id) throw invalid('Choose a product.', item);
+    const { quantity } = raw;
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) {
+      throw invalid('Quantity must be a whole number from 1 to 100,000.', item);
+    }
+    const line = { product_id, lot: readText(raw.lot, 50, 'The lot', item), ...more(raw, item) };
+    const key = JSON.stringify({ ...line, lot: line.lot?.toLowerCase() });
+    if (items.has(key)) items.get(key).quantity += quantity;
+    else items.set(key, { ...line, item, quantity });
+  });
+  return [...items.values()];
+}
+
+/**
+ * Locks the stock of these items at one site and reads it: a Map of product id → { id, name, sku, track_expiry, on_hand,
+ * taken: 0, reported: 0, lots }. `lots` is first-expiring first and ends with the pieces that are in no lot (id null).
+ * In a `held` record that an admin applies, a product may be deleted: what was moved then still counts.
+ */
+async function openStock(client, locationId, items, mode) {
+  const ids = [...new Set(items.map((line) => line.product_id))];
+  const read = async () => {
+    const { rows: products } = await client.query(
+      `SELECT id, name, sku, track_expiry, is_deleted FROM invex.products
+        WHERE id = ANY($1::int[]) AND (NOT is_deleted OR $2)`, [ids, mode === 'held']);
+    const gone = items.find((line) => !products.some((p) => p.id === line.product_id));
+    if (gone) {
+      throw new HttpError(409, 'This product was deleted. Take it off the list.',
+        { code: 'PRODUCT_NOT_FOUND', item: gone.item, product_id: gone.product_id });
+    }
+    return products;
+  };
+  // A deleted product gets no stock row by itself, and this site may never have had it.
+  await client.query('INSERT INTO invex.product_stock (product_id, location_id, quantity) SELECT id, $2, 0 FROM unnest($1::int[]) AS id ORDER BY id ON CONFLICT DO NOTHING',
+    [(await read()).filter((p) => p.is_deleted).map((p) => p.id), locationId]);
+  const rows = await stockModel.lockStock(client, ids, [locationId]);
+  // Again: while this waited for the stock, somebody may have deleted or changed a product.
+  const stock = new Map((await read()).map((p) => [p.id, { ...p, on_hand: 0, taken: 0, reported: 0, lots: [] }]));
+  for (const row of rows) stock.get(row.product_id).on_hand = row.quantity;
+  const { rows: lots } = await client.query(
+    `SELECT id, product_id, batch_no AS lot, expiry_date::text AS expiry, quantity FROM invex.product_batches
+      WHERE product_id = ANY($1::int[]) AND location_id = $2 AND NOT is_deleted ORDER BY expiry_date, id FOR UPDATE`, [ids, locationId]);
+  for (const { product_id, ...lot } of lots) stock.get(product_id).lots.push(lot);
+  for (const p of stock.values()) p.lots.push({ id: null, lot: null, expiry: null, quantity: Math.max(0, p.on_hand - pieces(p.lots)) });
+  return stock;
+}
+
+const pieces = (lots) => lots.reduce((sum, lot) => sum + lot.quantity, 0);
+
+/** The lots of that name, whatever the capitals; the exact spelling first. */
+const lotsNamed = (product, name) => product.lots.filter((l) => l.lot?.toLowerCase() === name.toLowerCase())
+  .sort((a, b) => (b.lot === name) - (a.lot === name));
+
+/**
+ * Saves one IN or OUT order with its lines and moves the stock and the lots with it. The caller holds the stock rows
+ * (openStock). `lines`: [{ product_id, batch_id, quantity, short }]. Returns { id, reference_no }.
+ */
+async function saveOrder(client, type, { user, record, mode, stock, lines }) {
+  const sites = type === 'IN' ? [null, record.location_id] : [record.location_id, null];
+  const { rows: [{ id }] } = await client.query(`SELECT nextval('invex.orders_id_seq')::int AS id`);
+  // e.g. OUT-P-00012+2-00031: the first product's code, how many more products, the order id.
+  const products = new Set(lines.map((line) => line.product_id));
+  const code = stock.get(lines[0].product_id).sku.replace(/[^A-Z0-9-]/gi, '').toUpperCase();
+  const reference_no = `${type}-${code}${products.size > 1 ? `+${products.size - 1}` : ''}-${String(id).padStart(5, '0')}`.slice(0, 50);
+  await client.query(
+    `INSERT INTO invex.orders (id, order_type, source_location_id, destination_location_id, user_id, reference_no, reason, notes,
+                               order_date, made_at, saved_offline)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz::timestamp, $9::timestamptz, $10)`,
+    [id, type, ...sites, user.id, reference_no, record.data.reason, record.data.note, record.made_at, mode !== 'live']);
+
+  const json = JSON.stringify(lines);
+  await client.query(
+    `INSERT INTO invex.order_items (order_id, product_id, batch_id, quantity, short_quantity, unit_price)
+     SELECT $1, x.product_id, x.batch_id, x.quantity, x.short, p.unit_price
+       FROM ROWS FROM (jsonb_to_recordset($2::jsonb) AS (product_id int, batch_id int, quantity int, short int)) WITH ORDINALITY
+            AS x(product_id, batch_id, quantity, short, n)
+       JOIN invex.products p ON p.id = x.product_id ORDER BY x.n`, [id, json]);
+  const sign = type === 'IN' ? 1 : -1;
+  await client.query(
+    `UPDATE invex.product_stock s SET quantity = s.quantity + $3 * x.quantity, last_updated = CURRENT_TIMESTAMP
+       FROM (SELECT product_id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS l(product_id int, quantity int)
+              GROUP BY 1) x
+      WHERE s.product_id = x.product_id AND s.location_id = $2 AND x.quantity > 0`, [json, record.location_id, sign]);
+  await client.query(
+    `UPDATE invex.product_batches b SET quantity = b.quantity + $2 * x.quantity
+       FROM (SELECT batch_id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS l(batch_id int, quantity int)
+              GROUP BY 1) x
+      WHERE b.id = x.batch_id`, [json, sign]);
+  return { id, reference_no };
+}
+
+/** 2027-01-31 → 31 Jan 2027, for messages. */
+const showDate = (ymd) => new Date(`${ymd}T00:00:00Z`)
+  .toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+const shown = ({ lot, expiry, quantity }) => ({ lot, expiry, quantity });
+
+module.exports = { invalid, readText, readItems, openStock, pieces, lotsNamed, saveOrder, showDate, shown };

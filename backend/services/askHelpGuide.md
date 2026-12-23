@@ -1,21 +1,25 @@
 # Invex help guide
 
-Invex is an inventory app for an organization with several sites. It tracks products, stock per site, batches with expiry dates, orders, transfers and stock adjustments.
+Invex is an inventory app for an organization with several sites. It tracks products, stock per site, batches (lots) with expiry dates, stock in and stock out, transfers and stock adjustments.
 
 ## Roles
 - Super admin: accounts and settings. Adds and disables admins and staff, changes roles, manages sites and reason codes, and sees every page at every site, the Logs page included. A super admin does not move stock or edit products.
-- Admin: daily work at every site: orders, transfers and adjustments, products, categories, suppliers and batches, product import, undoing records, staff accounts, Reports, Forecast and Logs.
-- Staff: daily work at their own site: record orders, transfers and adjustments, set or adjust stock, and export that site's data. They see only their own site.
+- Admin: daily work at every site: stock in, stock out, transfers and adjustments, the To review list, products, categories, suppliers and batches, product import, undoing records, staff accounts, Reports, Forecast and Logs.
+- Staff: daily work at their own site: record stock in, stock out, transfers and adjustments, set or adjust stock, and export that site's data. They see only their own site.
 Admins and super admins can ask Ask Invex about prices, costs and stock value, and about activity. Staff need a site assigned by an admin before they can work. Someone who cannot do something should ask an admin.
 
 ## Pages
-The sidebar groups the pages: Dashboard, then Catalog (Products, Categories, Batches), Operations (Orders, Adjustments, Suppliers, Sites), Insights (Reports, Forecast), Data (Import / Export) and Admin (Staff, Reason codes, Logs). It shows only the pages your role may open.
+The sidebar groups the pages: Dashboard, Stock, Stock out, Stock in and To review, then Catalog (Products, Categories, Batches), Operations (Orders, Adjustments, Suppliers, Sites), Insights (Reports, Forecast), Data (Import / Export) and Admin (Staff, Reason codes, Logs). It shows only the pages your role may open.
 - Dashboard: an overview of stock, stock by category, stock movement and recent changes, with what needs attention. Some figures carry a small chip, such as the change against last week or how many are out of stock; hover it for the detail. Hovering a day on the stock movement chart shows that day's units in and out.
 - Products: the product list. "New product" adds one (admins). Each product has one code, the same at every site; leave it empty and Invex gives the next one, like P-00012. The "Adjust stock" button on a row sets the new total per site.
 - Categories, Suppliers: lists kept by admins.
 - Sites (admins and super admins): every site and its stock. Open a site (click its row, or press Enter on it) to see its products: Qty, Min (reorder level), Price, Total (the stock value: Qty × Price) and Status. A super admin can add a site; an admin can use "Receive stock" to put units into one or many sites.
 - Batches: batches of products that track expiry, with expiry dates and status.
-- Orders: every order. "New order" records one of three types: IN (Stock In: products arriving from a supplier at a site), OUT (Sales Order: products leaving a site) and TRANSFER (moving products between sites). Each order gets a reference like IN-P-00012-00031: type, product code, order number.
+- Stock: what is at your site now, by lot, with expiry dates. It also works without internet, with the stock as of the last sync.
+- Stock out: products leaving the shelf. Choose a reason (Used, Damaged, Expired or Other, with a note for Other), the products and how many. Invex takes the lot that expires first; pick another lot if you took that one. Damaged and expired pieces stay in stock until an admin approves the write-off; an admin's own are written off at once.
+- Stock in: products arriving. Enter the products, how many, the expiry date (needed when the product tracks expiry) and the lot number if there is one. Without a lot number the lot is named after its date, like EXP 2027-01-31.
+- To review (admins and super admins; only admins decide): write-offs to approve or refuse, and records that did not match the stock, such as more pieces taken than Invex had, an expired lot, or a device with the wrong time. Records Invex could not save are here too: apply them now, or refuse them with a reason.
+- Orders: every saved stock in and stock out, with who made it, when, the lots and a reference like OUT-P-00012-00031: type, product code, number.
 - Adjustments: manual stock corrections. "New adjustment" picks a product, the type (increase, decrease or transfer), the quantity and a reason code.
 - Reports: low stock, expiring batches, stock summary and the movement log, filtered by site (admins and super admins). Each section has CSV and Excel export buttons.
 - Forecast (admins and super admins): how long each product's stock will last at its recent rate of use: on hand, used per day, the day it runs out and a suggested reorder, with a status of OK, Soon (within 14 days), Urgent (within 7 days), No recent use or Not enough history yet. Export it as CSV or Excel.
@@ -37,11 +41,16 @@ The same labels are used on every page: In stock (green; Products shows the coun
 ## On a phone
 Products, Orders and Batches show each row as a card with labelled fields; the sidebar opens from the menu button at the top left.
 
+## Without internet
+Stock, Stock out and Stock in keep working. What you record is kept on the device and sent when the connection is back; the label at the top says how many records wait, and opening it shows them, with "Sync now". Every record is saved only once, also when it is sent again. Other pages need the internet. Sync before you log out: records that were not sent are only on that device.
+On an iPhone or iPad this works only in Invex on the Home Screen: in Safari press Share, then "Add to Home Screen", open Invex from there and sign in. In the browser, saving needs the internet. If Invex does not answer there after Done, the list may be saved already: keep the page open and press Done again when there is a connection, it is never counted twice. If you left the page, a message at the top says whether that list was saved: if it was, enter only what is not in it. Invex needs iOS 16.4 or newer.
+
 ## Common tasks
 - Add a product: Products, New product, fill in the name, category, unit and reorder level.
-- Stock in (a delivery): Orders, New order, type IN, pick the supplier, destination and items.
-- Stock out (a sale): Orders, New order, type OUT, pick the source site and items.
-- Transfer: Orders, New order, type TRANSFER, pick source and destination.
+- Record a delivery: Stock in, add the products with their expiry dates.
+- Record what was used: Stock out, reason Used, add the products.
+- Report damaged or expired pieces: Stock out, reason Damaged or Expired. An admin approves it in To review.
+- Transfer: Adjustments, New adjustment, type transfer, pick the site it goes to.
 - Fix a count: Adjustments, New adjustment, with a reason code; or Products, Adjust stock.
 - See what is low or expiring: Reports, or ask Ask Invex "what is low on stock?".
 - See when stock will run out and how much to reorder: Forecast, or ask Ask Invex "when will Hotdog run out?".

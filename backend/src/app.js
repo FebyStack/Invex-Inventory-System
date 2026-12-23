@@ -46,6 +46,13 @@ app.use(cors({
   credentials: true,
   exposedHeaders: ['Content-Disposition'],
 }));
+// Stock and people's names stay out of the browser's own cache; the device keeps what it needs itself.
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+// Before the parser below: it signs people in first and then reads up to 500 KB.
+app.use('/api/sync', require('../routes/syncRoute'));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(require('../middleware/siteIds').siteIds);
@@ -69,9 +76,12 @@ if (process.env.NODE_ENV === 'development') {
 const frontendDist = path.join(__dirname, '..', '..', 'frontend', 'dist');
 const frontendPublic = path.join(__dirname, '..', '..', 'frontend', 'public');
 const frontendDir = require('fs').existsSync(frontendDist) ? frontendDist : frontendPublic;
-app.use(express.static(frontendDir));
-app.use('/assets', express.static(path.join(frontendDir, 'assets')));
-app.use('/assets', express.static(path.join(__dirname, '..', '..', 'frontend', 'public', 'assets')));
+// Built files carry a hash of their contents in their name and never change; everything else (the page, the service
+// worker, the manifest) is checked for a new version every time.
+const HASHED = /[\\/]assets[\\/][^\\/]+-[\w-]{8}\.\w+$/;
+app.use(express.static(frontendDir, {
+  setHeaders: (res, file) => res.set('Cache-Control', HASHED.test(file) ? 'public, max-age=31536000, immutable' : 'no-cache'),
+}));
 
 const dashboardRoutes = require('../routes/dashboardRoute');
 const askRoutes = require('../routes/askRoute');
@@ -91,12 +101,13 @@ app.get('/api/health', (req, res) => {
 app.use('/api', authenticate, requireAssignedLocation);
 
 // Forms that move stock: a repeat of the same submission is saved once.
-app.use(['/api/products', '/api/orders', '/api/adjustments', '/api/transfers', '/api/locations', '/api/import'], submitOnce);
+app.use(['/api/products', '/api/adjustments', '/api/transfers', '/api/locations', '/api/import', '/api/reviews'], submitOnce);
 
 app.use('/api/products', productRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/suppliers', supplierRoutes);
 app.use('/api/orders', orderRoutes);
+app.use('/api/reviews', require('../routes/reviewRoute'));
 app.use('/api/batches', batchRoutes);
 app.use('/api/adjustments', adjustmentRoutes);
 app.use('/api/transfers', transferRoutes);
@@ -116,10 +127,11 @@ app.use('/api/forecast', require('../routes/forecastRoute'));
 // SPA fallback (React Router)
 // ---------------------
 app.get('*', (req, res, next) => {
-  if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
+  // A file that is not there is a 404: a service worker must never store the page in its place.
+  if (req.path.startsWith('/api') || req.path.startsWith('/ws') || path.extname(req.path)) return next();
   const fs = require('fs');
   const indexPath = path.join(frontendDir, 'index.html');
-  if (fs.existsSync(indexPath)) return res.sendFile(indexPath);
+  if (fs.existsSync(indexPath)) return res.sendFile(indexPath, { headers: { 'Cache-Control': 'no-cache' } });
   return next();
 });
 

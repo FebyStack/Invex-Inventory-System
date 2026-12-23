@@ -33,14 +33,15 @@ const post = async (url, body, key, userId = ids.admin) => {
 };
 const stockAt = async (productId, locationId) => Number((await db.query(
   'SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [productId, locationId])).rows[0]?.quantity ?? 0);
-const stockIn = (quantity) => ({
-  order_type: 'IN', destination_location_id: ids.storeA, items: [{ product_id: ids.widget, quantity, unit_price: 1 }],
+const adjust = (quantity_change, adjustment_type = 'INCREASE') => ({
+  product_id: ids.widget, location_id: ids.storeA, adjustment_type, quantity_change, reason_code_id: ids.recount,
 });
 
 before(async () => {
   rebuild();
   db = await connect();
   ids = await seed(db);
+  ids.recount = (await db.query("SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'")).rows[0].id;
   ids.other = await addUser(db, 'other', 'admin');
   config.supabase.url = '';
   config.supabase.secretKey = '';
@@ -56,8 +57,8 @@ after(async () => {
 test('the same submission sent again answers success and moves the stock once', async () => {
   const start = await stockAt(ids.widget, ids.storeA);
   const key = randomUUID();
-  assert.equal((await post('/orders', stockIn(3), key)).status, 201);
-  const again = await post('/orders', stockIn(3), key);
+  assert.equal((await post('/adjustments', adjust(3), key)).status, 201);
+  const again = await post('/adjustments', adjust(3), key);
 
   assert.equal(again.status, 200, JSON.stringify(again.body));
   assert.equal(again.body.success, true);
@@ -68,7 +69,7 @@ test('the same submission sent again answers success and moves the stock once', 
 test('two taps at the same moment move the stock once', async () => {
   const start = await stockAt(ids.widget, ids.storeA);
   const key = randomUUID();
-  const replies = await Promise.all([1, 2, 3].map(() => post('/orders', stockIn(2), key)));
+  const replies = await Promise.all([1, 2, 3].map(() => post('/adjustments', adjust(2), key)));
 
   assert.deepEqual(replies.map((r) => r.status).sort(), [200, 200, 201]);
   assert.equal(await stockAt(ids.widget, ids.storeA), start + 2);
@@ -77,19 +78,16 @@ test('two taps at the same moment move the stock once', async () => {
 test('a refused submission can be corrected and sent with the same key', async () => {
   const start = await stockAt(ids.widget, ids.storeA);
   const key = randomUUID();
-  const out = (quantity) => ({
-    order_type: 'OUT', source_location_id: ids.storeA, items: [{ product_id: ids.widget, quantity, unit_price: 1 }],
-  });
-  assert.equal((await post('/orders', out(9999), key)).status, 400);
-  assert.equal((await post('/orders', out(1), key)).status, 201);
+  assert.equal((await post('/adjustments', adjust(9999, 'DECREASE'), key)).status, 400);
+  assert.equal((await post('/adjustments', adjust(1, 'DECREASE'), key)).status, 201);
   assert.equal(await stockAt(ids.widget, ids.storeA), start - 1);
 });
 
 test('changing a saved submission and resending it is refused, not ignored', async () => {
   const start = await stockAt(ids.widget, ids.storeA);
   const key = randomUUID();
-  await post('/orders', stockIn(1), key);
-  const changed = await post('/orders', stockIn(5), key);
+  await post('/adjustments', adjust(1), key);
+  const changed = await post('/adjustments', adjust(5), key);
 
   assert.equal(changed.status, 409);
   assert.equal(changed.body.code, 'ALREADY_SAVED');
@@ -99,15 +97,13 @@ test('changing a saved submission and resending it is refused, not ignored', asy
 test('a key belongs to the user who sent it', async () => {
   const start = await stockAt(ids.widget, ids.storeA);
   const key = randomUUID();
-  assert.equal((await post('/orders', stockIn(1), key)).status, 201);
-  assert.equal((await post('/orders', stockIn(1), key, ids.other)).status, 201);
+  assert.equal((await post('/adjustments', adjust(1), key)).status, 201);
+  assert.equal((await post('/adjustments', adjust(1), key, ids.other)).status, 201);
   assert.equal(await stockAt(ids.widget, ids.storeA), start + 2);
 });
 
-test('adjustments, transfers, stock import and quick edits are covered too', async () => {
-  const recount = (await db.query("SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'")).rows[0].id;
+test('transfers, stock import and quick edits are covered too', async () => {
   const cases = [
-    ['/adjustments', { product_id: ids.gadget, location_id: ids.storeA, adjustment_type: 'INCREASE', quantity_change: 4, reason_code_id: recount }, 4],
     ['/transfers', { product_id: ids.gadget, from_location_id: ids.storeA, to_location_id: ids.storeB, quantity: 1 }, -1],
     ['/locations/import-stock', { product_id: ids.gadget, allocations: [{ location_id: ids.storeA, quantity: 6 }] }, 6],
   ];
@@ -127,9 +123,9 @@ test('adjustments, transfers, stock import and quick edits are covered too', asy
 
 test('requests without a key work as before, and a malformed key is refused', async () => {
   const start = await stockAt(ids.widget, ids.storeA);
-  assert.equal((await post('/orders', stockIn(1))).status, 201);
-  assert.equal((await post('/orders', stockIn(1))).status, 201);
-  assert.equal((await post('/orders', stockIn(1), 'x')).status, 400);
+  assert.equal((await post('/adjustments', adjust(1))).status, 201);
+  assert.equal((await post('/adjustments', adjust(1))).status, 201);
+  assert.equal((await post('/adjustments', adjust(1), 'x')).status, 400);
   assert.equal(await stockAt(ids.widget, ids.storeA), start + 2);
 });
 

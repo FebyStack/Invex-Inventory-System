@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { apiJson } from "@/lib/api";
-import { getUser, setSession } from "@/lib/session";
+import { needsHomeScreen } from "@/lib/homeScreen";
+import { signedIn, useSync } from "@/lib/offline/sync";
+import { getUser } from "@/lib/session";
 import ParticleWave from "@/components/ParticleWave";
 import { toast } from "@/components/Toast";
 
@@ -12,8 +14,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const navigate = useNavigate();
-  const [sp] = useSearchParams();
-  const expired = sp.get("reason") === "expired";
+  const { notice } = useSync();
   // After too many wrong tries the server says when to come back.
   const [retryAt, setRetryAt] = useState(0);
   const [now, setNow] = useState(Date.now);
@@ -26,7 +27,7 @@ export default function LoginPage() {
   }, [blocked]);
   const msg = blocked
     ? `Too many tries. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`
-    : error || (expired ? "Your session ended. Please sign in again." : "");
+    : error;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -41,8 +42,8 @@ export default function LoginPage() {
         method: "POST",
         body: JSON.stringify(body),
       });
-      setSession(data.token, data.user);
-      navigate("/dashboard", { replace: true });
+      await signedIn(data.token, data.user);
+      navigate("/", { replace: true });
     } catch (err: any) {
       if (err.code === "TOO_MANY_TRIES") {
         setNow(Date.now());
@@ -56,7 +57,7 @@ export default function LoginPage() {
     }
   }
 
-  if (getUser()) return <Navigate to="/dashboard" replace />;
+  if (getUser()) return <Navigate to="/" replace />;
   return (
     <div className="auth-page min-h-screen w-full flex items-center justify-center px-4 py-6 relative overflow-hidden bg-[var(--bg)] text-[var(--fg-1)] font-sans">
       <ParticleWave />
@@ -64,7 +65,7 @@ export default function LoginPage() {
         <div className="flex items-center gap-2.5 mb-2">
           <img
             draggable={false}
-            src="/assets/logo.png"
+            src="/icons/icon-192.png"
             alt="Invex Logo"
             className="w-8 h-8 object-contain rounded-md shrink-0"
           />
@@ -80,6 +81,8 @@ export default function LoginPage() {
           Welcome back. Let's get your stock under control.
         </p>
 
+        {notice && <p role="status" className="login-notice">{notice}</p>}
+        {needsHomeScreen() && <p className="login-notice">Use Invex from the Home Screen: press Share, then "Add to Home Screen", and sign in there.</p>}
         <form onSubmit={submit}>
           <div className={`auth-field${identifier ? " has-value" : ""}`}>
             <input

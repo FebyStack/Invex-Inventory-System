@@ -8,6 +8,7 @@ const CAPABILITIES = {
   'stock.move': [STAFF, ADMIN],
   'records.view': [STAFF, ADMIN, SUPER_ADMIN],
   'records.undo': [ADMIN, SUPER_ADMIN],
+  'reviews.decide': [ADMIN], // their own write-offs need no second look
   'products.edit': [ADMIN],
   'users.staff': [ADMIN, SUPER_ADMIN],
   'users.admins': [SUPER_ADMIN],

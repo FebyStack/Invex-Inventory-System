@@ -41,10 +41,27 @@ async function use(token) {
   return row ? { id: row.session_id, user: toUser(row) } : null;
 }
 
+/** Why the session behind a cookie token is not open: { code, userId? }. `code` is null when it is open after all. */
+async function whyClosed(token) {
+  const { rows: [row] } = token ? await pool.query(
+    `SELECT s.user_id, s.ended_at IS NOT NULL OR u.is_deleted OR u.disabled_at IS NOT NULL AS ended, s.expires_at <= now() AS expired
+       FROM invex.sessions s JOIN invex.users u ON u.id = s.user_id WHERE s.token_hash = $1`, [hash(token)]) : { rows: [] };
+  if (!row) return { code: 'NO_SESSION' };
+  if (row.expired) return { code: 'SESSION_EXPIRED' };
+  return row.ended ? { code: 'SESSION_ENDED', userId: row.user_id } : { code: null };
+}
+
+/** Notes that a device synced now and how many records it still holds, when it says so. */
+async function synced(id, waiting) {
+  const count = typeof waiting === 'string' && /^\d+$/.test(waiting) ? Number(waiting) : waiting;
+  await pool.query('UPDATE invex.sessions SET last_sync_at = now(), waiting = COALESCE($2, waiting) WHERE id = $1',
+    [id, Number.isInteger(count) && count >= 0 && count <= 1_000_000 ? count : null]);
+}
+
 /** The devices someone is signed in on, last used first. `currentId` is the session that is asking. */
 async function list(userId, currentId) {
   const { rows } = await pool.query(
-    `SELECT s.id, s.user_agent, s.created_at, s.last_used_at FROM invex.sessions s
+    `SELECT s.id, s.user_agent, s.created_at, s.last_used_at, s.last_sync_at, s.waiting FROM invex.sessions s
       WHERE s.user_id = $1 AND ${OPEN} ORDER BY s.last_used_at DESC, s.id DESC`, [userId]);
   return rows.map(({ user_agent, ...row }) => ({ ...row, device: deviceLabel(user_agent), current: row.id === currentId }));
 }
@@ -61,11 +78,11 @@ async function end(userId, { id = null, exceptId = null } = {}, db = pool) {
   return rows.map((row) => row.id);
 }
 
-/** Ends the session behind a cookie token: { id, user_id }, or undefined when it was not open. */
+/** Someone signs out: ends and expires the session behind a cookie token, so a copy of the cookie is worth nothing. Returns { id, user_id }, or undefined when it was not open. */
 async function endByToken(token) {
   const { rows } = await pool.query(
-    `UPDATE invex.sessions s SET ended_at = now() WHERE s.token_hash = $1 AND ${OPEN} RETURNING s.id, s.user_id`, [hash(token)]);
+    `UPDATE invex.sessions s SET ended_at = now(), expires_at = now() WHERE s.token_hash = $1 AND ${OPEN} RETURNING s.id, s.user_id`, [hash(token)]);
   return rows[0];
 }
 
-module.exports = { toUser, create, findUser, use, list, end, endByToken };
+module.exports = { toUser, create, findUser, use, whyClosed, synced, list, end, endByToken };

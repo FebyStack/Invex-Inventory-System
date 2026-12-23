@@ -39,7 +39,8 @@ const errors = {
   403: 'The account may not do this, or not at this site.',
   404: 'The requested record was not found.',
   409: 'The request conflicts with existing inventory data.',
-  429: 'Too many tries or questions, or the summary is still in its cooldown window.',
+  413: 'Too many records in one request.',
+  429: 'Too many tries, questions or requests, or the summary is still in its cooldown window.',
   503: 'The service or database feature is unavailable.',
 };
 
@@ -193,30 +194,65 @@ resource('Batches', '/batches', 'batch', {
 add('Batches', '/batches/expiring', 'get', 'List expiring batches', { parameters: [location, days] });
 
 const dates = [query('date_from', date), query('date_to', date)];
-const orderLine = object({
-  product_id: id, quantity: id, unit_price: amount, batch_id: id, batch_no: text, expiry_date: date,
-}, ['product_id', 'quantity']);
-add('Orders', '/orders', 'get', 'List orders', {
+add('Orders', '/orders', 'get', 'List saved stock ins and stock outs, with their lines', {
   parameters: [location, query('order_type', orderType), ...dates],
 });
 add('Orders', '/orders/{id}', 'get', 'Get an order', { failures: [404] });
-add('Orders', '/orders', 'post', 'Create a stock-in, stock-out or transfer order', {
-  needs: 'stock.move',
-  status: 201, failures: [400, 404, 409],
-  description: 'Stock-in requires a destination. Stock-out requires a source. Transfers require both. Replace example IDs with records in your test database.',
-  requestBody: body(object({
-    order_type: orderType, source_location_id: id, destination_location_id: id,
-    supplier_id: id, reference_no: text, notes: text, items: list(orderLine),
-  }, ['order_type', 'items']), { examples: {
-    stockIn: { summary: 'Stock in', value: { order_type: 'IN', destination_location_id: 1, items: [{ product_id: 1, quantity: 5, unit_price: 25 }] } },
-    stockOut: { summary: 'Stock out', value: { order_type: 'OUT', source_location_id: 1, items: [{ product_id: 1, quantity: 2, unit_price: 25 }] } },
-    transfer: { summary: 'Transfer order', value: { order_type: 'TRANSFER', source_location_id: 1, destination_location_id: 2, items: [{ product_id: 1, quantity: 2, unit_price: 25 }] } },
-  } }),
-});
 add('Orders', '/orders/{id}', 'put', 'Update order reference and notes', {
   needs: 'records.undo', requestBody: body(object({ reference_no: text, notes: text })), failures: [404],
 });
 add('Orders', '/orders/{id}', 'delete', 'Reverse and delete an order', { needs: 'records.undo', failures: [400, 404, 409] });
+
+const time = { ...text, format: 'date-time' };
+const recordId = { ...text, minLength: 16, maxLength: 64, description: 'Made by the device; the same for every retry.' };
+const stockItem = object({
+  product_id: id, quantity: { ...id, maximum: 100000 }, lot: { ...text, maxLength: 50 },
+  batch_id: { ...id, description: 'Stock out: the lot, by its id in the snapshot.' },
+  expiry: { ...date, description: 'Stock in: needed for a product that tracks expiry.' },
+}, ['product_id', 'quantity']);
+const deviceRecord = object({
+  id: recordId, kind: choice('stock_in', 'stock_out'), location_id: id, made_at: time,
+  live: { ...boolean, description: 'true: the person waits for the answer, so a rule that is broken refuses the record. false: made earlier, so it is saved as far as possible and an admin gets a review.' },
+  data: object({ reason: choice('used', 'damaged', 'expired', 'other'), note: { ...text, maxLength: 500 }, items: { ...list(stockItem), maxItems: 100 } }, ['items']),
+}, ['id', 'kind', 'location_id', 'made_at', 'live', 'data']);
+const deviceRecords = (max) => ({
+  device_time: { ...time, description: 'The clock of the device while sending.' }, records: { type: 'array', maxItems: max, items: deviceRecord },
+});
+add('Records from devices', '/sync', 'post', 'Save stock in and stock out records made on this device', {
+  needs: 'stock.move',
+  description: 'Each record is saved once, however often it is sent. Results come in the order of the records: saved, review, held or refused.',
+  requestBody: body(object({ ...deviceRecords(50), waiting: count }, ['device_time', 'records']), { examples: {
+    stockIn: { summary: 'Stock in', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0001', kind: 'stock_in', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { items: [{ product_id: 1, quantity: 5, lot: 'LX1', expiry: '2027-12-31' }] } }] } },
+    stockOut: { summary: 'Stock out', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0002', kind: 'stock_out', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { reason: 'used', items: [{ product_id: 1, quantity: 2 }] } }] } },
+  } }),
+  failures: [400, 413, 503],
+});
+add('Records from devices', '/sync/settle', 'post', 'Ask what became of a record that was sent without an answer', {
+  description: 'Only about a record of the signed-in person. saved: true gives the answer that got lost in record, as in the results of POST /sync. saved: false: Invex does not have it, and from now on a request with this id that is still on its way comes too late (refused with ID_TAKEN). Enter it again under a new id. At most 120 times a minute for each person.',
+  requestBody: body(object({ id: { ...text, description: 'The id the record was sent with.' } }, ['id'])), failures: [400, 429, 503],
+});
+add('Records from devices', '/sync/snapshot', 'get', 'Get the stock of one site, as a device keeps it', {
+  description: 'Answers 304 when If-None-Match holds the ETag of the last answer.',
+  parameters: [location, query('waiting', count)], failures: [400, 404],
+});
+add('Records from devices', '/sync/handover', 'post', 'Hand over records that can no longer be sent by their maker', {
+  description: 'Without from_user_id: with the cookie of a session that was ended. With it: signed in, for another person who used this device. Nothing is applied; an admin decides.',
+  requestBody: body(object({ ...deviceRecords(200), from_user_id: id, more: { ...boolean, description: 'More requests follow: keep the cookie.' } }, ['device_time', 'records'])),
+  failures: [400, 409, 413, 503],
+});
+
+add('Reviews', '/reviews', 'get', 'List things an admin has to look at', {
+  description: 'Staff get only those of their own records.',
+  parameters: [location, query('status', choice('waiting', 'approved', 'refused', 'checked')),
+    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held')), ...pagination],
+});
+add('Reviews', '/reviews/count', 'get', 'Count what waits');
+add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
+  needs: 'reviews.decide',
+  description: 'write_off: approve or refuse. held: apply or refuse (with a note). Every other kind: checked.',
+  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'checked'), note: { ...text, maxLength: 500 } }, ['action'])),
+  failures: [400, 404, 409],
+});
 
 add('Transfers', '/transfers', 'get', 'List between-site transfers', {
   parameters: ['product_id', 'from_location_id', 'to_location_id', 'transferred_by'].map(name => query(name, id)).concat(dates),

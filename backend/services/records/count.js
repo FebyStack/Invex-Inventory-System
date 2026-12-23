@@ -37,7 +37,7 @@ async function apply(client, { user, record, mode, approver }) {
     const { small, week } = await countService.addUp(client, count);
     const own = approver && user.id === approver;
     const twice = own ? [] : await countModel.takenBack(client, product_id, location_id);
-    await countModel.answered(client, product_id, location_id);
+    if (own) await countModel.seen(client, product_id, location_id);
     // An admin who counts is the one who would look at it. Who applies the count of somebody else has not counted.
     if (difference && on_hand + difference >= 0 && (small || own)) {
       count = await countService.correct(client, count, user, { mode, status: 'corrected' });

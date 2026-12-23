@@ -144,7 +144,37 @@ test('a large difference that was taken back and not counted again comes to To r
   const [{ id }] = await k.waiting(p, 'counted_twice');
   assert.equal((await k.decide(id, { action: 'checked' })).status, 200);
   assert.deepEqual(await told(p), []);
-  assert.equal(await listed(p), false);
+  assert.equal(await listed(p), undefined);
+});
+
+test('however often it is taken back, all of them are told until an admin has seen them', async () => {
+  // [counted, small]: small ones are corrected at once.
+  for (const live of [true, false]) {
+    for (const rounds of [[60, 98], [98, 60], [98, 97], [60, 98, 70], [97, 60, 98], [98, 97, 96], [100, 60], [60, 100, 98]]) {
+      const p = await k.product(100);
+      const more = () => (live ? {} : { live, made_at: ago(1) });
+      const before = [];
+      for (const counted of rounds) {
+        const { record } = await k.count([[p, counted]], more());
+        // One that is right leaves nothing to take back.
+        if (counted === 100) { assert.equal(record.undo, null); continue; }
+        assert.equal((await k.undo('a', record.undo)).status, 200);
+        before.push(`${counted} of 100`);
+        assert.equal(await listed(p), false);
+      }
+      await k.count([[p, 100]], { ...more(), by: 'a2' });
+      const all = `counted_twice 100 of 100 after ${before.join(', ')}`;
+      assert.equal((await told(p)).filter((one) => one === all).length, 1, String(rounds)); // those of the counts in between stay, too
+      await k.right(p, 100);
+      // The next one says nothing new, and once an admin has checked it, neither does another that is taken back.
+      await k.count([[p, 100]], more());
+      assert.equal((await told(p)).filter((one) => one === all).length, 1);
+      for (const { id } of await k.waiting(p, 'counted_twice')) assert.equal((await k.decide(id, { action: 'checked' })).status, 200);
+      await takeBack(p, 70, more());
+      await k.count([[p, 100]], more());
+      assert.deepEqual(await told(p), ['counted_twice 100 of 100 after 70 of 100']);
+    }
+  }
 });
 
 test('staff and a shared iPad never see that review, and count and take back as usual', async () => {

@@ -475,6 +475,7 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
       if (!barcode) throw new HttpError(409, 'This barcode is no longer on the product. Mark it as checked.', { code: 'BARCODE_GONE' });
       if (barcode.pack_size !== pack_size) await barcodeModel.setPackSize(client, barcode.id, pack_size);
     }
+    if (review.details?.twice) await countModel.seen(client, review.product_id, review.location_id, review.details.twice.map((t) => t.count_id));
     let applied;
     if (review.kind === 'count_difference') {
       if (action === 'approve') return countService.approve(client, review, user, note);

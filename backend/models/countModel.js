@@ -64,39 +64,35 @@ async function drop(client, id, status) {
   await client.query('UPDATE invex.count_tasks SET count_id = NULL WHERE count_id = $1', [id]);
 }
 
-/**
- * A record (recordModel) is undone: so is the count that it was, or whose correction it was. `unseen`: by somebody who may not decide
- * counts, so the next count of the product tells an admin (takenBack), also about those that this one was to answer.
- */
+/** A record (recordModel) is undone: so is the count that it was, or whose correction it was. `unseen`: by somebody who may not decide counts (takenBack). */
 async function markUndone(client, { source, row_id }, unseen) {
   const column = { orders: 'order_id', stock_adjustments: 'adjustment_id', counts: 'id' }[source];
   const { rows: [count] } = column ? await client.query(`SELECT id FROM invex.counts WHERE ${column} = $1`, [row_id]) : { rows: [] };
   if (!count) return;
   await drop(client, count.id, 'undone');
-  if (!unseen) return;
-  await client.query(
-    `UPDATE invex.counts c SET taken_back_at = COALESCE(b.at, clock_timestamp())
-       FROM (SELECT $1::int AS id, NULL::timestamptz AS at
-             UNION ALL SELECT (t ->> 'count_id')::int, (t ->> 'taken_back_at')::timestamptz
-               FROM invex.counts n JOIN invex.stock_reviews r ON r.id = n.review_id, jsonb_array_elements(r.details -> 'twice') t WHERE n.id = $1) b
-      WHERE c.id = b.id`, [count.id]);
+  if (unseen) await client.query('UPDATE invex.counts SET taken_back_at = clock_timestamp() WHERE id = $1', [count.id]);
 }
 
-/** The counts of a product at a site that staff took back and that no count answered yet, as a review keeps them. */
-const takenBack = async (client, productId, locationId) => (await client.query(
-  `SELECT c.id AS count_id, c.counted, c.expected, c.difference, c.made_at, c.taken_back_at, ${name('u')} AS counted_by, v.name AS device
-     FROM invex.counts c LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id
-    WHERE c.product_id = $1 AND c.location_id = $2 AND c.taken_back_at IS NOT NULL ORDER BY c.taken_back_at, c.id`, [productId, locationId])).rows;
+/** In SQL: a review that waits tells an admin about this row of `counts`, which was taken back. */
+const isTold = (count, more = '') => `EXISTS (SELECT 1 FROM invex.stock_reviews r WHERE r.status = 'waiting' AND r.product_id = ${count}.product_id
+  AND r.details -> 'twice' @> jsonb_build_array(jsonb_build_object('count_id', ${count}.id))${more})`;
 
-/** The product is counted now. */
-const answered = (client, productId, locationId) => client.query(
-  'UPDATE invex.counts SET taken_back_at = NULL WHERE product_id = $1 AND location_id = $2 AND taken_back_at IS NOT NULL', [productId, locationId]);
+/** All counts of a product at a site that staff took back and that no admin has seen yet (seen), as a review keeps them; none when reviews of later counts tell of each. */
+const takenBack = async (client, productId, locationId) => (await client.query(
+  `WITH open AS (SELECT * FROM invex.counts WHERE product_id = $1 AND location_id = $2 AND taken_back_at IS NOT NULL)
+   SELECT c.id AS count_id, c.counted, c.expected, c.difference, c.made_at, c.taken_back_at, ${name('u')} AS counted_by, v.name AS device
+     FROM open c LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id
+    WHERE EXISTS (SELECT 1 FROM open o WHERE NOT ${isTold('o', " AND r.details ? 'counted'")}) ORDER BY c.taken_back_at, c.id`, [productId, locationId])).rows;
+
+/** An admin counted the product, or (`ids`) decided about a review that tells of these counts. */
+const seen = (client, productId, locationId, ids = null) => client.query(
+  'UPDATE invex.counts SET taken_back_at = NULL WHERE product_id = $1 AND location_id = $2 AND taken_back_at IS NOT NULL AND ($3::int[] IS NULL OR id = ANY($3))', [productId, locationId, ids]);
 
 /** Where nobody counted again by the end of the day after a count that waited was taken back, and no admin was told: [{ product_id, location_id }]. */
 const forgotten = async (client = { query }) => (await client.query(
   `SELECT DISTINCT c.product_id, c.location_id FROM invex.counts c
-    WHERE c.taken_back_at IS NOT NULL AND c.order_id IS NULL AND c.adjustment_id IS NULL AND (c.taken_back_at AT TIME ZONE 'Asia/Manila')::date + 1 < ${TODAY}
-      AND NOT EXISTS (SELECT 1 FROM invex.stock_reviews r WHERE r.kind = 'counted_twice' AND r.details -> 'twice' @> jsonb_build_array(jsonb_build_object('count_id', c.id)))`)).rows;
+    WHERE c.taken_back_at IS NOT NULL AND c.order_id IS NULL AND c.adjustment_id IS NULL
+      AND (c.taken_back_at AT TIME ZONE 'Asia/Manila')::date + 1 < ${TODAY} AND NOT ${isTold('c')}`)).rows;
 
 // ---------------------------------------------------------------- who may see how many there should be
 
@@ -272,4 +268,4 @@ async function list({ locationId, productId, status, from, to }, { limit, offset
   return { total, data };
 }
 
-module.exports = { TASKS, choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, takenBack, answered, forgotten, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, recent, answerShort, list };
+module.exports = { TASKS, choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, takenBack, seen, forgotten, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, recent, answerShort, list };

@@ -3,8 +3,8 @@
 --   from both hid a difference. Now it is right only close to one of the two ends (up to 5 pieces and up to 10%, as SMALL in
 --   backend/services/countService.js); else counts.expected is the nearer end, or the lower one when both are as near.
 --   Counts that were right by the old rule stay right: they get as many reported pieces as they left out.
---   Also counts.taken_back_at: when somebody who may not decide counts took this one back, until a later count answers it. Its product is
---   to be counted (open_counts), and an admin sees both numbers: the review kind counted_twice.
+--   Also counts.taken_back_at: when somebody who may not decide counts took this one back, until an admin has seen it. Its product is
+--   to be counted (open_counts) until a later count stands, and an admin sees both numbers: the review kind counted_twice.
 --   Also an index for the write-offs of a product at a site, which every count reads.
 -- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
 -- Run it after 026 and before deploying the code that uses it; the older code works with it.
@@ -51,7 +51,9 @@ CREATE OR REPLACE VIEW invex.open_counts AS
 SELECT location_id, product_id FROM invex.count_tasks
  WHERE day = (now() AT TIME ZONE 'Asia/Manila')::date AND count_id IS NULL
 UNION
-SELECT location_id, product_id FROM invex.counts WHERE taken_back_at IS NOT NULL;
+SELECT c.location_id, c.product_id FROM invex.counts c
+ WHERE c.taken_back_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM invex.counts n
+   WHERE n.product_id = c.product_id AND n.location_id = c.location_id AND n.created_at > c.taken_back_at AND n.status <> 'undone');
 
 CREATE INDEX IF NOT EXISTS idx_stock_reviews_write_offs ON invex.stock_reviews (product_id, location_id) WHERE kind = 'write_off';
 

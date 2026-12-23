@@ -229,8 +229,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   `countModel.recent` goes by when the server got them, as a device can give any date; the review says it as `details.week`, for admins only);
   more waits (`count_difference`), and approving applies the difference, so what moved since stays. Missing pieces come off the lots that
   expire first; found ones go to the lot `No date`. A count that waits is a record of its own (`count` in `recordModel.js`), so who made it can
-  undo it; once decided, its correction is the record. When staff take a count back, `counts.taken_back_at` keeps it open: the product is in
-  `open_counts` until somebody counts it, and that count, right or not, tells admins about both (`details.twice`, or a review `counted_twice`
+  undo it; once decided, its correction is the record. When staff take a count back, `counts.taken_back_at` is set until an admin has seen it: the product is in
+  `open_counts` until somebody counts it, and that count, right or not, tells admins about all of them (`details.twice`, or a review `counted_twice`
   that staff never get); a large one that nobody counts again comes to To review after the next day (`countService.tellForgotten`). "Record as used" makes it a stock out instead.
 - **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what

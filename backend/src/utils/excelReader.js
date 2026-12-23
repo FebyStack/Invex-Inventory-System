@@ -1,11 +1,11 @@
-// Reads an Excel file for parseExcel (excelHelper.js), in a thread of its own: { headers, rows: [{ row, cells }] } of the first sheet.
+// Reads an Excel file for parseExcel (excelHelper.js), in a thread of its own: { headers, rows: [{ row, cells }], count } of the first sheet.
 const fs = require('node:fs');
 const { inflateRawSync } = require('node:zlib');
 const { parentPort, workerData } = require('node:worker_threads');
 const ExcelJS = require('exceljs');
 
 const MAX_UNPACKED = 20 * 1024 * 1024;
-const { keepRows, checkColumns } = require('./importLimits');
+const { rowKeeper, header, checkColumns } = require('./importLimits');
 
 /** Unpacks what is in the file up to the limit and keeps none of it: exceljs unpacks everything, however much that is. */
 function checkSize(zip) {
@@ -23,7 +23,10 @@ function checkSize(zip) {
     must(zip.readUInt32LE(at) === 0x02014b50 && [20, 24, 42].every((i) => zip.readUInt32LE(at + i) !== 0xffffffff));
     const start = zip.readUInt32LE(at + 42);
     const data = zip.subarray(start + 30 + zip.readUInt16LE(start + 26) + zip.readUInt16LE(start + 28));
-    if (zip.readUInt16LE(at + 10) === 8) left -= inflateRawSync(data, { maxOutputLength: Math.max(left, 1) }).length;
+    const packed = zip.readUInt16LE(at + 10);
+    must(packed === 0 || packed === 8);
+    left -= packed ? inflateRawSync(data, { maxOutputLength: Math.max(left, 1) }).length : zip.readUInt32LE(at + 20);
+    if (left < 0) throw new RangeError('Too large.');
     at += 46 + zip.readUInt16LE(at + 28) + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
   must(at === end && entries > 0 && entries === zip.readUInt16LE(end + 10));
@@ -53,15 +56,15 @@ const cellValue = (cell) => {
   }
 
   const headers = [];
-  const rows = [];
+  const { kept, add } = rowKeeper();
   worksheet.eachRow((line, row) => {
     const cells = {};
     line.eachCell((cell, column) => {
       checkColumns(column);
-      if (row === 1) headers[column - 1] = String(cellValue(cell)).trim();
+      if (row === 1) headers[column - 1] = header(cellValue(cell));
       else cells[headers[column - 1] ?? ''] = cellValue(cell);
     });
-    if (row > 1) rows.push({ row, cells });
+    if (row > 1) add(row, cells);
   });
-  parentPort.postMessage({ headers: Array.from(headers, (header) => header ?? ''), ...keepRows(rows) }); // the server's own thread gets no more than it needs
+  parentPort.postMessage({ headers: Array.from(headers, (name) => name ?? ''), ...kept }); // the server's own thread gets no more than it needs
 })();

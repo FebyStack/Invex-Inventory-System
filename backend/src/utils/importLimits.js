@@ -4,17 +4,23 @@ const MAX_COLUMNS = 50;
 const MAX_TEXT = 200; // no field takes more
 
 const isEmpty = (v) => !String(v ?? '').trim();
+const cut = (v) => (typeof v === 'string' ? v.slice(0, MAX_TEXT) : v);
 
-/** The rows that hold something, at most MAX_ROWS of them with their texts cut, and `count`: how many there are. */
-function keepRows(lines) {
-  const held = lines.filter(({ cells }) => !Object.values(cells).every(isEmpty));
-  const rows = held.slice(0, MAX_ROWS).map(({ row, cells }) => ({
-    row, cells: Object.fromEntries(Object.entries(cells).map(([key, v]) => [key, typeof v === 'string' ? v.slice(0, MAX_TEXT) : v])) }));
-  return { rows, count: held.length };
+/** Takes the rows of a file one by one: { rows, count }. Counts those that hold something and keeps at most MAX_ROWS of them. */
+function rowKeeper() {
+  const kept = { rows: [], count: 0 };
+  const add = (row, cells) => {
+    if (Object.values(cells).every(isEmpty)) return;
+    kept.count += 1;
+    if (kept.count <= MAX_ROWS) kept.rows.push({ row, cells: Object.fromEntries(Object.entries(cells).map(([key, v]) => [key, cut(v)])) });
+  };
+  return { kept, add };
 }
+
+const header = (text) => cut(String(text).trim());
 
 function checkColumns(n) {
   if (n > MAX_COLUMNS) throw new Error(`The file has more than ${MAX_COLUMNS} columns.`);
 }
 
-module.exports = { MAX_ROWS, isEmpty, keepRows, checkColumns };
+module.exports = { MAX_ROWS, isEmpty, rowKeeper, header, checkColumns };

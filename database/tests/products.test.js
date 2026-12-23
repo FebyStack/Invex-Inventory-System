@@ -569,7 +569,9 @@ test('a small Excel file that grows without end is refused, and the server goes 
   const end = plain.lastIndexOf('PK\x05\x06', undefined, 'latin1');
   const changed = (at, bytes) => { const copy = Buffer.from(plain); copy.set(bytes, end + at); return copy; };
   assert.equal((await upload(plain, 'p.xlsx')).success, true);
-  for (const [what, file] of [['list elsewhere', changed(16, [255, 255, 255, 255])], ['fewer entries', changed(8, [1, 0, 1, 0])], ['no entries', changed(8, [0, 0, 0, 0])],
+  const list = plain.readUInt32LE(end + 16);
+  const method = Buffer.from(plain); method.writeUInt16LE(12, list + 10);
+  for (const [what, file] of [['another way of packing', method], ['list elsewhere', changed(16, [255, 255, 255, 255])], ['fewer entries', changed(8, [1, 0, 1, 0])], ['no entries', changed(8, [0, 0, 0, 0])],
     ['something in front', Buffer.concat([Buffer.alloc(64), plain])], ['something between', Buffer.concat([plain.subarray(0, end), Buffer.alloc(9), plain.subarray(end)])]]) {
     assert.match((await upload(file, 'p.xlsx')).error, /not an Excel file/, what);
   }
@@ -579,6 +581,10 @@ test('a wide file, one of long texts and one of many rows are refused without wo
   const wide = Array.from({ length: 60 }, (_, i) => `c${i}`).join(',');
   assert.match((await upload(`name,${wide}\nGauze,1\n`)).error, /more than 50 columns/);
   const started = Date.now();
+  assert.match((await upload(`name${',c'.repeat(2_000_000)}\nGauze,1\n`)).error, /more than 50 columns/);
+  const long = await upload(`name,unit_price,${'z'.repeat(200_000)}\n${'Gauze,1,1\n'.repeat(2000)}`);
+  assert.deepEqual([long.data.length, long.unknown[0].length], [2000, 200]);
+  assert.match((await upload(`name,unit_price\n${'\n'.repeat(2_000_000)}`)).message, /file is empty/);
   const { data, warnings } = await upload(`name,strength,unit_price\nLong,${'0'.repeat(200_000)}1,1\n${'x'.repeat(200_000)},,1\n`);
   assert.deepEqual([data.map((r) => r.errors.length), warnings, data[1].name.length], [[1, 1], [], 200]);
   assert.match((await upload(`name,unit_price\n${'a,1\n'.repeat(60_000)}`)).message, /The file has 60000 rows/);

@@ -189,7 +189,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
   record, stock, lots. Refused when the pieces were used since, and for transfers. The record stays in the list as undone.
 - **Soft delete.** `DELETE` sets `is_deleted`. Deleting a transfer log entry does not move stock. A product is not deleted while a site
-  has pieces of it, an order for it is open, or a review of it waits.
+  has pieces of it, an order for it is open, or a review of it waits. The other way round too: when an admin applies a late record,
+  or a record is undone, and a deleted product has pieces then, it is back in Products (`productModel.bringBack`, `RESTORE_PRODUCT` in
+  the activity log, `back` in the answer), or that is refused because another product has its name or its category is deleted.
 - **Low** means one thing: `fill_level` above 0, and stock minus expired lots at or below `low_level`. `invex.fn_restock` is the only
   place that says so; the restock list, the alerts, the reports and Ask Invex all read it.
 - **What can be used** is stock minus expired lots: `invex.vw_usable_stock`, the one definition behind `fn_restock`, the forecast, the

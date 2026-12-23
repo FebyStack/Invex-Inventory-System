@@ -281,7 +281,7 @@ add('Records', '/records', 'get', 'List every record that moved stock, newest fi
 });
 add('Records', '/records/{kind}/{id}/undo', 'post', 'Undo a record: the pieces go back into the lots they came from', {
   needs: 'records.view',
-  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off, and of a transfer made as an adjustment, is text: use the one in the list. 409 when something else has used the pieces, or it was undone before.',
+  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off, and of a transfer made as an adjustment, is text: use the one in the list. 409 when something else has used the pieces, or it was undone before. back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back.',
   requestBody: body(object({ reason: { ...text, maxLength: 500 }, who }), { required: false }),
   failures: [400, 404, 409],
 });
@@ -296,7 +296,7 @@ add('Shared devices', '/devices', 'post', 'Turn the browser that asks into a sha
 add('Shared devices', '/devices/{id}', 'delete', 'Remove a shared device', { ...manageDevices, failures: [404] });
 
 add('Reviews', '/reviews', 'get', 'List things an admin has to look at', {
-  description: 'Staff get only those of their own records.',
+  description: 'Staff get only those of their own records. comes_back, for a held record that waits: the names of deleted products that are back in Products once it is applied, because there are pieces of them. After that they are in details.back.',
   parameters: [location, query('user_id', id), query('device_id', id), query('status', choice('waiting', 'approved', 'refused', 'checked', 'undone')),
     query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'other_product', 'pack_size', 'label_used', 'write_off', 'held')), ...pagination],
 });
@@ -307,7 +307,7 @@ add('Reviews', '/reviews/refuse-held', 'post', 'Refuse all held records of one p
 });
 add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
   needs: 'reviews.decide',
-  description: 'write_off: approve or refuse. held: apply or refuse (with a note). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved.',
+  description: 'write_off: approve or refuse. held: apply or refuse (with a note). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved. result.back names deleted products that are back in Products, because there are pieces of them now; an item stays held with PRODUCT_NAME_TAKEN when another product has the name now, and with CATEGORY_DELETED when its category was deleted too.',
   requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'checked'), note: { ...text, maxLength: 500 }, items: { type: 'array', maxItems: 100, items: object({ item: count, expiry: date }, ['item', 'expiry']), description: 'apply: expiry dates that were missing. item is the place in details.items, from 0.' }, pack_size: { ...packSize, nullable: false, description: 'Only for the kind pack_size: how many are inside this barcode.' }, who }, ['action'])),
   failures: [400, 404, 409],
 });

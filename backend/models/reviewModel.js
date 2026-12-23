@@ -26,17 +26,24 @@ const insert = async (client, review) => {
 const lock = async (client, id) =>
   (await client.query('SELECT * FROM invex.stock_reviews WHERE id = $1 FOR UPDATE', [id])).rows[0];
 
-const decide = (client, id, { status, user_id, note = null, adjustment_id = null, order_id = null }) => client.query(
+/** `back`: the names of deleted products that this brought back (productModel.bringBack). */
+const decide = (client, id, { status, user_id, note = null, adjustment_id = null, order_id = null, back }) => client.query(
   `UPDATE invex.stock_reviews SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4,
-          adjustment_id = COALESCE($5, adjustment_id), order_id = COALESCE($6, order_id) WHERE id = $1`,
-  [id, status, user_id, note, adjustment_id, order_id]);
+          adjustment_id = COALESCE($5, adjustment_id), order_id = COALESCE($6, order_id), details = details || $7::jsonb WHERE id = $1`,
+  [id, status, user_id, note, adjustment_id, order_id, JSON.stringify(back ? { back } : {})]);
 
+// The names of the deleted products of a held record that will have pieces once it is applied, so that they come back.
+const COMES_BACK = `SELECT jsonb_agg(invex.fn_product_label(p.name, p.strength) ORDER BY p.id) FROM invex.products p
+    JOIN (SELECT (i ->> 'product_id')::int AS id, sum((i ->> 'quantity')::bigint) AS asked FROM jsonb_array_elements(r.details -> 'items') i GROUP BY 1) t ON t.id = p.id
+    LEFT JOIN invex.product_stock ps ON ps.product_id = p.id AND ps.location_id = r.location_id
+   WHERE p.is_deleted AND (r.details ->> 'kind' = 'stock_in' OR ps.quantity > t.asked)`;
 // `record` is what the device sent, unchecked: it never leaves the server. `pack_size` is the number the barcode has now.
 const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku,
          p.unit_of_measure, b.batch_no AS lot, b.expiry_date::text AS expiry, x.code AS label_code, r.quantity, r.reason, r.note, r.order_id,
          o.reference_no, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, r.device_id, v.name AS device,
          r.made_at, r.created_at, r.decided_by, COALESCE(NULLIF(d.full_name, ''), d.username) AS decided_by_name, r.decided_at,
-         r.decision_note, c.pack_size, r.details - 'record' AS details
+         r.decision_note, c.pack_size, r.details - 'record' AS details,
+         CASE WHEN r.kind = 'held' AND r.status = 'waiting' THEN (${COMES_BACK}) END AS comes_back
     FROM invex.stock_reviews r
     LEFT JOIN invex.users u ON u.id = r.user_id
     LEFT JOIN invex.devices v ON v.id = r.device_id

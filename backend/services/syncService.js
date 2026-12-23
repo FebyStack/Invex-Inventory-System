@@ -14,6 +14,7 @@ const { logActivity } = require('../src/utils/logger');
 const stockModel = require('../src/models/stockModel');
 const labelModel = require('../models/labelModel');
 const barcodeModel = require('../models/productBarcodeModel');
+const productModel = require('../models/productModel');
 const reviewModel = require('../models/reviewModel');
 const userModel = require('../models/userModel');
 const notificationService = require('./notificationService');
@@ -64,6 +65,10 @@ async function check(client, who, raw) {
   if (!rowCount) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
   return { handler, record: { kind: raw.kind, location_id, data: handler.validate(raw.data) } };
 }
+
+/** How many pieces of each product these reviews write off: a Map of product id → pieces. */
+const writtenOff = (reviews) => reviews.filter((review) => review.kind === 'write_off')
+  .reduce((sums, { product_id, quantity }) => sums.set(product_id, (sums.get(product_id) ?? 0) + quantity), new Map());
 
 /** Takes the pieces of a write-off review out of the stock, as a stock adjustment by `userId`. 409 when they are gone. */
 async function writeOff(client, review, userId, note) {
@@ -116,14 +121,16 @@ async function leaveOut(client, raw, live, work) {
 
 /**
  * Saves a record with the reviews it needs. `user` made it; `who` has the rights: the same person, or the admin who
- * applies a held record (`held`; `picked`: who was chosen for it, not confirmed). Returns { status, record, reviews, left_out? }, and `after`: { order_id, log } for the caller only.
+ * applies a held record (`held`; `picked`: who was chosen for it, not confirmed). Returns { status, record, reviews, left_out?, back? }, and `after`: { order_id, log } for the caller only.
+ * `back`: the names of deleted products that are in Products again, because this left pieces of them.
  */
 async function apply(client, { user, who, raw, key, live, held, now, made_at, clock, unconfirmed, sent_by, picked }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
   const mode = held ? 'held' : live ? 'live' : 'later';
-  const { record, done, left_out } = await leaveOut(client, raw, live, async (some) => {
+  const { record, done, back, left_out } = await leaveOut(client, raw, live, async (some) => {
     const { handler, record: checked } = await check(client, who, some);
-    return { record: checked, done: await handler.apply(client, { user, record: { ...checked, id: key, made_at }, mode, now, approver }) };
+    const saved = await handler.apply(client, { user, record: { ...checked, id: key, made_at }, mode, now, approver });
+    return { record: checked, done: saved, back: held ? await productModel.bringBack(client, checked.data.items, checked.location_id, who.id, writtenOff(saved.reviews)) : [] };
   });
   const waiting = new Set();
   const odd = [...(unconfirmed ? [{ kind: 'person', details: unconfirmed }] : []), ...(clock ? [{ kind: 'clock', ...clock }] : [])];
@@ -146,6 +153,7 @@ async function apply(client, { user, who, raw, key, live, held, now, made_at, cl
   return {
     status: waiting.size ? 'review' : 'saved',
     ...(left_out.length && { left_out }),
+    ...(back.length && { back }),
     record: {
       kind: record.kind, ...done.result,
       // What POST /api/records/:kind/:id/undo wants to know.
@@ -392,19 +400,19 @@ async function decide(id, { action, note, pack_size, dates }, user) {
       applied.sent_by = review.details.sent_by_name;
       applied.maker = { user_id: review.user_id, device_id: review.device_id };
     }
-    await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id });
+    await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id, back: applied?.back });
     return applied;
   });
   void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size, ...(dates?.length && { dates }) });
   if (['approve', 'apply'].includes(action)) notificationService.requestScan();
   if (!result) return undefined;
-  const { after, record, reviews, left_out, maker } = result;
+  const { after, record, reviews, left_out, back, maker } = result;
   if (after) {
     const [who, what, table, recordId, details] = after.log;
     void actor.run(maker, () => logActivity(who, what, table, recordId,
       { ...details, applied_by: user.id, ...(result.sent_by && { sent_by: result.sent_by }) }));
   }
-  return { record, reviews, ...(left_out && { left_out }) };
+  return { record, reviews, ...(left_out && { left_out }), ...(back && { back }) };
 }
 
 /** An admin refuses many held records at once; see reviewModel.refuseHeld. Returns how many. */

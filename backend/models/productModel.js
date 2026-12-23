@@ -1,6 +1,8 @@
 const { query } = require('../src/config/db');
 const photoModel = require('./productPhotoModel');
 const barcodeModel = require('./productBarcodeModel');
+const activityLogModel = require('./activityLogModel');
+const { HttpError } = require('../src/utils/transaction');
 const { parseCode } = require('../src/utils/barcode');
 const { sameStrength, normaliseStrength, normaliseName } = require('../src/utils/strength');
 const { escapeLike, MAX_INT } = require('../src/utils/input');
@@ -166,6 +168,44 @@ const findSame = async (client, product, exceptId = null) => (await client.query
   'SELECT id, name, strength, form, maker FROM invex.active_products WHERE id IS DISTINCT FROM $1 ORDER BY id', [exceptId])).rows
   .find((other) => isSame(other, product));
 
+/** Before the stock is locked: a deleted one of these products may come back (bringBack), which needs the catalog. */
+const lockIfDeleted = async (client, ids) => {
+  const { rowCount } = await client.query('SELECT 1 FROM invex.products WHERE id = ANY($1::int[]) AND is_deleted LIMIT 1', [ids]);
+  if (rowCount) await lockCatalog(client);
+};
+
+/**
+ * A product that has pieces at a site is not deleted: those of `lines` ([{ product_id, item? }]) that were, and have pieces at
+ * `locationId` now, are in Products again. Returns their names. `leaving`: a Map of product id → pieces that are still to go
+ * in this transaction. 409 when one cannot come back. Its barcodes were free since it was deleted, and are not given back.
+ */
+const bringBack = async (client, lines, locationId, userId, leaving = new Map()) => {
+  const { rows } = await client.query(
+    `SELECT p.id, p.name, p.strength, p.form, p.maker, invex.fn_product_label(p.name, p.strength) AS label, s.quantity,
+            c.name AS category, c.is_deleted AS category_deleted
+       FROM invex.products p
+       JOIN invex.product_stock s ON s.product_id = p.id AND s.location_id = $2
+       JOIN invex.categories c ON c.id = p.category_id
+      WHERE p.id = ANY($1::int[]) AND p.is_deleted ORDER BY p.id FOR UPDATE OF p`, [lines.map((line) => line.product_id), locationId]);
+  const back = rows.filter((p) => p.quantity > (leaving.get(p.id) ?? 0));
+  for (const p of back) {
+    const no = (code, message) => new HttpError(409, message, { code, product_id: p.id, item: lines.find((line) => line.product_id === p.id).item });
+    if (await findSame(client, p)) {
+      throw no('PRODUCT_NAME_TAKEN', `${p.label} was deleted, and another product has this name now. Change the name of that one first, or enter these pieces by hand under it.`);
+    }
+    if (p.category_deleted) {
+      throw no('CATEGORY_DELETED', `${p.label} was deleted, and its category ${p.category} too. Add the product again and enter these pieces by hand.`);
+    }
+    await client.query(
+      `UPDATE invex.products p SET is_deleted = FALSE, deleted_at = NULL,
+              supplier_id = (SELECT id FROM invex.suppliers WHERE id = p.supplier_id AND NOT is_deleted) WHERE id = $1`, [p.id]);
+    await activityLogModel.insertLog(client, {
+      user_id: userId, action: 'RESTORE_PRODUCT', entity_type: 'products', entity_id: p.id, location_id: locationId, details: { name: p.label },
+    });
+  }
+  return back.map((p) => p.label);
+};
+
 /** Just a product's name with its strength, where loading the full row would be wasteful (activity log). */
 const getProductName = async (id, client) =>
   (await client.query('SELECT invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = $1', [id])).rows[0]?.name;
@@ -235,6 +275,8 @@ module.exports = {
   lockProduct,
   isSame,
   findSame,
+  lockIfDeleted,
+  bringBack,
   getProductName,
   findForImport,
   applyImportUpdate,

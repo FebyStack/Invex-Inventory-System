@@ -15,7 +15,6 @@ let ids;
 let admin;
 let staff;
 let category;
-let reason;
 
 const rows = async (sql, params) => (await t.db.query(sql, params)).rows;
 const one = async (sql, params) => (await rows(sql, params))[0];
@@ -29,7 +28,6 @@ before(async () => {
   admin = await signIn(t.db, ids.admin);
   staff = await signIn(t.db, await addUser(t.db, 'ana', 'staff', ids.storeA));
   category = (await one('SELECT id FROM invex.categories')).id;
-  reason = Object.fromEntries((await rows('SELECT code, id FROM invex.reason_codes')).map((r) => [r.code, r.id]));
 });
 after(async () => { await t.db.end(); await t.stop(); });
 
@@ -93,7 +91,7 @@ test('a date that makes it the same lot as another one is refused, and says what
   const start = await lots(id);
   const r = await change(await lotId(id, 'L1'), day(100));
   refused(r, 409, /already here with/);
-  assert.match(r.body.message, /Stock out.*Adjustments/);
+  assert.match(r.body.message, /Stock out.*Stock in/);
   assert.equal(r.body.code, 'LOT_EXISTS');
   refused(await change(await lotId(id, 'L1'), day(300)), 409, /has that date already/);
   assert.deepEqual(await lots(id), start);
@@ -191,7 +189,7 @@ test('stock in with another date than the lot has says who can change it, and wh
   const [asStaff, asAdmin] = [await into(staff), await into(admin)];
   assert.deepEqual([asStaff.code, asAdmin.code], ['LOT_DATE_DIFFERS', 'LOT_DATE_DIFFERS']);
   assert.match(asStaff.message, /ask an admin/);
-  assert.match(asAdmin.message, /Batches page/);
+  assert.match(asAdmin.message, /Lots page/);
 });
 
 test('nothing else changes a lot by hand', async () => {
@@ -204,7 +202,7 @@ test('nothing else changes a lot by hand', async () => {
   // A product form may still send the date it was shown. Another one is not saved, and neither is the rest.
   const first = await product([['INIT-X', 300, 5]]);
   ok(await t.call(admin, 'PUT', `/products/${first}`, { name: 'Renamed', track_expiry: true, expiry_date: day(300) }));
-  refused(await t.call(admin, 'PUT', `/products/${first}`, { name: 'Again', track_expiry: true, expiry_date: day(100) }), 409, /Batches page/);
+  refused(await t.call(admin, 'PUT', `/products/${first}`, { name: 'Again', track_expiry: true, expiry_date: day(100) }), 409, /Lots page/);
   assert.equal((await one('SELECT name FROM invex.products WHERE id = $1', [first])).name, 'Renamed');
   assert.deepEqual([await lots(id), await lots(first)], [{ L1: [day(300), 5] }, { 'INIT-X': [day(300), 5] }]);
 });
@@ -252,58 +250,11 @@ test('expired pieces do not go to another site, and the answer says why', async 
   assert.deepEqual([await lots(id), await lots(id, ids.storeB)], [{ OLD: [day(-3), 6], TODAY: [day(0), 0] }, { TODAY: [day(0), 2] }]);
   no(await move(id, 1), 'EXPIRED_LOT', /^Only expired stock of .* is left: lot OLD/);
   // Written off here, they still can be.
-  ok(await t.call(admin, 'POST', '/adjustments', { product_id: id, location_id: ids.storeA, adjustment_type: 'DECREASE', quantity_change: 6, reason_code_id: reason.EXPIRED }), 201);
+  assert.equal((await send('stock_out', { reason: 'expired', items: [{ product_id: id, quantity: 6, batch_id: old }] }, { by: admin })).status, 'saved');
   assert.equal((await lots(id)).OLD[1], 0);
   // Without tracking nobody looks at the date.
   const free = await product([['OLD', -3, 6]], { tracked: false });
   assert.equal((await move(free, 1, { batch_id: await lotId(free, 'OLD') })).status, 'saved');
-});
-
-// ---- adding pieces by hand ----
-
-const add = (id, quantity_change, more) => t.call(admin, 'POST', '/adjustments', { product_id: id, location_id: ids.storeA, adjustment_type: 'INCREASE',
-  quantity_change, reason_code_id: reason.FOUND, ...more });
-
-test('pieces an admin adds go to the lot the admin says, one that is there or a new one', async () => {
-  const id = await product([['OLD', -3, 0], ['NEW', 200, 20]]);
-  const start = await lots(id);
-  const r = await add(id, 3);
-  refused(r, 400, /lot.*reload/i); // the app of before does not ask for it
-  assert.equal(r.body.code, 'LOT_REQUIRED');
-  refused(await add(id, 3, { lot: 'L9' }), 400, /expiry date/);
-  refused(await add(id, 3, { lot: 'L9', expiry_date: '2027-02-30' }), 400, /real expiry date/);
-  refused(await add(id, 3, { lot: 'x'.repeat(51), expiry_date: day(9) }), 400, /50/);
-  refused(await add(id, 3, { lot: 'new', expiry_date: day(100) }), 409, new RegExp(`Lot NEW .*${words(day(200))}.*Batches page`));
-  assert.deepEqual(await lots(id), start);
-
-  const saved = ok(await add(id, 3, { batch_id: await lotId(id, 'NEW') }), 201);
-  assert.equal(saved.data.batch_id, await lotId(id, 'NEW'));
-  ok(await add(id, 1, { lot: ' new ', expiry_date: day(200) }), 201);
-  ok(await add(id, 2, { lot: 'L9', expiry_date: day(90) }), 201);
-  ok(await add(id, 4, { expiry_date: day(80) }), 201);
-  ok(await add(id, 5, { lot: 'old', expiry_date: day(70) }), 201);
-  assert.deepEqual(await lots(id), { OLD: [day(70), 5], NEW: [day(200), 24], L9: [day(90), 2], [`EXP ${day(80)}`]: [day(80), 4] });
-  assert.equal((await used(id, 35)).status, 'saved');
-  ok(await add(await product([], { tracked: false }), 3), 201);
-});
-
-test('pieces an admin takes off by hand come from the lot the admin says, and no other', async () => {
-  const id = await product([['OLD', 10, 5], ['NEW', 200, 20]]);
-  const take = (quantity_change, more) => t.call(admin, 'POST', '/adjustments', { product_id: id, location_id: ids.storeA, adjustment_type: 'DECREASE', quantity_change,
-    reason_code_id: reason.DAMAGED, ...more });
-  const batch_id = await lotId(id, 'NEW');
-  ok(await take(4, { batch_id }), 201);
-  assert.deepEqual(await lots(id), { OLD: [day(10), 5], NEW: [day(200), 16] });
-  const r = await take(17, { batch_id });
-  refused(r, 409, /Lot NEW has only 16 /);
-  assert.equal(r.body.code, 'NOT_ENOUGH');
-  assert.deepEqual(await lots(id), { OLD: [day(10), 5], NEW: [day(200), 16] });
-  // To another site the same.
-  const away = await send('transfer_send', { to_location_id: ids.storeB, items: [{ product_id: id, quantity: 17, batch_id }] });
-  assert.deepEqual([away.status, away.code, away.left], ['refused', 'NOT_ENOUGH', 16]);
-  assert.deepEqual(await lots(id), { OLD: [day(10), 5], NEW: [day(200), 16] });
-  ok(await take(2), 201); // the app of before names no lot: what expires first
-  assert.deepEqual(await lots(id), { OLD: [day(10), 3], NEW: [day(200), 16] });
 });
 
 test('a long lot name is not cut in the middle of a character', async () => {
@@ -386,7 +337,7 @@ test('what expires counts from the date in Manila, wherever the database is', as
   assert.deepEqual(summary, { soon: 3, gone: 1 });
   const { runScan } = require('../../backend/services/notificationService');
   const alerts = (await runScan({ silent: true })).findings.filter((a) => a.type.endsWith('_BATCH'));
-  assert.deepEqual(alerts.map((a) => [a.type, a.body.match(/^Batch (\w+)/)[1], a.body.match(/expire[ds] [^(]+(?= \()/)[0]]),
+  assert.deepEqual(alerts.map((a) => [a.type, a.body.match(/^Lot (\w+)/)[1], a.body.match(/expire[ds] [^(]+(?= \()/)[0]]),
     [['EXPIRED_BATCH', 'GONE', 'expired 1 day ago'], ['EXPIRING_BATCH', 'TODAY', 'expires today'], ['EXPIRING_BATCH', 'WEEK', 'expires in 7 days']]);
 
   await used(id, 1);

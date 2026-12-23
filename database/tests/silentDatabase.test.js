@@ -3,7 +3,7 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const net = require('node:net');
-const { DB, setStock, signIn } = require('./setup');
+const { correct, DB, setStock, signIn } = require('./setup');
 const { start } = require('./api');
 const { pool, query, isStuck } = require('../../backend/src/config/db');
 const { withTransaction } = require('../../backend/src/utils/transaction');
@@ -70,13 +70,13 @@ test('a query that needs longer can ask for it', async () => {
 
 test('saved, but the answer never came: the same form or record sent again is saved once', async () => {
   const { widget: product_id, storeA: location_id } = t.ids;
-  const { rows: [{ id: reason_code_id }] } = await t.db.query("SELECT id FROM invex.reason_codes WHERE code = 'FOUND'");
-  const form = () => t.call(admin, 'POST', '/adjustments', { product_id, location_id, adjustment_type: 'INCREASE', quantity_change: 5, reason_code_id }, { 'Idempotency-Key': 'form-1234567890-abc' });
+  const added = await correct(t.db, { product_id, location_id, adjustment_type: 'DECREASE', quantity_change: 5, user_id: t.ids.admin });
+  const form = () => t.call(admin, 'POST', `/records/correction/${added}/undo`, {}, { 'Idempotency-Key': 'form-1234567890-abc' });
   const record = { id: 'record-1234567890-abc', kind: 'stock_out', location_id, made_at: new Date().toISOString(), live: false, v: 1,
     data: { reason: 'used', items: [{ product_id, quantity: 2 }] } };
   const sync = () => t.call(admin, 'POST', '/sync', { device_time: new Date().toISOString(), waiting: 0, records: [record] });
 
-  for (const [send, after] of [[form, 15], [sync, 13]]) {
+  for (const [send, after] of [[form, 10], [sync, 8]]) {
     await t.call(admin, 'GET', '/products');
     way = 'commit';
     const lost = await send();

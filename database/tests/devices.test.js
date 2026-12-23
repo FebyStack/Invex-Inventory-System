@@ -75,7 +75,7 @@ test('an admin turns this browser into a shared device: their session here ends,
   const r = await t.call(token, 'POST', '/devices', { name: '  Room 2 iPad ', location_id: ids.storeA });
   assert.equal(r.status, 201, r.text);
   const user = { id: null, username: null, full_name: null, email: null, role: 'staff', location_id: ids.storeA, location_name: 'Store A',
-    device: { id: r.body.data.id, name: 'Room 2 iPad' }, capabilities: ['stock.move', 'transfers.move', 'records.view', 'records.undo.own', 'restock.alerts'] };
+    device: { id: r.body.data.id, name: 'Room 2 iPad' }, capabilities: ['stock.move', 'stock.count', 'transfers.move', 'records.view', 'records.undo.own', 'restock.alerts'] };
   assert.deepEqual(r.body.user, user);
   assert.ok((await one('SELECT ended_at FROM invex.sessions WHERE id = $1', [own.id])).ended_at);
   assert.equal((await t.call(token, 'GET', '/auth/me')).status, 401);

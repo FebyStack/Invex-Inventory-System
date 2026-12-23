@@ -207,7 +207,7 @@ exports.updateProduct = async (req, res, next) => {
     const date = fields.track_expiry && req.body.expiry_date;
     const shown = date && await productModel.getProductById(id);
     if (shown && shown.initial_expiry_date !== date) {
-      throw new HttpError(409, 'Nothing was saved: the expiry date of a lot is changed on the Batches page.', { code: 'CHANGE_LOT_DATE' });
+      throw new HttpError(409, 'Nothing was saved: the expiry date of a lot is changed on the Lots page.', { code: 'CHANGE_LOT_DATE' });
     }
 
     await withTransaction(async (client) => {

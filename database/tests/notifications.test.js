@@ -141,7 +141,7 @@ test('low is what can still be used: expired pieces do not count, and without le
   await setStock(db, ids.widget, ids.storeA, 10);
   await db.query(`UPDATE invex.product_batches SET quantity = 7, expiry_date = CURRENT_DATE - 5 WHERE id = $1`, [ids.batch]);
   await setLevels(db, ids.widget, 3);
-  assert.deepEqual(await mine(), ['LOW_STOCK WIDGET (WIDGET) is at 3 units at Store A (low level 3).']);
+  assert.deepEqual(await mine(), ['LOW_STOCK WIDGET (WIDGET) is low at Store A. Low level is 3.']);
   await setStock(db, ids.widget, ids.storeA, 7);
   assert.deepEqual(await mine(), ['OUT_OF_STOCK WIDGET (WIDGET) is out of stock at Store A. Low level is 3.']);
 });

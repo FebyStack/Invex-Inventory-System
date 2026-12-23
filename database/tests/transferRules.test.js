@@ -380,11 +380,8 @@ test('loose pieces taken from the lot of a box: the box never says more than the
   await k.whole(p, 5);
 });
 
-test('the instant transfer is gone, also as an adjustment', async () => {
+test('the instant transfer is gone', async () => {
   const p = await k.product(5);
-  const [{ id: reason_code_id }] = await k.rows(`SELECT id FROM invex.reason_codes WHERE code = 'TRANSFER'`);
-  const r = await post('admin', '/adjustments', { product_id: p, location_id: k.ids.storeA, to_location_id: k.ids.storeB, adjustment_type: 'TRANSFER', quantity_change: 2, reason_code_id });
-  assert.deepEqual([r.status, r.body.message], [400, 'adjustment_type must be INCREASE or DECREASE.']);
   assert.equal((await post('admin', '/transfers', { product_id: p, from_location_id: k.ids.storeA, to_location_id: k.ids.storeB, quantity: 2 })).status, 404);
   assert.deepEqual([await k.stock(p), await k.stock(p, k.ids.storeB)], [5, 0]);
 });

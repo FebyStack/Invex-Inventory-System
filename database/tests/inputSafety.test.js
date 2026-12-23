@@ -31,7 +31,7 @@ test('the app refuses an unusual site number before any route, signed in or not'
     return [res.status, (await res.json()).code];
   };
   for (const key of ['location_id', 'from_location_id', 'to_location_id', 'source_location_id', 'destination_location_id']) {
-    assert.deepEqual(await call('POST', '/adjustments', { [key]: '1_0' }), [400, 'INVALID_SITE'], key);
+    assert.deepEqual(await call('POST', '/transfers/request', { [key]: '1_0' }), [400, 'INVALID_SITE'], key);
     assert.deepEqual(await call('GET', `/transfers?${key}=1_0`), [400, 'INVALID_SITE'], key);
   }
   assert.deepEqual(await call('GET', '/transfers?location_id=1&location_id=10'), [400, 'INVALID_REQUEST']);

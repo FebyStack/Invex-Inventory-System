@@ -1,23 +1,27 @@
 import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { humanize } from '@/lib/format';
+import { PICK, stillWrong } from '@/lib/importRows';
 import { can } from '@/lib/session';
 import { ErrorText, DiscardBar } from '@/components/Modal';
 import Select from '@/components/Select';
-import { toast } from '@/components/Toast';
 
 type Ref = { id: number; name: string };
 type Refs = { locations: Ref[]; categories: Ref[]; suppliers: Ref[] };
-type RowError = { row: number; errors?: string[] };
 /** A parsed row as edited in the review dialog; inputs keep their text and the picks their option value ('' = none). */
 type Row = {
+  /** Its number in the file. */
+  row: number;
   name: string; strength?: string | null; initial_quantity: number | string; unit_of_measure: string;
-  /** For every site. Empty: a product that is there already keeps its own. */
+  /** At the site of the row. Empty: a product that is there already keeps its own. */
   low_level: number | string | null; fill_level: number | string | null;
   unit_price: number | string; expiry_date: string | null; location_id: string; category_id: string; supplier_id: string;
 };
-type Result = { ok: true; message: string } | { ok: false; message: string; errors?: RowError[] };
+/** `unknown`: columns that are not read. `note`: how the file was read, when that can be wrong. `warnings` need a tick. `file` is its fingerprint, so Invex knows it when it comes again. */
+type Parsed = { data: (Row & { errors: string[] })[]; fields: string[]; unknown: string[]; note: string | null; warnings: string[]; file: string };
+type Result = { ok: boolean; message: string };
 
 const TEMPLATE_FIELDS = ['name', 'strength', 'initial_quantity', 'unit_of_measure', 'low_level', 'fill_level', 'unit_price', 'expiry_date'];
 const TEMPLATE_ROWS = [
@@ -31,9 +35,11 @@ const EXPORTS = [
 ] as const;
 const PICKS = [['location_id', 'Site', 'locations'], ['category_id', 'Category', 'categories'], ['supplier_id', 'Supplier', 'suppliers']] as const;
 
-const int = (v: number | string) => (v === '' ? 0 : parseInt(String(v), 10));
-const float = (v: number | string) => (v === '' ? 0 : parseFloat(String(v)));
-const intOrNull = (v: number | string | null) => (v === null || v === '' ? null : int(v));
+/** What a date or number field can show. Anything else from the file stands in a text field, as it was written. */
+const FITS: Record<string, (v: string) => boolean> = {
+  date: (v) => v.length === 10 && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v),
+  number: (v) => !Number.isNaN(Number(v)),
+};
 const id = (v: string) => (v === '' ? null : parseInt(v, 10));
 
 const DownloadIcon = () => (
@@ -60,7 +66,7 @@ export default function ImportExportPage() {
   const [dragOver, setDragOver] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
-  const [review, setReview] = useState<{ rows: Row[]; refs: Refs } | null>(null);
+  const [review, setReview] = useState<{ parsed: Parsed; refs: Refs } | null>(null);
   const [exportError, setExportError] = useState('');
 
   function selectFile(f: File) {
@@ -90,13 +96,11 @@ export default function ImportExportPage() {
     const body = new FormData();
     body.append('file', file);
     try {
-      const parsed = await apiJson<any>('/import/products', { method: 'POST', body });
+      const parsed = await apiJson<Parsed>('/import/products', { method: 'POST', body });
       const [l, c, s] = await Promise.all(['/locations', '/categories', '/suppliers'].map((p) => apiJson<any>(p)));
-      const rows: Row[] = (parsed.data ?? []).map((r: Row) => ({ ...r, location_id: '', category_id: '', supplier_id: '' }));
-      setReview({ rows, refs: { locations: l.data ?? [], categories: c.data ?? [], suppliers: s.data ?? [] } });
+      setReview({ parsed, refs: { locations: l.data ?? [], categories: c.data ?? [], suppliers: s.data ?? [] } });
     } catch (e: any) {
-      setResult({ ok: false, message: e.message || 'Could not read the file. Try again.', errors: e.data?.errors });
-      toast(e.message || 'Could not read the file.', 'error');
+      setResult({ ok: false, message: e.message || 'Could not read the file. Try again.' });
     } finally {
       setParsing(false);
     }
@@ -122,7 +126,7 @@ export default function ImportExportPage() {
           {canImport && (
           <div>
             <div className="section-head" style={{ padding: 0 }}>
-              <div><div className="title">Import data</div><div className="sub">Upload a CSV to add products in bulk</div></div>
+              <div><div className="title">Import data</div><div className="sub">Upload a CSV or Excel file to add products in bulk</div></div>
             </div>
             <div className={`ie-drop ${dragOver ? 'dragover' : ''}`} role="button" tabIndex={0}
               onClick={() => inputRef.current?.click()}
@@ -132,8 +136,8 @@ export default function ImportExportPage() {
               <div className="ie-drop-icon">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
               </div>
-              <div className="ie-drop-title">Drop CSV file here</div>
-              <div className="ie-drop-sub">or click to browse · max 5MB</div>
+              <div className="ie-drop-title">Drop a CSV or Excel file here</div>
+              <div className="ie-drop-sub">or click to browse · .csv or .xlsx · max 5 MB</div>
               <button type="button" className="btn btn-secondary btn-sm" tabIndex={-1}>Choose file</button>
             </div>
             {/* Outside the drop zone so its click doesn't bubble back into the zone's handler. */}
@@ -161,12 +165,9 @@ export default function ImportExportPage() {
             {result && (
               <div style={{ marginTop: 16 }}>
                 {result.ok ? <div className="import-success">{result.message}</div> : (
-                  <div className="import-errors">
+                  <div className="import-errors" role="alert">
                     <h4>Import failed</h4>
-                    <p style={{ color: 'var(--fg-2)', fontSize: 12, marginBottom: 8 }}>{result.message}</p>
-                    {!!result.errors?.length && (
-                      <ul>{result.errors.map((e) => <li key={e.row}>Row {e.row}: {(e.errors ?? []).join(', ')}</li>)}</ul>
-                    )}
+                    <p style={{ color: 'var(--fg-2)', fontSize: 12 }}>{result.message}</p>
                   </div>
                 )}
               </div>
@@ -194,31 +195,35 @@ export default function ImportExportPage() {
       </section>
 
       {review && (
-        <ReviewDialog initial={review.rows} refs={review.refs} onClose={() => setReview(null)}
+        <ReviewDialog parsed={review.parsed} refs={review.refs} onClose={() => setReview(null)}
           onImported={(message) => { setReview(null); clearFile(); setResult({ ok: true, message }); }} />
       )}
     </>
   );
 }
 
-function ReviewDialog({ initial, refs, onClose, onImported }: {
-  initial: Row[]; refs: Refs; onClose: () => void; onImported: (message: string) => void;
+function ReviewDialog({ parsed, refs, onClose, onImported }: {
+  parsed: Parsed; refs: Refs; onClose: () => void; onImported: (message: string) => void;
 }) {
+  const [initial] = useState<Row[]>(() => parsed.data.map(({ errors: _errors, ...r }) => ({ ...r, location_id: '', category_id: '', supplier_id: '' })));
   const [rows, setRows] = useState(initial);
-  const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
+  const [rowErrors, setRowErrors] = useState<Record<number, string[]>>(() => Object.fromEntries(parsed.data.flatMap((r, i) => (r.errors.length ? [[i, r.errors]] : []))));
+  const [warnings, setWarnings] = useState(parsed.warnings);
+  const [checked, setChecked] = useState(false);
   const [bulk, setBulk] = useState({ location_id: '', category_id: '', supplier_id: '' });
   const [error, setError] = useState('');
   const [submitKey] = useState(newSubmitKey);
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState(false); // "Discard your changes?" after Cancel on edited rows
 
-  function edit(i: number, field: keyof Row, value: string) {
-    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
-    setRowErrors((prev) => { const next = { ...prev }; delete next[i]; return next; });
+  function change(next: Row[]) {
+    setRows(next);
+    setRowErrors((errors) => stillWrong(errors, rows, next));
   }
+  const edit = (i: number, field: keyof Row, value: string) => change(rows.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
 
   function applyBulk() {
-    setRows((rs) => rs.map((r) => ({
+    change(rows.map((r) => ({
       ...r,
       location_id: bulk.location_id || r.location_id,
       category_id: bulk.category_id || r.category_id,
@@ -229,37 +234,40 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
   async function confirm() {
     const missing = rows.flatMap((r, i) => (!r.location_id || !r.category_id ? [i] : []));
     if (missing.length) {
-      setRowErrors((prev) => ({ ...prev, ...Object.fromEntries(missing.map((i) => [i, 'Choose a site and a category'])) }));
+      setRowErrors((prev) => ({ ...prev, ...Object.fromEntries(missing.map((i) => [i, [...(prev[i] ?? []).filter((x) => x !== PICK), PICK]])) }));
       return;
     }
     setSaving(true);
     setError('');
     const payload = rows.map((r) => ({
       ...r,
-      initial_quantity: int(r.initial_quantity), low_level: intOrNull(r.low_level), fill_level: intOrNull(r.fill_level), unit_price: float(r.unit_price),
       location_id: id(r.location_id), category_id: id(r.category_id), supplier_id: id(r.supplier_id),
     }));
     try {
-      const res = await apiJson<any>('/import/products/commit', { method: 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify({ rows: payload }) });
+      const res = await apiJson<any>('/import/products/commit', { method: 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify({ rows: payload, file: parsed.file, checked: checked ? warnings : [] }) });
       onImported(res.message);
     } catch (e: any) {
-      // The server numbers rows from 1.
-      const errs: RowError[] = Array.isArray(e.data?.errors) ? e.data.errors : [];
-      if (errs.length) {
-        setRowErrors((prev) => ({ ...prev, ...Object.fromEntries(errs.map((x) => [(x.row | 0) - 1, (x.errors ?? []).join(', ')])) }));
-      }
+      // The server numbers what it was sent from 1.
+      if (Array.isArray(e.data?.errors)) setRowErrors(Object.fromEntries(e.data.errors.map((x: { row: number; errors: string[] }) => [x.row - 1, x.errors])));
+      if (e.data?.warnings) { setWarnings(e.data.warnings); setChecked(false); }
       setError(e.message || 'Some rows are missing required fields.');
       setSaving(false);
     }
   }
 
   const options = (items: Ref[]) => [{ value: '', label: '—' }, ...items.map((o) => ({ value: String(o.id), label: o.name }))];
-  const input = (i: number, field: keyof Row, props: { type?: string; min?: string; step?: string } = {}) => (
-    <input className="form-control" {...props} value={rows[i][field] ?? ''} onChange={(e) => edit(i, field, e.target.value)} aria-label={humanize(field)} />
-  );
+  const input = (i: number, field: keyof Row, props: { type: string; min?: string; step?: string }) => {
+    const value = String(rows[i][field] ?? '');
+    return (
+      <input className="form-control" {...props} type={!value || (FITS[props.type]?.(value) ?? true) ? props.type : 'text'} value={value}
+        aria-invalid={rowErrors[i]?.some((x) => x.startsWith(field)) || undefined} onChange={(e) => edit(i, field, e.target.value)} aria-label={`${humanize(field)}, row ${rows[i].row}`} />
+    );
+  };
+  const wrong = Object.keys(rowErrors).map((i) => rows[Number(i)].row);
 
-  return (
-    // No close on a backdrop click: this dialog holds edited rows, and a stray click must not discard them.
+  // On the body, above the sidebar and the + button. No close on a backdrop click: this dialog holds edited rows, and a stray
+  // click must not discard them.
+  return createPortal(
     <div className="modal" style={{ display: 'flex' }} role="dialog" aria-modal="true" aria-label="Review imported products">
       <div className="modal-content" style={{ maxWidth: 1080 }}>
         <div className="modal-header">
@@ -281,7 +289,21 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
               <button type="button" className="btn btn-secondary btn-sm" onClick={applyBulk}>Apply</button>
             </div>
           </div>
-          {error && <div style={{ padding: '12px 24px 0' }}><ErrorText message={error} /></div>}
+          {error && <div className="review-error"><ErrorText message={error} /></div>}
+          {(parsed.note || parsed.unknown.length > 0 || wrong.length > 0 || warnings.length > 0) && (
+            <div className="review-notes">
+              {parsed.note && <p><b>{parsed.note}</b></p>}
+              {parsed.unknown.length > 0 && <p><b>Not read from this file: {parsed.unknown.join(', ')}.</b> Invex reads {parsed.fields.join(', ')}. To use another column, give it one of these names and upload the file again.</p>}
+              {wrong.length > 0 && <p><b>To correct: {wrong.length === 1 ? 'row' : 'rows'} {wrong.join(', ')}.</b> What to write is said at the row.</p>}
+              {warnings.length > 0 && (
+                <>
+                  <p><b>Is this right?</b> If not, correct it here, or cancel and correct the file.</p>
+                  <ul>{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+                  <label className="check-row"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} /><span>I looked at {warnings.length === 1 ? 'this' : 'these'}: import it as it is</span></label>
+                </>
+              )}
+            </div>
+          )}
           <div className="review-table-wrap">
             <table className="review-table">
               <thead>
@@ -295,7 +317,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
                   <tr key={i} className={rowErrors[i] ? 'row-error' : ''}>
                     <td className="name-cell">
                       {input(i, 'name', { type: 'text' })}
-                      {rowErrors[i] && <div className="row-error-msg">{rowErrors[i]}</div>}
+                      {rowErrors[i] && <div className="row-error-msg">Row {r.row}: {rowErrors[i].join('\n')}</div>}
                     </td>
                     <td className="strength-cell">{input(i, 'strength', { type: 'text' })}</td>
                     <td className="num num-cell">{input(i, 'initial_quantity', { type: 'number', min: '0' })}</td>
@@ -320,6 +342,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
           <button type="button" className="btn btn-primary" onClick={confirm} disabled={saving}>{saving ? 'Importing…' : 'Import'}</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

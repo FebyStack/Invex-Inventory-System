@@ -1,7 +1,7 @@
 const { WebSocketServer } = require('ws');
-const url = require('url');
 const { resolveToken } = require('../middleware/authMiddleware');
 const { can, everySite } = require('../src/utils/capabilities');
+const config = require('../src/config/env');
 
 // Heartbeat keeps idle proxies from killing the socket and lets the server
 // notice half-open connections (no PONG within the interval => terminate).
@@ -12,41 +12,48 @@ const SIGNED_OUT = 4401; // close code: the session ended, or the person's role 
 let wss = null;
 
 /**
+ * Is this the app itself, or a site that CORS_ORIGIN lists? The same rule as the HTTP API; what is no browser names no
+ * origin. A proxy may have put its own name in Host.
+ */
+function ownPage({ origin, host, 'x-forwarded-host': forwarded }) {
+  if (!origin || config.corsOrigin.split(',').some((other) => other.trim() === origin)) return true;
+  try { return [host, forwarded].includes(new URL(origin).host); } catch { return false; }
+}
+
+/**
  * Attach a WebSocket server to the existing HTTP server at path /ws.
- * Clients must connect with a valid access token in the `?token=` query param (same rules as the HTTP API).
+ * Clients must connect with a valid access token (same rules as the HTTP API) as the second subprotocol, after `invex`:
+ * proxies write addresses in their logs, and these not. An app from before that still sends it as `?token=`.
  */
 function init(httpServer) {
   if (wss) return wss;
 
-  wss = new WebSocketServer({ noServer: true });
+  wss = new WebSocketServer({ noServer: true, maxPayload: 1024 }); // clients have nothing to say
 
-  // Runs before the handler below: a connection that breaks, or asks for anything but /ws, ends itself and never the server.
-  httpServer.on('upgrade', (req, socket) => {
-    socket.on('error', () => socket.destroy());
-    try {
-      if (url.parse(req.url).pathname === '/ws') return;
-    } catch {
-      req.url = '/'; // unreadable: the handler below would fail on it too
-    }
-    socket.destroy();
-  });
+  // A request that offers another protocol (h2c) gets its ordinary answer. Before Node 24.9 it gets none.
+  httpServer.shouldUpgradeCallback = (req) => /^websocket$/i.test(req.headers.upgrade);
 
   // Hook into HTTP upgrade so we can authenticate before completing the
   // WebSocket handshake. Anything other than /ws is left alone.
   httpServer.on('upgrade', (req, socket, head) => {
-    const { pathname, query } = url.parse(req.url, true);
-    if (pathname !== '/ws') return;
-
-    // The token check is async: a client that drops the connection meanwhile must not crash the process.
+    // A connection that breaks, or asks for something else, ends itself and never the server.
     const onSocketError = () => socket.destroy();
     socket.on('error', onSocketError);
+    let address;
+    try { address = new URL(req.url, 'http://invex'); } catch { return socket.destroy(); }
+    if (address.pathname !== '/ws') return socket.destroy();
     const refuse = (status) => {
       socket.write(`HTTP/1.1 ${status}\r\n\r\n`);
       socket.destroy();
     };
 
-    resolveToken(query.token).then(({ user, sessionId }) => {
+    if (!ownPage(req.headers)) return refuse('403 Forbidden');
+
+    const [, token] = (req.headers['sec-websocket-protocol'] ?? '').split(/\s*,\s*/);
+    resolveToken(token ?? address.searchParams.get('token')).then(({ user, sessionId }) => {
       if (socket.destroyed) return;
+      // Whoever walks past a shared device would see its alerts.
+      if (user.device) return refuse('403 Forbidden');
       // Same rule as the HTTP API: no site, no inventory notifications.
       if (!everySite(user) && user.location_id == null) return refuse('403 Forbidden');
 

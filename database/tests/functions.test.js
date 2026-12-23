@@ -81,3 +81,17 @@ it('only the app\'s login may run the read functions; the Ask login and Supabase
                                   AND has_function_privilege(r.oid, p.oid, 'EXECUTE')`);
   assert.deepEqual(callable, []);
 });
+
+it('no function of the schema may be run by just anybody', async () => {
+  // A new function may be run by every login until its migration takes that away.
+  assert.deepEqual(await rows(`
+    SELECT p.oid::regprocedure::text AS may_be_run_by_anybody FROM pg_proc p
+     WHERE p.pronamespace = 'invex'::regnamespace
+       AND EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a WHERE a.grantee = 0)
+     ORDER BY 1`), []);
+  // Ask's own login has the one its views need.
+  assert.deepEqual(await rows(`
+    SELECT p.oid::regprocedure::text AS name FROM pg_proc p
+     WHERE p.pronamespace = 'invex'::regnamespace AND has_function_privilege('invex_ask_reader', p.oid, 'EXECUTE')`),
+  [{ name: 'fn_product_label(character varying,character varying)' }].map(({ name }) => ({ name: `invex.${name}` })));
+});

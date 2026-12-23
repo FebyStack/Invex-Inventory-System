@@ -1,6 +1,6 @@
 const supplierModel = require('../models/supplierModel');
 const { logActivity } = require('../src/utils/logger');
-const { checkText } = require('../src/utils/input');
+const { requireId, checkText } = require('../src/utils/input');
 
 const LIMITS = {
   name: 100, contact_person: 100, phone: 20, email: 100, address_line: 255, barangay: 100, city: 100, province: 100, postal_code: 10,
@@ -31,7 +31,7 @@ exports.getAll = async (req, res, next) => {
  */
 exports.getById = async (req, res, next) => {
   try {
-    const { id } = req.params;
+    const id = requireId(req.params.id, 'supplier');
     const supplier = await supplierModel.getById(id);
 
     if (!supplier) {
@@ -102,12 +102,12 @@ exports.create = async (req, res, next) => {
  */
 exports.update = async (req, res, next) => {
   try {
-    const { id } = req.params;
-    const { name, contact_person, phone, email, address_line, barangay, city, province, postal_code } = req.body;
+    const id = requireId(req.params.id, 'supplier');
+    const { name } = req.body;
     checkText(req.body, LIMITS);
 
     // Validate required fields
-    if (!name || !name.trim()) {
+    if (name !== undefined && !name?.trim()) {
       return res.status(400).json({
         success: false,
         message: 'Supplier name is required.',
@@ -123,17 +123,9 @@ exports.update = async (req, res, next) => {
       });
     }
 
-    const supplier = await supplierModel.update(id, {
-      name: name.trim(),
-      contact_person: contact_person ? contact_person.trim() : null,
-      phone: phone ? phone.trim() : null,
-      email: email ? email.trim() : null,
-      address_line: address_line ? address_line.trim() : null,
-      barangay: barangay ? barangay.trim() : null,
-      city: city ? city.trim() : null,
-      province: province ? province.trim() : null,
-      postal_code: postal_code ? postal_code.trim() : null,
-    });
+    // Only what was sent: an edit does not put back what somebody else changed meanwhile.
+    const sent = Object.keys(LIMITS).filter((field) => req.body[field] !== undefined);
+    const supplier = await supplierModel.update(id, Object.fromEntries(sent.map((field) => [field, req.body[field]?.trim() || null])));
 
     void logActivity(req.user.id, 'UPDATE_SUPPLIER', 'suppliers', supplier.id, {
       name: supplier.name,
@@ -157,7 +149,7 @@ exports.update = async (req, res, next) => {
  */
 exports.remove = async (req, res, next) => {
   try {
-    const { id } = req.params;
+    const id = requireId(req.params.id, 'supplier');
 
     const deleted = await supplierModel.softDelete(id);
     if (!deleted) {

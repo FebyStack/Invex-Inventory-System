@@ -7,7 +7,7 @@ import { ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import { Skeleton, SkeletonCards } from '@/components/Skeleton';
-import { fmtDateTime } from '@/lib/format';
+import { fmtDate, fmtDateTime } from '@/lib/format';
 import { fieldError } from '@/lib/formErrors';
 
 // Field names follow GET /api/adjustments, /api/locations/inventory-matrix and /api/reason-codes
@@ -19,7 +19,9 @@ type Adjustment = {
   reason_code: string | null; reason_description: string | null; adjusted_by: string | null;
 };
 // by_location: stock per site id.
-type CatalogItem = { id: number; name: string; sku: string; by_location: Record<string, number> };
+type CatalogItem = { id: number; name: string; sku: string; track_expiry: boolean; by_location: Record<string, number> };
+type Lot = { id: number; product_id: number; batch_no: string; expiry_date: string | null; quantity: number };
+const NEW_LOT = 'new';
 type Location = { id: number; name: string };
 type ReasonCode = { id: number; code: string; description: string };
 
@@ -197,6 +199,9 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   const [quantity, setQuantity] = useState('');
   const [reasonId, setReasonId] = useState('');
   const [notes, setNotes] = useState('');
+  const [picked, setPicked] = useState(''); // the lot that added pieces go to, or that pieces are taken from
+  const [expiry, setExpiry] = useState('');
+  const [lotNo, setLotNo] = useState('');
   const [error, setError] = useState('');
   const [submitKey] = useState(newSubmitKey);
   const [saving, setSaving] = useState(false);
@@ -216,6 +221,15 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
     .slice(0, MAX_OPTIONS)
     .map((x) => x.p);
   const product = catalog.find((p) => String(p.id) === productId);
+
+  // Pieces of a product that tracks lots are in a lot. Added ones go to one that is there (with pieces first) or to a new one;
+  // the others are taken from one that has pieces.
+  const adds = type === 'INCREASE';
+  const needsLot = !isTransfer && !!product?.track_expiry && !!location;
+  const lots = useLoad(() => (needsLot ? apiJson<{ data: Lot[] }>(`/batches?location_id=${location}`).then((r) => r.data || []) : Promise.resolve([])), [needsLot, location]);
+  const here = (needsLot && lots.data || []).filter((l) => String(l.product_id) === productId && (adds || l.quantity > 0))
+    .sort((a, b) => Number(b.quantity > 0) - Number(a.quantity > 0) || (a.expiry_date ?? '9').localeCompare(b.expiry_date ?? '9'));
+  const lot = (adds && picked === NEW_LOT) || here.some((l) => String(l.id) === picked) ? picked : !adds && here.length === 1 ? String(here[0].id) : '';
 
   // Says what the picker is filtered by, so a missing product is never a mystery.
   const locName = locations.find((l) => String(l.id) === location)?.name || '';
@@ -291,11 +305,12 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
           quantity_change: Number(quantity),
           reason_code_id: Number(reasonId),
           notes: needsNotes ? notes : null,
+          ...(needsLot && (lot === NEW_LOT ? { lot: lotNo, expiry_date: expiry } : { batch_id: Number(lot) })),
         }),
       });
       toast(corrects ? 'Adjustment recorded' : 'Transfer recorded. It is in Records.');
       onSaved();
-    } catch (err: any) { setError(err.message || 'Could not save the adjustment. Try again.'); setSaving(false); }
+    } catch (err: any) { setError(err.message || 'Could not save the adjustment. Try again.'); setSaving(false); lots.reload(); }
   }
 
   return (
@@ -360,6 +375,29 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
               <Select id="to_location_id" required value={toLocation} onChange={setToLocation}
                 placeholder="Choose a site" options={locations.filter((l) => String(l.id) !== location).map((l) => ({ value: String(l.id), label: l.name }))} />
             </div>
+          )}
+
+          {needsLot && (
+            <>
+              <ErrorText message={lots.error} onRetry={lots.reload} />
+              <div className="form-group">
+                <label htmlFor="lot_id">Lot</label>
+                <Select id="lot_id" required value={lot} onChange={setPicked} placeholder={lots.loading ? 'Loading…' : adds ? 'Choose the lot these pieces go to' : 'Choose the lot these pieces come from'}
+                  options={[...here.map((l) => ({ value: String(l.id), label: `${l.batch_no}, ${l.expiry_date ? `expires ${fmtDate(l.expiry_date)}` : 'no date'}, ${l.quantity} here` })), ...(adds ? [{ value: NEW_LOT, label: 'A new lot' }] : [])]} />
+              </div>
+              {lot === NEW_LOT && (
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="lot_expiry">Expiry date</label>
+                    <input type="date" id="lot_expiry" className="form-control" required min="2000-01-01" max="2099-12-31" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="lot_no">Lot number (optional)</label>
+                    <input type="text" id="lot_no" className="form-control" maxLength={50} autoComplete="off" value={lotNo} onChange={(e) => setLotNo(e.target.value)} />
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
           <div className="form-row">

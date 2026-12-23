@@ -70,17 +70,17 @@ export function applyRecords<T extends Stock>(stock: T, records: OfflineRecord[]
     labels.set(code, copy);
     return copy;
   };
-  /** What arrives fills the oldest orders first. */
-  const arrive = (productId: number, quantity: number) => {
+  /** What arrives fills the oldest orders first, not one that was placed later. */
+  const arrive = (productId: number, quantity: number, madeAt: string) => {
     let left = quantity;
     orders = (orders ?? stock.restock_orders).map((o) => {
-      const take = o.product_id === productId ? Math.min(left, o.quantity - o.received) : 0;
+      const take = o.product_id === productId && isOpen(o) && Date.parse(o.ordered_at) <= Date.parse(madeAt) ? Math.min(left, o.quantity - o.received) : 0;
       left -= take;
       return take > 0 ? { ...o, received: o.received + take } : o;
     });
   };
 
-  for (const { kind, data } of records) {
+  for (const { kind, data, made_at } of records) {
     if (!Array.isArray(data?.items)) continue;
     for (const item of data.items) {
       const label = item?.label_code ? labelOf(item.label_code) : null;
@@ -90,16 +90,19 @@ export function applyRecords<T extends Stock>(stock: T, records: OfflineRecord[]
         const product = quantity && quantity > 0 && productOf(item.product_id);
         if (!product) continue;
         product.on_hand += quantity;
-        arrive(product.id, quantity);
+        arrive(product.id, quantity, made_at);
         const expiry = label?.expiry ?? item.expiry;
         let name = expiry ? lotName(label?.lot ?? item.lot, expiry) : null;
         if (name) {
-          if (product.lots.some((l) => sameName(l.lot, name!) && l.expiry !== expiry)) name = `${name} (${expiry})`;
-          const lot = product.lots.find((l) => sameName(l.lot, name!));
-          if (lot) lot.quantity += quantity;
+          const same = product.lots.filter((l) => sameName(l.lot, name!));
+          const dated = `${name} (${expiry})`; // what it is called when its name is taken by one with another date
+          const lot = [...same, ...product.lots.filter((l) => sameName(l.lot, dated))].find((l) => l.expiry === expiry)
+            ?? same.find((l) => l.quantity <= 0); // an empty lot takes the date
+          if (lot) name = lot.lot;
+          else if (same.length) name = dated;
+          if (lot) Object.assign(lot, { expiry, quantity: lot.quantity + quantity });
           else product.lots.push({ id: null, lot: name, expiry, quantity });
         }
-        if (!isLow(product, product.on_hand - expiredOf(product))) orders = orders!.filter((o) => o.product_id !== product.id); // enough came: the rest is not waited for
         if (label) Object.assign(label, { status: 'in_stock', pieces_left: quantity, lot: name ?? label.lot, expiry: expiry ?? null });
       } else if (kind === 'stock_out' && (approves || data.reason === 'used' || data.reason === 'other')) {
         const quantity = label ? Math.min(Number(item.quantity), label.status === 'in_stock' ? label.pieces_left : 0) : Number(item?.quantity);
@@ -140,9 +143,20 @@ export type RestockRow = Levels & {
   on_hand: number; expired: number; on_order: number; amount: number;
   /** `late`: it was ordered, the expected day passed, and it is still low. */
   state: 'late' | 'to_order' | 'ordered';
-  /** The open order that is expected last. */
-  order_id: number | null; expected_date: string | null; ordered_by: string | null;
+  /** The open order that is expected last: `received` of the `ordered` pieces are here. */
+  order_id: number | null; ordered: number | null; received: number | null; expected_date: string | null; ordered_by: string | null;
 };
+
+/** An order that is still to come, whether its item is on the list or not. */
+export type OpenOrder = Pick<RestockRow, 'product' | 'location_id' | 'location_name'> & Pick<RestockOrder, 'id' | 'quantity' | 'received' | 'expected_date'>;
+
+/** Still to come, as invex.open_restock_orders says it: 14 days after the expected day nobody waits for it any more. */
+const isOpen = (o: RestockOrder) => o.received < o.quantity && Date.parse(o.expected_date) > Date.parse(today()) - 14 * 864e5;
+export const openOrders = ({ products, restock_orders, site }: Pick<Snapshot, 'products' | 'restock_orders' | 'site'>): OpenOrder[] =>
+  restock_orders.filter(isOpen).sort((a, b) => a.expected_date.localeCompare(b.expected_date)).flatMap((o) => {
+    const product = products.find((p) => p.id === o.product_id);
+    return product ? [{ ...o, product, location_id: site.id, location_name: site.name }] : [];
+  });
 
 /** `usable`: pieces that have not expired. */
 export const isLow = ({ low_level, fill_level }: Levels, usable: number) => Number(fill_level) > 0 && usable <= Number(low_level);
@@ -154,14 +168,14 @@ export function restockList({ products, restock_orders, site }: Pick<Snapshot, '
     const expired = expiredOf(product);
     const usable = product.on_hand - expired;
     if (!isLow(product, usable)) return [];
-    const open = restock_orders.filter((o) => o.product_id === product.id && o.received < o.quantity).sort((a, b) => a.expected_date.localeCompare(b.expected_date));
+    const open = restock_orders.filter((o) => o.product_id === product.id && isOpen(o)).sort((a, b) => a.expected_date.localeCompare(b.expected_date));
     const last = open.at(-1);
     const on_order = open.reduce((sum, o) => sum + o.quantity - o.received, 0);
     return [{
       product, location_id: site.id, location_name: site.name, low_level: product.low_level, fill_level: product.fill_level,
       on_hand: product.on_hand, expired, on_order, amount: Math.max(0, product.fill_level - usable - on_order),
       state: !last ? 'to_order' : last.expected_date >= today() ? 'ordered' : 'late',
-      order_id: last?.id ?? null, expected_date: last?.expected_date ?? null, ordered_by: null,
+      order_id: last?.id ?? null, ordered: last?.quantity ?? null, received: last?.received ?? null, expected_date: last?.expected_date ?? null, ordered_by: null,
     }];
   }).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.product.name.localeCompare(b.product.name));
 }

@@ -53,11 +53,21 @@ function checkText(body, limits) {
   }
 }
 
-/** A real day of this century: '2028-02-29'. */
-const isDate = (value) => typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value)
+/** A day that exists: '2028-02-29'. */
+const isRealDay = (value) => typeof value === 'string' && /^(?!0000)\d{4}-\d\d-\d\d$/.test(value)
   && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
+
+/** A real day of this century. */
+const isDate = (value) => isRealDay(value) && value.startsWith('20');
+
+// Not text: control characters other than tab and line breaks, two that never are a character, and halves of one. Files
+// for Excel cannot hold them.
+const NOT_TEXT = /[\0-\x08\v\f\x0e-\x1f\ufffe\uffff\p{Cs}]/gu;
+
+/** Text without them. In a scanned `code` \x1d stays: it ends a part of a GS1 code. */
+const cleanText = (text, key) => text.replace(NOT_TEXT, (c) => (c === '\x1d' && key === 'code' ? c : ''));
 
 /** Text for a LIKE pattern: its own % and _ are ordinary characters. */
 const escapeLike = (text) => text.replace(/[\\%_]/g, '\\$&');
 
-module.exports = { escapeLike, isDate, MAX_INT, MAX_PRICE, empty, requireId, optionalId, wholeNumber, price, yesNo, checkText };
+module.exports = { cleanText, escapeLike, isDate, isRealDay, MAX_INT, MAX_PRICE, empty, requireId, optionalId, wholeNumber, price, yesNo, checkText };

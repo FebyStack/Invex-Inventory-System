@@ -11,6 +11,6 @@ router.use(requireCan('records.view'));
 router.get('/', asyncHandler(recordController.list));
 
 // POST   /api/records/:kind/:id/undo   (who may undo what: services/recordService)
-router.post('/:kind/:id/undo', asPerson((req) => `undo:${req.params.kind}:${req.params.id}`), asyncHandler(recordController.undo));
+router.post('/:kind/:id/undo', asPerson((req) => `undo:${req.params.kind}:${req.params.id}`, ({ body }) => [body?.reason]), asyncHandler(recordController.undo));
 
 module.exports = router;

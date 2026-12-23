@@ -26,19 +26,26 @@ async function boxOf(sent, site) {
   return { product_id, label: { id, code, pieces, pieces_left, status, lot, expiry } };
 }
 
-/** POST /api/scan/code { code, location_id }: the product with this barcode or box label, with what this site has of it. */
+/**
+ * POST /api/scan/code { code, location_id }: the product with this barcode or box label, with what this site has of it. A barcode
+ * can be on several: `products` has them all, for a person to choose; `product` and `barcode` are the first one.
+ */
 exports.code = async (req, res) => {
   const site = siteOf(req, res);
   if (!site) return undefined;
   const box = await boxOf(req.body.code, site);
   const { code, lot, expiry } = box ? box.label : parseCode(req.body.code);
   if (!code) throw new HttpError(400, 'This code could not be read. Scan it again.', { code: 'INVALID_CODE' });
-  const barcode = box ? { product_id: box.product_id } : await barcodeModel.find(code);
-  if (!barcode) throw new HttpError(404, 'Invex does not know this barcode.', { code: 'UNKNOWN_CODE', barcode: code });
-  const { product_id, ...rest } = barcode;
-  const snapshot = await snapshotModel.read(site, product_id);
-  if (!snapshot) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
-  return res.json({ success: true, product: snapshot.products[0], barcode: box ? null : rest, lot: { lot, expiry }, label: box?.label ?? null });
+  const owners = box ? [{ product_id: box.product_id }] : await barcodeModel.find(code);
+  if (!owners.length) throw new HttpError(404, 'Invex does not know this barcode.', { code: 'UNKNOWN_CODE', barcode: code });
+  const products = [];
+  for (const { product_id } of owners) {
+    const snapshot = await snapshotModel.read(site, product_id);
+    if (!snapshot) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
+    products.push(...snapshot.products);
+  }
+  const [{ product_id, ...barcode }] = owners;
+  return res.json({ success: true, product: products[0], products, barcode: box ? null : barcode, lot: { lot, expiry }, label: box?.label ?? null });
 };
 
 /**

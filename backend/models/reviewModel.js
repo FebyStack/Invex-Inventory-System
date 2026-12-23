@@ -3,8 +3,9 @@ const { query } = require('../src/config/db');
 // Things an admin has to look at (migration 020). `waiting` until one of these actions decides it:
 //   write_off  pieces reported damaged or expired, still in stock: approve takes them out, refuse leaves them
 //   held       a record that could not be saved: apply tries again, refuse drops it
-//   short, expired_lot, lot_changed, clock, person, no_barcode, label_used   already saved, with something odd: checked
-// The record of a review can be undone (recordService): then what still waits becomes `undone`.
+//   short, expired_lot, lot_changed, clock, person, no_barcode, other_product, label_used   already saved, with something odd: checked
+//   pack_size  staff said how many are inside a barcode: checked, with another number when it was wrong
+// The record of a review can be undone (recordService): then what still waits becomes `undone`, except a pack_size: that number stays.
 const ACTIONS = {
   write_off: { approve: 'approved', refuse: 'refused' },
   held: { apply: 'approved', refuse: 'refused' },
@@ -25,17 +26,24 @@ const insert = async (client, review) => {
 const lock = async (client, id) =>
   (await client.query('SELECT * FROM invex.stock_reviews WHERE id = $1 FOR UPDATE', [id])).rows[0];
 
-const decide = (client, id, { status, user_id, note = null, adjustment_id = null, order_id = null }) => client.query(
+/** `back`: the names of deleted products that this brought back (productModel.bringBack). */
+const decide = (client, id, { status, user_id, note = null, adjustment_id = null, order_id = null, back }) => client.query(
   `UPDATE invex.stock_reviews SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4,
-          adjustment_id = COALESCE($5, adjustment_id), order_id = COALESCE($6, order_id) WHERE id = $1`,
-  [id, status, user_id, note, adjustment_id, order_id]);
+          adjustment_id = COALESCE($5, adjustment_id), order_id = COALESCE($6, order_id), details = details || $7::jsonb WHERE id = $1`,
+  [id, status, user_id, note, adjustment_id, order_id, JSON.stringify(back ? { back } : {})]);
 
-// `record` is what the device sent, unchecked: it never leaves the server.
+// The names of the deleted products of a held record that will have pieces once it is applied, so that they come back.
+const COMES_BACK = `SELECT jsonb_agg(invex.fn_product_label(p.name, p.strength) ORDER BY p.id) FROM invex.products p
+    JOIN (SELECT (i ->> 'product_id')::int AS id, sum((i ->> 'quantity')::bigint) AS asked FROM jsonb_array_elements(r.details -> 'items') i GROUP BY 1) t ON t.id = p.id
+    LEFT JOIN invex.product_stock ps ON ps.product_id = p.id AND ps.location_id = r.location_id
+   WHERE p.is_deleted AND (r.details ->> 'kind' = 'stock_in' OR ps.quantity > t.asked)`;
+// `record` is what the device sent, unchecked: it never leaves the server. `pack_size` is the number the barcode has now.
 const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku,
          p.unit_of_measure, b.batch_no AS lot, b.expiry_date::text AS expiry, x.code AS label_code, r.quantity, r.reason, r.note, r.order_id,
-         o.reference_no, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, v.name AS device,
+         o.reference_no, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, r.device_id, v.name AS device,
          r.made_at, r.created_at, r.decided_by, COALESCE(NULLIF(d.full_name, ''), d.username) AS decided_by_name, r.decided_at,
-         r.decision_note, r.details - 'record' AS details
+         r.decision_note, c.pack_size, r.details - 'record' AS details,
+         CASE WHEN r.kind = 'held' AND r.status = 'waiting' THEN (${COMES_BACK}) END AS comes_back
     FROM invex.stock_reviews r
     LEFT JOIN invex.users u ON u.id = r.user_id
     LEFT JOIN invex.devices v ON v.id = r.device_id
@@ -44,22 +52,44 @@ const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_n
     LEFT JOIN invex.products p ON p.id = r.product_id
     LEFT JOIN invex.product_batches b ON b.id = r.batch_id
     LEFT JOIN invex.box_labels x ON x.id = r.label_id
-    LEFT JOIN invex.orders o ON o.id = r.order_id`;
+    LEFT JOIN invex.orders o ON o.id = r.order_id
+    LEFT JOIN invex.product_barcodes c ON r.kind = 'pack_size' AND c.id = (r.details->>'barcode_id')::int AND c.product_id = r.product_id`;
 // `userId`: only what this person made. A filter that is empty is left out.
 const FILTER = `($1::int IS NULL OR r.user_id = $1) AND ($2::int IS NULL OR r.location_id = $2)
-     AND ($3::text IS NULL OR r.status = $3) AND ($4::text IS NULL OR r.kind = $4)`;
+     AND ($3::text IS NULL OR r.status = $3) AND ($4::text IS NULL OR r.kind = $4) AND ($5::int IS NULL OR r.device_id = $5)`;
+const filled = ({ userId, locationId, status, kind, deviceId }) => [userId, locationId, status, kind, deviceId];
 
 const get = async (id) => (await query(`${ROWS} WHERE r.id = $1`, [id])).rows[0];
 
-const count = async ({ userId, locationId, status, kind }) => (await query(
-  `SELECT count(*)::int AS n FROM invex.stock_reviews r WHERE ${FILTER}`, [userId, locationId, status, kind])).rows[0].n;
+const count = async (filter) => (await query(
+  `SELECT count(*)::int AS n FROM invex.stock_reviews r WHERE ${FILTER}`, filled(filter))).rows[0].n;
 
 /** Newest first: { total, data }. */
 const list = async (filter, { limit, offset }) => {
-  const { userId, locationId, status, kind } = filter;
   const { rows: data } = await query(
-    `${ROWS} WHERE ${FILTER} ORDER BY r.id DESC LIMIT $5 OFFSET $6`, [userId, locationId, status, kind, limit, offset]);
+    `${ROWS} WHERE ${FILTER} ORDER BY r.id DESC LIMIT $6 OFFSET $7`, [...filled(filter), limit, offset]);
   return { total: await count(filter), data };
 };
 
-module.exports = { statusAfter, insert, lock, decide, get, count, list };
+/** Refuses the held records that wait and fit `filter`, up to review `upTo`: newer ones were not on the screen. Returns how many. */
+const refuseHeld = async (client, filter, { upTo, user_id, note }) => (await client.query(
+  `UPDATE invex.stock_reviews SET status = 'refused', decided_by = $7, decided_at = now(), decision_note = $8
+    WHERE id IN (SELECT r.id FROM invex.stock_reviews r WHERE ${FILTER} AND r.id <= $6 ORDER BY r.id FOR UPDATE)`,
+  [...filled({ ...filter, status: 'waiting', kind: 'held' }), upTo, user_id, note])).rowCount;
+
+/**
+ * How many records of others that `user` (a person or a shared device) handed over still `wait` for an admin, and how many
+ * of `records` [{ key, other, hash }] would be held as `new` ones. As in syncService.keep: these
+ * contents are not known under `key`, and not under `other` either, which counts only when `key` is taken by something else.
+ * Counted before saving, so requests at the same moment may go a little over the limit.
+ */
+const leftBy = async ({ id, device }, records) => (await query(
+  `SELECT (SELECT count(*)::int FROM invex.stock_reviews
+            WHERE status = 'waiting' AND kind = 'held' AND details->>'sent_by' IS NOT DISTINCT FROM $1::text AND ($1::text IS NOT NULL OR details->>'sent_by_name' = $2)) AS wait,
+          (SELECT count(*)::int FROM unnest($3::text[], $4::text[], $5::text[]) AS r(key, other, hash)
+            LEFT JOIN invex.submissions s ON s.key = r.key AND s.result IS NOT NULL
+            LEFT JOIN invex.submissions o ON o.key = r.other AND o.result IS NOT NULL
+            WHERE s.request_hash IS DISTINCT FROM r.hash AND (s.key IS NULL OR o.request_hash IS DISTINCT FROM r.hash)) AS new`,
+  [id == null ? null : String(id), device?.name ?? null, ...['key', 'other', 'hash'].map((k) => records.map((r) => r[k]))])).rows[0];
+
+module.exports = { statusAfter, insert, lock, decide, get, count, list, refuseHeld, leftBy };

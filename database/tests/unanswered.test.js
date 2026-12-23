@@ -1,5 +1,6 @@
 // The app's own saving code against the real server, on a connection that loses requests and answers: what a browser on
-// an iPhone or iPad (nothing waits there) does about a list without an answer.
+// an iPhone or iPad (nothing waits there) does about a list without an answer, and what the app does when the browser
+// clears its storage or somebody deletes what waits.
 // Run: pnpm test
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -136,7 +137,6 @@ function pageOf({ browser, page }) {
     }));
     return null;
   });
-  on.leave = () => { on.change(null); on.close(); }; // the page asks first, and then clears the list
   on.put = async (...rows) => { on.change((f) => ({ ...f, rows })); await drawn(); };
   /** Done, with the PIN of `name` on a shared device. Gives what went wrong. */
   on.done = async (name) => {
@@ -440,42 +440,82 @@ for (const [name, open] of [['on their own phone', phone], ['on a shared iPad', 
   });
 }
 
-// ---- the page is left ----
+// ---- deleting what waits ----
 
-for (const [how, title] of [[null, /^Your list is saved/], ['lose', /^Your list is saved/], ['never', /^Your list was not saved/]]) {
-  test(`the page is left while the list is on its way (${how ?? 'answered'}): it is not on the page any more, and a message says what became of it`, async () => {
-    const it = await phone('safari');
-    const on = pageOf(it);
-    await on.put([ids.gadget, 5]);
-    if (how) it.browser.net[how] = 1;
-    let back;
-    it.browser.net.meanwhile = () => { on.leave(); back = pageOf(it); void back.put([ids.gadget, 3]); };
-    await on.done();
-    await it.page.sync.syncNow();
-    await back.drawn();
-    const [note, ...more] = notes(it.page);
-    back.change((form) => ({ ...form })); // what is kept, not only what is on the screen
-    await back.drawn();
-    assert.deepEqual([more.length, note.lines, back.saved, back.form.rows], [0, ['5 × Gadget'], null, [[ids.gadget, 3]]]);
-    assert.match(note.title, title);
-    back.close();
+test('"Delete and sign out": what was never sent is not sent, what may be in Invex is undone there', async () => {
+  const it = await phone('homeScreen');
+  const { sync } = it.page;
+  it.browser.net.lose = 1;
+  const answered = done(it.page, 5);
+  while (it.browser.net.lose) await new Promise(setImmediate);
+  it.browser.net.down = true; // before the app sends it again
+  await answered;
+  await done(it.page, 2);
+  assert.deepEqual(sync.getSync().waiting.map((e) => Boolean(e.tries)), [true, false]);
+  const deleting = sync.getSync().waiting;
+  sync.holdBack(deleting); // the question is on the screen
+  it.browser.net.down = false;
+  await sync.syncNow(); // and the connection comes back
+  assert.equal(sync.getSync().waiting.length, 2, 'nothing sends them now');
+  await assert.rejects(sync.signOut(deleting), /There is a message for you/);
+  assert.equal(await stock(), 100);
+  assert.deepEqual([await taken(), sync.getSync().waiting.length, notes(it.page).map((n) => n.lines)], [['ana 5'], 0, [['5 × Gadget']]]);
+});
+
+test('"Delete and sign out" without a connection deletes nothing', async () => {
+  const it = await phone('homeScreen');
+  it.browser.net.down = true;
+  await done(it.page, 2);
+  const deleting = it.page.sync.getSync().waiting;
+  await assert.rejects(it.page.sync.signOut(deleting));
+  assert.equal(it.page.sync.getSync().waiting.length, 1);
+});
+
+// ---- storage that is cleared ----
+
+test('the storage is cleared while Invex is open: the next sync says what is gone, and the next record is saved as always', async () => {
+  for (const all of [false, true]) {
+    const it = await phone('homeScreen');
+    const { sync } = it.page;
+    it.browser.net.down = true;
+    await done(it.page, 2);
+    await done(it.page, 3);
+    it.browser.clear({ all });
+    await sync.syncNow();
+    assert.deepEqual([sync.getSync().waiting.length, notes(it.page).map((n) => n.lines.length)], [0, [2]], 'also without a connection');
+    assert.ok(sync.getSync().snapshot, 'the stock stays on the screen');
+    it.browser.net.down = false;
+    await sync.syncNow();
+    assert.equal((await done(it.page, 1)).status, 'saved');
+    const page = await it.browser.load();
+    assert.deepEqual([page.session.getUser().id, page.sync.getSync().siteId, notes(page).length], [ana, ids.storeA, 1]);
+  }
+});
+
+test('a record made right after the storage was cleared is saved at once, and the others are missed', async () => {
+  const it = await phone('homeScreen');
+  const { sync } = it.page;
+  it.browser.net.down = true;
+  await done(it.page, 2);
+  sync.holdBack(sync.getSync().waiting); // so that it still waits when the connection is back
+  it.browser.net.down = false;
+  await sync.syncNow();
+  sync.holdBack([]);
+  it.browser.clear();
+  const r = await done(it.page, 1);
+  assert.deepEqual([r.status, sync.getSync().waiting.length, Boolean(sync.getSync().snapshot)], ['saved', 0, true]);
+  assert.equal(notes(it.page).length, 1);
+});
+
+for (const [name, open] of [['a phone', phone], ['a shared iPad', ipad]]) {
+  test(`${name} that lost everything but its cookie says so when it is opened, once`, async () => {
+    const it = await open('homeScreen');
+    assert.deepEqual(notes(it.page), [], 'not on the first day');
+    it.browser.clear({ all: true });
+    let page = await it.browser.load();
+    assert.match(notes(page)[0].title, /This device lost/);
+    page.waiting.tickNote(notes(page)[0].id);
+    page = await it.browser.load();
+    assert.deepEqual(notes(page), []);
   });
 }
-
-test('the page is left with a list that has no answer: a message, and another list on the page stays', async () => {
-  const it = await phone('safari');
-  const on = pageOf(it);
-  await on.put([ids.gadget, 5]);
-  it.browser.net.lose = 1;
-  it.browser.net.meanwhile = () => setImmediate(() => { it.browser.net.down = true; });
-  await on.done();
-  on.leave();
-  const back = pageOf(it);
-  assert.deepEqual(back.form.rows, []);
-  await back.put([ids.gadget, 3]);
-  it.browser.net.down = false;
-  await it.page.sync.syncNow();
-  await back.drawn();
-  assert.deepEqual([notes(it.page).map((n) => n.lines), back.form.rows, await taken()], [[['5 × Gadget']], [[ids.gadget, 3]], ['ana 5']]);
-  back.close();
-});

@@ -123,6 +123,14 @@ test('each site has its own alert, and staff only get their own site\'s: list, l
   await new Promise((resolve) => { setTimeout(resolve, 50); });
   const reads = (who) => socket[who].messages.filter((m) => m.type.startsWith('notification:read') && !m.data?.ids).map((m) => m.type);
   assert.deepEqual(['a', 'b', 'admin', 'boss'].map(reads), [['notification:read-all'], [], ['notification:read', 'notification:read'], []]);
+
+  // What was solved is told to its own site only.
+  await setStock(db, ids.gadget, ids.storeB, 50);
+  await scan();
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  const solved = (who) => socket[who].messages.flatMap((m) => m.data?.ids ?? []);
+  assert.ok(solved('b').includes(id) && solved('admin').includes(id));
+  assert.equal(solved('a').includes(id), false);
 });
 
 test('low is what can still be used: expired pieces do not count, and without levels nothing is asked for', async () => {

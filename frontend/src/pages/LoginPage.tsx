@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { pageOf } from "@/lib/afterSignIn";
 import { apiJson } from "@/lib/api";
 import { needsHomeScreen } from "@/lib/homeScreen";
 import { signedIn, useSync } from "@/lib/offline/sync";
@@ -14,6 +15,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const navigate = useNavigate();
+  const next = pageOf(useLocation().state?.asked);
   const { notice } = useSync();
   // After too many wrong tries the server says when to come back.
   const [retryAt, setRetryAt] = useState(0);
@@ -43,7 +45,7 @@ export default function LoginPage() {
         body: JSON.stringify(body),
       });
       await signedIn(data.token, data.user);
-      navigate("/", { replace: true });
+      navigate(next, { replace: true });
     } catch (err: any) {
       if (err.code === "TOO_MANY_TRIES") {
         setNow(Date.now());
@@ -57,7 +59,7 @@ export default function LoginPage() {
     }
   }
 
-  if (getUser()) return <Navigate to="/" replace />;
+  if (getUser()) return <Navigate to={next} replace />;
   return (
     <div className="auth-page min-h-screen w-full flex items-center justify-center px-4 py-6 relative overflow-hidden bg-[var(--bg)] text-[var(--fg-1)] font-sans">
       <ParticleWave />

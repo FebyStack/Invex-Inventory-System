@@ -1,57 +1,17 @@
+const { Worker } = require('node:worker_threads');
 const ExcelJS = require('exceljs');
+const { HttpError } = require('./transaction');
 
-/** What the cell shows, where its raw value is something else: 5% is stored as 0.05, a date as a Date. */
-const cellValue = (cell) => {
-  const { numFmt } = cell;
-  const value = cell.value?.result ?? (cell.value?.richText || cell.value?.hyperlink ? cell.text : cell.value);
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  if (typeof value === 'number' && /%/.test(numFmt || '')) return `${Number((value * 100).toFixed(6))}%`;
-  return value;
-};
+const TOO_LARGE = 'This Excel file is too large to read. Copy the rows to import into a new file, without anything else, and upload that.';
 
-/**
- * Parse an Excel file into an array of objects
- * @param {string} filePath - Path to the Excel file
- * @returns {Promise<Array>} Array of parsed objects
- */
-const parseExcel = async (filePath) => {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(filePath);
-
-  const worksheet = workbook.worksheets[0]; // Get first worksheet
-  if (!worksheet) {
-    throw new Error('No worksheet found in the Excel file');
-  }
-
-  const results = [];
-  let headers = [];
-
-  worksheet.eachRow((row, rowNumber) => {
-    if (rowNumber === 1) {
-      // Assuming first row is headers
-      row.eachCell((cell, colNumber) => {
-        headers[colNumber] = cell.value;
-      });
-    } else {
-      const rowData = {};
-      row.eachCell((cell, colNumber) => {
-        // Skip if there's no header for this column
-        if (headers[colNumber]) {
-          rowData[headers[colNumber]] = cellValue(cell);
-        }
-      });
-      // Ensure empty cells are at least represented if headers exist
-      headers.forEach((header, colNumber) => {
-          if(header && rowData[header] === undefined) {
-              rowData[header] = null;
-          }
-      });
-      results.push(rowData);
-    }
-  });
-
-  return results;
-};
+/** Reads the first sheet of an Excel file, as parseCSV does. Its thread may end for lack of memory or time; the server goes on. */
+const parseExcel = (file) => new Promise((resolve, reject) => {
+  const reader = new Worker(require.resolve('./excelReader'), { workerData: file, resourceLimits: { maxOldGenerationSizeMb: 512 } });
+  const timer = setTimeout(() => reader.terminate(), 20_000);
+  reader.once('message', resolve);
+  reader.once('error', (err) => reject(/OUT_OF_MEMORY|BUFFER_TOO_LARGE/.test(err.code) ? new HttpError(400, TOO_LARGE) : err));
+  reader.once('exit', () => { clearTimeout(timer); reject(new HttpError(400, TOO_LARGE)); }); // says nothing new after the two above
+});
 
 /**
  * Convert an array of objects to an Excel workbook buffer

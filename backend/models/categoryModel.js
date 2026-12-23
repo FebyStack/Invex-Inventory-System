@@ -106,18 +106,18 @@ const create = async ({ name, description, color }) => {
 /**
  * Update an existing category.
  * @param {number} id - Category ID
- * @param {Object} data - { name, description, color }
+ * @param {Object} data - { name, description, color }: what is undefined stays as it is
  * @returns {Promise<Object|null>} Updated category or null if not found
  */
 const update = async (id, { name, description, color }) => {
   const result = await query(
     `UPDATE invex.categories
-     SET name = $1,
-         description = $2,
+     SET name = COALESCE($1, name),
+         description = CASE WHEN $5 THEN $2 ELSE description END,
          color = COALESCE($3, color)
      WHERE id = $4 AND is_deleted = FALSE
      RETURNING id, name, description, color, created_at`,
-    [name, description || null, color || null, id]
+    [name ?? null, description ?? null, color || null, id, description !== undefined]
   );
   return result.rows[0] || null;
 };

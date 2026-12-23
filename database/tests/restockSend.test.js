@@ -43,13 +43,13 @@ beforeEach(async () => {
   box.got.length = 0;
 });
 
-test('one message per site and hour, to its people, with a number and no names', async () => {
+test('one message per site and hour, to its people, with a number and no names, of the site neither', async () => {
   await tick('10:00:10');
   await tick('10:01:10');
   await tick('10:59:59');
   assert.deepEqual(await sends(), [{ at: 'A 10:00', items: 2, sent: 2, failed: 0 }, { at: 'B 10:00', items: 0, sent: 0, failed: 0 }]);
   assert.deepEqual(box.got.map((g) => g.name).sort(), ['a', 'admin']);
-  assert.deepEqual(box.got[0].message, { title: 'Store A: 2 items to order', body: 'Open Invex to see the list.', link: '/restock', tag: `restock-${ids.storeA}` });
+  assert.deepEqual(box.got[0].message, { title: '2 items to order', body: 'Open Invex to see the list.', link: '/restock', tag: `restock-${ids.storeA}` });
   assert.equal(box.got[0].headers.topic, `restock-${ids.storeA}`);
   await tick('11:00:00');
   assert.equal(box.got.length, 4);
@@ -110,23 +110,23 @@ test('one site that fails does not stop the next', async () => {
   await setStock(db, ids.widget, ids.storeB, 1);
   await setLevels(db, [ids.widget, ids.gadget], 5);
   const { send } = pushService;
-  pushService.send = (subscriptions, message, ...more) => { if (message.title.startsWith('Store A')) throw new Error('stopped'); return send(subscriptions, message, ...more); };
+  pushService.send = (subscriptions, message, ...more) => { if (message.tag === `restock-${ids.storeA}`) throw new Error('stopped'); return send(subscriptions, message, ...more); };
   await quiet(() => tick('10:00:00'));
   pushService.send = send;
-  assert.deepEqual(box.got.map((g) => g.message.title), ['Store B: 1 item to order', 'Store B: 1 item to order']);
+  assert.deepEqual(box.got.map((g) => g.message.title), ['1 item to order', '1 item to order']);
 });
 
 test('ordered items are quiet until they are late; nothing to order disturbs nobody', async () => {
   const order = async (product_id) => (await t.call(token.admin, 'POST', '/restock/ordered', { product_id, location_id: ids.storeA, quantity: 9, expected_date: manilaToday() })).body.data;
   await order(ids.widget);
   await tick('10:00:00');
-  assert.equal(box.got[0].message.title, 'Store A: 1 item to order');
+  assert.equal(box.got[0].message.title, '1 item to order');
   await order(ids.gadget);
   box.got.length = 0;
   await tick('11:00:00');
   assert.deepEqual([box.got.length, (await sends()).at(-2)], [0, { at: 'A 11:00', items: 0, sent: 0, failed: 0 }]);
   await tick('09:00:00', 1);
-  assert.equal(box.got[0].message.title, 'Store A: 2 items to order');
+  assert.equal(box.got[0].message.title, '2 items to order');
 });
 
 test('the bell: one per site, unread again every hour, gone when there is nothing to order; not for a super admin', async () => {

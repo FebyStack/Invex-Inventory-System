@@ -9,10 +9,14 @@ const { query, actor } = require('../src/config/db');
 const { can, everySite } = require('../src/utils/capabilities');
 const { seesSite } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
+const { cleanText } = require('../src/utils/input');
 const { logActivity } = require('../src/utils/logger');
 const stockModel = require('../src/models/stockModel');
 const labelModel = require('../models/labelModel');
+const barcodeModel = require('../models/productBarcodeModel');
+const productModel = require('../models/productModel');
 const reviewModel = require('../models/reviewModel');
+const userModel = require('../models/userModel');
 const notificationService = require('./notificationService');
 const { confirm } = require('./pinService');
 const records = require('./records');
@@ -22,12 +26,12 @@ const DAY = 24 * 60 * MINUTE;
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 /** What was sent, as plain data PostgreSQL can keep: no broken text, not endlessly deep, keys in one order. */
-function clean(value, depth = 0) {
-  if (typeof value === 'string') return value.replaceAll('\u0000', '').toWellFormed();
+function clean(value, depth = 0, name = '') {
+  if (typeof value === 'string') return cleanText(value, name);
   if (value === null || typeof value !== 'object') return Number.isFinite(value) || typeof value === 'boolean' ? value : null;
   if (depth > 20) return null;
   if (Array.isArray(value)) return value.map((item) => clean(item, depth + 1));
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [clean(key), clean(item, depth + 1)])
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [clean(key), clean(item, depth + 1, key)])
     .sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
@@ -61,6 +65,10 @@ async function check(client, who, raw) {
   if (!rowCount) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
   return { handler, record: { kind: raw.kind, location_id, data: handler.validate(raw.data) } };
 }
+
+/** How many pieces of each product these reviews write off: a Map of product id → pieces. */
+const writtenOff = (reviews) => reviews.filter((review) => review.kind === 'write_off')
+  .reduce((sums, { product_id, quantity }) => sums.set(product_id, (sums.get(product_id) ?? 0) + quantity), new Map());
 
 /** Takes the pieces of a write-off review out of the stock, as a stock adjustment by `userId`. 409 when they are gone. */
 async function writeOff(client, review, userId, note) {
@@ -113,34 +121,40 @@ async function leaveOut(client, raw, live, work) {
 
 /**
  * Saves a record with the reviews it needs. `user` made it; `who` has the rights: the same person, or the admin who
- * applies a held record (`held`). Returns { status, record, reviews, left_out? }, and `after`: { order_id, log } for the caller only.
+ * applies a held record (`held`; `picked`: who was chosen for it, not confirmed). Returns { status, record, reviews, left_out?, back? }, and `after`: { order_id, log } for the caller only.
+ * `back`: the names of deleted products that are in Products again, because this left pieces of them. `rest_of`: the order
+ * this is the rest of, when it is one that was partly saved before.
  */
-async function apply(client, { user, who, raw, key, live, held, now, made_at, clock, unconfirmed, sent_by }) {
+async function apply(client, { user, who, raw, key, live, held, now, made_at, clock, unconfirmed, sent_by, picked, rest_of }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
   const mode = held ? 'held' : live ? 'live' : 'later';
-  const { record, done, left_out } = await leaveOut(client, raw, live, async (some) => {
+  const { record, done, back, left_out } = await leaveOut(client, raw, live, async (some) => {
     const { handler, record: checked } = await check(client, who, some);
-    return { record: checked, done: await handler.apply(client, { user, record: { ...checked, id: key, made_at }, mode, now, approver }) };
+    const saved = await handler.apply(client, { user, record: { ...checked, id: key, made_at }, mode, now, approver });
+    return { record: checked, done: saved, back: held ? await productModel.bringBack(client, checked.data.items, checked.location_id, who.id, writtenOff(saved.reviews)) : [] };
   });
   const waiting = new Set();
   const odd = [...(unconfirmed ? [{ kind: 'person', details: unconfirmed }] : []), ...(clock ? [{ kind: 'clock', ...clock }] : [])];
   for (const review of [...done.reviews, ...odd]) {
+    const aboutBarcode = review.kind === 'pack_size'; // the record itself is right
+    if (aboutBarcode && can(user.role, 'products.edit')) continue;
     const row = await reviewModel.insert(client, {
       note: record.data.note, ...review, order_id: done.order?.id, submission_id: key, location_id: record.location_id,
       user_id: user.id, device_id: user.device?.id, made_at,
     });
     if (approver && review.kind === 'write_off') await writeOff(client, row, approver);
-    else waiting.add(review.kind);
+    else if (!aboutBarcode) waiting.add(review.kind);
   }
   if (left_out.length) {
     const rest = { ...raw, data: { ...raw.data, items: left_out.map(({ item }) => raw.data.items[item]) } };
-    await hold(client, { user, sent: rest, raw: rest, key, made_at, unconfirmed },
-      { ...left_out[0], sent_by, order_id: done.order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
+    await hold(client, { user, sent: rest, raw: rest, key, made_at, unconfirmed: unconfirmed ?? picked },
+      { ...left_out[0], sent_by, order_id: done.order?.id, rest_of: rest_of ?? done.order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
     waiting.add('held');
   }
   return {
     status: waiting.size ? 'review' : 'saved',
     ...(left_out.length && { left_out }),
+    ...(back.length && { back }),
     record: {
       kind: record.kind, ...done.result,
       // What POST /api/records/:kind/:id/undo wants to know.
@@ -157,8 +171,8 @@ async function apply(client, { user, who, raw, key, live, held, now, made_at, cl
 
 const word = (value) => (typeof value === 'string' && /^[a-z_]{1,30}$/.test(value) ? value : null);
 
-/** Keeps a record that is not saved, or the items of it that are not (`order_id`: what was saved), for an admin to look at. */
-async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, partly, left_out = [] }) {
+/** Keeps a record that is not saved, or the items of it that are not (`partly`; `order_id`: what was saved, `rest_of`: what was saved first), for an admin to look at. */
+async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, rest_of, partly, left_out = [] }) {
   const list = Array.isArray(raw.data?.items) ? raw.data.items.slice(0, 100) : [];
   const { rows } = await client.query('SELECT id, invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = ANY($1::int[])',
     [list.map((item) => toId(item?.product_id)).filter(Boolean)]);
@@ -178,7 +192,7 @@ async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed 
     kind: 'held', location_id: toId(raw.location_id), submission_id: key, order_id, reason: code.toLowerCase(),
     user_id: user.id, device_id: user.device?.id, made_at,
     details: {
-      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }), ...unconfirmed,
+      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }), ...(rest_of && { rest_of }), ...unconfirmed,
       ...(clock && { clock: { reason: clock.reason, ...clock.details } }), ...(sent_by && { sent_by: sent_by.id, sent_by_name: sent_by.full_name || sent_by.username || sent_by.device?.name }),
     },
   });
@@ -187,10 +201,8 @@ async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed 
 
 /** A sent record belongs to the shared device it came from, else to the person. */
 const ownerOf = (user) => (user.device ? { user_id: null, device_id: user.device.id } : { user_id: user.id, device_id: null });
-/** Instead of the hash of a record: nothing was saved under this number, and nothing will be. */
-const CLOSED = 'closed';
 
-/** Runs `work` for a record that was not saved before, and keeps its answer; else gives the first answer again. */
+/** Runs `work` for a record that was not saved before, and keeps its answer; else gives the first answer again. ID_TAKEN when its number belongs to something else. */
 async function once({ user, id, key, hash }, work) {
   const owner = ownerOf(user);
   return withTransaction(async (client) => {
@@ -199,9 +211,9 @@ async function once({ user, id, key, hash }, work) {
       `INSERT INTO invex.submissions (user_id, device_id, key, request_hash, result) VALUES ($1, $2, $3, $4, '{}') ON CONFLICT DO NOTHING`,
       [owner.user_id, owner.device_id, key, hash]);
     if (!rowCount) {
-      const first = await sentBefore(client, owner, key);
-      if (first.closed) return { id, status: 'refused', code: 'ID_TAKEN', message: 'This was not saved: Invex was asked about it before it arrived. Save it again.' };
-      if (first.result && first.own && first.request_hash === hash) return { id, ...first.result, duplicate: true };
+      const first = await sentBefore(client, owner, key, hash);
+      if (first.request_hash !== hash) throw new HttpError(409, 'Something else was saved under the number of this record. Save it again.', { code: 'ID_TAKEN' });
+      if (first.result && first.own) return { id, ...first.result, duplicate: true };
       return { id, status: 'refused', code: 'ALREADY_SAVED', message: 'This was already saved before. Check the records.' };
     }
     const { after, ...result } = await work(client);
@@ -211,9 +223,10 @@ async function once({ user, id, key, hash }, work) {
   });
 }
 
-const sentBefore = async (db, { user_id, device_id }, key) => (await db.query(
-  `SELECT request_hash, result, request_hash = '${CLOSED}' AS closed, user_id IS NOT DISTINCT FROM $2 AND device_id IS NOT DISTINCT FROM $3 AS own FROM invex.submissions
-    WHERE key = $1 AND (user_id = $2 OR device_id = $3 OR result IS NOT NULL)`, [key, user_id, device_id])).rows[0];
+/** What was sent under `key` before; the same contents (`hash`) if there are two. */
+const sentBefore = async (db, { user_id, device_id }, key, hash) => (await db.query(
+  `SELECT request_hash, result, user_id IS NOT DISTINCT FROM $2 AND device_id IS NOT DISTINCT FROM $3 AS own FROM invex.submissions
+    WHERE key = $1 AND (user_id = $2 OR device_id = $3 OR result IS NOT NULL) ORDER BY request_hash = $4 DESC LIMIT 1`, [key, user_id, device_id, hash])).rows[0];
 
 /**
  * What became of the record `key`, for whoever sent it without getting an answer: its first answer, or null. Then its
@@ -224,9 +237,29 @@ const settle = (user, key) => withTransaction(async (client) => {
   const { user_id, device_id } = ownerOf(user);
   const own = [user_id, device_id, key];
   // One that is being saved at this moment is waited for, as in `once`.
-  await client.query(`INSERT INTO invex.submissions (user_id, device_id, key, request_hash) VALUES ($1, $2, $3, '${CLOSED}') ON CONFLICT DO NOTHING`, own);
+  await client.query(`INSERT INTO invex.submissions (user_id, device_id, key, request_hash) VALUES ($1, $2, $3, 'closed') ON CONFLICT DO NOTHING`, own);
   const { rows: [{ result }] } = await client.query('SELECT result FROM invex.submissions WHERE (user_id = $1 OR device_id = $2) AND key = $3', own);
   return result && { id: key, ...result };
+});
+
+/** The number under which a record is held when its own belongs to something else: the same each time it is sent. */
+const otherKey = ({ user, key, hash }) => sha256(JSON.stringify([ownerOf(user), key, hash]));
+
+/** Holds a record that is not saved, once, under its own number or another one. */
+async function keep(record, problem) {
+  const held = (one) => once(one, (client) => hold(client, one, problem));
+  try {
+    return await held(record);
+  } catch (err) {
+    if (err.extra?.code !== 'ID_TAKEN') throw err;
+    return held({ ...record, key: otherKey(record) });
+  }
+}
+
+/** The numbers and the contents by which `once` knows these records again. */
+const marksOf = (user, values) => values.map((value) => {
+  const record = read(value, user, null, new Date());
+  return { key: record.key, other: otherKey(record), hash: record.hash };
 });
 
 const isId = (id) => typeof id === 'string' && /^[\w-]{16,64}$/.test(id);
@@ -240,7 +273,7 @@ function read(value, user, device_time, now) {
   const valid = isId(raw.id);
   const contents = JSON.stringify([raw.kind, raw.location_id, raw.made_at, raw.data]);
   return {
-    user, who, sent, raw, valid, now, id: typeof raw.id === 'string' ? raw.id : null,
+    user, who, sent, raw, valid, now, contents: [value?.kind, value?.location_id, value?.made_at, value?.data], id: typeof raw.id === 'string' ? raw.id : null,
     // Without a usable id the contents are the key, so sending it again still adds nothing.
     key: valid ? raw.id : sha256(`${user.device ? `device ${user.device.id}` : user.id}\n${JSON.stringify(sent)}`),
     hash: sha256(contents), live: raw.live === true,
@@ -249,31 +282,35 @@ function read(value, user, device_time, now) {
   };
 }
 
-// The database is busy, restarting or out of reach: that says nothing about the record.
-const isPassing = (err) => /^(08|40|53|55)...$|^57P..$|^E[A-Z]+$/.test(err.code || '') || (!err.code && /timeout|terminated|connection/i.test(err.message));
+// Neither says anything about the record, so the device sends it again. The database is restarting, full or out of reach:
+const isGone = (err) => /^(FATAL|PANIC)$/.test(err.severity || '') || /^(08|53|58)...$|^57P..$|^25006$|^E[A-Z]+$/.test(err.code || '')
+  || (!err.code && /timeout|terminated|connection/i.test(err.message));
+// or it was busy, or stopped this query:
+const isPassing = (err) => isGone(err) || /^(40|55)...$|^57014$/.test(err.code || '');
 
-const noId = () => new HttpError(400, 'This record has no valid id.', { code: 'INVALID_RECORD' });
+const noId = () => new HttpError(400, 'This record has no valid id.', { code: 'INVALID_ID' });
 const refusal = (record, err) => ({ id: record.id, status: 'refused', code: 'INVALID_RECORD', message: err.message, ...err.extra });
 
 /** Who was picked on a shared device when that is not certain: { picked, picked_name }, or nothing on someone's own device. */
 async function pickedBy({ user, who }) {
   if (!user.device) return undefined;
-  const { rows: [person] } = await query(
-    `SELECT id AS picked, COALESCE(NULLIF(full_name, ''), username) AS picked_name FROM invex.users WHERE id = $1`, [toId(who?.user_id)]);
-  return person ?? { picked: null, picked_name: null };
+  const person = await userModel.ofDevice(toId(who?.user_id), user.device.id);
+  return { picked: person?.id ?? null, picked_name: person?.full_name ?? null };
 }
-const WHY = { WHO_REQUIRED: 'missing', WHO_UNKNOWN: 'unknown', PIN_WRONG: 'wrong', PIN_LOCKED: 'locked' };
+const WHY = { WHO_REQUIRED: 'missing', WHO_UNKNOWN: 'unknown', PIN_WRONG: 'wrong', PIN_LOCKED: 'locked', PIN_OLD_APP: 'old_app', PIN_CHANGED: 'changed' };
 
 /**
  * A record from a shared device: the PIN is checked first and by itself, so a wrong one counts whatever becomes of the
  * record. One sent before is only answered again. Made earlier, it is kept without the person too.
  */
 async function saveShared(record) {
-  if (await sentBefore({ query }, ownerOf(record.user), record.key)) return saveAs(record);
+  const before = (key) => sentBefore({ query }, ownerOf(record.user), key, record.hash);
+  const first = await before(record.key);
+  if (first && (first.request_hash === record.hash || await before(otherKey(record)))) return saveAs(record);
   let user;
   try {
     if (!record.valid) throw noId();
-    user = await confirm(record.user, record.who, record.id);
+    user = await confirm(record.user, record.who, record.id, record.contents, { old: true, made_at: record.live ? undefined : record.made_at });
   } catch (err) {
     const expected = err instanceof HttpError;
     if (expected && record.live) return refusal(record, err);
@@ -302,19 +339,32 @@ const saveAs = (record) => actor.run({ user_id: record.user.id, device_id: recor
     // The device keeps it and sends it again: at once a later record, which is then held if it still fails.
     if (!expected && (record.live || isPassing(err))) throw err;
     if (!expected) logError(err);
-    return once(record, (client) => hold(client, record, problem));
+    if (problem.code === 'ID_TAKEN') problem.message = 'Something else was saved under the number of this record. Check that it is not the same one before you apply it.';
+    return keep(record, problem);
   }
 });
 
 /** The kind of error and where it was thrown; never its message, which can quote what someone typed. */
 const logError = (err) => console.error('❌ [sync]', err.code || err.name, /\n\s*(at .*)/.exec(err.stack)?.[1] ?? '');
 
-/** Runs `one` for every record in the order sent. Anything else than an answer for each of them is a 503. */
+/**
+ * Runs `one` for every record in the order sent. A 503 when the database is not there or a live record cannot be answered;
+ * one made earlier that goes wrong gets TRY_LATER, so that it does not stop the ones after it.
+ */
 async function each(values, user, device_time, one) {
   const now = new Date();
   const results = [];
   try {
-    for (const value of values) results.push(await one(read(value, user, device_time, now)));
+    for (const value of values) {
+      const record = read(value, user, device_time, now);
+      try {
+        results.push(await one(record));
+      } catch (err) {
+        if (record.live || isGone(err)) throw err;
+        logError(err);
+        results.push({ id: record.id, status: 'refused', code: 'TRY_LATER', message: 'Invex could not save this now. It will be sent again.' });
+      }
+    }
   } catch (err) {
     logError(err);
     throw new HttpError(503, 'Invex could not save this now. It will be sent again.', { code: 'TRY_AGAIN' });
@@ -329,13 +379,13 @@ async function each(values, user, device_time, one) {
 /** Saves the records of the signed-in person. Returns one result for each, in order. */
 const saveAll = (user, values, device_time) => each(values, user, device_time, save);
 
-/** Keeps records for an admin without saving any: `why` is { code, message, sent_by? }. Answers id and status only. */
+/** Keeps records for an admin without saving any: `why` is { code, message, sent_by? }. Answers id and status only, and the code of a refused one. */
 const holdAll = async (user, values, device_time, why) =>
   (await each(values, user, device_time, async (record) => {
     const unconfirmed = await pickedBy(record);
-    return once(record, (client) => hold(client, { ...record, unconfirmed }, why));
+    return keep({ ...record, unconfirmed }, why);
   }))
-    .map(({ id, status, duplicate }) => ({ id, status, ...(duplicate && { duplicate }) }));
+    .map(({ id, status, code, duplicate }) => ({ id, status, ...(status === 'refused' && { code }), ...(duplicate && { duplicate }) }));
 
 /** A held record with the expiry dates an admin filled in, `dates` [{ item, expiry }]: only where none was sent. */
 const withDates = (raw, dates = []) => {
@@ -344,8 +394,8 @@ const withDates = (raw, dates = []) => {
   return { ...raw, data: { ...raw.data, items: raw.data.items.map((value, item) => (found.has(item) && value && !value.expiry ? { ...value, expiry: found.get(item) } : value)) } };
 };
 
-/** An admin decides a review; `dates` see withDates. Returns what an applied record did, or undefined. */
-async function decide(id, action, note, user, dates) {
+/** An admin decides a review; `pack_size` corrects the number of a `pack_size` review, `dates` see withDates. Returns what an applied record did, or undefined. */
+async function decide(id, { action, note, pack_size, dates }, user) {
   const result = await withTransaction(async (client) => {
     const review = await reviewModel.lock(client, id);
     if (!review || !seesSite(user, review.location_id)) throw new HttpError(404, 'Review not found.');
@@ -355,30 +405,45 @@ async function decide(id, action, note, user, dates) {
     if (review.kind === 'held' && action === 'refuse' && !note) {
       throw new HttpError(400, 'Say why this record is not saved.', { code: 'NOTE_REQUIRED' });
     }
+    if (pack_size !== undefined) {
+      if (review.kind !== 'pack_size') throw new HttpError(400, 'This one has no number to correct.', { code: 'INVALID_ACTION' });
+      const barcode = await barcodeModel.lock(client, review.details.barcode_id, review.product_id);
+      if (!barcode) throw new HttpError(409, 'This barcode is no longer on the product. Mark it as checked.', { code: 'BARCODE_GONE' });
+      if (barcode.pack_size !== pack_size) await barcodeModel.setPackSize(client, barcode.id, pack_size);
+    }
     if (action === 'approve') return void await writeOff(client, review, user.id, note);
     let applied;
     if (action === 'apply') {
       const raw = review.details.record && typeof review.details.record === 'object' ? review.details.record : {};
       applied = await apply(client, {
-        user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, now: new Date(), made_at: review.made_at,
+        user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, now: review.created_at, made_at: review.made_at,
+        picked: 'picked' in review.details && { picked: review.details.picked, picked_name: review.details.picked_name },
+        rest_of: review.details.rest_of,
         sent_by: review.details.sent_by && { id: review.details.sent_by, full_name: review.details.sent_by_name },
       });
       applied.sent_by = review.details.sent_by_name;
       applied.maker = { user_id: review.user_id, device_id: review.device_id };
     }
-    await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id });
+    await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id, back: applied?.back });
     return applied;
   });
-  void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, ...(dates?.length && { dates }) });
+  void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size, ...(dates?.length && { dates }) });
   if (['approve', 'apply'].includes(action)) notificationService.requestScan();
   if (!result) return undefined;
-  const { after, record, reviews, left_out, maker } = result;
+  const { after, record, reviews, left_out, back, maker } = result;
   if (after) {
     const [who, what, table, recordId, details] = after.log;
     void actor.run(maker, () => logActivity(who, what, table, recordId,
       { ...details, applied_by: user.id, ...(result.sent_by && { sent_by: result.sent_by }) }));
   }
-  return { record, reviews, ...(left_out && { left_out }) };
+  return { record, reviews, ...(left_out && { left_out }), ...(back && { back }) };
 }
 
-module.exports = { saveAll, settle, holdAll, decide };
+/** An admin refuses many held records at once; see reviewModel.refuseHeld. Returns how many. */
+async function refuseHeld(filter, upTo, note, user) {
+  const refused = await withTransaction((client) => reviewModel.refuseHeld(client, filter, { upTo, user_id: user.id, note }));
+  if (refused) void logActivity(user.id, 'REFUSE_HELD', 'stock_reviews', null, { refused, from_user_id: filter.userId, from_device_id: filter.deviceId, note });
+  return refused;
+}
+
+module.exports = { saveAll, settle, holdAll, marksOf, decide, refuseHeld };

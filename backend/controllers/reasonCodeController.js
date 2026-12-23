@@ -1,6 +1,6 @@
 const reasonCodeModel = require('../models/reasonCodeModel');
 const { logActivity } = require('../src/utils/logger');
-const { checkText } = require('../src/utils/input');
+const { requireId, checkText } = require('../src/utils/input');
 
 /**
  * GET /api/reason-codes
@@ -19,7 +19,7 @@ exports.getAll = async (req, res, next) => {
  */
 exports.getById = async (req, res, next) => {
   try {
-    const code = await reasonCodeModel.getById(req.params.id);
+    const code = await reasonCodeModel.getById(requireId(req.params.id, 'reason'));
     if (!code) {
       return res.status(404).json({ success: false, message: 'Reason code not found.' });
     }
@@ -80,7 +80,7 @@ exports.create = async (req, res, next) => {
  */
 exports.remove = async (req, res, next) => {
   try {
-    const deleted = await reasonCodeModel.softDelete(req.params.id);
+    const deleted = await reasonCodeModel.softDelete(requireId(req.params.id, 'reason'));
     if (!deleted) {
       return res.status(404).json({ success: false, message: 'Reason code not found.' });
     }

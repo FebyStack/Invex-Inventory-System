@@ -146,6 +146,12 @@ req('Products', 'Create product – the same name and strength (409)', 'POST', '
     {'name': f'POSTMAN PRODUCT {RUN}', 'strength': '250MG', 'form': 'Capsule', 'maker': 'Postman Maker',
      'category_id': '{{categoryId}}', 'photos': {'front': PHOTO, 'back': PHOTO}},
     script="pm.test('SAME_PRODUCT', () => pm.expect(pm.response.json().code).to.eql('SAME_PRODUCT'));")
+TWIN = {'name': f'Postman Product {RUN}', 'strength': '500 mg', 'category_id': '{{categoryId}}', 'photos': {'front': PHOTO, 'back': PHOTO}}
+req('Products', 'Create product – with a barcode of another product (409)', 'POST', '/products', 409, {**TWIN, 'barcodes': [{'code': f'PM-{RUN}'}]},
+    script="pm.test('BARCODE_TAKEN', () => pm.expect(pm.response.json().code).to.eql('BARCODE_TAKEN'));")
+req('Products', 'Create product – both have this barcode', 'POST', '/products', 201, {**TWIN, 'barcodes': [{'code': f'PM-{RUN}', 'shared': True}]},
+    save={'twinId': f'{J}.data.id'})
+req('Products', 'Delete the second product', 'DELETE', '/products/{{twinId}}', 200)
 req('Products', 'Create product – super admin token (403)', 'POST', '/products', 403,
     {'name': 'Should not exist', 'category_id': '{{categoryId}}', 'unit_price': 1}, token=BOSS)
 req('Products', 'Create product – staff token (403)', 'POST', '/products', 403,
@@ -172,14 +178,17 @@ req('Products', 'Update product', 'PUT', '/products/{{productId}}', 200,
 req('Products', 'Product history', 'GET', '/products/{{productId}}/history', 200)
 
 # ── Batches ──
-req('Batches', 'Create batch', 'POST', '/batches', 201,
-    {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'batch_no': f'PMB-{RUN}', 'quantity': 10,
-     'expiry_date': '2027-01-31'}, save={'batchId': f'{J}.data.id'})
-req('Batches', 'Get all batches', 'GET', '/batches', 200)
+req('Batches', 'Get all batches', 'GET', '/batches', 200,
+    save={'batchId': f"{J}.data.find((b) => String(b.product_id) === pm.environment.get('productId')).id"})
 req('Batches', 'Get expiring batches', 'GET', '/batches/expiring', 200, query={'days': 400})
 req('Batches', 'Get batch by id', 'GET', '/batches/{{batchId}}', 200)
-req('Batches', 'Update batch', 'PUT', '/batches/{{batchId}}', 200,
-    {'batch_no': f'PMB-{RUN}', 'quantity': 12, 'expiry_date': '2027-02-28'})
+req('Batches', 'Change the date of a batch', 'PUT', '/batches/{{batchId}}/expiry', 200,
+    {'expiry_date': '2098-06-30', 'reason': 'Read wrong'})
+req('Batches', 'Change the date – no reason (400)', 'PUT', '/batches/{{batchId}}/expiry', 400, {'expiry_date': '2098-07-31'})
+req('Batches', 'Change the date – somebody changed it meanwhile (409)', 'PUT', '/batches/{{batchId}}/expiry', 409,
+    {'expiry_date': '2098-07-31', 'reason': 'Read wrong', 'old_expiry_date': '2027-01-31'})
+req('Batches', 'Change the date – staff token (403)', 'PUT', '/batches/{{batchId}}/expiry', 403,
+    {'expiry_date': '2098-07-31', 'reason': 'Read wrong'}, token='staffToken')
 
 # ── Stock in and out: records made on a device ──
 NOW = '{{$isoTimestamp}}'
@@ -222,8 +231,12 @@ req('Scan', 'A photo (503 without a Groq key)', 'POST', '/scan/photo', [200, 503
 req('Reviews', 'How many wait', 'GET', '/reviews/count', 200)
 req('Reviews', 'List waiting write-offs', 'GET', '/reviews', 200, query={'status': 'waiting', 'kind': 'write_off'},
     save={'reviewId': f'{J}.data[0].id'})
+req('Reviews', 'List what staff said about how many are inside', 'GET', '/reviews', 200, query={'status': 'waiting', 'kind': 'pack_size'},
+    save={'packReviewId': f'{J}.data[0].id'})
+req('Reviews', 'Correct how many are inside', 'POST', '/reviews/{{packReviewId}}/decide', 200, {'action': 'checked', 'pack_size': 12})
 req('Reviews', 'Decide – staff token (403)', 'POST', '/reviews/{{reviewId}}/decide', 403, {'action': 'approve'}, token='staffToken')
 req('Reviews', 'Approve the write-off', 'POST', '/reviews/{{reviewId}}/decide', 200, {'action': 'approve'})
+req('Reviews', 'Refuse all held records of one person', 'POST', '/reviews/refuse-held', 200, {'user_id': 1, 'up_to': 1, 'note': 'Entered twice'})
 req('Reviews', 'Approve again (409)', 'POST', '/reviews/{{reviewId}}/decide', 409, {'action': 'approve'})
 
 # ── Orders: the saved stock ins and stock outs ──
@@ -243,8 +256,11 @@ req('Transfers', 'Get transfer by id', 'GET', '/transfers/{{transferId}}', 200)
 # ── Adjustments ──
 req('Adjustments', 'Create adjustment (increase)', 'POST', '/adjustments', 201,
     {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE',
-     'quantity_change': 4, 'reason_code_id': '{{reasonCodeId}}', 'notes': 'Postman adjustment'},
+     'quantity_change': 4, 'reason_code_id': '{{reasonCodeId}}', 'notes': 'Postman adjustment', 'lot': f'PML-{RUN}', 'expiry_date': '2099-01-31'},
     save={'adjustmentId': f'{J}.data.id'})
+req('Adjustments', 'Create adjustment (increase) – no lot (400)', 'POST', '/adjustments', 400,
+    {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE', 'quantity_change': 1,
+     'reason_code_id': '{{reasonCodeId}}'}, script="pm.test('LOT_REQUIRED', () => pm.expect(pm.response.json().code).to.eql('LOT_REQUIRED'));")
 req('Adjustments', 'Create adjustment – no reason code (400)', 'POST', '/adjustments', 400,
     {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE', 'quantity_change': 1})
 req('Adjustments', 'Get all adjustments', 'GET', '/adjustments', 200)
@@ -328,20 +344,28 @@ req('Activity Logs', 'Activity logs – staff token (403)', 'GET', '/activity-lo
 # ── Clean-up (soft deletes; accounts are disabled, never deleted) ──
 req('Clean-up', 'Delete product – staff token (403)', 'DELETE', '/products/{{productId}}', 403, token='staffToken')
 req('Clean-up', 'Delete transfer', 'DELETE', '/transfers/{{transferId}}', 200)
-req('Clean-up', 'Delete batch', 'DELETE', '/batches/{{batchId}}', 200)
+req('Clean-up', 'Delete product while sites have pieces of it (409)', 'DELETE', '/products/{{productId}}', 409,
+    script="pm.test('PRODUCT_IN_USE', () => pm.expect(pm.response.json().code).to.eql('PRODUCT_IN_USE'));")
+left = "({J}.data.find(s => s.location_id == pm.environment.get('{site}')) || {{}}).quantity"
+req('Clean-up', 'What is left of it', 'GET', '/products/{{productId}}/stock', 200,
+    save={'leftA': left.format(J=J, site='locationId'), 'leftB': left.format(J=J, site='locationId2')})
+for site, left in (('locationId', 'leftA'), ('locationId2', 'leftB')):
+    req('Clean-up', f'Take out the pieces at site {left[-1]}', 'POST', '/adjustments', 201,
+        {'product_id': '{{productId}}', 'location_id': '{{' + site + '}}', 'adjustment_type': 'DECREASE',
+         'quantity_change': '{{' + left + '}}', 'reason_code_id': '{{reasonCodeId}}', 'notes': 'Postman clean-up'})
 req('Clean-up', 'Delete product', 'DELETE', '/products/{{productId}}', 200)
 req('Clean-up', 'Delete reason code', 'DELETE', '/reason-codes/{{reasonCodeId}}', 200, token=BOSS)
 req('Clean-up', 'Delete supplier', 'DELETE', '/suppliers/{{supplierId}}', 200)
 req('Clean-up', 'Delete category (409 while products still use it)', 'DELETE', '/categories/{{categoryId}}', [200, 409])
-req('Clean-up', 'Delete site B (409 while it holds stock)', 'DELETE', '/locations/{{locationId2}}', [200, 409],
-    token=BOSS)
-req('Clean-up', 'Delete site A (409 while it holds stock)', 'DELETE', '/locations/{{locationId}}', [200, 409],
-    token=BOSS)
 req('Clean-up', 'Sign an account out everywhere', 'DELETE', '/users/{{staffUserId}}/sessions', 200)
 req('Clean-up', 'Get me – signed-out staff token (401)', 'GET', '/auth/me', 401, token='staffToken')
 req('Clean-up', 'Disable the staff account', 'PUT', '/users/{{staffUserId}}', 200, {'disabled': True})
 req('Clean-up', 'Login – disabled account (403)', 'POST', '/auth/login', 403,
     {'username': f'pm_staff_{RUN}', 'password': '{{staffPasswordNew}}'}, token=None)
+req('Clean-up', 'Delete site B (409 while something still belongs to it)', 'DELETE', '/locations/{{locationId2}}', [200, 409],
+    token=BOSS)
+req('Clean-up', 'Delete site A (409 while something still belongs to it)', 'DELETE', '/locations/{{locationId}}', [200, 409],
+    token=BOSS)
 req('Clean-up', 'Disable the admin account', 'PUT', '/users/{{adminUserId}}', 200, {'disabled': True}, token=BOSS)
 req('Auth', 'Log out', 'POST', '/auth/logout', 200, token=None)
 

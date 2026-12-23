@@ -21,9 +21,9 @@ did what.
 | API | Express 4, JSON, mounted under `/api` |
 | Database | PostgreSQL, schema `invex`, driver `pg` with a connection pool |
 | Sign-in | Sessions in `invex.sessions`; passwords checked by Supabase Auth or against the bcrypt hash |
-| Realtime | WebSocket at `/ws` (`ws` package), access token passed as `?token=` |
+| Realtime | WebSocket at `/ws` (`ws` package), from the app's own page only. The access token goes as the second subprotocol (`invex`, token), so no log of addresses keeps it; `?token=` still works for an app that was not updated yet. Not for shared devices |
 | Frontend | React, Vite and TypeScript in `frontend/`, built to `frontend/dist` |
-| Files | Multer uploads; CSV and Excel import/export with Papaparse and ExcelJS |
+| Files | Multer uploads, kept in memory and never on disk; CSV and Excel import/export with Papaparse and ExcelJS |
 | Email | Nodemailer, optional. Without SMTP settings the alerts stay in the app |
 | Push | `web-push`, optional: without VAPID keys only the bell |
 | PDFs, QR codes | `pdfkit` with IBM Plex Sans (`backend/assets/fonts`), `zxing-wasm` |
@@ -35,6 +35,9 @@ did what.
    `GET /api/health` through without an access token. Everything else is 401.
 2. `authenticate` reads the session, the person, their role and their site from the database on every request, so a
    change works at once. `req.user` has `id, username, role, location_id, capabilities`.
+   Then `backend/middleware/limits.js`: how often one person or shared device may ask for what costs much, and how many
+   reports and files are made at the same time. 429 `TOO_MANY_REQUESTS` with `retry_after_seconds`; the app sends waiting
+   records again by itself. One person also gets at most half of the database connections (`takeShare` in `db.js`).
 3. `requireCan('<capability>')` on the route: 403 `NOT_ALLOWED`.
 4. The controller validates, then `scopeLocation(req, res, id)` holds staff to their own site: 403
    `LOCATION_FORBIDDEN`. A single record of another site is 404 (`seesSite`).
@@ -42,7 +45,14 @@ did what.
    says BEGIN and COMMIT.
 6. Bodies are at most 100 KB. `/api/sync`, `/api/products` and `/api/scan` are mounted before the shared parser and sign the
    person in first: 500 KB for records, 6 MB for the three product routes that take photos, 3 MB for the photo of a scan.
-7. The answer is `{ success, data }` or `{ success: false, message, code? }`. Throw `HttpError(status, message)` for an
+   `backend/middleware/readInput.js` looks at every query and body once, before the route: one value where one belongs, days
+   that exist, no control characters. A new field that is a list or an object is named in its `COMPOUND`. Records from
+   devices are cleaned instead (`syncService`), never refused for this.
+7. Every answer carries the headers of `backend/middleware/securityHeaders.js`. Its content policy lists all that the app
+   may load; the fonts are the app's own files (`frontend/public/fonts`). Something from another address needs a line there.
+8. A query without an answer is given up after 35 seconds and its connection thrown away (`backend/src/config/db.js`); the
+   database stops one itself after 30. A job that needs longer says so for that query.
+9. The answer is `{ success, data }` or `{ success: false, message, code? }`. Throw `HttpError(status, message)` for an
    expected failure.
 
 ## 4. Roles
@@ -52,14 +62,14 @@ did what.
 | Capability | staff | admin | super_admin |
 | --- | --- | --- | --- |
 | `stock.move`: stock in, stock out, transfers, scanning, their own PIN, saying how many are in a pack | own site | yes | no |
-| `stock.correct`: adjustments | no | yes | no |
+| `stock.correct`: adjustments, changing the date of a lot | no | yes | no |
 | `records.view` | own site | yes | yes |
 | `records.undo.own`: undo what they made themselves, for 5 minutes | yes | no | no |
 | `records.undo`: undo any record, at any time; delete a transfer log entry | no | yes | yes, with a reason |
 | `restock.order`: say that an item was ordered, or cancel that | no | yes | no |
 | `restock.alerts`: get the hourly restock message | own site | yes | no |
 | `reviews.decide`: write-offs, held records and the rest of the review list | no | yes | no |
-| `products.edit`: products with their photos, barcodes and levels, box labels, reading photos, categories, suppliers, batches, product import | no | yes | no |
+| `products.edit`: products with their photos, barcodes and levels, box labels, reading photos, categories, suppliers, product import | no | yes | no |
 | `users.staff`: staff accounts | no | yes | yes |
 | `users.admins`: admin accounts, changing a role | no | no | yes |
 | `settings.manage`: sites, reason codes, the alert scan | no | no | yes |
@@ -69,26 +79,42 @@ did what.
 | `logs.view`: activity log and audit trail | no | yes | yes |
 
 Staff need `users.location_id`; it is NULL for the others. Nobody can change their own role or disable themselves. The
-API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
+API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and gives them a new password when it is lost.
 
 ## 5. Sign-in and accounts
 
 - `POST /api/auth/login` (username or email) answers a 15-minute access token and sets the cookie `invex_session`
   (HttpOnly, SameSite=Strict, 30 days, sent to `/api`). `POST /api/auth/refresh` trades the cookie for a new token, or says
   why not: `SESSION_ENDED`, `SESSION_EXPIRED`, `NO_SESSION`. The cookie of an ended session still works for one thing:
-  `POST /api/sync/handover` keeps what the device had not sent, for an admin to decide.
+  `POST /api/sync/handover` keeps what the device had not sent, for an admin to decide. That ends when the device says it is
+  done, after 1,000 records or after 14 days (`sessionModel.HANDOVER`).
 - A session ends at sign-out, when the account is disabled, when an admin sets a new password, or from the list of
   signed-in devices. Changing your own password ends your other sessions. Open sockets close with code 4401.
+- A session is opened by `sessionModel.signIn`, on the locked account: only while the password that was checked is still the
+  current one. Who may change an account, and what is changed, is decided the same way (`userModel.lockAccounts`).
+- An edit sends and changes only what was changed (`frontend/src/lib/changed.ts`); of two people who change the same field, the
+  last one wins.
+- A username has no `@`, one spelling (NFC) and no spaces around it (`backend/src/utils/username.js`). Older ones keep working;
+  the Accounts page asks to change them.
+- When staff become admin their PIN is removed and they are signed out: whoever set it, or their password, may know it.
 - Wrong passwords are counted in `invex.sign_in_tries`: 5 in 15 minutes for one account from one address, 30 for all
-  accounts from one address. Then 429 `TOO_MANY_TRIES` for 15 minutes. The address is right only when `TRUST_PROXY`
-  matches the number of proxies in front of the server.
+  accounts from one address. Then 429 `TOO_MANY_TRIES` for 15 minutes. A new password ends the wait of that account, not that of
+  the address. The address is right only when `TRUST_PROXY`
+  is exactly the number of proxies in front of the server: too high and anyone can make up their address, too low and all
+  people share one.
 - There is no sign-up. Accounts are disabled (`users.disabled_at`), never deleted.
 - **Shared devices.** `POST /api/devices` ends the admin's session in that browser and starts one of the device (`sessions.device_id`,
   no person). `req.user` then has `id: null`, `device`, one site and what staff may do, and only the routes listed in
-  `authMiddleware.js` answer. Ask `everySite(user)`, never `can(role, 'sites.all')`: a device never sees another site.
-- **Who did it** comes as `who`: a person and their PIN in an envelope that fits one request (`pinBox.js`). `pinService.check`
+  `authMiddleware.js` answer; no live alerts and no push. Ask `everySite(user)`, never `can(role, 'sites.all')`: a device never sees another site.
+- **Who did it** comes as `who`: a person and their PIN in an envelope that fits one request and exactly its contents, once
+  (`pinBox.js`; the same list of contents in `frontend/src/lib/pin.ts`). `pinService.check`
   opens it, counts wrong tries on `users` outside the transaction of the save (a refused save keeps the count) and gives back the
   person; `asPerson` does this for the routes, `syncService` for records. A PIN is never returned, logged or saved in clear.
+  Every wrong one is in the activity log (`PIN_WRONG`); 10 for one person in 24 hours are an alert for the admins, once a day.
+  A record from before the last change of the PIN is not compared with it. Records sealed as before 024 count until that
+  device sends a new seal (`devices.pin_contents_since`; a device registered since then needs it from the start).
+- On a shared device a list that nobody touched for 10 minutes asks before it goes on (`frontend/src/lib/offline/leftList.ts`),
+  and people with the same name are shown with their username.
 - Passwords need 12 characters or more, with upper case, lower case and a number.
 
 ## 6. Database
@@ -96,18 +122,18 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 | Table | Holds |
 | --- | --- |
 | `users`, `sessions`, `sign_in_tries` | accounts, signed-in devices, wrong passwords |
-| `devices` | shared devices, each of one site. A person's PIN is on `users`: `pin_hash` (bcrypt), `pin_failed`, `pin_locked_until` |
+| `devices` | shared devices, each of one site. A person's PIN is on `users`: `pin_hash` (bcrypt), `pin_failed`, `pin_locked_until`, `pin_changed_at` |
 | `locations` | the sites: `name`, `code` (unique), `open_time`, `close_time` |
 | `categories`, `suppliers`, `reason_codes` | lists that products, orders and adjustments point at |
 | `products` | `name`, `strength`, `form`, `maker` (together unique), `sku` (unique; the app calls it Code), `unit_price`, `track_expiry`, `is_controlled` (scan the barcode to take it out), `front_text` and `back_text` (what was read from the photos) |
 | `product_photos` | front and back, each as a JPEG with a small copy. The only place a photo is kept |
-| `product_barcodes` | `code` (unique; 14 digits for a product number), `pack_size` (NULL: not asked yet) |
+| `product_barcodes` | `code` (14 digits for a product number; once per product, on several when an admin said so), `pack_size` (NULL: not asked yet) |
 | `photo_reads` | one row per photo reading, for the daily limit: who, when, how it ended. Nothing of the photo |
 | `product_stock` | quantity of one product at one site, never below 0, with that site's `low_level` and `fill_level`. No row: never stocked there |
-| `restock_orders`, `restock_receipts` | what an admin marked as ordered, and which stock in brought how much of it |
+| `restock_orders`, `restock_receipts` | what an admin marked as ordered, and which stock in brought how much of it. `open_restock_orders` (a view) is what is still waited for |
 | `restock_sends` | one row per site and hour: the hourly message was sent, or there was nothing to say |
 | `box_labels` | one row per printed box label: `code`, `pieces`, `pieces_left`, `status` (printed, in_stock, empty, void) |
-| `product_batches` | batches with an expiry date, per product and site |
+| `product_batches` | batches (lots) per product and site. `expiry_date` is empty for pieces nobody has entered a date for yet |
 | `orders`, `order_items` | saved stock ins and stock outs, one line per lot (older rows can be transfers). `short_quantity`: pieces taken that Invex did not have |
 | `stock_reviews` | what an admin has to look at: write-offs, held records, and records that did not match the stock |
 | `stock_adjustments` | corrections, each with a reason code |
@@ -115,7 +141,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 | `submissions` | one row per saved form or device record, so sending it twice moves the stock once. `result`: the first answer to a device record |
 | `activity_logs` | what people did, written by the API |
 | `audit_logs` | old and new row as JSON, written only by triggers |
-| `notifications`, `notification_reads` | low-stock, expiry and restock alerts, each for one site; who read which |
+| `notifications`, `notification_reads` | low-stock, expiry, restock and wrong-PIN alerts, each for one site; who read which |
 | `push_subscriptions` | browsers that want push messages, each tied to a session: it is deleted when the session ends |
 | `ask_history`, `forecast_summaries` | Ask Invex questions, saved summaries |
 
@@ -124,38 +150,75 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 
 ## 7. Business rules
 
+- **A deleted site stays empty.** Deleting is refused while accounts, shared devices, stock, open orders or records to review
+  belong to it. `trg_site_open` refuses whatever arrives after that (400 `INVALID_SITE`), at the same moment too.
 - **Stock never goes below zero.** The column has a CHECK, and stock rows are locked in product order before a change.
 - **One code per product**, the same at every site. Without one, a new product gets the next free `P-00001`.
 - **Strengths are never mixed up.** `backend/src/utils/strength.js` is the only judge of "the same strength"; unsure means no.
   Wherever only a name is shown it is `invex.fn_product_label(name, strength)`.
 - **Barcodes** go through `parseCode` (`backend/src/utils/barcode.js`), when saved and when looked up. Deleting a product frees its codes.
+  Never look for "the" product of a code: there can be several, and then a person chooses. A controlled product counts as scanned only
+  when somebody `chosen` it. A record with a code that is only on another product now is saved, with a review (`other_product`).
+- **How many are inside** a barcode is saved at once when staff answer it, with a review (`pack_size`) that does not touch the status of
+  the record and stays when the record is undone. Deciding it with another `pack_size` corrects the barcode, not the stock. The first
+  answer stays; another number goes into the review that waits (`details.others`) with who said it, or into a new one.
+- **Expiry dates at stock in.** A code without a date never takes the date of the line on the list by itself: the app asks once for each
+  date. After that the count names the date, and `Another date` puts the last box on a line of its own (with the number somebody typed,
+  when that is less than the box). A date read from a photo says so on the line until somebody changes it.
 - **What the AI reads is a suggestion.** `readBox` (`backend/services/photoReadService.js`) checks every field, saves nothing
   but the count, and answers within 8 seconds or says why not. It never stops anyone.
 - **What a photo matches** is decided by `matchService`: one product only when name and strength are certainly the same and no
   other fits. When unsure it lets the person choose, or says it does not know. Controlled products need their barcode.
 - **Batches follow the stock.** Stock out takes the lot that expires first and never an expired one, unless the record was
   made offline: then it is saved and an admin looks at it. A product that does not track expiry is never blocked by a date.
+- **Another date is another lot**, called `<name> (<date>)` when the name is taken: in stock in and in `invex.fn_lot_for` (transfers).
+  An empty lot takes the new date. Expired lots do not travel. Every added piece of a product that tracks lots names its lot; when
+  tracking is switched on, what is in no lot goes to the lot `No date` (`invex.fn_undated_lots`).
+- **The date of a lot** is changed in one place: `PUT /api/batches/:id/expiry`, by an admin, with a reason, in the activity log.
+  Pieces without a date can get it in parts; boxes with a label stay with the lot of their label. The page sends the date it showed, so
+  nobody overwrites a date they have not seen, and offers to print the labels that show the old date.
+- **Today** is the date in Manila: `(now() AT TIME ZONE 'Asia/Manila')::date`, never `CURRENT_DATE`.
 - **Stock in and stock out** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,
   person and site from the session. `live` records can be refused; earlier ones are saved with a review, or held.
-- **Write-offs.** Pieces reported damaged or expired stay in stock until an admin approves; then a stock adjustment takes
-  them out. An admin's own are approved at once.
-- **On the device** (`frontend/src/lib/offline/sync.ts`) records wait on an iPhone or iPad only in Invex on the Home Screen, not in the browser.
+  One item that cannot be saved never holds up the others: only those items are held, in one review, and an admin applies them
+  later (also of a deleted product), fills in a missing expiry date, or refuses them. At most 100,000 pieces in one record.
+  What an admin applied of it is a record of its own (`rest_of` in the details of the review): undoing the first one leaves it, and says so.
+  When the database is busy the device gets `TRY_LATER` for that record, or 503 when it is gone, and sends it again.
+- **On the device** (`frontend/src/lib/offline/sync.ts`) a record that may have been sent is never called undone or removed; it is
+  undone in Invex at the next connection. On an iPhone or iPad records wait only in Invex on the Home Screen, not in the browser.
   There a list is kept with its id (`unanswered.ts`) from before it is sent until somebody was told what became of it, and
   nothing else is saved before `POST /api/sync/settle` said whether Invex has it. If it has not, that id is closed for good.
   Every page that saves a list does it through `useSaveList.ts`.
+- **Write-offs.** Pieces reported damaged or expired stay in stock until an admin approves; then a stock adjustment takes
+  them out. An admin's own are approved at once.
 - **Transfers** happen two ways: `POST /api/transfers` and an adjustment of type TRANSFER.
   Staff can send only from their own site.
 - **Adjustments** are for admins, and need a reason code whose type is `BOTH` or equals the adjustment type.
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
-  record, stock, lots. Refused when the pieces were used since, and for transfers. The record stays in the list as undone.
-- **Soft delete.** `DELETE` sets `is_deleted`. Deleting a transfer log entry does not move stock.
+  record, stock, lots. Refused when the pieces were used since, or are in another lot since (`LOT_MOVED`: they got a date), and for transfers. The record stays in the list as undone.
+- **Soft delete.** `DELETE` sets `is_deleted`. Deleting a transfer log entry does not move stock. A product is not deleted while a site
+  has pieces of it, an order for it is open, or a review of it waits. The other way round too: when an admin applies a late record,
+  or a record is undone, and a deleted product has pieces then, it is back in Products (`productModel.bringBack`, `RESTORE_PRODUCT` in
+  the activity log, `back` in the answer), or that is refused because another product has its name or its category is deleted.
 - **Low** means one thing: `fill_level` above 0, and stock minus expired lots at or below `low_level`. `invex.fn_restock` is the only
   place that says so; the restock list, the alerts, the reports and Ask Invex all read it.
-- **Restock.** Ordered items are quiet until the day they are expected, then `late`. Stock in fills open orders oldest first; an item
-  above its low level closes them (a trigger at the end of each transaction). Undoing that stock in opens them again.
+- **What can be used** is stock minus expired lots: `invex.vw_usable_stock`, the one definition behind `fn_restock`, the forecast, the
+  dashboard and Ask Invex. Expired pieces are named apart.
+- **Restock.** Ordered items are quiet until the day they are expected, then `late`. Stock in made after an order fills it, oldest order
+  first. An order is open until all of it arrived, an admin closes it, or its expected date is more than 14 days past; what is still to
+  come counts as ordered. Undoing a stock in opens it again.
+- **Suggested levels** divide what was used by the days the item is in use at that site, at most 28; under 14 days there is none.
+- **Import.** At most 2,000 rows. An Excel file is read in a thread of its own, with a limit on what it unpacks to. The upload
+  saves nothing and names what it cannot read (row and column) and what looks wrong. Text cells stay text, dates are YYYY-MM-DD or
+  date cells. What looks wrong (`warnings`) is saved only when the person ticked it. The levels go to the site of the row. A CSV
+  file is UTF-8 or UTF-16; any other is read as Windows-1252, with a `note`. A UTF-8 file with a few broken letters stays UTF-8, and
+  those rows are to be corrected. Two columns with one name are refused. A row finds its product as the product form does (`nameKey` in
+  `backend/src/utils/strength.js`: name and strength, however they are spelled); when only the spelling differs that is a warning, and
+  when it can be several products the row is to be corrected. The order of the rows decides nothing but which price is the last. The
+  commit saves all rows with one statement per step (`backend/models/importModel.js`), because every other save of a product waits for it.
 - **The hourly message** (`backend/services/restockService.js`, looked at every minute): whoever inserts the row of a site and hour in
   `restock_sends` sends it, so two servers send once, and a server that stops half way does not repeat it.
-- **Push** (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address
+- **Push** names no site: the message is read on a locked screen. It (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address
   or a key. A message has a number and a link, never a product.
 - **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. A label for a box that is in stock already
   (`in_stock` when it is made) adds nothing, and is refused for more pieces than its lot has without a label. Its row is locked after
@@ -171,7 +234,7 @@ with `NODE_ENV=development`. `database/tests/access.test.js` checks every route 
 
 ## 9. Conventions
 
-- Branch, then a pull request into `main`; Febriel reviews.
+- Branch, then a pull request into `main`; the project owner reviews.
 - SQL objects are always written with the schema: `invex.products`. New names use `fn_`, `sp_`, `trg_`, `vw_`.
 - Never edit an applied migration; add the next one. Each can run twice without error, but after 019 no older one may
   run again. Apply with `psql -v ON_ERROR_STOP=1 -d <database> -f database/migrations/<file>.sql`.

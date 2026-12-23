@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiJson, type ApiError } from '@/lib/api';
 import { codeText, readCodes } from '@/lib/barcode';
 import { fullName } from '@/lib/format';
@@ -24,9 +24,13 @@ type Props = {
   paused: boolean;
   /** What the page did with the last box, in words. */
   status: string;
+  /** A button about that box, next to those words. */
+  action?: ReactNode;
+  /** The product somebody just took off the list: its box counts again at once. */
+  removed: number;
 };
-/** `sure`: one product, to confirm. Else a few to choose from. */
-type Card = { products: StockProduct[]; sure: boolean; read: Pick<Box, 'lot' | 'expiry'> };
+/** `sure`: one product, to confirm. Else a few to choose from. `boxes`: they have the barcode that was scanned. */
+type Card = { products: StockProduct[]; sure: boolean; read: Pick<Box, 'lot' | 'expiry'>; boxes?: Box[] };
 
 /** Live reading of the barcode gives up after this. */
 const GIVE_UP_MS = 10_000;
@@ -49,13 +53,13 @@ const link = (code: string) => /^https?:/i.test(code);
  * Finds out which product somebody holds: the barcode in view, a photo to confirm, a hand scanner, or the name. Photos
  * and what was read from them are only in memory. For every page that scans.
  */
-export default function Scanner({ stock, onBox, refuse, paused, status }: Props) {
+export default function Scanner({ stock, onBox, refuse, paused, status, action, removed }: Props) {
   const { products } = stock;
   const [step, setStep] = useState<'box' | 'barcode'>('box');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState('');
   const [card, setCard] = useState<Card | null>(null);
-  const [missing, setMissing] = useState<{ code?: string; why?: string } | null>(null);
+  const [missing, setMissing] = useState<{ code?: string; why?: string; title?: string } | null>(null);
   const look = useRef<ReturnType<typeof makeLook>>(null);
   const turn = useRef(0); // goes up with every new question: a late answer to an old one is not used
   const doubt = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -76,15 +80,35 @@ export default function Scanner({ stock, onBox, refuse, paused, status }: Props)
     setStep(next); setNote(why); setBusy(''); setCard(null); setMissing(null);
   }
   function found(box: Box, again = false, asked = false): void {
+    if (box.choices) return choose(box.choices, again);
     if (box.raw && last.current.photo && isLast(box, clock())) again = true;
-    start('box');
+    if (!again || box.label || !card?.boxes) start('box'); // else the question is about another box
     const why = box.label && refuse(box.label);
     if (why) return isOnline() && !asked ? void ask(readOf(box.label!.code)!, why) : setMissing({ code: box.label!.code, why });
     last.current = { product: box.product.id, photo: !box.raw, at: clock() };
     onBox(box, again);
   }
   /** One of the same product came a moment ago. */
-  const isLast = (box: Box, now: number) => last.current.product === box.product.id && now - last.current.at < SAME_BOX_MS;
+  const isLast = (box: Box, now: number) => last.current.product === box.product.id && now - last.current.at < SAME_BOX_MS && removed !== box.product.id;
+
+  /** Several products have this barcode: somebody says which one it is, unless that was said about this very box. */
+  function choose(boxes: Box[], again: boolean) {
+    const said = boxes.find((b) => (again ? last.current.product === b.product.id : last.current.photo && isLast(b, clock())));
+    if (said) return found({ ...said, chosen: true }, again);
+    if (!again) {
+      start('box');
+      last.current = { product: 0, photo: false, at: -Infinity };
+    }
+    // Seen again: its lot or date is readable too. Without its card somebody already said "None of these".
+    setCard((c) => (!again || c?.boxes?.[0].barcode!.id === boxes[0].barcode!.id ? { products: boxes.map((b) => b.product), sure: false, read: boxes[0], boxes } : c));
+  }
+  function noneOf(boxes: Box[]) {
+    start('box');
+    setMissing({
+      code: codeText(boxes[0].raw!), title: 'This barcode is on other products',
+      why: `Invex has it for ${boxes.map((b) => fullName(b.product)).join(' and ')}. Search for the product by name, and ask an admin to add this barcode to it.`,
+    });
+  }
 
   /** A code that is not on this device, or a label that cannot be used says it (`trouble`): the list here can be older than the one in Invex. */
   async function ask(read: Read, trouble = ''): Promise<void> {
@@ -111,7 +135,7 @@ export default function Scanner({ stock, onBox, refuse, paused, status }: Props)
   function inView(raws: string[]) {
     const fresh = (look.current ??= makeLook())(stock, raws, performance.now());
     const known = fresh.filter(({ box, again }) => box && (again || !covered));
-    known.forEach(({ box, again }) => found(box!, again));
+    known.sort((a, b) => Number(!!a.box!.choices) - Number(!!b.box!.choices)).forEach(({ box, again }) => found(box!, again)); // the one that asks comes last
     const others = fresh.filter(({ box, again, read }) => !box && !again && !link(read.code));
     const strange = others.find(({ read }) => labelCode(read.raw)) ?? others[0];
     if (strange && !known.length && !covered && !busy) {
@@ -146,7 +170,11 @@ export default function Scanner({ stock, onBox, refuse, paused, status }: Props)
       if (strange) return void ask(strange);
       if (boxes.length) {
         if (!live) found(boxes.find((b) => b.label) ?? boxes.find((b) => b.lot || b.expiry) ?? boxes[0]);
-        else if (!inView(raws)) setNote('This box is on the list already. Take it away, then show it again to count one more.');
+        else if (!inView(raws)) {
+          const gone = boxes.find((b) => (b.choices ?? [b]).some((c) => c.product.id === removed));
+          if (gone) found(gone);
+          else setNote('This box is on the list already. Take it away, then show it again to count one more.');
+        }
         return;
       }
       if (!isOnline()) return start('barcode', 'Reading photos needs the internet.');
@@ -186,14 +214,18 @@ export default function Scanner({ stock, onBox, refuse, paused, status }: Props)
 
   return (
     <div className="scanner">
-      <p className="scan-step" role="status">
-        {busy || (step === 'barcode' ? <><strong>Scan the barcode</strong>{note}</> : note || status || 'Hold the barcode in view, or take a photo of the box.')}
-      </p>
+      <div className="scan-said">
+        <p className="scan-step" role="status">
+          {busy || (step === 'barcode' ? <><strong>Scan the barcode</strong>{note}</> : note || status || 'Hold the barcode in view, or take a photo of the box.')}
+        </p>
+        {!busy && step === 'box' && !note && status && action}
+      </div>
       <Camera onCodes={inView} onPicture={step === 'box' ? onPicture : undefined} />
       <ItemSearch products={products} onPick={byName} onCode={typed} />
       {card && (card.sure
         ? <MatchCard product={card.products[0]} onYes={() => confirm(card.products[0])} onNo={() => start('barcode')} />
-        : <ChooseCard products={card.products} onPick={confirm} onNone={() => start('barcode')} />)}
+        : <ChooseCard products={card.products} shared={!!card.boxes} onNone={() => (card.boxes ? noneOf(card.boxes) : start('barcode'))}
+          onPick={(product) => (card.boxes ? found({ ...card.boxes.find((b) => b.product.id === product.id)!, chosen: true }) : confirm(product))} />)}
       {missing && <NotFoundDialog {...missing} onRetry={() => start('box', missing.why ? '' : 'Try the other side of the box.')} onSearch={search} />}
     </div>
   );

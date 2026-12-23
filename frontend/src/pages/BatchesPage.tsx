@@ -1,22 +1,27 @@
-import { useState } from 'react';
-import { apiJson } from '@/lib/api';
+import { useState, type FormEvent } from 'react';
+import { apiJson, ApiError } from '@/lib/api';
+import { labelsPdf, PER_PDF } from '@/lib/download';
 import { useLoad } from '@/lib/useLoad';
-import { ErrorText } from '@/components/Modal';
+import { useOnline } from '@/lib/online';
+import { syncNow } from '@/lib/offline/sync';
+import { today } from '@/lib/offline/stock';
+import { can } from '@/lib/session';
+import { ErrorText, Modal } from '@/components/Modal';
+import { toast } from '@/components/Toast';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 import StatusBadge from '../components/StatusBadge';
 import { fmtDate } from '@/lib/format';
 
-// Field names follow GET /api/batches.
+// Field names follow GET /api/batches. `expiry` is the date as it is stored ("2028-03-31").
 type Batch = {
   id: number; batch_no: string | null; product_name: string | null; sku: string | null; quantity: number | null;
-  manufacture_date?: string | null; created_at?: string | null; expiry_date: string | null; location_name: string | null;
+  manufacture_date?: string | null; created_at?: string | null; expiry_date: string | null; expiry?: string | null; location_name: string | null;
 };
-type Status = 'active' | 'expiring' | 'expired';
-const FILTERS = [['all', 'All'], ['active', 'Active'], ['expiring', 'Expiring'], ['expired', 'Expired']] as const;
-
+type Status = 'active' | 'expiring' | 'expired' | 'needs a date';
+const FILTERS = [['all', 'All'], ['active', 'Active'], ['expiring', 'Expiring'], ['expired', 'Expired'], ['needs a date', 'Needs a date']] as const;
 
 function statusOf(b: Batch): Status {
-  if (!b.expiry_date) return 'active';
+  if (!b.expiry_date) return 'needs a date';
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const exp = new Date(b.expiry_date); exp.setHours(0, 0, 0, 0);
   const days = Math.floor((exp.getTime() - today.getTime()) / 86400000);
@@ -29,6 +34,8 @@ const matches = (filter: string, status: Status) => filter === 'all' || (filter 
 export default function BatchesPage() {
   const [filter, setFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [changing, setChanging] = useState<Batch | null>(null);
+  const corrects = can('stock.correct');
   const { data, error, reload } = useLoad(() => apiJson<any>('/batches').then((r) => (r.data ?? []) as Batch[]), []);
 
   const batches = (data ?? []).map((b) => ({ ...b, status: statusOf(b) }));
@@ -91,7 +98,8 @@ export default function BatchesPage() {
                       <td data-label="Made" className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
                       <td data-label="Expires" className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
                       <td data-label="Site" className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{b.location_name || '—'}</td>
-                      <td data-label="Status"><StatusBadge tone={b.status === 'expired' ? 'danger' : b.status === 'expiring' ? 'warn' : 'ok'}>{b.status}</StatusBadge></td>
+                      <td data-label="Status"><div className="lot-status"><StatusBadge tone={b.status === 'expired' ? 'danger' : b.status === 'active' ? 'ok' : 'warn'}>{b.status}</StatusBadge>
+                        {corrects && <button type="button" className="btn btn-sm btn-ghost" aria-label={`Change the date of lot ${b.batch_no} of ${b.product_name}`} onClick={() => setChanging(b)}>Change the date</button>}</div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -106,6 +114,93 @@ export default function BatchesPage() {
           </>
         )}
       </section>
+      {changing && <DateDialog batch={batches.find((b) => b.id === changing.id) ?? changing} onClose={() => setChanging(null)} reload={() => { reload(); void syncNow(); }} />}
     </>
+  );
+}
+
+function DateDialog({ batch, onClose, reload }: { batch: Batch; onClose: () => void; reload: () => void }) {
+  const online = useOnline();
+  const [date, setDate] = useState('');
+  const [some, setSome] = useState<string | null>(null); // how many have this date, once somebody typed it
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [labels, setLabels] = useState<number[]>([]); // saved: these stickers on the boxes do not show the new date
+  const all = batch.quantity ?? 0;
+  const parts = !batch.expiry_date && all > 0; // a lot nobody has given a date yet can hold boxes with different dates
+  const quantity = some ?? String(all);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true); setError('');
+    try {
+      const { data } = await apiJson<{ data: { old_labels?: number[] } }>(`/batches/${batch.id}/expiry`, { method: 'PUT',
+        body: JSON.stringify({ expiry_date: date, reason, old_expiry_date: batch.expiry, ...(parts && { quantity: Number(quantity) }) }) });
+      toast('Date changed');
+      reload();
+      if (data.old_labels?.length) setLabels(data.old_labels);
+      else onClose();
+    } catch (err: any) {
+      setError(err.message);
+      if (err instanceof ApiError && err.status === 409) reload(); // the lot is not what was on the screen
+    }
+    setSaving(false);
+  }
+
+  async function print() {
+    setSaving(true); setError('');
+    try {
+      await labelsPdf(labels.slice(0, PER_PDF));
+      if (labels.length > PER_PDF) setLabels(labels.slice(PER_PDF)); else onClose();
+    } catch (err: any) { setError(err.message); }
+    setSaving(false);
+  }
+
+  if (labels.length) {
+    const one = labels.length === 1;
+    return (
+      <Modal title="Print the labels again" onClose={onClose} width={480}>
+        <div className="modal-body">
+          <ErrorText message={error} />
+          <p role="status">The date is changed. {one ? '1 label on a box of this lot was printed before and does not show it' : `${labels.length} labels on the boxes of this lot were printed before and do not show it`}. Print {one ? 'it' : 'them'} again and stick the new {one ? 'one over the old one' : 'ones over the old ones'}. Until then a scan of the old {one ? 'one' : 'ones'} works too.</p>
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Not now</button>
+          <button type="button" className="btn btn-primary" autoFocus disabled={!online || saving} onClick={print}>{saving ? 'Making the PDF…' : `Print ${Math.min(labels.length, PER_PDF)} ${one ? 'label' : 'labels'}`}</button>
+        </div>
+      </Modal>
+    );
+  }
+  return (
+    <Modal title="Change the date" onClose={onClose} width={480}>
+      <form onSubmit={save}>
+        <div className="modal-body">
+          <ErrorText message={error} />
+          <p style={{ marginBottom: 12 }}>{batch.product_name}, lot {batch.batch_no}, {batch.quantity} at {batch.location_name}. {batch.expiry_date ? `Now it expires ${fmtDate(batch.expiry_date)}.` : 'It has no date yet.'}</p>
+          <div className="form-group">
+            <label htmlFor="lot-date">Expiry date on the box</label>
+            <input id="lot-date" type="date" className="form-control" required autoFocus min="2000-01-01" max="2099-12-31" value={date} onChange={(e) => setDate(e.target.value)} />
+            {date && date < today() && <p className="field-hint warn" role="status">This date has passed. Stock out will only take these pieces as expired.</p>}
+          </div>
+          {parts && (
+            <div className="form-group">
+              <label htmlFor="lot-some">How many have this date?</label>
+              <input id="lot-some" type="number" inputMode="numeric" className="form-control" required min={1} max={all} step={1} aria-describedby="lot-some-hint" value={quantity} onChange={(e) => setSome(e.target.value)} />
+              <p id="lot-some-hint" className="field-hint">{Number(quantity) > 0 && Number(quantity) < all ? `The other ${all - Number(quantity)} stay without a date.` : 'Boxes with another date: enter how many have this one. The rest stays without a date.'}</p>
+            </div>
+          )}
+          <div className="form-group">
+            <label htmlFor="lot-reason">Why it changes</label>
+            <input id="lot-reason" type="text" className="form-control" required maxLength={500} placeholder={batch.expiry_date ? 'Day and month were swapped' : 'Read on the box'} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </div>
+          {!online && <p className="field-hint warn" role="status">Changing a date needs the internet.</p>}
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={!online || saving}>{saving ? 'Saving…' : 'Change the date'}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }

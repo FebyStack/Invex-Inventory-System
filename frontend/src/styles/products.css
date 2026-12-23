@@ -82,7 +82,7 @@ a.name:hover, a.product-name:hover { text-decoration: underline; }
 .reading:not(:empty) { margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); }
 .from-photo .form-control { border-color: var(--warning); }
 .field-hint.read { color: var(--warning); }
-.product-fields .check-row { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0 0; font-size: 14px; color: var(--fg-1); text-transform: none; letter-spacing: 0; cursor: pointer; }
+.product-fields .check-row, .review-notes .check-row { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0 0; font-size: 14px; color: var(--fg-1); text-transform: none; letter-spacing: 0; cursor: pointer; }
 .check-row input { width: 22px; height: 22px; flex-shrink: 0; accent-color: var(--accent-cool); }
 .barcodes { margin-bottom: 16px; padding: 16px 0; border-block: 1px solid var(--border) !important; }
 .barcodes legend { float: left; width: 100%; margin-bottom: 8px; font-size: 15px; font-weight: 600; color: var(--fg-1); }
@@ -92,6 +92,8 @@ a.name:hover, a.product-name:hover { text-decoration: underline; }
 .barcode-list .form-control { width: 110px; }
 .barcode-list li > p { grid-column: 1 / -1; margin: 0; }
 .field-error a, .done-bar [role="alert"] a { display: block; padding-block: 14px; color: inherit; text-decoration: underline; }
+.barcode-list .both-have { grid-column: 1 / -1; justify-self: start; white-space: normal; }
+.also-on a { display: inline-block; padding-block: 14px; color: inherit; text-decoration: underline; }
 .barcodes > .btn { width: 100%; height: 48px; margin: 12px 0 16px; }
 .barcode-typed { margin: 0; }
 .barcode-typed > div { display: flex; gap: 8px; }

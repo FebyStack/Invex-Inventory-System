@@ -66,4 +66,7 @@ function normaliseName(text) {
   return name || written;
 }
 
-module.exports = { sameStrength, deniedBy, normaliseStrength, normaliseName };
+/** The same text for two products means: the same name and certainly the same strength. */
+const nameKey = ({ name, strength }) => JSON.stringify([normaliseName(name), normaliseStrength(strength)]);
+
+module.exports = { sameStrength, deniedBy, normaliseStrength, normaliseName, nameKey };

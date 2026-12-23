@@ -53,6 +53,10 @@ const labelled = async (client, productId, locationId, batchId) => (await client
   `SELECT COALESCE(sum(pieces_left), 0)::int AS pieces FROM invex.box_labels
     WHERE product_id = $1 AND location_id = $2 AND batch_id IS NOT DISTINCT FROM $3 AND status = 'in_stock'`, [productId, locationId, batchId])).rows[0].pieces;
 
+/** The boxes with a label that are in stock in a lot. */
+const inLot = async (client, batchId) => (await client.query(
+  `SELECT id, pieces_left FROM invex.box_labels WHERE batch_id = $1 AND status = 'in_stock' ORDER BY id`, [batchId])).rows;
+
 /** Takes pieces out of a box. False when it has not that many. */
 const take = async (client, id, quantity) => (await client.query(
   `UPDATE invex.box_labels SET pieces_left = pieces_left - $2, status = CASE WHEN status = 'in_stock' AND pieces_left = $2 THEN 'empty' ELSE status END
@@ -65,10 +69,14 @@ const reported = async (client, ids) => new Map((await client.query(
   `SELECT label_id, sum(quantity)::int AS quantity FROM invex.stock_reviews
     WHERE label_id = ANY($1::int[]) AND kind = 'write_off' AND status = 'waiting' GROUP BY 1`, [ids])).rows.map((r) => [r.label_id, r.quantity]));
 
-/** Undo of what was taken: `boxes` [{ id, quantity }], the pieces are in the box again. */
+/**
+ * Undo of what was taken: `boxes` [{ id, quantity }], the pieces are in the box again. The stock is put back before this: a box
+ * that was in no lot, of a product that keeps lots since, is where recordService put its pieces.
+ */
 const putBack = (client, boxes) => client.query(
   `WITH held AS (SELECT id FROM invex.box_labels WHERE id IN (SELECT id FROM jsonb_to_recordset($1::jsonb) AS x(id int)) ORDER BY id FOR UPDATE)
-   UPDATE invex.box_labels b SET pieces_left = b.pieces_left + x.quantity, status = CASE WHEN b.status = 'empty' AND x.quantity > 0 THEN 'in_stock' ELSE b.status END
+   UPDATE invex.box_labels b SET pieces_left = b.pieces_left + x.quantity, status = CASE WHEN b.status = 'empty' AND x.quantity > 0 THEN 'in_stock' ELSE b.status END,
+          batch_id = COALESCE(b.batch_id, (SELECT invex.fn_lot_for(p.id, b.location_id, 'No date', NULL) FROM invex.products p WHERE p.id = b.product_id AND p.track_expiry AND x.quantity > 0 AND b.location_id IS NOT NULL))
      FROM (SELECT id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS x(id int, quantity int) GROUP BY 1) x JOIN held USING (id)
     WHERE b.id = x.id`, [JSON.stringify(boxes)]);
 
@@ -91,4 +99,4 @@ async function cancel(client, id) {
   return (await client.query(`${LABEL} ${FROM} WHERE b.id = $1`, [id])).rows[0];
 }
 
-module.exports = { readCode, create, list, find, forPrint, lock, receive, labelled, take, left, reported, putBack, sendBack, cancel };
+module.exports = { readCode, create, list, find, forPrint, lock, receive, labelled, inLot, take, left, reported, putBack, sendBack, cancel };

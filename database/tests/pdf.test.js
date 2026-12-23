@@ -43,8 +43,12 @@ const label = (n, more) => ({ code: `IVX-${'A'.repeat(14)}${String.fromCharCode(
 test('the restock list: sites, states, accents and the peso sign', async () => {
   const text = words(await restockPdf([
     row(1, { product: { name: 'Piñacillin ₱ Ünïqüe', strength: null, sku: 'P-1' }, on_hand: 5, expired: 3 }),
-    row(2, { state: 'late', expected_date: '2026-01-12' }), row(3, { location_id: 2, location_name: 'Site B', state: 'ordered', expected_date: '2026-02-01', amount: 0 })], new Date('2026-01-20T02:00:00Z')));
-  for (const part of ['Restock list', '20 Jan 2026', 'Site A', 'Site B', 'Piñacillin ₱ Ünïqüe', '5 (3 expired)', 'To order', 'Late, expected 12 Jan', 'Ordered, expected 1 Feb', 'Page 1 of 1']) assert.ok(text.includes(part), `${part}\n${text}`);
+    row(2, { state: 'late', expected_date: '2026-01-12', ordered: 25, received: 6 }), row(3, { location_id: 2, location_name: 'Site B', state: 'ordered', expected_date: '2026-02-01', amount: 0 })], new Date('2026-01-20T02:00:00Z')));
+  for (const part of ['Restock list', '20 Jan 2026', 'Site A', 'Site B', 'Piñacillin ₱ Ünïqüe', '5 (3 expired)', 'To order', 'Late, expected 12 Jan', '6 of 25 arrived', 'Ordered, expected 1 Feb', 'Page 1 of 1']) assert.ok(text.includes(part), `${part}\n${text}`);
+});
+
+test('characters that cannot be printed are left out', async () => {
+  assert.match(words(await restockPdf([row(1, { product: { name: 'A\u000bB\uFFFEC\u0001D', strength: null, sku: 'S-1' } })], new Date())), /ABCD/);
 });
 
 test('nothing to order is one page that says so; 500 rows and names of 100 letters go on over pages', async () => {

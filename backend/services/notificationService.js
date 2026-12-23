@@ -42,20 +42,19 @@ async function sendEmail({ subject, html, text }) {
   const admins = await notificationModel.getAdminEmails();
   if (admins.length === 0) return { sent: false, reason: 'no-admins' };
 
-  const to = admins.map((a) => `${a.full_name} <${a.email}>`).join(', ');
-  try {
-    await transport.sendMail({
-      from: env.smtp.from || env.smtp.user,
-      to,
-      subject,
-      text,
-      html,
-    });
-    return { sent: true, recipients: admins.length };
-  } catch (err) {
-    console.error('[notifications] email send failed:', err.message);
-    return { sent: false, reason: 'send-error', error: err.message };
-  }
+  // One message each, so nobody sees the others' addresses. Name and address go apart: as one text, a comma in a name
+  // would make a second address of it.
+  const results = await Promise.allSettled(admins.map((a) => transport.sendMail({
+    from: env.smtp.from || env.smtp.user,
+    to: { name: a.full_name, address: a.email },
+    subject,
+    text,
+    html,
+  })));
+  const failed = results.filter((r) => r.status === 'rejected').map((r) => r.reason.message);
+  for (const message of failed) console.error('[notifications] email send failed:', message);
+  if (failed.length === admins.length) return { sent: false, reason: 'send-error', error: failed[0] };
+  return { sent: true, recipients: admins.length - failed.length };
 }
 
 // ── Scanners ────────────────────────────────────────────────────────────
@@ -97,7 +96,7 @@ async function scanExpiring(daysAhead = 7) {
       pb.batch_no,
       pb.quantity,
       pb.expiry_date,
-      (pb.expiry_date - CURRENT_DATE)::int AS days_until_expiry,
+      (pb.expiry_date - (now() AT TIME ZONE 'Asia/Manila')::date)::int AS days_until_expiry,
       invex.fn_product_label(p.name, p.strength) AS product_name,
       l.id            AS location_id,
       l.name          AS location_name
@@ -106,7 +105,7 @@ async function scanExpiring(daysAhead = 7) {
     JOIN invex.active_locations l ON pb.location_id = l.id
     WHERE pb.is_deleted = FALSE
       AND pb.quantity > 0
-      AND pb.expiry_date <= CURRENT_DATE + ($1 || ' days')::interval
+      AND pb.expiry_date <= (now() AT TIME ZONE 'Asia/Manila')::date + ($1 || ' days')::interval
     ORDER BY pb.expiry_date ASC
     `,
     [daysAhead]
@@ -202,7 +201,9 @@ async function scan({ silent = false } = {}) {
 
   // Restocked items and used-up batches leave the bell, and alert again if the problem returns.
   const cleared = await notificationModel.resolveMissing(findings.map((n) => n.dedup_key));
-  if (cleared.length > 0) realtimeService.broadcast({ type: 'notification:read', data: { ids: cleared } });
+  for (const site of new Set(cleared.map((n) => n.location_id))) {
+    realtimeService.broadcast({ type: 'notification:read', data: { ids: cleared.filter((n) => n.location_id === site).map((n) => n.id) } }, site);
+  }
 
   // Push new alerts to the connected bells of that site at once instead of waiting for the next poll.
   for (const { id, type, severity, title, body, link, location_id, created_at } of newlyCreated) {

@@ -3,6 +3,7 @@ import { apiJson } from '@/lib/api';
 import { fmtDateTime, fmtDay } from '@/lib/format';
 import { undoRecord, useSync } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
+import { itemText, staysText, undoneText, type HeldItem, type SavedLater } from '@/lib/records';
 import { can, isShared } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
@@ -18,8 +19,9 @@ type Kind = 'stock_in' | 'stock_out' | 'correction' | 'transfer' | 'write_off';
 type Status = 'saved' | 'waiting' | 'approved' | 'refused' | 'undone';
 type RecordRow = {
   kind: Kind; id: string; at: string; made_at: string | null; location_name: string | null; to_location_name: string | null;
-  by: string | null; device: string | null; reference_no: string | null; reason: string | null; note: string | null;
+  by: string | null; picked_by: string | null; sent_by: string | null; device: string | null; reference_no: string | null; reason: string | null; note: string | null;
   items: { product_id: number; product_name: string; quantity: number; short: number; lot: string | null; expiry: string | null; label_code: string | null }[];
+  /** Of this record: what waits for an admin, and what one saved later as records of their own. */ not_saved: HeldItem[]; saved_later: SavedLater[];
   status: Status; undone_by: string | null; undone_at: string | null; undo_reason: string | null; can_undo: boolean;
 };
 type Option = { id: number; name: string };
@@ -69,12 +71,13 @@ export default function RecordsPage() {
               {!data && <TableSkeletonRows rows={7} cols={[{ w: '70%', lines: 2 }, { w: 56, pill: 56 }, { w: '70%', lines: 2 }, { w: '60%' }]} />}
               {data?.data.map((r) => (
                 <tr key={`${r.kind} ${r.id}`}>
-                  <td><Items record={r} />{(r.reason || r.note) && <div className="sub why">{[r.reason, r.note].filter(Boolean).join(': ')}</div>}</td>
+                  <td><Items record={r} />{r.not_saved.length > 0 && <div className="sub why">Not saved, waits for an admin: {r.not_saved.map(itemText).join('; ')}</div>}{(r.reason || r.note) && <div className="sub why">{[r.reason, r.note].filter(Boolean).join(': ')}</div>}</td>
                   <td data-label="Kind"><span className={`pill ${KIND[r.kind][1]}`}>{KIND[r.kind][0]}</span></td>
                   <td data-label="Made">
                     <div>
-                      <div>{r.by ?? 'Person not confirmed'}{r.device && ` on ${r.device}`}</div>
+                      <div>{r.by ?? (r.picked_by ? `${r.picked_by} (not confirmed)` : 'Person not confirmed')}{r.device && ` on ${r.device}`}</div>
                       <div className="sub">{[[r.location_name, r.to_location_name].filter(Boolean).join(' → '), fmtDateTime(r.made_at ?? r.at)].filter(Boolean).join(' · ')}</div>
+                      {r.sent_by && <div className="sub">Handed over by {r.sent_by}</div>}
                       {r.reference_no && <div className="sub">{r.reference_no}</div>}
                     </div>
                   </td>
@@ -98,7 +101,7 @@ export default function RecordsPage() {
         )}
         <Pager page={page} total={data?.total ?? 0} size={PAGE} onPage={setPage} />
       </section>
-      {undoing && <UndoDialog record={undoing} onClose={() => setUndoing(null)} onDone={() => { setUndoing(null); toast('Undone. The stock is as it was before.'); reload(); }} />}
+      {undoing && <UndoDialog record={undoing} onClose={() => setUndoing(null)} onDone={(text) => { setUndoing(null); toast(`Undone. ${text}`); reload(); }} />}
     </>
   );
 }
@@ -116,7 +119,7 @@ const Items = ({ record }: { record: RecordRow }) => (
 );
 
 /** Whoever moves no stock must say why (the server asks for it); on a shared device the PIN says who undoes it. */
-function UndoDialog({ record, onClose, onDone }: { record: RecordRow; onClose: () => void; onDone: () => void }) {
+function UndoDialog({ record, onClose, onDone }: { record: RecordRow; onClose: () => void; onDone: (text: string) => void }) {
   const { snapshot } = useSync();
   const own = !can('records.undo'); // only what they made just now: no reason needed
   const required = !can('stock.move');
@@ -129,14 +132,14 @@ function UndoDialog({ record, onClose, onDone }: { record: RecordRow; onClose: (
   async function undo(pin?: Pin): Promise<string | void> {
     setBusy(true); setError('');
     try {
-      await undoRecord(record, { reason: reason.trim() || undefined, pin });
-      onDone();
+      onDone(undoneText(await undoRecord(record, { reason: reason.trim() || undefined, pin })));
     } catch (e: any) {
       setBusy(false);
       if (pin && /^(PIN_|WHO_)/.test(e.code ?? '')) return e.message as string;
       setAsking(false); setError(e.message);
     }
   }
+  const stays = staysText(record.saved_later);
   if (asking) return <WhoAreYou people={snapshot?.people ?? []} onPin={undo} onClose={() => setAsking(false)} />;
   return (
     <Modal title={`Undo this ${KIND[record.kind][0].toLowerCase()}?`} onClose={onClose} width={440}>
@@ -144,6 +147,8 @@ function UndoDialog({ record, onClose, onDone }: { record: RecordRow; onClose: (
         <ErrorText message={error} />
         <Items record={record} />
         <p style={{ margin: '12px 0' }}>The pieces go back to where they were. The record stays in this list as undone.</p>
+        {stays && <p style={{ margin: '12px 0' }}>{stays}</p>}
+        {record.not_saved.length > 0 && <p style={{ margin: '12px 0' }}>What was not saved of it is not looked at any more: {record.not_saved.map(itemText).join('; ')}.</p>}
         {!own && (
           <div className="form-group">
             <label htmlFor="undo-reason">Reason{required ? '' : ' (optional)'}</label>

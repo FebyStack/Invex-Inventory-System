@@ -1,7 +1,7 @@
 const categoryModel = require('../models/categoryModel');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { logActivity } = require('../src/utils/logger');
-const { checkText } = require('../src/utils/input');
+const { requireId, checkText } = require('../src/utils/input');
 
 // Accept either #RGB, #RRGGBB, or #RRGGBBAA hex values.
 const HEX_COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -38,7 +38,7 @@ exports.getAll = async (req, res, next) => {
  */
 exports.getById = async (req, res, next) => {
   try {
-    const { id } = req.params;
+    const id = requireId(req.params.id, 'category');
     const category = await categoryModel.getById(id, scopeLocation(req, res).locationId);
 
     if (!category) {
@@ -120,12 +120,12 @@ exports.create = async (req, res, next) => {
  */
 exports.update = async (req, res, next) => {
   try {
-    const { id } = req.params;
+    const id = requireId(req.params.id, 'category');
     const { name, description, color } = req.body;
     checkText(req.body, { name: 100, description: Infinity });
 
     // Validate required fields
-    if (!name || !name.trim()) {
+    if (name !== undefined && !name?.trim()) {
       return res.status(400).json({
         success: false,
         message: 'Category name is required.',
@@ -150,7 +150,7 @@ exports.update = async (req, res, next) => {
     }
 
     // Check for duplicate name (excluding current record)
-    const duplicate = await categoryModel.nameExists(name.trim(), id);
+    const duplicate = name !== undefined && await categoryModel.nameExists(name.trim(), id);
     if (duplicate) {
       return res.status(409).json({
         success: false,
@@ -159,8 +159,8 @@ exports.update = async (req, res, next) => {
     }
 
     const category = await categoryModel.update(id, {
-      name: name.trim(),
-      description: description ? description.trim() : null,
+      name: name?.trim(),
+      description: description === undefined ? undefined : description?.trim() || null,
       color: normalizedColor,
     });
 
@@ -186,7 +186,7 @@ exports.update = async (req, res, next) => {
  */
 exports.remove = async (req, res, next) => {
   try {
-    const { id } = req.params;
+    const id = requireId(req.params.id, 'category');
 
     // Check if category has products before deleting
     const category = await categoryModel.getById(id);

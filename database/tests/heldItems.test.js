@@ -97,22 +97,18 @@ test('a delivery without an expiry date: the rest is saved, the admin fills in t
   assert.deepEqual([await stock(a), await stock(b), await stock(c)], [0, 6, 0]);
   const [held] = await reviewsOf(rec.id);
 
-  const none = await decide(held.id, 'apply');
-  assert.deepEqual([none.status, none.body.code, none.body.left_out.map((l) => l.item)], [409, 'EXPIRY_REQUIRED', [0, 1]]);
   for (const items of ['x', [null], [{ item: 1, expiry: '2027-02-30' }], [{ item: -1, expiry: day(9) }], [{ item: 1 }]]) {
     assert.deepEqual(await decide(held.id, 'apply', { items }).then((x) => [x.status, x.body.code]), [400, 'INVALID_ITEMS'], JSON.stringify(items));
   }
 
-  // One of the two dates: that one is saved, the other waits in a review of its own.
+  // One of the two dates: without one the pieces are in a lot that waits for it.
   const first = await decide(held.id, 'apply', { items: [{ item: 1, expiry: day(60) }] });
-  assert.deepEqual([first.status, first.body.data.status, first.body.result.reviews], [200, 'approved', ['held']]);
-  assert.deepEqual([await stock(a), await stock(c)], [0, 7]);
+  assert.deepEqual([first.status, first.body.data.status, first.body.result.reviews], [200, 'approved', []]);
+  assert.deepEqual([await stock(a), await stock(c)], [5, 7]);
+  const undated = await one('SELECT batch_no, expiry_date, quantity FROM invex.product_batches WHERE product_id = $1', [a]);
+  assert.deepEqual(undated, { batch_no: 'No date', expiry_date: null, quantity: 5 });
   assert.equal((await one(`SELECT expiry_date::text AS expiry FROM invex.product_batches WHERE product_id = $1 AND batch_no = 'C1'`, [c])).expiry, day(60));
-  const [, next] = await reviewsOf(rec.id);
-  assert.deepEqual([next.status, next.user_id, next.details.items.map((i) => i.product_id)], ['waiting', staffId, [a]]);
-  const second = await decide(next.id, 'apply', { items: [{ item: 0, expiry: day(70) }] });
-  assert.deepEqual([second.status, second.body.result.reviews, await stock(a)], [200, [], 5]);
-  const { user_id } = await one('SELECT user_id FROM invex.orders WHERE id = $1', [second.body.result.record.id]);
+  const { user_id } = await one('SELECT user_id FROM invex.orders WHERE id = $1', [first.body.result.record.id]);
   assert.equal(user_id, staffId);
 });
 
@@ -145,7 +141,7 @@ test('an admin can save pieces of a product that was deleted since: the books sh
 
   // A line for a deleted product is still refused everywhere else.
   const { id } = await one(`INSERT INTO invex.orders (order_type, source_location_id, user_id) VALUES ('OUT', $1, $2) RETURNING id`, [ids.storeA, ids.admin]);
-  await assert.rejects(t.db.query('INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) VALUES ($1, $2, 1, 1)', [id, gone]), /soft-deleted/);
+  await assert.rejects(t.db.query('INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) VALUES ($1, $2, 1, 1)', [id, never]), /soft-deleted/);
 });
 
 test('a product that is deleted while a record waits for its stock counts as deleted; an admin can still apply it', async () => {
@@ -212,4 +208,151 @@ test('the rest of a write-off joins the same write-off, and is undone with it', 
   assert.deepEqual([await stock(a), await stock(gone)], [10, 7]);
   assert.equal((await t.call(admin, 'POST', `/records/write_off/${record.undo.id}/undo`, {})).status, 200);
   assert.deepEqual([await stock(a), await stock(gone)], [10, 10]);
+});
+
+test('what is held because it was too much, or came without an id, can still be applied', async () => {
+  const id = await product(0);
+  const box = (lot) => ({ product_id: id, quantity: 60_000, lot, expiry: day(80) });
+  const many = later('stock_in', [box('M1'), box('M2')]);
+  assert.deepEqual((await send(many)).left_out.map((l) => l.code), ['TOO_MANY_PIECES']);
+  assert.equal((await decide((await reviewsOf(many.id))[0].id, 'apply')).status, 200);
+  const { id: _, ...nameless } = later('stock_in', [{ ...box('M3'), quantity: 1 }]);
+  assert.deepEqual(await send(nameless).then((r) => [r.status, r.code]), ['held', 'INVALID_ID']);
+  const { id: held } = await one(`SELECT id FROM invex.stock_reviews WHERE reason = 'invalid_id'`);
+  assert.equal((await decide(held, 'apply')).status, 200);
+  assert.equal(await stock(id), 120_001);
+});
+
+// ---- a product that has pieces at a site is not deleted
+
+const name = async (id) => (await one('SELECT name FROM invex.products WHERE id = $1', [id])).name;
+const isGone = async (id) => (await one('SELECT is_deleted FROM invex.products WHERE id = $1', [id])).is_deleted;
+const erase = (id) => t.call(admin, 'DELETE', `/products/${id}`);
+const card = async (id) => (await t.call(admin, 'GET', '/reviews?limit=200')).body.data.find((r) => r.id === id);
+const undo = (kind, id, token = admin) => t.call(token, 'POST', `/records/${kind}/${id}/undo`, {});
+
+test('stock that came in late brings its deleted product back, and that is said before and after', async () => {
+  const [gone, kept] = [await product(0), await product(0)];
+  assert.equal((await erase(gone)).status, 200);
+  const rec = later('stock_in', [{ product_id: gone, quantity: 4, lot: 'G1', expiry: day(80) }, { product_id: kept, quantity: 1, lot: 'K1', expiry: day(80) }]);
+  await send(rec);
+  const [held] = await reviewsOf(rec.id);
+  assert.deepEqual((await card(held.id)).comes_back, [await name(gone)]);
+
+  const done = await decide(held.id, 'apply');
+  assert.equal(done.status, 200, done.text);
+  assert.deepEqual([done.body.result.back, done.body.data.details.back, done.body.data.comes_back], [[await name(gone)], [await name(gone)], null]);
+  assert.deepEqual([await isGone(gone), await stock(gone)], [false, 4]);
+  assert.equal((await t.call(staff, 'GET', `/products/${gone}`)).status, 200);
+  const logged = await one(`SELECT user_id, entity_id, details::jsonb ->> 'name' AS name FROM invex.activity_logs WHERE action = 'RESTORE_PRODUCT' ORDER BY id DESC LIMIT 1`);
+  assert.deepEqual(logged, { user_id: ids.admin, entity_id: gone, name: await name(gone) });
+
+  // Undoing it takes the pieces out and leaves the product, which can be deleted again.
+  assert.equal((await undo('stock_in', done.body.result.record.id)).status, 200);
+  assert.deepEqual([await isGone(gone), await stock(gone)], [false, 0]);
+  assert.equal((await erase(gone)).status, 200);
+});
+
+test('a late record that leaves no pieces leaves its product deleted', async () => {
+  for (const [reason, quantity, back] of [['used', 10, undefined], ['damaged', 10, undefined], ['used', 9, 1], ['damaged', 9, 1]]) {
+    const gone = await product(10);
+    await remove(gone);
+    const rec = later('stock_out', [{ product_id: gone, quantity }], { reason });
+    await send(rec);
+    const [held] = await reviewsOf(rec.id);
+    assert.equal((await card(held.id)).comes_back?.length, back, `${reason} ${quantity}`);
+    const done = await decide(held.id, 'apply');
+    assert.deepEqual([done.status, done.body.result?.back?.length, await isGone(gone), await stock(gone)], [200, back, !back, 10 - quantity], done.text);
+  }
+});
+
+test('a deleted product does not come back next to another one of its name, or without its category; the other items are saved', async () => {
+  const [a, gone, lost] = [await product(0), await product(0), await product(0)];
+  const items = [a, gone, lost].map((product_id) => ({ product_id, quantity: 5, lot: 'X1', expiry: day(80) }));
+  const { id: category } = await one(`INSERT INTO invex.categories (name) VALUES ('Old') RETURNING id`);
+  await t.db.query('UPDATE invex.products SET category_id = $2 WHERE id = $1', [lost, category]);
+  for (const id of [a, gone, lost]) assert.equal((await erase(id)).status, 200);
+  assert.equal((await t.call(admin, 'DELETE', `/categories/${category}`)).status, 200);
+  const twin = await product(0);
+  const own = await name(twin);
+  await t.db.query('UPDATE invex.products SET name = $2 WHERE id = $1', [twin, ` ${(await name(gone)).toLowerCase()}`]);
+
+  const rec = later('stock_in', items);
+  assert.equal((await send(rec)).status, 'held');
+  const [held] = await reviewsOf(rec.id);
+  const done = await decide(held.id, 'apply');
+  assert.deepEqual([done.status, done.body.result.back, done.body.result.left_out.map((l) => [l.item, l.product_id, l.code])],
+    [200, [await name(a)], [[1, gone, 'PRODUCT_NAME_TAKEN'], [2, lost, 'CATEGORY_DELETED']]], done.text);
+  assert.match(done.body.result.left_out[0].message, /another product has this name now.*by hand/);
+  assert.match(done.body.result.left_out[1].message, /category Old.*by hand/);
+  assert.deepEqual([await stock(a), await stock(gone), await stock(lost), await isGone(gone), await isGone(lost)], [5, 0, 0, true, true]);
+
+  // Once the other one is called something else, it can come back.
+  await t.db.query('UPDATE invex.products SET name = $2 WHERE id = $1', [twin, own]);
+  const [, rest] = await reviewsOf(rec.id);
+  const again = await decide(rest.id, 'apply');
+  assert.deepEqual([again.body.result.back, again.body.result.left_out.map((l) => l.code), await stock(gone)], [[await name(gone)], ['CATEGORY_DELETED'], 5]);
+});
+
+test('undoing a stock out brings its deleted product back, or is refused when that cannot be', async () => {
+  const gone = await product(3);
+  const rec = { ...later('stock_out', [{ product_id: gone, quantity: 3 }]), live: true };
+  const { record } = await send(rec);
+  assert.equal((await erase(gone)).status, 200);
+  const twin = await product(0);
+  await t.db.query('UPDATE invex.products SET name = $2 WHERE id = $1', [twin, await name(gone)]);
+  const no = await undo('stock_out', record.id);
+  assert.deepEqual([no.status, no.body.code, await stock(gone), await isGone(gone)], [409, 'PRODUCT_NAME_TAKEN', 0, true]);
+  await remove(twin);
+  const done = await undo('stock_out', record.id, staff);
+  assert.deepEqual([done.status, done.body.data.status, done.body.data.back, await stock(gone), await isGone(gone)], [200, 'undone', [await name(gone)], 3, false], done.text);
+});
+
+// ---- what the list of records says about the rest
+
+const line = async (kind, id, token = staff) => (await t.call(token, 'GET', '/records?limit=200')).body.data.find((r) => r.kind === kind && r.id === String(id));
+
+test('the list of records names the items that were not saved, until an admin decided about them', async () => {
+  const [a, b, gone] = [await product(10), await product(10), await product(0)];
+  assert.equal((await erase(gone)).status, 200);
+  const items = [{ product_id: a, quantity: 2 }, { product_id: gone, quantity: 3, lot: 'Z1' }, { product_id: b, quantity: 1 }];
+  const missing = [{ name: await name(gone), quantity: 3, lot: 'Z1', label_code: null }];
+  for (const reason of ['used', 'damaged']) {
+    const rec = later('stock_out', items, { reason });
+    const { record: { undo: what } } = await send(rec);
+    const row = await line(what.kind, what.id);
+    assert.deepEqual([row.not_saved, row.saved_later], [missing, []], reason);
+    const held = (await reviewsOf(rec.id)).find((r) => r.kind === 'held');
+    assert.equal((await decide(held.id, 'refuse', { note: 'Never there' })).status, 200);
+    assert.deepEqual((await line(what.kind, what.id)).not_saved, []);
+  }
+  const whole = await send(later('stock_out', [{ product_id: a, quantity: 1 }]));
+  assert.deepEqual((await line('stock_out', whole.record.id)).not_saved, []);
+});
+
+test('undoing a record says what an admin saved of it later: that stays, and has a line of its own', async () => {
+  const [a, b, c] = [await product(0), await product(0), await product(0)];
+  const box = (product_id, quantity, expiry) => ({ product_id, quantity, lot: 'R1', expiry });
+  const rec = later('stock_in', [box(a, 5, day(80)), box(b, 7), box(c, 2)]);
+  const { record: first } = await send(rec);
+  const [held] = await reviewsOf(rec.id);
+  await remove(c);
+  const { id: category } = await one(`INSERT INTO invex.categories (name) VALUES ('Older') RETURNING id`);
+  await t.db.query('UPDATE invex.products SET category_id = $2, is_deleted = FALSE WHERE id = $1', [c, category]);
+  await remove(c);
+  await t.db.query('UPDATE invex.categories SET is_deleted = TRUE WHERE id = $1', [category]);
+  const { body: { result: second } } = await decide(held.id, 'apply', { items: [{ item: 0, expiry: day(80) }, { item: 1, expiry: day(80) }] });
+  assert.equal(second.left_out.length, 1);
+
+  const reference = (await line('stock_in', second.record.id)).reference_no;
+  const rest = [{ kind: 'stock_in', id: String(second.record.id), reference_no: reference, items: [{ name: await name(b), quantity: 7 }] }];
+  const row = await line('stock_in', first.id);
+  assert.deepEqual([row.saved_later, row.not_saved.map((i) => i.name)], [rest, [await name(c)]]);
+  assert.deepEqual((await line('stock_in', second.record.id)).saved_later, []);
+
+  const done = await undo('stock_in', first.id, staff);
+  assert.deepEqual([done.status, done.body.data.saved_later, await stock(a), await stock(b)], [200, rest, 0, 7], done.text);
+  assert.deepEqual((await reviewsOf(rec.id)).map((r) => r.status), ['approved', 'undone']); // what still waited of it
+  assert.equal((await undo('stock_in', second.record.id)).status, 200);
+  assert.deepEqual([(await line('stock_in', first.id)).saved_later, await stock(b)], [[], 0]);
 });

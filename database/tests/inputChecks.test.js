@@ -52,9 +52,8 @@ const count = async () => (await t.db.query(`SELECT
 const bodies = () => {
   const { widget: product_id, storeA: a, storeB: b } = t.ids;
   return {
-    '/adjustments': { product_id, location_id: a, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: found },
+    '/adjustments': { product_id, location_id: a, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: found, batch_id: t.ids.batch },
     '/transfers': { product_id, from_location_id: a, to_location_id: b, quantity: 1 },
-    '/batches': { product_id, location_id: a, batch_no: 'N1', quantity: 1, expiry_date: '2027-01-31' },
     '/products': { name: 'Gauze', category_id, unit_price: 1, photos: photos() },
   };
 };
@@ -70,7 +69,7 @@ test('bad ids and quantities are refused on every write, and nothing is saved', 
       await refused(admin, 'POST', url, body);
     }
   };
-  for (const url of ['/adjustments', '/transfers', '/batches']) await each(url, (b, v) => { b.product_id = v; }, BAD_IDS);
+  for (const url of ['/adjustments', '/transfers']) await each(url, (b, v) => { b.product_id = v; }, BAD_IDS);
   await each('/adjustments', (b, v) => { b.location_id = v; }, BAD_IDS);
   await each('/adjustments', (b, v) => { b.reason_code_id = v; }, BAD_IDS);
   await each('/adjustments', (b, v) => { b.batch_id = v; }, BAD_IDS);
@@ -78,13 +77,12 @@ test('bad ids and quantities are refused on every write, and nothing is saved', 
   await each('/transfers', (b, v) => { b.from_location_id = v; }, BAD_IDS);
   await each('/transfers', (b, v) => { b.batch_id = v; }, BAD_IDS);
   await each('/transfers', (b, v) => { b.quantity = v; }, [...BAD_QUANTITIES, 0]);
-  await each('/batches', (b, v) => { b.quantity = v; }, BAD_QUANTITIES);
   await each('/products', (b, v) => { b.category_id = v; }, BAD_IDS);
   await each('/products', (b, v) => { b.supplier_id = v; }, BAD_IDS);
   await each('/products', (b, v) => { b.initial_quantity = v; }, BAD_QUANTITIES);
   await each('/products', (b, v) => { b.levels = [{ location_id: t.ids.storeA, low_level: v, fill_level: 2147483647 }]; }, BAD_QUANTITIES);
-  for (const url of ['/products', '/categories', '/suppliers', '/batches']) await refused(admin, 'PUT', `${url}/abc`, { name: 'x', quantity: 1 });
-  for (const url of ['/products', '/categories', '/suppliers', '/batches']) await refused(admin, 'DELETE', `${url}/abc`);
+  for (const url of ['/products', '/categories', '/suppliers']) await refused(admin, 'PUT', `${url}/abc`, { name: 'x' });
+  for (const url of ['/products', '/categories', '/suppliers']) await refused(admin, 'DELETE', `${url}/abc`);
   await refused(boss, 'DELETE', '/reason-codes/abc');
   assert.deepEqual(await count(), start);
 });
@@ -111,10 +109,6 @@ test('over-long text and negative numbers are a 400 with a plain message', async
   await refused(boss, 'POST', '/reason-codes', { code: long, description: 'd', adjustment_type: 'BOTH' });
   await refused(boss, 'POST', '/reason-codes', { code: 'C', description: long, adjustment_type: 'BOTH' });
   await refused(boss, 'POST', '/reason-codes', { code: 5, description: 'd', adjustment_type: 'BOTH' });
-  await refused(admin, 'POST', '/batches', { ...bodies()['/batches'], batch_no: long });
-  await refused(admin, 'PUT', `/batches/${t.ids.batch}`, { batch_no: long });
-  await refused(admin, 'PUT', `/batches/${t.ids.batch}`, { quantity: -1 });
-  await refused(admin, 'PUT', `/batches/${t.ids.batch}`, { expiry_date: 'soon' });
   const account = { username: 'new', full_name: 'New', password: PASSWORD, location_id: t.ids.storeA };
   for (const key of ['username', 'full_name', 'email']) {
     await refused(admin, 'POST', '/users', { ...account, [key]: key === 'email' ? `${long}@example.com` : long });
@@ -157,11 +151,60 @@ test('the dashboard counts low and out per product and site, like the low-stock 
   assert.deepEqual([list.length, lowStock, outOfStock], [1, 1, 1]);
 });
 
+test('on the dashboard and per site, expired pieces are nothing to use', async () => {
+  const read = async () => {
+    const { summary, charts } = (await t.call(admin, 'GET', '/reports/dashboard')).body.data;
+    const sites = (await t.call(admin, 'GET', '/locations/summary')).body.data.global.out;
+    return { out: summary.outOfStock, pieces: Number(charts.stockByCategory.find((c) => c.category_name === 'Test').total_quantity), sites };
+  };
+  const before = await read();
+  await setStock(t.db, t.ids.gadget, t.ids.storeB, 7); // no levels there
+  await t.db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date) VALUES ($1, $2, 'PAST', 7, '2020-01-01')`, [t.ids.gadget, t.ids.storeB]);
+  const now = await read();
+  assert.deepEqual(now, before);
+  await setStock(t.db, t.ids.gadget, t.ids.storeB, 0);
+});
+
+test('the dashboard and Ask add up more pieces than fit in one record', async () => {
+  const most = 2147483647;
+  await t.db.query(`WITH o AS (INSERT INTO invex.orders (order_type, source_location_id, user_id, reference_no, reason) VALUES ('OUT', $1, $2, 'BIG', 'used') RETURNING id)
+    INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) SELECT o.id, p, $4, 0 FROM o, unnest($3::int[]) p`, [t.ids.storeA, t.ids.admin, [t.ids.widget, t.ids.gadget], most]);
+  await t.db.query(`WITH o AS (INSERT INTO invex.orders (order_type, source_location_id, user_id, reference_no, reason) VALUES ('OUT', $1, $2, 'BIG', 'used') RETURNING id)
+    INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) SELECT o.id, $3, $4, 0 FROM o`, [t.ids.storeA, t.ids.admin, t.ids.widget, most]);
+  const r = await t.call(admin, 'GET', '/reports/dashboard');
+  assert.equal(r.status, 200, r.text);
+  assert.ok(r.body.data.charts.stockMovementSeries.at(-1).out >= 3 * most);
+  const ask = require('../../backend/models/askModel');
+  assert.equal((await ask.topMovers({ direction: 'fast', days: 30, locationId: null, limit: 1 }))[0].units_out, 2 * most);
+  assert.equal(Math.max(...(await ask.orders({ days: 30, locationId: null })).map((o) => o.total_quantity)), 2 * most);
+  assert.equal(Number((await t.db.query('SELECT max(total_quantity) AS n FROM invex.ask_v_orders')).rows[0].n), 2 * most);
+  const { status, text } = await t.call(admin, 'GET', '/restock/suggestions');
+  assert.equal(status, 200, text);
+  await t.db.query('UPDATE invex.products SET track_expiry = TRUE WHERE id = $1', [t.ids.widget]);
+  for (const lot of ['BIG-1', 'BIG-2']) {
+    await t.db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date) VALUES ($1, $2, $3, $4, '2099-01-31')`, [t.ids.widget, t.ids.storeA, lot, most]);
+  }
+  assert.ok((await t.db.query('SELECT batch_total::float8 AS n FROM invex.vw_batch_drift WHERE product_id = $1', [t.ids.widget])).rows[0].n >= 2 * most);
+  await t.db.query("DELETE FROM invex.product_batches WHERE batch_no LIKE 'BIG-%'");
+});
+
 test('made at the same moment, names and codes still cannot differ in capitals only', async () => {
   const both = async (make) => (await Promise.all(['Dana', 'dana'].map(make))).map((r) => r.status).sort();
   assert.deepEqual(await both((name) => t.call(boss, 'POST', '/users',
     { username: name, full_name: 'Dana', email: `${name.charCodeAt(0)}@example.com`, password: PASSWORD, location_id: t.ids.storeA })), [201, 409]);
   assert.deepEqual(await both((sku) => t.call(admin, 'POST', '/products', { name: sku === 'dana' ? 'Tape' : 'Gauze', category_id, photos: photos(), sku })), [201, 409]);
+});
+
+test('the name of a deleted category is free again, and of a live one it is not', async () => {
+  const add = (name) => t.call(admin, 'POST', '/categories', { name });
+  const first = (await add('Syringes')).body.category.id;
+  await refused(admin, 'POST', '/categories', { name: 'syringes' }, 409);
+  assert.equal((await t.call(admin, 'DELETE', `/categories/${first}`)).status, 200);
+  const second = await add('Syringes');
+  assert.equal(second.status, 201, second.text);
+  assert.notEqual(second.body.category.id, first);
+  const other = (await add('Needles')).body.category.id;
+  await refused(admin, 'PUT', `/categories/${other}`, { name: 'Syringes' }, 409);
 });
 
 test('product codes are one whatever the capitals', async () => {
@@ -213,4 +256,91 @@ test('usernames and emails ignore capitals, at sign-in and when taken', async ()
     assert.equal((await t.call(boss, 'PUT', `/users/${r.body.user.id}`, { username: name, full_name: 'Cara C' })).status, 200);
   }
   assert.equal((await login({ username: 'CARA' })).status, 401);
+});
+
+test('an edit of a supplier, a category, a site or a product changes what was sent and leaves the rest alone', async () => {
+  const site = { name: 'Site C', code: 'SITE-C', city: 'Town' };
+  const product = { name: 'Edited thing', category_id, supplier_id, unit_price: 5, unit_of_measure: 'box', photos: photos() };
+  for (const [token, path, first, one, other] of [
+    [admin, '/suppliers', { name: 'Supplier C', phone: '123', city: 'Town' }, { phone: '456' }, { city: 'City' }],
+    [admin, '/categories', { name: 'Category C', description: 'Old', color: '#112233' }, { description: 'New' }, { color: '#445566' }],
+    [boss, '/locations', site, { open_time: '08:00' }, { close_time: '20:00' }],
+    [admin, '/products', product, { unit_price: 7 }, { maker: 'Maker' }],
+  ]) {
+    const made = await t.call(token, 'POST', path, first);
+    assert.equal(made.status, 201, made.text);
+    const url = `${path}/${made.body.data.id}`;
+    const read = async () => { const { data, supplier, category } = (await t.call(token, 'GET', url)).body; return data ?? supplier ?? category; };
+    const before = await read();
+    for (const change of [one, other]) assert.equal((await t.call(token, 'PUT', url, change)).status, 200, `${url} ${JSON.stringify(change)}`);
+    const now = await read();
+    for (const key of Object.keys(before)) {
+      const sent = { ...one, ...other }[key];
+      if (key !== 'updated_at') assert.deepEqual(typeof sent === 'number' ? Number(now[key]) : now[key], sent ?? before[key], `${url} ${key}`);
+    }
+    if (path !== '/locations' && path !== '/products') await refused(token, 'PUT', url, { name: ' ' });
+  }
+});
+
+test('a list or an object where one value belongs, and a day that does not exist, are refused everywhere', async () => {
+  const one = async (method, url, body) => assert.match((await refused(admin, method, url, body)).body.message, /must be one value|only once|Choose a real/, `${method} ${url} ${JSON.stringify(body)}`);
+  for (const url of ['/products?search=1&search=2', '/products?search[toString]=1', '/records?kind[]=stock_in', '/reports/dashboard?days=1&days=2', '/users?x=1&x=2', '/labels.pdf?ids=1&ids=2']) await one('GET', url);
+  for (const url of ['/orders?date_from=2026-02-30', '/audit-logs?start_date=0000-00-00', '/activity-logs?end_date=2026-13-01', '/transfers?date_to=soon', '/records?from=2027-02-29']) await one('GET', url);
+  for (const odd of [{ toString: 1 }, { a: 1 }, ['a'], [[]], {}]) {
+    await one('POST', '/categories', { name: 'Odd', color: odd });
+    await one('POST', '/users', { username: 'odd', full_name: 'Odd', password: PASSWORD, role: odd });
+    await one('POST', '/products', { ...bodies()['/products'], sku: odd });
+    await one('POST', '/import/products/commit', { rows: [{ name: odd }] });
+    await one('DELETE', '/push/subscribe', { endpoint: odd });
+    await one('POST', '/scan/code', { code: odd, location_id: t.ids.storeA });
+  }
+  await one('POST', '/restock/ordered', { product_id: t.ids.widget, location_id: t.ids.storeA, quantity: 1, expected_date: '2027-02-30' });
+  assert.equal((await t.call(null, 'POST', '/auth/login', { username: { toString: 1 }, password: 'x' })).status, 400);
+  assert.equal((await t.call(admin, 'GET', '/activity-logs?offset=99999999999999999999')).status, 200);
+  let deep = 'x';
+  for (let i = 0; i < 5000; i += 1) deep = { who: deep };
+  await one('POST', '/categories', { name: 'Deep', who: deep });
+});
+
+test('characters no text needs are taken out of what is saved; line breaks stay', async () => {
+  const dirt = '\u0000\u000b\u001d\ufffe\uffff\ud800';
+  const { body } = await t.call(admin, 'POST', '/categories', { name: `Cl${dirt}ean`, description: `one\r\ntwo\t3 ñ 👩‍⚕️${dirt}` });
+  assert.deepEqual([body.data.name, body.data.description], ['Clean', 'one\r\ntwo\t3 ñ 👩‍⚕️']);
+  assert.equal((await t.call(admin, 'GET', `/products?search=WID%00${encodeURIComponent('\ufffe')}GET`)).body.data[0].name, 'WIDGET');
+
+  const id = `dirty-${'x'.repeat(16)}`;
+  const record = { id, kind: 'stock_out', location_id: t.ids.storeA, made_at: new Date().toISOString(), live: true, v: 1,
+    data: { reason: 'other', note: `half${dirt}\nbox`, items: [{ product_id: t.ids.widget, quantity: 1 }], [`o${dirt}dd`]: { toString: 1 } } };
+  const sent = await t.call(staff, 'POST', '/sync', { device_time: new Date().toISOString(), waiting: 0, records: [record] });
+  assert.ok(['saved', 'review'].includes(sent.body.results[0].status), sent.text);
+  const { rows: [row] } = await t.db.query('SELECT notes FROM invex.orders ORDER BY id DESC LIMIT 1');
+  assert.match(row.notes, /half\nbox/);
+});
+
+test('a small body that unpacks to something huge is refused at the limit of its route', async () => {
+  const { gzipSync } = require('node:zlib');
+  const huge = gzipSync(Buffer.alloc(200 * 1024 * 1024, 32));
+  const routes = [['POST', '/auth/login'], ['POST', '/categories'], ['POST', '/sync'], ['POST', '/sync/handover'], ['POST', '/products'], ['PUT', `/products/${t.ids.widget}`],
+    ['POST', '/products/read-photos'], ['PUT', `/products/${t.ids.widget}/barcodes/1/pack-size`], ['POST', '/scan/code'], ['POST', '/scan/photo'], ['POST', '/import/products/commit'], ['POST', '/ask']];
+  const start = process.memoryUsage().rss;
+  for (const [method, url] of routes) {
+    for (const type of ['application/json', 'application/x-www-form-urlencoded']) {
+      const r = await t.call(admin, method, url, huge, { 'Content-Type': type, 'Content-Encoding': 'gzip' });
+      assert.ok(type === 'application/json' ? r.status === 413 : r.status < 500, `${method} ${url} ${type} -> ${r.status}`);
+    }
+  }
+  assert.ok(process.memoryUsage().rss - start < 150 * 1024 * 1024);
+
+  const ExcelJS = require('exceljs');
+  const upload = async (text) => {
+    const book = new ExcelJS.Workbook();
+    book.addWorksheet('Data').addRows([['name', 'unit_of_measure', 'unit_price'], [text, 'pcs', 1]]);
+    const body = new FormData();
+    body.append('file', new Blob([await book.xlsx.writeBuffer()]), 'p.xlsx');
+    const r = await t.page('/api/import/products', { method: 'POST', headers: { Authorization: `Bearer ${admin}` }, body });
+    return [r.status, (await r.json()).message];
+  };
+  assert.deepEqual(await upload('Gauze'), [200, 'Parsed 1 row.']);
+  const [status, message] = await upload('a'.repeat(30_000_000));
+  assert.deepEqual([status, /too large to read/.test(message)], [400, true]);
 });

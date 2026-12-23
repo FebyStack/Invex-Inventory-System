@@ -1,26 +1,44 @@
-const fs = require('fs');
 const Papa = require('papaparse');
+const { rowKeeper, header, checkColumns } = require('./importLimits');
 
 /**
- * Parse a CSV file into an array of objects
- * @param {string} filePath - Path to the CSV file
- * @returns {Promise<Array>} Array of parsed objects
+ * The text of a file and whether it was saved as Windows once did, where one byte is one letter: then it is only a guess which. A
+ * UTF-8 file with a few broken letters stays one: each of those is \ufffd, which no row may have (validateRow).
  */
-const parseCSV = (filePath) => {
-  return new Promise((resolve, reject) => {
-    const fileContent = fs.readFileSync(filePath, 'utf8');
-    Papa.parse(fileContent, {
-      header: true,
-      skipEmptyLines: true,
-      dynamicTyping: true, // Automatically converts numbers/booleans
-      complete: (results) => {
-        resolve(results.data);
-      },
-      error: (error) => {
-        reject(error);
-      },
-    });
-  });
+const decode = (file) => {
+  const mark = file.toString('hex', 0, 2);
+  if (mark === 'fffe') return [new TextDecoder('utf-16le').decode(file)];
+  if (mark === 'feff') return [new TextDecoder('utf-16be').decode(file)];
+  try {
+    return [new TextDecoder('utf-8', { fatal: true }).decode(file)];
+  } catch {
+    const text = new TextDecoder().decode(file);
+    let good = 0;
+    let broken = 0;
+    for (const letter of text) {
+      if (letter === '\ufffd') broken += 1;
+      else if (letter > '\x7f') good += 1;
+    }
+    if (good >= broken) return [text];
+    return [new TextDecoder('windows-1252').decode(file), true];
+  }
+};
+
+/**
+ * Reads a CSV file: { headers, rows: [{ row, cells: { header: text } }], count, older } (rowKeeper, decode). `row` is its number in the
+ * file. Every cell stays the text it is: 00123 is no number here. Cells beyond the last column are together in `__parsed_extra`.
+ */
+const parseCSV = (file) => {
+  const [text, older] = decode(file);
+  const { data: [first = []], meta: { delimiter } } = Papa.parse(text, { preview: 1 });
+  checkColumns(first.length);
+  const { kept, add } = rowKeeper();
+  let row = 1;
+  Papa.parse(text, { header: true, delimiter, transformHeader: header, step: ({ data: { __parsed_extra: extra, ...cells } }) => {
+    row += 1;
+    add(row, extra ? { ...cells, __parsed_extra: extra.join('') } : cells);
+  } });
+  return { headers: first.map(header), older, ...kept };
 };
 
 /**

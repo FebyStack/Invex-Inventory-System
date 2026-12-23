@@ -7,6 +7,13 @@ const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
 const { requireId, optionalId, wholeNumber } = require('../src/utils/input');
 
+/** A transfer names both sites; how much a site has now is only for somebody who may see that site. */
+const forUser = (user, { current_stock_at_source, current_stock_at_destination, ...transfer }) => ({
+  ...transfer,
+  ...(seesSite(user, transfer.from_location_id) && { current_stock_at_source }),
+  ...(seesSite(user, transfer.to_location_id) && { current_stock_at_destination }),
+});
+
 /**
  * GET /api/transfers
  */
@@ -23,7 +30,7 @@ exports.getAllTransfers = async (req, res, next) => {
       date_from,
       date_to,
     });
-    return res.json({ success: true, count: rows.length, data: rows });
+    return res.json({ success: true, count: rows.length, data: rows.map((row) => forUser(req.user, row)) });
   } catch (error) {
     return next(error);
   }
@@ -34,16 +41,11 @@ exports.getAllTransfers = async (req, res, next) => {
  */
 exports.getTransferById = async (req, res, next) => {
   try {
-    const transfer = await transferModel.getTransferById(req.params.id);
+    const transfer = await transferModel.getTransferById(requireId(req.params.id, 'transfer'));
     if (!transfer || !seesSite(req.user, transfer.from_location_id, transfer.to_location_id)) {
       return res.status(404).json({ success: false, message: 'Transfer not found.' });
     }
-    const scope = scopeLocation(req, res);
-    if (!scope) return;
-    if (scope.locationId && ![transfer.from_location_id, transfer.to_location_id].includes(scope.locationId)) {
-      return res.status(404).json({ success: false, message: 'Transfer not found.' });
-    }
-    return res.json({ success: true, data: transfer });
+    return res.json({ success: true, data: forUser(req.user, transfer) });
   } catch (error) {
     return next(error);
   }
@@ -89,7 +91,7 @@ exports.createTransfer = async (req, res, next) => {
       {
         before: async (client) => {
           await stockModel.lockStock(client, [product_id], [from_location_id, to_location_id]);
-          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, from_location_id);
+          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, from_location_id, transferQuantity);
         },
         after: async (client, { p_transfer_id }) => {
           const created = await transferModel.getTransferLog(client, p_transfer_id);

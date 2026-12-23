@@ -57,6 +57,8 @@ async function request(path: string, init: RequestInit): Promise<Response> {
 // 'unavailable': the server could not answer: keep the session and let the caller show the error.
 export type RefreshOutcome = 'ok' | 'ended' | 'expired' | 'unavailable';
 let refreshing: Promise<RefreshOutcome> | null = null;
+/** When this browser synced last, by the server: it remembers that also when the browser cleared its storage. */
+export let lastSyncAt: string | null = null;
 async function doRefresh(): Promise<RefreshOutcome> {
   try {
     const res = await request('/auth/refresh', { method: 'POST', signal: AbortSignal.timeout(15_000) });
@@ -71,6 +73,7 @@ async function doRefresh(): Promise<RefreshOutcome> {
       window.location.reload();
       return 'unavailable';
     }
+    lastSyncAt = data.last_sync_at ?? null;
     setSession(data.token, data.user);
     await keepUser(data.user).catch(() => {}); // without storage the app still works online
     return 'ok';

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
+import { changed } from '@/lib/changed';
 import { can, getUser } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { fmtTime, roleLabel } from '@/lib/format';
@@ -23,6 +24,8 @@ type Site = { id: number; name: string };
 
 const worksAtOneSite = (role: string) => role === 'staff';
 const needsSite = (u: User) => worksAtOneSite(u.role) && u.location_id == null;
+/** Usernames are one short name without @, in one spelling (backend/src/utils/username.js). Older accounts may have another. */
+const oddUsername = (u: User) => /@|\s{2}/.test(u.username) || u.username !== u.username.normalize('NFC').trim();
 const siteCell = (u: User) => !worksAtOneSite(u.role) ? <span className="muted">All sites</span>
   : needsSite(u) ? <StatusBadge tone="warn">No site</StatusBadge>
   : u.location_name;
@@ -39,6 +42,7 @@ export default function UsersPage() {
   const [pinOf, setPinOf] = useState<User | null>(null);
   const users = data?.users;
   const waiting = users?.filter((u) => needsSite(u) && !u.disabled_at).length ?? 0;
+  const odd = users?.filter(oddUsername).length ?? 0;
 
   async function toggle(u: User) {
     await apiJson(`/users/${u.id}`, { method: 'PUT', body: JSON.stringify({ disabled: !u.disabled_at }) });
@@ -65,6 +69,11 @@ export default function UsersPage() {
             {waiting === 1 ? '1 person is' : `${waiting} people are`} waiting for a site.
           </div>
         )}
+        {odd > 0 && (
+          <div role="status" style={{ margin: '0 0 16px', color: 'var(--warning)' }}>
+            {odd === 1 ? '1 username is' : `${odd} usernames are`} written in an older way, with @ or odd spaces. {odd === 1 ? 'It still works' : 'They still work'}. Select Edit to choose a short one, like ana.cruz, and tell the person.
+          </div>
+        )}
         {(users || !error) && (
           <div className="table-container">
             <table className="list-table stack-table">
@@ -77,6 +86,7 @@ export default function UsersPage() {
                       <div><div className="name">{u.full_name}</div><div className="sub">{u.username}</div></div>
                       {u.disabled_at && <StatusBadge tone="neutral">Disabled</StatusBadge>}
                       {u.pin_locked_until && <StatusBadge tone="warn">PIN locked</StatusBadge>}
+                      {oddUsername(u) && <StatusBadge tone="warn">Change username</StatusBadge>}
                     </td>
                     <td className="muted" data-label="Email" style={{ overflowWrap: 'anywhere' }}>{u.email || '—'}</td>
                     <td data-label="Role">{roleLabel(u.role)}</td>
@@ -150,11 +160,18 @@ function PinDialog({ user, onClose, onSaved }: { user: User; onClose: () => void
   );
 }
 
+/** What the server gets for an account, apart from the password. */
+const fieldsOf = (f: { username: string; full_name: string; email: string; role: string; location_id: string }) => ({
+  username: f.username.trim(), full_name: f.full_name.trim(), email: f.email.trim(), role: f.role,
+  ...(worksAtOneSite(f.role) && { location_id: Number(f.location_id) }),
+});
+
 function UserDialog({ user, sites, onClose, onSaved }: { user: User | null; sites: Site[]; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({
+  const [start] = useState({
     username: user?.username ?? '', full_name: user?.full_name ?? '', email: user?.email ?? '', password: '',
     role: user?.role ?? 'staff', location_id: user?.location_id ? String(user.location_id) : '',
   });
+  const [f, setF] = useState(start);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
@@ -164,16 +181,15 @@ function UserDialog({ user, sites, onClose, onSaved }: { user: User | null; site
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (f.password && isWeakPassword(f.password)) return fieldError('u-password', PASSWORD_RULE);
-    setSaving(true); setError('');
     const body = {
-      username: f.username.trim(), full_name: f.full_name.trim(), email: f.email.trim(),
-      ...((canSetRole || !user) && { role: f.role }),
-      ...(oneSite && { location_id: Number(f.location_id) }),
+      ...changed(fieldsOf(f), user && fieldsOf(start)),
       ...(f.password && { password: f.password }), // blank on edit keeps the current password
     };
+    if (!Object.keys(body).length) return onClose();
+    setSaving(true); setError('');
     try {
       await apiJson(user ? `/users/${user.id}` : '/users', { method: user ? 'PUT' : 'POST', body: JSON.stringify(body) });
-      toast(!user ? `Account for ${body.full_name} created` : f.password ? `Password reset. ${body.full_name} is signed out everywhere` : `${body.full_name} saved`);
+      toast(!user ? `Account for ${f.full_name.trim()} created` : f.password ? `Password reset. ${f.full_name.trim()} is signed out everywhere` : `${f.full_name.trim()} saved`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save. Try again.'); }
     finally { setSaving(false); }
@@ -185,7 +201,7 @@ function UserDialog({ user, sites, onClose, onSaved }: { user: User | null; site
         <ErrorText message={error} />
         <div className="form-row">
           <div className="form-group"><label htmlFor="u-name">Full name</label><input id="u-name" className="form-control" value={f.full_name} onChange={(e) => set('full_name')(e.target.value)} required autoFocus={!user} /></div>
-          <div className="form-group"><label htmlFor="u-username">Username</label><input id="u-username" className="form-control" autoCapitalize="none" autoComplete="off" value={f.username} onChange={(e) => set('username')(e.target.value)} required /></div>
+          <div className="form-group"><label htmlFor="u-username">Username</label><input id="u-username" className="form-control" autoCapitalize="none" autoComplete="off" value={f.username} onChange={(e) => set('username')(e.target.value)} required aria-describedby="u-username-hint" /><p className="field-hint" id="u-username-hint">A short name without @, like ana.cruz.</p></div>
         </div>
         <div className="form-group"><label htmlFor="u-email">Email</label><input id="u-email" type="email" className="form-control" autoComplete="off" value={f.email} onChange={(e) => set('email')(e.target.value)} required /></div>
         <PasswordField id="u-password" label={user ? 'New password (leave blank to keep the current one)' : 'Password'} value={f.password} onChange={set('password')}
@@ -194,6 +210,7 @@ function UserDialog({ user, sites, onClose, onSaved }: { user: User | null; site
           {canSetRole && (
             <div className="form-group"><label htmlFor="u-role">Role</label>
               <Select id="u-role" value={f.role} onChange={set('role')} options={['staff', 'admin'].map((r) => ({ value: r, label: roleLabel(r) }))} />
+              {user && worksAtOneSite(user.role) && !oneSite && <p className="field-hint" role="status">They are signed out everywhere.{user.has_pin && ' Their PIN is removed, and they set a new one on their Profile page.'} If another admin chose their password, give them a new one here too.</p>}
             </div>
           )}
           {oneSite && (

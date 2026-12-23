@@ -3,7 +3,7 @@ const { isDate } = require('../../src/utils/input');
 const labelModel = require('../../models/labelModel');
 const restockModel = require('../../models/restockModel');
 const { manilaToday } = require('../askTime');
-const { invalid, readItems, openStock, openLabels, labelError, readCodes, lotsNamed, saveOrder, showDate } = require('./stock');
+const { MAX_QUANTITY, invalid, tooMany, readItems, openStock, openLabels, labelError, readCodes, lotsNamed, saveOrder, showDate } = require('./stock');
 
 const validate = (data) => ({
   items: readItems(data, ({ expiry = null }, item) => {
@@ -23,23 +23,31 @@ function usedLabel(line, live) {
   return { kind: 'label_used', product_id: line.product_id, label_id: line.label.id, quantity: pieces, details: { label_code: line.label_code, received_at, location_name, status } };
 }
 
-/** The lot of this name and date, else an empty one of that name, which takes the date, else one with another date. */
-async function findLot(client, product, name, expiry) {
+/** What a lot is called when its name is taken by one with another date (invex.fn_lot_for in migration 024 does the same). */
+const datedName = (name, expiry) => `${[...name].slice(0, 37).join('')} (${expiry})`;
+
+/** The lot of this name and date, else one of that name that holds pieces with another date. None: addLot makes it. */
+function findLot(product, name, expiry) {
   const same = lotsNamed(product, name);
-  const found = same.find((l) => l.expiry === expiry) || same.find((l) => !l.quantity) || same[0];
-  if (found && !found.quantity && found.expiry !== expiry) {
-    await client.query('UPDATE invex.product_batches SET expiry_date = $2 WHERE id = $1', [found.id, expiry]);
-    found.expiry = expiry;
-  }
-  return found;
+  return [...same, ...lotsNamed(product, datedName(name, expiry))].find((l) => l.expiry === expiry) || same.find((l) => l.quantity);
 }
 
-/** The new lot, empty; saveOrder puts the pieces in. A deleted lot of that name starts again. */
-async function addLot(client, product, locationId, lot, expiry) {
+/** Refuses a lot that is there with another date. `admin`: whoever reads this can change that date. */
+const lotDiffers = (product, lot, admin, extra) => new HttpError(409,
+  `Lot ${lot.lot} of ${product.name} is saved here with ${showDate(lot.expiry)}. Check the date and the lot. If the saved date is wrong, ${
+    admin ? 'change it on the Batches page.' : 'ask an admin to change it.'}`,
+  { code: 'LOT_DATE_DIFFERS', product_id: product.id, lot: lot.lot, expiry: lot.expiry, ...extra });
+
+/** The new lot, empty; saveOrder puts the pieces in. An empty one of that name with another date makes room, a deleted one with this date starts again. */
+async function addLot(client, product, locationId, name, expiry) {
+  await client.query('SELECT invex.fn_lot_make_room($1, $2, $3, $4)', [product.id, locationId, name, expiry]);
+  const old = lotsNamed(product, name);
+  const lot = old[0]?.lot ?? name; // as it was written the first time
+  product.lots = product.lots.filter((l) => !old.includes(l));
   const { rows: [{ id }] } = await client.query(
     `INSERT INTO invex.product_batches (product_id, location_id, batch_no, expiry_date, quantity) VALUES ($1, $2, $3, $4, 0)
      ON CONFLICT (product_id, location_id, batch_no) DO UPDATE
-       SET expiry_date = EXCLUDED.expiry_date, quantity = 0, is_deleted = FALSE, deleted_at = NULL
+       SET quantity = 0, is_deleted = FALSE, deleted_at = NULL
      WHERE product_batches.is_deleted
      RETURNING id`, [product.id, locationId, lot, expiry]);
   const added = { id, lot, expiry, quantity: 0 };
@@ -47,14 +55,15 @@ async function addLot(client, product, locationId, lot, expiry) {
   return added;
 }
 
-async function apply(client, { user, record, mode, now }) {
+async function apply(client, { user, record, mode, now, approver }) {
   const { items } = record.data;
   const live = mode === 'live';
-  const today = manilaToday(live ? now : record.made_at);
+  const today = manilaToday(now); // when it arrives, whatever time the record gives
   const stock = await openStock(client, record.location_id, items, mode);
   await openLabels(client, items);
-  const reviews = await readCodes(client, items, stock, live);
+  const reviews = await readCodes(client, items, stock, live, user);
 
+  let total = items.reduce((sum, line) => sum + line.quantity, 0);
   for (const line of items) {
     const { label } = line;
     if (label && label.status !== 'printed') {
@@ -64,26 +73,28 @@ async function apply(client, { user, record, mode, now }) {
     if (label) {
       Object.assign(line, { quantity: label.pieces, lot: label.lot || line.lot, expiry: label.expiry || line.expiry });
       Object.assign(label, { status: 'in_stock', received_at: record.made_at });
+      total += label.pieces;
+      if (total > MAX_QUANTITY) throw tooMany(line.item);
     }
     const { product_id, expiry, quantity, item } = line;
     const product = stock.get(product_id);
     const no = (code, message, extra) => new HttpError(409, message, { code, item, product_id, ...extra });
     product.taken += quantity;
-    if (!expiry && product.track_expiry) throw no('EXPIRY_REQUIRED', `Enter the expiry date of ${product.name}.`);
-    if (!expiry) continue; // not tracked: the pieces are in no lot
+    // A record from before the product tracked lots has no date: when an admin applies it, the pieces wait for one in a lot without.
+    if (!expiry && product.track_expiry && (live || !approver)) throw no('EXPIRY_REQUIRED', `Enter the expiry date of ${product.name}.`);
+    if (!expiry && !product.track_expiry) continue; // not tracked: the pieces are in no lot
 
-    const expired = expiry < today;
+    const expired = !!expiry && expiry < today;
     if (expired && live) throw no('EXPIRED_LOT', `${product.name}: ${showDate(expiry)} is in the past. Check the date.`, { lot: line.lot, expiry });
 
-    let name = line.lot || `EXP ${expiry}`;
-    let lot = await findLot(client, product, name, expiry);
-    if (lot && lot.expiry !== expiry) {
-      const differs = no('LOT_DATE_DIFFERS', `Lot ${lot.lot} of ${product.name} is saved here with ${showDate(lot.expiry)}. Check the date and the lot.`,
-        { lot: lot.lot, expiry: lot.expiry });
+    let name = line.lot || (expiry ? `EXP ${expiry}` : 'No date');
+    let lot = findLot(product, name, expiry);
+    if (lot && expiry && lot.expiry !== expiry) {
+      const differs = lotDiffers(product, lot, approver, { item });
       if (live) throw differs;
-      const details = { asked_lot: name, saved_lot: `${name.slice(0, 37).toWellFormed()} (${expiry})`, expiry, saved_expiry: lot.expiry };
+      const details = { asked_lot: name, saved_lot: datedName(name, expiry), expiry, saved_expiry: lot.expiry };
       name = details.saved_lot;
-      lot = await findLot(client, product, name, expiry);
+      lot = findLot(product, name, expiry);
       if (lot && lot.expiry !== expiry) throw differs;
       reviews.push({ kind: 'lot_changed', product_id, quantity, details });
     }
@@ -112,4 +123,4 @@ async function apply(client, { user, record, mode, now }) {
   };
 }
 
-module.exports = { capability: 'stock.move', validate, apply, isDate };
+module.exports = { capability: 'stock.move', validate, apply, findLot, addLot, lotDiffers };

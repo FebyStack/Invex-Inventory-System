@@ -1,5 +1,4 @@
-// Where a waiting list may be kept: not in a browser on an iPhone or iPad, only in the app on its Home Screen. What such
-// a browser sends without an answer keeps its id.
+// Where a waiting list may be kept: not in a browser on an iPhone or iPad, only in the app on its Home Screen.
 // Node strips the types of the app's own file. Run: pnpm test
 const { test, before } = require('node:test');
 const assert = require('node:assert/strict');

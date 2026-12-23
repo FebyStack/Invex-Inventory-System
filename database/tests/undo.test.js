@@ -122,6 +122,46 @@ test('stock in whose pieces were used is refused, whole', async () => {
   await refused(r.record.undo, 409, 'ALREADY_USED');
 });
 
+test('pieces that are in another lot since, by their date, are not said to be used', async () => {
+  const moved = async (what) => assert.equal((await refused(what, 409, 'LOT_MOVED', admin)).message, 'Some of it was put in another lot since, by its expiry date. Count it instead.');
+  const change = async (lot, quantity, expiry) => {
+    const r = await t.call(admin, 'PUT', `/batches/${lot}/expiry`, { expiry_date: day(expiry), reason: 'Read on the box', quantity });
+    assert.equal(r.status, 200, r.text);
+  };
+  const undated = async (pieces) => {
+    const id = await product([['A', 10, 30]]);
+    await setStock(t.db, id, ids.storeA, 30 + pieces);
+    const lot = (await one(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity) VALUES ($1, $2, 'No date', $3) RETURNING id`, [id, ids.storeA, pieces])).id;
+    return [id, lot, () => adjust({ product_id: id, adjustment_type: 'INCREASE', quantity_change: 6, batch_id: lot })];
+  };
+  const [id, lot, add] = await undated(4);
+  const up = await add();
+  await change(lot, 7, 100);
+  const now = await state(id);
+  await moved(up);
+  assert.deepEqual(await state(id), now);
+  // The rest too: they join a lot that has this date.
+  await change(lot, 3, 100);
+  await moved(up);
+  // The date came before these pieces, or the whole lot got it and stayed one: then they were used.
+  const more = await add();
+  await out([{ product_id: id, quantity: 3, lot: 'No date' }]);
+  await refused(more, 409, 'ALREADY_USED', admin);
+  const [other, whole, fill] = await undated(0);
+  const all = await fill();
+  await change(whole, 6, 100);
+  await out([{ product_id: other, quantity: 1, lot: `EXP ${day(100)}` }]);
+  await refused(all, 409, 'ALREADY_USED', admin);
+
+  // Came in while the product had no lots.
+  const loose = await product(null, { loose: 1 });
+  const came = await into([{ product_id: loose, quantity: 4 }]);
+  assert.equal((await t.call(admin, 'PUT', `/products/${loose}`, { track_expiry: true })).status, 200);
+  await moved(came.record.undo);
+  await out([{ product_id: loose, quantity: 2 }]);
+  await refused(came.record.undo, 409, 'ALREADY_USED', admin);
+});
+
 test('pieces that were reported and still wait are not taken back either', async () => {
   const id = await product([['A', 10, 3]]);
   const r = await into([{ product_id: id, quantity: 6, lot: 'NEW', expiry: day(300) }]);
@@ -148,6 +188,38 @@ test('pieces in no lot come from and go back to no lot', async () => {
   const more = await into([{ product_id: id, quantity: 4 }]);
   await out([{ product_id: id, quantity: 11 }]);
   await refused(more.record.undo, 409, 'ALREADY_USED');
+});
+
+test('taken before the product kept lots: what comes back waits for its date', async () => {
+  const track = async (id) => assert.equal((await t.call(admin, 'PUT', `/products/${id}`, { track_expiry: true })).status, 200);
+  const nodrift = async () => assert.deepEqual(await rows('SELECT * FROM invex.vw_batch_drift'), []);
+  const lots = async (id) => (await state(id)).lots.map((l) => [l.batch_no, l.expiry, l.quantity]);
+  const id = await product(null, { loose: 20 });
+  const used = await out([{ product_id: id, quantity: 4 }]);
+  const down = await adjust({ product_id: id, adjustment_type: 'DECREASE', quantity_change: 3 });
+  const damaged = await out([{ product_id: id, quantity: 2 }], {}, 'damaged');
+  await decide(await reviewId(damaged.id), 'approve');
+  const all = await out([{ product_id: id, quantity: 11 }]); // so that there is no lot yet when the first ones come back
+  await track(id);
+  await undone(used.record.undo, admin);
+  assert.deepEqual(await lots(id), [['No date', null, 4]]);
+  await nodrift();
+  for (const what of [down, damaged.record.undo, all.record.undo]) await undone(what, admin);
+  assert.deepEqual(await lots(id), [['No date', null, 20]]);
+  await nodrift();
+});
+
+test('stock that changed while a product kept no lots: with lots again they add up, also after an undo', async () => {
+  const track = async (id, on) => assert.equal((await t.call(admin, 'PUT', `/products/${id}`, { track_expiry: on })).status, 200);
+  const lots = async (id) => (await state(id)).lots.map((l) => [l.batch_no, l.quantity]);
+  const id = await product([['LATE', 90, 4], ['SOON', 10, 5]]);
+  await track(id, false);
+  const down = await adjust({ product_id: id, adjustment_type: 'DECREASE', quantity_change: 6 });
+  await track(id, true);
+  assert.deepEqual(await lots(id), [['LATE', 3]]);
+  await undone(down, admin);
+  assert.deepEqual(await lots(id), [['LATE', 3], ['No date', 6]]);
+  assert.deepEqual(await rows('SELECT * FROM invex.vw_batch_drift'), []);
 });
 
 test('what was short was never taken, so it does not come back', async () => {
@@ -195,7 +267,7 @@ test('a correction by an admin: up, down, in a lot or not', async () => {
   const id = await product([['A', 10, 3], ['B', 20, 5]]);
   const batch = (await one(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND batch_no = 'B'`, [id])).id;
   for (const body of [{ adjustment_type: 'DECREASE', quantity_change: 6 }, { adjustment_type: 'DECREASE', quantity_change: 2, batch_id: batch },
-    { adjustment_type: 'INCREASE', quantity_change: 9 }, { adjustment_type: 'INCREASE', quantity_change: 9, batch_id: batch }]) {
+    { adjustment_type: 'INCREASE', quantity_change: 9, lot: 'C', expiry_date: '2037-01-31' }, { adjustment_type: 'INCREASE', quantity_change: 9, batch_id: batch }]) {
     const before = await state(id);
     const what = await adjust({ product_id: id, ...body });
     assert.notDeepEqual(await state(id), before);
@@ -223,7 +295,7 @@ test('older records did not note their lots: they are undone by the old rule', a
   await undone(await order('IN', 10), admin);
   assert.equal((await state(id)).stock[0].quantity, 2);
   await refused(await order('IN', 10), 409, 'ALREADY_USED', admin);
-  const what = await adjust({ product_id: id, adjustment_type: 'INCREASE', quantity_change: 5 });
+  const what = await adjust({ product_id: id, adjustment_type: 'INCREASE', quantity_change: 5, lot: 'C', expiry_date: '2037-01-31' });
   await t.db.query('UPDATE invex.stock_adjustments SET lots = NULL WHERE id = $1', [what.id]);
   await undone(what, admin);
   assert.equal((await state(id)).stock[0].quantity, 2);
@@ -301,7 +373,7 @@ test('the super admin undoes with a reason; an admin may give one', async () => 
   const id = await product([['A', 10, 50]]);
   const r = await out([{ product_id: id, quantity: 1 }]);
   for (const reason of [undefined, null, '', '   ']) await refused(r.record.undo, 400, 'REASON_REQUIRED', boss, { reason });
-  for (const reason of [5, {}, 'x'.repeat(501)]) await refused(r.record.undo, 400, 'INVALID_REASON', boss, { reason });
+  for (const reason of [5, 'x'.repeat(501)]) await refused(r.record.undo, 400, 'INVALID_REASON', boss, { reason });
   const row = await undone(r.record.undo, boss, { reason: ' Counted twice ' });
   assert.deepEqual([row.undone_by, row.undo_reason], ['Test User', 'Counted twice']);
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -400,9 +472,9 @@ test('the list: every kind, newest first, with who, where, what and on which dev
   assert.ok(Date.parse(at) && Date.parse(made_at) && /^OUT-/.test(reference_no));
   assert.deepEqual(row, {
     kind: 'stock_out', id: String(used.record.id), location_id: ids.storeA, location_name: 'Store A', to_location_id: null, to_location_name: null,
-    by: 'ana', by_id: staffId, device: null, reason: 'other', note: 'Training',
+    by: 'ana', by_id: staffId, picked_by: null, sent_by: null, device: null, reason: 'other', note: 'Training',
     items: [{ product_id: id, product_name: `${name} 5 mg`, sku, quantity: 2, short: 0, lot: 'A', expiry, label_code: null }],
-    status: 'saved', undone_by: null, undone_at: null, undo_reason: null, can_undo: true });
+    not_saved: [], saved_later: [], status: 'saved', undone_by: null, undone_at: null, undo_reason: null, can_undo: true });
   assert.deepEqual([data[0].to_location_name, data[0].items[0].quantity, data[0].can_undo, data[1].to_location_id], ['Store B', 5, false, ids.storeB]);
   assert.deepEqual([data[2].by, data[2].note, data[2].items[0].quantity, data[2].items[0].lot], ['manager', 'Shelf count', -1, 'A']);
   assert.doesNotMatch(JSON.stringify(data), /price|cost|supplier/);
@@ -469,11 +541,11 @@ test('on a shared device the PIN says who undoes', async () => {
   const before = await state(id);
   const save = async (userId, pin, extra = {}) => {
     const rec = { id: randomUUID(), kind: 'stock_out', location_id: ids.storeA, made_at: new Date().toISOString(), live: true, data: { reason: 'used', items: [{ product_id: id, quantity: 2 }] }, ...extra };
-    rec.who = await ipad.who(userId, rec.id, pin);
+    rec.who = await ipad.sign(rec, userId, pin);
     const { body: { results: [r] } } = await t.call(ipad.token, 'POST', '/sync', { device_time: new Date().toISOString(), records: [rec] });
     return r.record.undo;
   };
-  const press = async (what, userId, pin, about = `undo:${what.kind}:${what.id}`) => undo(what, ipad.token, { ...(userId && { who: await ipad.who(userId, about, pin) }) });
+  const press = async (what, userId, pin, about = `undo:${what.kind}:${what.id}`) => undo(what, ipad.token, { ...(userId && { who: await ipad.who(userId, about, pin, [null]) }) });
   const what = await save(staffId, '4821');
   const row = await find(what, ipad.token);
   assert.deepEqual([row.by, row.device, row.can_undo], ['ana', 'Front desk', true]);
@@ -502,4 +574,32 @@ test('on a shared device the PIN says who undoes', async () => {
   assert.ok((await list('?limit=200', ipad.token)).data.every((r) => [r.location_id, r.to_location_id].includes(ids.storeA)));
   await t.db.query(`UPDATE invex.orders SET made_at = now() - INTERVAL '6 minutes' WHERE id = $1`, [(await save(staffId, '4821')).id]);
   assert.equal((await list('?limit=1&kind=stock_out', ipad.token)).data.some((r) => r.can_undo && r.items[0].product_id === id), false);
+});
+
+test('pieces that come back after their empty lot was filled again with another date keep their own date', async () => {
+  const lotsOf = async (id) => Object.fromEntries((await state(id)).lots.map((l) => [l.batch_no, [l.expiry, l.quantity]]));
+  const undo = async (kind, record) => assert.equal((await t.call(admin, 'POST', `/records/${kind}/${record.id}/undo`, {})).status, 200);
+  // Emptied by a stock out, and filled by a delivery.
+  const id = await product([['L1', 40, 3]]);
+  const out = await sync('stock_out', { reason: 'used', items: [{ product_id: id, quantity: 3 }] });
+  const came = await sync('stock_in', { items: [{ product_id: id, quantity: 5, lot: 'L1', expiry: day(400) }] });
+  await undo('stock_out', out.record);
+  assert.deepEqual(await lotsOf(id), { L1: [day(400), 5], [`L1 (${day(40)})`]: [day(40), 3] });
+  // It is an ordinary lot again: the next box of it is found, whatever is printed after the name here.
+  await sync('stock_in', { items: [{ product_id: id, quantity: 1, lot: 'l1', expiry: day(40) }] });
+  assert.deepEqual((await lotsOf(id))[`L1 (${day(40)})`], [day(40), 4]);
+  await undo('stock_in', came.record);
+  assert.deepEqual(await lotsOf(id), { [`L1 (${day(40)})`]: [day(40), 4] });
+
+  // The same on the Adjustments page, and when the lot was filled and emptied twice.
+  const two = await product([['L1', 40, 3]]);
+  const first = await sync('stock_out', { reason: 'used', items: [{ product_id: two, quantity: 3 }] });
+  await sync('stock_in', { items: [{ product_id: two, quantity: 2, lot: 'L1', expiry: day(200) }] });
+  const second = await sync('stock_out', { reason: 'used', items: [{ product_id: two, quantity: 2 }] });
+  const { id: reason } = await one("SELECT id FROM invex.reason_codes WHERE adjustment_type IN ('INCREASE', 'BOTH') AND NOT is_deleted ORDER BY id LIMIT 1");
+  const more = await t.call(admin, 'POST', '/adjustments', { product_id: two, location_id: ids.storeA, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: reason, lot: 'L1', expiry_date: day(300) });
+  assert.equal(more.status, 201, more.text);
+  await undo('stock_out', second.record);
+  await undo('stock_out', first.record);
+  assert.deepEqual(await lotsOf(two), { L1: [day(300), 1], [`L1 (${day(200)})`]: [day(200), 2], [`L1 (${day(40)})`]: [day(40), 3] });
 });

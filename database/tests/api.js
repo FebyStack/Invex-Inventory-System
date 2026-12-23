@@ -17,7 +17,7 @@ if (pool.options.host !== DB.host || pool.options.database !== DB.database) {
   throw new Error(`Backend pool points at ${pool.options.host}/${pool.options.database}, not the test database.`);
 }
 
-/** Rebuilds and seeds the database and starts the app: { db, ids, port, call, raw, page, openSocket, stop }. */
+/** Rebuilds and seeds the database and starts the app: { db, ids, port, call, raw, page, openSocket, during, stop }. */
 async function start() {
   rebuild();
   const db = await connect();

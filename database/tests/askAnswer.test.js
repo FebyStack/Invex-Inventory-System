@@ -65,7 +65,7 @@ const SCREENSHOT = [
   low('Hotdog', 'Cafeteria', 6, 10), low('Phone', 'Laboratory 1', 2, 5), low('Samsung', 'Laboratory 4', 14, 15),
 ];
 
-test('low stock: Febriel\'s screenshot, 9 rows across 4 locations', () => both(
+test('low stock: 9 rows across 4 locations', () => both(
   { tool: 'low_stock', args: {}, rows: SCREENSHOT },
   '9 ka produkto ubos na sa low level sa 4 ka site. Pinakaubos ang Acer Laptop sa Cafeteria ug Mouse Pad sa Cafeteria, wala nay nabilin. Order na bay.',
   '9 products are below low level across 4 sites. Lowest: Acer Laptop at Cafeteria and Mouse Pad at Cafeteria, with none left. Order na bay.'));
@@ -276,6 +276,15 @@ test('run out: one product at one location, with the reorder for the horizon', (
   both({ tool: 'run_out', args: { product: 'hotdog', horizon: 30 }, rows: [fc('Hotdog', 'Cafeteria', 0, 5, 0, '2026-12-07', 150)] },
     'Mahurot ang Hotdog sa Cafeteria karon: 0 pa ang nabilin, mga 5 ang magamit kada adlaw. Order og 150 para sa 30 ka adlaw.',
     'Hotdog at Cafeteria runs out today: 0 on hand, about 5 used a day. Reorder 150 to cover 30 days.');
+});
+
+test('run out: expired pieces are not on hand, and are named apart', () => {
+  both({ tool: 'run_out', args: { product: 'hotdog', horizon: 30 }, rows: [{ ...fc('Hotdog', 'Cafeteria', 102, 1, 12, '2026-12-19', 18), expired: 90 }] },
+    'Mahurot ang Hotdog sa Cafeteria sulod sa 12 ka adlaw (Dec 19): 12 pa ang nabilin, mga 1 ang magamit kada adlaw. Order og 18 para sa 30 ka adlaw. Wala maapil ang 90 nga expired na.',
+    'Hotdog at Cafeteria runs out in 12 days (Dec 19): 12 on hand, about 1 used a day. Reorder 18 to cover 30 days. 90 expired pieces are not counted.');
+  both({ tool: 'run_out', args: { product: 'hotdog', horizon: 7 }, rows: [{ ...fc('Hotdog', 'A', 51, 1, 50, '2027-01-26', 0), expired: 1 }, fc('Hotdog', 'B', 90, 1, 90, '2027-03-07', 0)] },
+    'Pinakauna mahurot ang Hotdog sa A, sulod sa 50 ka adlaw (Jan 26). Igo pa sa tanang site para sa 7 ka adlaw. Wala maapil ang 1 nga expired na.',
+    'Hotdog runs out first at A, in 50 days (Jan 26). Enough at every site for the next 7 days. 1 expired piece is not counted.');
 });
 
 test('run out: one product at several locations leads with the soonest and sums the reorder', () => both(

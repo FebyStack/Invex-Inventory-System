@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
+import { changed } from '@/lib/changed';
 import { useLoad } from '@/lib/useLoad';
 import { can } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -140,7 +141,8 @@ export default function CategoriesPage() {
 function CategoryDialog({ cat, onClose, onSaved }: { cat: Category | null; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(cat?.name ?? '');
   const [description, setDescription] = useState(cat?.description ?? '');
-  const [color, setColor] = useState(() => (cat ? colorFor(cat) : PALETTE[Math.floor(Math.random() * PALETTE.length)]));
+  const [startColor] = useState(() => (cat ? colorFor(cat) : PALETTE[Math.floor(Math.random() * PALETTE.length)]));
+  const [color, setColor] = useState(startColor);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -148,9 +150,11 @@ function CategoryDialog({ cat, onClose, onSaved }: { cat: Category | null; onClo
     e.preventDefault();
     const payload = { name: name.trim(), description: description.trim() || null, color };
     if (!payload.name) return fieldError('cat-name', 'Enter a category name.');
+    const body = changed(payload, cat && { name: cat.name, description: cat.description || null, color: startColor });
+    if (!Object.keys(body).length) return onClose();
     setSaving(true); setError('');
     try {
-      await apiJson(cat ? `/categories/${cat.id}` : '/categories', { method: cat ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      await apiJson(cat ? `/categories/${cat.id}` : '/categories', { method: cat ? 'PUT' : 'POST', body: JSON.stringify(body) });
       toast(`Category “${payload.name}” ${cat ? 'updated' : 'added'}`);
       onSaved();
     } catch (err: any) { setError(err.message || 'Could not save category.'); setSaving(false); }

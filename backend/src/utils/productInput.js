@@ -82,11 +82,12 @@ function readBarcodes(list) {
     if (size != null && !(Number.isInteger(size) && size >= 1 && size <= MAX_PACK)) {
       throw refuse(`How many are inside barcode ${item + 1} must be a whole number from 1 to ${MAX_PACK}.`, item);
     }
+    if (sent.shared != null && typeof sent.shared !== 'boolean') throw refuse(`Whether barcode ${item + 1} is shared must be true or false.`, item);
     const before = byCode.get(code);
     if (size != null && before?.pack_size != null && before.pack_size !== size) {
       throw refuse(`Barcode ${item + 1} is in the list twice, with two different amounts inside.`, item);
     }
-    byCode.set(code, { code, pack_size: size ?? before?.pack_size ?? size, item: before?.item ?? item });
+    byCode.set(code, { code, pack_size: size ?? before?.pack_size ?? size, shared: sent.shared || before?.shared || false, item: before?.item ?? item });
   });
   return [...byCode.values()];
 }

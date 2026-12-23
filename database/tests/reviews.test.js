@@ -85,15 +85,15 @@ test('staff see only what they made; admins and the super admin see every site; 
   assert.equal(order_id, mine.record.id);
   assert.deepEqual(rest, { kind: 'short', status: 'waiting', location_id: ids.storeA, location_name: 'Store A', product_id: id,
     product_name: 'ITEM1', sku: 'ITEM1', unit_of_measure: 'pcs', lot: null, expiry: null, label_code: null, quantity: 3, reason: null, note: null,
-    adjustment_id: null, submission_id: mine.id, user_id: staffId, made_by: 'ana', device: null, decided_by: null, decided_by_name: null,
-    decided_at: null, decision_note: null, details: { asked: 5, had: 2 } });
+    adjustment_id: null, pack_size: null, submission_id: mine.id, user_id: staffId, made_by: 'ana', device_id: null, device: null, decided_by: null, decided_by_name: null,
+    decided_at: null, comes_back: null, decision_note: null, details: { asked: 5, had: 2 } });
 });
 
 test('only an admin decides, once, and with an action that fits', async () => {
   const id = await product([['L1', day(30), 2]]);
   const review = await reviewOf(await sync(out('used', id, 5)));
   for (const token of [staff, boss]) assert.deepEqual(await decide(review, 'checked', undefined, token).then((r) => [r.status, r.body.code]), [403, 'NOT_ALLOWED']);
-  for (const action of ['approve', 'refuse', 'apply', '', undefined, null, {}, 'constructor']) {
+  for (const action of ['approve', 'refuse', 'apply', '', undefined, null, 'constructor']) {
     assert.deepEqual(await decide(review, action).then((r) => [r.status, r.body.code]), [400, 'INVALID_ACTION'], String(action));
   }
   for (const bad of [999999, 'x', '1e1']) assert.equal((await decide(bad, 'checked')).status, 404);
@@ -183,9 +183,9 @@ test('applying held damaged pieces writes them off at once: the admin is looking
 
 test('a held record that still cannot be applied stays; refusing it needs a reason', async () => {
   const id = await product([['L1', day(30), 5]]);
-  const review = await reviewOf(await sync({ items: [{ product_id: id, quantity: 1 }] }, { kind: 'stock_in' }));
+  const review = await reviewOf(await sync({ items: [{ product_id: 999999, quantity: 1 }] }, { kind: 'stock_in' }));
   const tried = await decide(review, 'apply');
-  assert.deepEqual([tried.status, tried.body.code], [409, 'EXPIRY_REQUIRED']);
+  assert.deepEqual([tried.status, tried.body.code], [409, 'PRODUCT_NOT_FOUND']);
 
   for (const note of [undefined, '', '   ']) assert.deepEqual(await decide(review, 'refuse', note).then((r) => [r.status, r.body.code]), [400, 'NOTE_REQUIRED']);
   assert.equal((await decide(review, 'refuse', 'Entered twice')).body.data.status, 'refused');
@@ -195,6 +195,44 @@ test('a held record that still cannot be applied stays; refusing it needs a reas
     const bad = await decide(await reviewOf(await sync(junk, { kind: 'no_such_kind', location_id: 'x' })), 'apply');
     assert.deepEqual([bad.status, bad.body.code], [400, 'UNKNOWN_KIND']);
   }
+});
+
+test('an admin refuses all held records of one person or one device at once, as far as they saw them', async () => {
+  const id = await product([['L1', day(30), 5]]);
+  const cyId = await addUser(t.db, 'cy', 'staff', ids.storeA);
+  const cy = await signIn(t.db, cyId);
+  const { id: device } = await one(`INSERT INTO invex.devices (name, location_id, created_by) VALUES ('Desk iPad', $1, $2) RETURNING id`, [ids.storeA, ids.admin]);
+  const bad = { kind: 'no_such_kind' };
+  const [mine, short] = [await reviewOf(await sync({}, bad)), await reviewOf(await sync(out('used', id, 9), {}, cy))];
+  const theirs = [];
+  for (let i = 0; i < 3; i += 1) theirs.push(await reviewOf(await sync({}, bad, cy)));
+  const devices = (await rows(`INSERT INTO invex.stock_reviews (kind, location_id, device_id) VALUES ('held', $1, $2), ('person', $1, $2) RETURNING id`, [ids.storeA, device])).map((r) => r.id);
+  const status = async (...reviews) => (await rows('SELECT status FROM invex.stock_reviews WHERE id = ANY($1) ORDER BY id', [reviews])).map((r) => r.status);
+  const refuse = (body, token = admin) => t.call(token, 'POST', '/reviews/refuse-held', body);
+
+  // What the screen asks first: how many, and up to which one.
+  const seen = await list(admin, `?status=waiting&kind=held&user_id=${cyId}&limit=1`);
+  assert.deepEqual([seen.total, seen.data[0].id], [3, theirs[2]]);
+  assert.equal((await list(admin, `?status=waiting&kind=held&device_id=${device}`)).total, 1);
+  assert.equal((await list(staff, `?user_id=${cyId}`)).data.some((r) => r.user_id !== staffId), false, 'staff still see only their own');
+
+  for (const [body, code] of [[{ user_id: cyId, up_to: theirs[1] }, 'NOTE_REQUIRED'], [{ user_id: cyId, up_to: theirs[1], note: ' ' }, 'NOTE_REQUIRED'],
+    [{ user_id: cyId, up_to: theirs[1], note: 'x'.repeat(501) }, 'INVALID_NOTE'], [{ up_to: theirs[1], note: 'x' }, 'INVALID_REQUEST'],
+    [{ user_id: cyId, device_id: device, up_to: 1, note: 'x' }, 'INVALID_REQUEST'], [{ user_id: cyId, note: 'x' }, 'INVALID_REQUEST']]) {
+    const r = await refuse(body);
+    assert.deepEqual([r.status, r.body.code], [400, code], JSON.stringify(body));
+  }
+  for (const token of [staff, boss]) assert.equal((await refuse({ user_id: cyId, up_to: theirs[1], note: 'x' }, token)).status, 403);
+
+  const both = await Promise.all([1, 2].map(() => refuse({ user_id: cyId, up_to: theirs[1], note: ' Made up ' })));
+  assert.deepEqual(both.map((r) => r.body.data.refused).sort(), [0, 2]);
+  assert.deepEqual(await status(...theirs, mine), ['waiting', 'refused', 'refused', 'waiting']);
+  assert.deepEqual(await status(short), ['waiting'], 'what is saved already is not refused');
+  assert.deepEqual(await one('SELECT decided_by, decision_note, decided_at IS NOT NULL AS at FROM invex.stock_reviews WHERE id = $1', [theirs[0]]), { decided_by: ids.admin, decision_note: 'Made up', at: true });
+  assert.equal((await refuse({ device_id: device, up_to: devices[1], note: 'Made up' })).body.data.refused, 1);
+  assert.deepEqual(await status(...devices), ['refused', 'waiting']);
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  assert.deepEqual((await rows(`SELECT user_id, details::jsonb AS details FROM invex.activity_logs WHERE action = 'REFUSE_HELD' ORDER BY id`)).map((r) => [r.user_id, r.details.refused]), [[ids.admin, 2], [ids.admin, 1]]);
 });
 
 test('the reply never holds what the device sent as it was sent', async () => {

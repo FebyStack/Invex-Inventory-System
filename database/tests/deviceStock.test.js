@@ -6,11 +6,12 @@ const assert = require('node:assert/strict');
 let applyRecords;
 let pickLots;
 let restockList;
+let openOrders;
 let fromOlder;
-before(async () => { ({ applyRecords, pickLots, restockList, fromOlder } = await import('../../frontend/src/lib/offline/stock.ts')); });
+before(async () => { ({ applyRecords, pickLots, restockList, openOrders, fromOlder } = await import('../../frontend/src/lib/offline/stock.ts')); });
 
 const P = (over = {}) => ({ id: 1, name: 'X', sku: 'X', unit_of_measure: null, track_expiry: true, low_level: 0, fill_level: 0, on_hand: 20, lots: [{ id: 1, lot: 'OLD', expiry: '2020-01-01', quantity: 6 }, { id: 2, lot: 'A', expiry: '2090-01-01', quantity: 5 }, { id: 3, lot: 'B', expiry: '2091-01-01', quantity: 5 }], ...over }); // 4 in no lot
-const rec = (kind, data) => ({ id: 'x', kind, location_id: 1, made_at: '', v: 1, data });
+const rec = (kind, data) => ({ id: 'x', kind, location_id: 1, made_at: '2026-06-01T00:00:00Z', v: 1, data });
 const S = (p, over = {}) => ({ site: { id: 1, name: 'Site A' }, products: [p], restock_orders: [], labels: [], ...over });
 const run = (p, ...r) => { const [x] = applyRecords(S(p), r, false).products; return [x.on_hand, x.lots.map((l) => `${l.lot}:${l.quantity}`).join(' ')]; };
 test('first to expire, never expired', () => assert.deepEqual(run(P(), rec('stock_out', { reason: 'used', items: [{ product_id: 1, quantity: 7 }] })), [13, 'OLD:6 B:3']));
@@ -20,6 +21,13 @@ test('chosen lot first', () => assert.deepEqual(run(P(), rec('stock_out', { reas
 test('staff write-off waits, admin write-off moves', () => { const r = rec('stock_out', { reason: 'expired', items: [{ product_id: 1, quantity: 2 }] }); assert.equal(run(P(), r)[0], 20); assert.equal(applyRecords(S(P()), [r], true).products[0].lots[0].quantity, 4); });
 test('damaged takes any lot; untracked takes old last', () => { assert.equal(pickLots(P(), 1, 'damaged')[0].lot.lot, 'OLD'); assert.equal(pickLots(P({ track_expiry: false }), 1, 'used')[0].lot.lot, 'A'); assert.equal(pickLots(P({ track_expiry: false }), 11, 'used')[2].lot.lot, 'OLD'); });
 test('stock in names', () => { assert.deepEqual(run(P({ lots: [], on_hand: 0 }), rec('stock_in', { items: [{ product_id: 1, quantity: 2, expiry: '2090-02-02' }, { product_id: 1, quantity: 3, expiry: '2090-02-02', lot: 'lx' }, { product_id: 1, quantity: 1, expiry: '2090-03-03', lot: 'LX' }] })), [6, 'EXP 2090-02-02:2 lx:3 LX (2090-03-03):1']); });
+test('a lot that is used up takes the date of what comes in', () => {
+  const [p] = applyRecords(S(P({ lots: [{ id: 2, lot: 'A', expiry: '2090-01-01', quantity: 5 }], on_hand: 5 })), [rec('stock_out', { reason: 'used', items: [{ product_id: 1, quantity: 5 }] }), rec('stock_in', { items: [{ product_id: 1, quantity: 2, lot: 'a', expiry: '2091-02-02' }] })], false).products;
+  assert.deepEqual(p.lots, [{ id: 2, lot: 'A', expiry: '2091-02-02', quantity: 2 }]);
+  // A lot that already has its date in its name is found by the name on the box.
+  const two = [{ id: 2, lot: 'A', expiry: '2090-01-01', quantity: 5 }, { id: 3, lot: 'A (2091-02-02)', expiry: '2091-02-02', quantity: 1 }];
+  assert.deepEqual(run(P({ lots: two, on_hand: 6 }), rec('stock_in', { items: [{ product_id: 1, quantity: 2, lot: 'A', expiry: '2091-02-02' }] })), [8, 'A:5 A (2091-02-02):3']);
+});
 test('unknown kind or shape changes nothing', () => { const p = S(P()); assert.equal(applyRecords(p, [rec('count', { odd: 1 }), rec('stock_out', null)], true), p); });
 
 // ---- Labels ----
@@ -53,7 +61,8 @@ test('a label the device does not know, or of another product, changes nothing',
 
 // ---- The restock list ----
 const low = (over = {}) => P({ low_level: 5, fill_level: 30, on_hand: 7, lots: [{ id: 1, lot: 'OLD', expiry: '2020-01-01', quantity: 3 }], ...over });
-const O = (over = {}) => ({ id: 8, product_id: 1, quantity: 20, received: 0, expected_date: '2090-01-01', ordered_at: '', ...over });
+const O = (over = {}) => ({ id: 8, product_id: 1, quantity: 20, received: 0, expected_date: '2090-01-01', ordered_at: '2026-01-01T00:00:00Z', ...over });
+const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
 const list = (stock) => restockList(stock).map((r) => [r.state, r.amount, r.on_order, r.expired, r.order_id, r.expected_date]);
 
 test('low counts what can be used; both levels at 0 is never on the list', () => {
@@ -64,18 +73,26 @@ test('low counts what can be used; both levels at 0 is never on the list', () =>
 });
 test('ordered until the expected day, late after it, and first on the list then', () => {
   assert.deepEqual(list(S(low(), { restock_orders: [O({ received: 4 })] })), [['ordered', 10, 16, 3, 8, '2090-01-01']]);
-  assert.deepEqual(list(S(low(), { restock_orders: [O({ quantity: 99, expected_date: '2020-02-02' })] })), [['late', 0, 99, 3, 8, '2020-02-02']]);
-  assert.deepEqual(list(S(low(), { restock_orders: [O(), O({ id: 7, expected_date: '2020-02-02' })] })), [['ordered', 0, 40, 3, 8, '2090-01-01']]);
-  const stock = S(low(), { restock_orders: [O({ product_id: 3, expected_date: '2020-02-02' }), O({ product_id: 2 })] });
+  assert.deepEqual(list(S(low(), { restock_orders: [O({ quantity: 99, expected_date: day(-13) })] })), [['late', 0, 99, 3, 8, day(-13)]]);
+  assert.deepEqual(list(S(low(), { restock_orders: [O(), O({ id: 7, expected_date: day(-1) })] })), [['ordered', 0, 40, 3, 8, '2090-01-01']]);
+  const stock = S(low(), { restock_orders: [O({ product_id: 3, expected_date: day(-1) }), O({ product_id: 2 })] });
   stock.products.push(low({ id: 2, name: 'A' }), low({ id: 3, name: 'Z' }), low({ id: 4, name: 'B' }));
   assert.deepEqual(restockList(stock).map((r) => r.product.id), [3, 4, 1, 2]);
 });
-test('what comes in fills the oldest order first, and closes them all once there is enough', () => {
+test('what comes in fills the oldest order first; the rest is still waited for, also when the item is off the list', () => {
   const stock = S(low({ on_hand: 0, lots: [] }), { restock_orders: [O({ id: 1, quantity: 3 }), O({ id: 2 })] });
-  const came = (quantity) => applyRecords(stock, [rec('stock_in', { items: [{ product_id: 1, quantity }] })], false);
-  assert.deepEqual(came(4).restock_orders.map((o) => o.received), [3, 1]);
+  const came = (quantity, over) => applyRecords(stock, [{ ...rec('stock_in', { items: [{ product_id: 1, quantity }] }), ...over }], false);
+  const open = (now) => openOrders(now).map((o) => [o.id, o.received, o.quantity]);
+  assert.deepEqual(open(came(4)), [[2, 1, 20]]);
   assert.deepEqual(list(came(4)), [['ordered', 7, 19, 0, 2, '2090-01-01']]);
-  assert.deepEqual([came(6).restock_orders, list(came(6))], [[], []]);
+  assert.deepEqual([open(came(6)), list(came(6))], [[[2, 3, 20]], []]);
+  assert.deepEqual([open(came(23)), list(came(23))], [[], []]);
+  assert.deepEqual(open(came(6, { made_at: '2025-12-31T00:00:00Z' })), [[1, 0, 3], [2, 0, 20]], 'it came before they were ordered');
+});
+test('an order is over 14 days after its expected date', () => {
+  const stock = S(low({ on_hand: 0, lots: [] }), { restock_orders: [O({ expected_date: day(-14) })] });
+  assert.deepEqual([list(stock), openOrders(stock)], [[['to_order', 30, 0, 0, null, null]], []]);
+  assert.equal(applyRecords(stock, [rec('stock_in', { items: [{ product_id: 1, quantity: 4 }] })], false).restock_orders[0].received, 0);
 });
 
 test('what an older Invex kept on the device still opens', () => {

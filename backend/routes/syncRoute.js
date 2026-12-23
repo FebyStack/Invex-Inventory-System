@@ -3,7 +3,6 @@ const router = express.Router();
 const { authenticate } = require('../middleware/authMiddleware');
 const { requireAssignedLocation } = require('../middleware/roleMiddleware');
 const { requireCan } = require('../src/utils/capabilities');
-const { limit } = require('../middleware/limits');
 const syncController = require('../controllers/syncController');
 const syncService = require('../services/syncService');
 const { cookieToken } = require('../controllers/authController');
@@ -15,7 +14,7 @@ const readBody = express.json({ limit: '500kb' });
 router.post('/', authenticate, readBody, asyncHandler(syncController.sync));
 
 // POST   /api/sync/settle { id }  whether a record that was sent without an answer was saved. If not, it never will be
-router.post('/settle', authenticate, limit(120), readBody, asyncHandler(async (req, res) => {
+router.post('/settle', authenticate, readBody, asyncHandler(async (req, res) => {
   const record = await syncService.settle(req.user, req.body.id);
   return res.json({ success: true, saved: Boolean(record), record });
 }));

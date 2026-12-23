@@ -2,7 +2,7 @@
 // Run: npm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { rebuild, seed, connect } = require('./setup');
+const { rebuild, seed, connect, setStock } = require('./setup');
 
 let db;
 let ids;
@@ -133,11 +133,26 @@ it('sp_soft_delete_product hides a product with no stock', async () => {
   assert.deepEqual(product, { is_deleted: true, stamped: true });
 });
 
-it('sp_soft_delete_product does not look at stock on hand, like the app\'s delete', async () => {
-  await rows(DELETE_PRODUCT, [ids.widget, ids.user]);
+it('sp_soft_delete_product refuses while a site has pieces, waits for an order or has something to decide, and says where', async () => {
+  await setStock(db, ids.empty, ids.storeA, 1);
+  await setStock(db, ids.empty, ids.storeB, 38);
+  await rows(`INSERT INTO invex.restock_orders (product_id, location_id, quantity, received, expected_date, ordered_by) VALUES ($1, $2, 25, 6, CURRENT_DATE + 3, $3)`, [ids.empty, ids.storeA, ids.user]);
+  await rows(`INSERT INTO invex.stock_reviews (kind, location_id, product_id, user_id) VALUES ('write_off', $1, $2, $3)`, [ids.storeB, ids.empty, ids.user]);
+  // A record that is kept whole names its products inside.
+  await rows(`INSERT INTO invex.stock_reviews (kind, location_id, user_id, details) VALUES ('held', $1, $2, $3)`,
+    [ids.storeB, ids.user, JSON.stringify({ items: [{ product_id: ids.widget }, { product_id: ids.empty }] })]);
+  const pieces = '1 piece at Store A, 38 pieces at Store B: take them out first.';
+  const order = '19 on the way to Store A: close the order on the Restock page.';
+  const review = '2 to review at Store B: decide them first.';
+  await refused(DELETE_PRODUCT, [ids.empty, ids.user], `This product cannot be deleted yet. ${pieces} ${order} ${review}`);
 
-  assert.equal((await rows('SELECT is_deleted FROM invex.products WHERE id = $1', [ids.widget]))[0].is_deleted, true);
-  assert.equal(await stockAt(ids.widget, ids.storeA), 10);
+  await rows('UPDATE invex.product_stock SET quantity = 0 WHERE product_id = $1', [ids.empty]);
+  await refused(DELETE_PRODUCT, [ids.empty, ids.user], `This product cannot be deleted yet. ${order} ${review}`);
+  await rows(`UPDATE invex.restock_orders SET status = 'cancelled', closed_at = now() WHERE product_id = $1`, [ids.empty]);
+  await refused(DELETE_PRODUCT, [ids.empty, ids.user], `This product cannot be deleted yet. ${review}`);
+  await rows(`UPDATE invex.stock_reviews SET status = 'refused', decided_at = now(), decided_by = $1`, [ids.user]);
+  await rows(DELETE_PRODUCT, [ids.empty, ids.user]);
+  assert.equal((await rows('SELECT is_deleted FROM invex.products WHERE id = $1', [ids.empty]))[0].is_deleted, true);
 });
 
 it('sp_soft_delete_product refuses a product that is missing or already deleted', async () => {
@@ -173,7 +188,8 @@ it('only the app\'s login may run the stock functions; the Ask login and Supabas
                                 CROSS JOIN pg_roles r
                                 WHERE n.nspname = 'invex'
                                   AND p.proname IN ('fn_batches_add', 'fn_batches_take', 'fn_sync_batches',
-                                                    'fn_move_batches', 'fn_validate_stock_out')
+                                                    'fn_move_batches', 'fn_validate_stock_out',
+                                                    'fn_lot_for', 'fn_undated_lots')
                                   AND r.rolname IN ('invex_ask_reader', 'anon', 'authenticated')
                                   AND has_function_privilege(r.oid, p.oid, 'EXECUTE')`);
   assert.deepEqual(callable, []);

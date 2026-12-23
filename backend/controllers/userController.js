@@ -1,13 +1,15 @@
 const userModel = require('../models/userModel');
 const sessionModel = require('../models/sessionModel');
+const signInTryModel = require('../models/signInTryModel');
 const pinService = require('../services/pinService');
-const { createAccount, friendly, usernameUsed } = require('../services/accountService');
+const { createAccount, syncSignIn, friendly, usernameUsed } = require('../services/accountService');
 const supabaseAuth = require('../services/supabaseAuthService');
 const realtimeService = require('../services/realtimeService');
 const { can, canManage } = require('../src/utils/capabilities');
 const { toId, siteId } = require('../src/utils/ids');
 const { logActivity } = require('../src/utils/logger');
 const { validatePassword } = require('../src/utils/passwordPolicy');
+const { readUsername, sameUsername } = require('../src/utils/username');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 
 const notAllowed = (message) => new HttpError(403, message, { code: 'NOT_ALLOWED' });
@@ -54,26 +56,18 @@ async function checkEmail(raw, exceptId) {
   return email;
 }
 
+/** Both accounts as they are now, locked, when the person asking may still manage the other one: { asker, now }. */
+async function stillManages(client, req, id) {
+  const accounts = await userModel.lockAccounts(client, [req.user.id, id]);
+  const [asker, now] = [accounts.get(req.user.id), accounts.get(id)];
+  if (!now) throw new HttpError(404, 'Account not found.');
+  if (!asker || asker.disabled_at || !manages(asker, now)) throw notAllowed('You cannot change this account any more. Ask the super admin.');
+  return { asker, now };
+}
+
 function checkPassword(password) {
   const { ok, message } = validatePassword(password);
   if (!ok) throw new HttpError(400, message, { code: 'WEAK_PASSWORD' });
-}
-
-/**
- * Supabase sign-in mode: bring a user's Supabase account in line with their invex.users row after an admin edit.
- * Creates the account when the user has none yet and the admin set a password.
- */
-async function syncSignIn(user, password) {
-  const account = await supabaseAuth.findByInvexId(user.id);
-  if (!account) {
-    if (password && user.email) await supabaseAuth.createLinkedUser({ email: user.email, password, invexId: user.id });
-    return;
-  }
-  const changes = {
-    ...(password && { password }),
-    ...(user.email && user.email.toLowerCase() !== (account.email || '').toLowerCase() && { email: user.email, email_confirm: true }),
-  };
-  if (Object.keys(changes).length) await supabaseAuth.updateUser(account.id, changes);
 }
 
 exports.getAllUsers = async (req, res) => {
@@ -86,13 +80,16 @@ exports.getUserById = async (req, res) => res.json({ success: true, data: await 
 exports.createUser = async (req, res) => {
   const { password, role = 'staff' } = req.body;
   if (!canManage(req.user.role, role)) throw notAllowed('You cannot create an account with this role.');
-  const username = text(req.body.username ?? '', 'Username');
+  const username = readUsername(req.body.username);
   const full_name = text(req.body.full_name ?? '', 'Full name');
   checkPassword(password);
   const location_id = siteFor(role, req.body.location_id);
   const email = await checkEmail(req.body.email ?? '');
 
-  const id = await createAccount({ username, full_name, email, password, role, location_id });
+  const id = await createAccount({ username, full_name, email, password, role, location_id }, async (client) => {
+    const asker = (await userModel.lockAccounts(client, [req.user.id])).get(req.user.id);
+    if (!asker || asker.disabled_at || !canManage(asker.role, role)) throw notAllowed('You cannot create an account with this role.');
+  });
   void logActivity(req.user.id, 'CREATE_USER', 'users', id, { username, role, location_id }, location_id);
   return res.status(201).json({ success: true, data: await userModel.getUserById(id) });
 };
@@ -110,21 +107,15 @@ exports.updateUser = async (req, res) => {
   if (disabled !== undefined && typeof disabled !== 'boolean') throw new HttpError(400, 'disabled must be true or false.');
   if (password) checkPassword(password);
   const changes = {
-    username: text(req.body.username, 'Username'),
+    username: [undefined, user.username].includes(req.body.username) ? undefined : readUsername(req.body.username),
     full_name: text(req.body.full_name, 'Full name'),
     email: await checkEmail(req.body.email, user.id),
   };
-  // A new name is checked; new capitals on their own name are not (older data may hold such a pair).
-  if (changes.username && changes.username.toLowerCase() !== user.username.toLowerCase()
-      && await userModel.usernameTaken(changes.username, user.id)) throw usernameUsed();
   changes.password = password && await userModel.hashPassword(password);
 
   const { ended, moved } = await withTransaction(async (client) => {
     // Role, site and who may change them are decided on both accounts as they are now, not as they were a moment ago.
-    const accounts = await userModel.lockAccounts(client, [req.user.id, user.id]);
-    const [asker, now] = [accounts.get(req.user.id), accounts.get(user.id)];
-    if (!now) throw new HttpError(404, 'Account not found.');
-    if (!asker || asker.disabled_at || !manages(asker, now)) throw notAllowed('You cannot change this account any more. Ask the super admin.');
+    const { asker, now } = await stillManages(client, req, user.id);
     const { role = now.role } = req.body;
     if (own && (role !== now.role || disabled)) {
       throw new HttpError(400, 'You cannot change your own role or disable your own account.', { code: 'OWN_ACCOUNT' });
@@ -137,11 +128,19 @@ exports.updateUser = async (req, res) => {
       changes.location_id = siteFor(role, req.body.location_id === undefined ? now.location_id : req.body.location_id);
     }
     if (disabled !== undefined) changes.disabled_at = disabled ? now.disabled_at || new Date() : null;
+    // A new name is checked; new capitals on their own name are not (older data may hold such a pair).
+    if (changes.username && !sameUsername(changes.username, now.username)
+        && await userModel.usernameTaken(client, changes.username, user.id)) throw usernameUsed();
+    if (password) await signInTryModel.forget(client, user.id);
+    // Up from staff: whoever looked after this account may know the PIN, or be signed in with a password they chose. The person
+    // sets a new PIN and signs in again.
+    const promoted = can(role, 'users.staff') && !can(now.role, 'users.staff');
+    if (promoted) Object.assign(changes, { pin_hash: null, pin_failed: 0, pin_locked_until: null });
     await userModel.updateUser(client, user.id, changes);
     return {
       moved: role !== now.role || (changes.location_id !== undefined && changes.location_id !== now.location_id),
       // A disabled person, or one whose password was reset, is signed out everywhere at once.
-      ended: password || disabled ? await sessionModel.end(user.id, { exceptId: own ? req.sessionId : null }, client) : [],
+      ended: password || disabled || promoted ? await sessionModel.end(user.id, { exceptId: own ? req.sessionId : null }, client) : [],
     };
   }).catch((err) => { throw friendly(err); });
   realtimeService.closeSessions(ended);
@@ -157,6 +156,8 @@ exports.updateUser = async (req, res) => {
   if (supabaseAuth.isSupabaseAuthConfigured() && (password || changes.email)) {
     try {
       await syncSignIn(updated, password);
+      // Until now Supabase still took the old password: whoever used it meanwhile is signed out too.
+      if (password) realtimeService.closeSessions(await sessionModel.end(user.id, { exceptId: own ? req.sessionId : null }));
     } catch (e) {
       throw new HttpError(e.statusCode === 409 ? 409 : 502,
         `Saved, but the sign-in was not updated (${e.statusCode === 409 ? 'that email already has a sign-in account' : e.message}). Save again to retry.`);
@@ -168,7 +169,7 @@ exports.updateUser = async (req, res) => {
 /** PUT /api/users/:id/pin { pin }: sets it, removes it (null), and ends a lock. */
 exports.setPin = async (req, res) => {
   const user = await managedUser(req);
-  await pinService.setPin(user, req.body.pin);
+  await pinService.setPin(user, req.body.pin, (client) => stillManages(client, req, user.id));
   void logActivity(req.user.id, 'SET_PIN', 'users', user.id, { username: user.username, ...(req.body.pin === null && { removed: true }) });
   return res.json({ success: true, data: await userModel.getUserById(user.id) });
 };

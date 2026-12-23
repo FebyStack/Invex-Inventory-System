@@ -132,3 +132,56 @@ test('who may change an account is decided by the roles of that moment', async (
   is(await t.during('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [falling], () => update(token, id, { password: PASSWORD })), 403, 'NOT_ALLOWED');
   assert.equal((await row(id)).password, before);
 });
+
+// ---- usernames ----
+
+const signInAs = async (username) => (await t.call(null, 'POST', '/auth/login', { username, password: PASSWORD })).body.user?.id;
+
+test('a username has no @, no spaces around it and one spelling; two that look the same are refused', async () => {
+  const nurse = { location_id: t.ids.storeA };
+  for (const username of ['rene@example.com', '@rene', 're\u200bne']) is(await create(admin, { ...nurse, username }), 400, 'INVALID_USERNAME');
+
+  const made = await create(admin, { ...nurse, username: '  Rene\u0301e\u00a0 Cruz ' }); // é as two characters, a hard space
+  assert.deepEqual([made.status, made.body.data.username], [201, 'Ren\u00e9e Cruz']);
+  const { id } = made.body.data;
+  for (const typed of ['Ren\u00e9e Cruz', 'rene\u0301e cruz', ' REN\u00c9E CRUZ ']) assert.equal(await signInAs(typed), id, typed);
+  for (const username of ['ren\u00e9e cruz', 'REne\u0301e CRUZ']) is(await create(admin, { ...nurse, username }), 409, 'USERNAME_TAKEN');
+  is(await update(admin, staffId, { username: 'Rene\u0301e Cruz' }), 409, 'USERNAME_TAKEN');
+  is(await update(admin, staffId, { username: 'helper@example.com' }), 400, 'INVALID_USERNAME');
+  assert.equal((await update(admin, id, { username: 'RENE\u0301E Cruz' })).body.data.username, 'REN\u00c9E Cruz'); // their own, with other capitals
+
+  const twins = await Promise.all(['Zo\u00eb', 'zoe\u0308', 'ZO\u00cb'].map((username) => create(admin, { ...nurse, username })));
+  assert.deepEqual(twins.map((r) => r.status).sort(), [201, 409, 409]);
+});
+
+test('an account that already has another kind of username keeps working, and keeps it until somebody changes it', async () => {
+  const hash = (await row((await create(admin, { username: 'pattern', location_id: t.ids.storeA })).body.data.id)).password;
+  for (const old of ['old@example.com', 'Rene\u0301', ' spaced ']) {
+    const id = await addUser(t.db, old, 'staff', t.ids.storeA);
+    await t.db.query('UPDATE invex.users SET password = $2 WHERE id = $1', [id, hash]);
+    for (const typed of [old, old.toUpperCase(), old.normalize('NFC')]) assert.equal(await signInAs(typed), id, JSON.stringify(typed));
+    assert.equal((await update(admin, id, { username: old, full_name: 'Older Account' })).status, 200); // as an older app sends it
+    assert.deepEqual([(await row(id)).username, (await row(id)).full_name], [old, 'Older Account']);
+    const token = (await t.call(null, 'POST', '/auth/login', { username: old, password: PASSWORD })).body.token;
+    assert.equal((await t.call(token, 'PUT', '/auth/change-password', { current_password: PASSWORD, new_password: `${PASSWORD}2` })).status, 200);
+  }
+});
+
+test('an account is added only by somebody who may do that at that very moment', async () => {
+  const id = await addUser(t.db, 'was-admin', 'admin');
+  const token = await signIn(t.db, id);
+  is(await t.during(SET, [id, 'staff', t.ids.storeA], () => create(token, { username: 'too-late', location_id: t.ids.storeA })), 403, 'NOT_ALLOWED');
+  assert.equal((await t.db.query("SELECT 1 FROM invex.users WHERE username = 'too-late'")).rowCount, 0);
+});
+
+test('the audit log shows an admin the changes of staff accounts and of their own, not those of other admins', async () => {
+  for (const id of [staffId, otherAdmin, t.ids.user, t.ids.admin]) await t.db.query("UPDATE invex.users SET email = username || '@changed.example' WHERE id = $1", [id]);
+  const seen = async (token) => {
+    const { data } = (await t.call(token, 'GET', '/audit-logs?table_name=users&limit=100')).body;
+    return [staffId, otherAdmin, t.ids.user, t.ids.admin].map((id) => data.some((r) => Number(r.record_id) === id));
+  };
+  assert.deepEqual(await seen(admin), [true, false, false, true]);
+  assert.deepEqual(await seen(boss), [true, true, true, true]);
+  const all = (await t.call(admin, 'GET', '/audit-logs?limit=100')).body;
+  assert.equal(all.data.length, Math.min(all.count, 100), 'the number of pages goes by what is shown');
+});

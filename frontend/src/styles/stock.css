@@ -62,6 +62,8 @@
   display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; white-space: nowrap; font-size: 13px;
   background: var(--surface-elev); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-md);
 }
+@media (pointer: coarse) { .update-bar .btn { height: 44px; } }
+body:has(.done-bar) .update-bar { display: none; } /* a list is being made: the new version can wait */
 /* Messages above a page, left of the buttons that are pinned to its top. */
 .main-content > .page-note { width: auto; margin: 12px 68px 0 var(--content-pad); padding: 12px 14px; border: 1px solid var(--warning); border-radius: 10px; background: var(--surface); color: var(--fg-2); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .page-note b { color: var(--fg-1); }
@@ -148,6 +150,10 @@
   .top-header:has(+ .stock-form) .header-title { padding-right: 0 !important; }
 }
 .scan-step { min-height: 44px; margin-bottom: 8px; font-size: 14px; line-height: 1.5; color: var(--fg-2); }
+.scan-said { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.scan-said .scan-step { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.other-date { flex: none; min-height: 44px; }
+.counted { flex-basis: 100%; align-items: center; font-size: 14px; color: var(--fg-1); }
 .scan-step strong { display: block; font-size: 16px; color: var(--fg-1); }
 .stock-form fieldset { border: 0; min-width: 0; }
 .stock-form fieldset[disabled] { opacity: 0.6; }
@@ -214,6 +220,7 @@
 }
 .scanned-code { margin-bottom: 12px; font-size: 18px; color: var(--fg-1); overflow-wrap: anywhere; }
 .expired-on { margin: 4px 0 12px; color: var(--danger); font-size: 18px; font-weight: 600; }
+.same-date { margin: 4px 0 12px; color: var(--fg-1); font-size: 22px; font-weight: 600; }
 .pack-size { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 
 .who-list { display: grid; gap: 8px; max-height: 50dvh; overflow-y: auto; list-style: none; }
@@ -292,5 +299,8 @@ body:has(.done-bar):has(.plus-button) .toast-region { bottom: 168px; }
 .review-list > li { display: flex; flex-direction: column; gap: 6px; max-width: 760px; padding: 16px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .review-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .review-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.pack-size-form { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 8px 12px; }
+.pack-size-form .form-group { margin: 0; }
 .review-date { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; color: var(--fg-3); }
 .review-date input { width: 170px; }
+.refuse-all { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }

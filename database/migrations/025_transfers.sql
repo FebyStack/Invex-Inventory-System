@@ -425,4 +425,16 @@ BEGIN
   END LOOP;
 END $$;
 
+-- Run again on a database that has later parts, this file puts older versions back: say which files have to follow.
+DO $$
+DECLARE
+  later text;
+BEGIN
+  SELECT string_agg(file, ', ' ORDER BY file) INTO later
+    FROM (VALUES ('026_counts.sql', 'invex.counts'), ('027_system_health.sql', 'invex.backup_runs')) AS f(file, makes) WHERE to_regclass(makes) IS NOT NULL;
+  IF later IS NOT NULL THEN
+    RAISE NOTICE 'Older versions are back. Run these again now, in this order: %', later;
+  END IF;
+END $$;
+
 COMMIT;

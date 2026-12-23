@@ -75,7 +75,7 @@ export function SyncSheet({ onClose }: { onClose: () => void }) {
                 </li>
               ))}
             </ul>
-            {others > 0 && <p className="field-hint">{count(others)} from someone else who used this device. Invex sends what is left to an admin.</p>}
+            {others > 0 && <p className="field-hint">{count(others)} from someone else who used this device. {waiting.find((e) => !mine.includes(e) && e.message)?.message ?? 'Invex sends what is left to an admin.'}</p>}
           </>
         )}
       </div>

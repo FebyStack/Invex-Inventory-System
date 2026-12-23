@@ -435,16 +435,21 @@ const TRANSFER_COLUMNS = {
   'Takes back': (t) => t.reversal_of,
 };
 
-/** GET /api/export/transfers?format=csv|xlsx&location_id=&status= : a row per item and lot, with the numbers the Transfers page shows. */
+/** GET /api/export/transfers?format=csv|xlsx&from=&to=&location_id=&status= : a row per item and lot, with the numbers the Transfers page shows. */
 const exportTransfers = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
   if (!scope) return;
   const statuses = optional(req.query.status, (value) => typeof value === 'string' && value.split(',').every((status) => transferModel.STATUSES.includes(status)),
     'Choose a status from the list.')?.split(',') ?? null;
   const format = optional(req.query.format, (value) => ['csv', 'xlsx'].includes(value), 'Choose CSV or Excel.') ?? 'csv';
-  const transfers = await transferService.forExport(req.user, { locationId: scope.locationId, statuses }, MOST_TRANSFERS + 1);
+  const transfers = await transferService.forExport(req.user, {
+    locationId: scope.locationId,
+    statuses,
+    from: optional(req.query.from, isDate, 'Choose a real start date.'),
+    to: optional(req.query.to, isDate, 'Choose a real end date.'),
+  }, MOST_TRANSFERS + 1);
   if (transfers.length > MOST_TRANSFERS) {
-    throw new HttpError(400, `That is more than ${MOST_TRANSFERS.toLocaleString('en-US')} transfers. Choose one site, or fewer kinds.`, { code: 'TOO_MANY_ROWS' });
+    throw new HttpError(400, `That is more than ${MOST_TRANSFERS.toLocaleString('en-US')} transfers. Choose a shorter period.`, { code: 'TOO_MANY_ROWS' });
   }
   const columns = Object.entries(TRANSFER_COLUMNS);
   const rows = Iterator.from(transfers).flatMap((t) => t.items.flatMap((item) => (item.lots?.length ? item.lots : [{}])

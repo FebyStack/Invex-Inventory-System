@@ -49,15 +49,21 @@ const waiting = async () => (await query(
      FROM (SELECT kind, created_at AS at FROM invex.stock_reviews WHERE status = 'waiting'
            UNION ALL SELECT 'transfer_short', received_at FROM invex.transfers WHERE status = 'short') w GROUP BY 1 ORDER BY 3`)).rows;
 
-// The database keeps no list of its migrations, so the newest is told by something it made. A new migration goes on top.
+// The database keeps no list of its migrations, so each is told by something it made. A new migration goes on top.
 const MIGRATIONS = [
   ['027_system_health', 'invex.backup_runs'], ['026_counts', 'invex.counts'], ['025_transfers', 'invex.transfers'],
   ['024_what_if_fixes', 'invex.vw_usable_stock'], ['023_restock_push_labels', 'invex.restock_sends'], ['022_scan_undo_devices', 'invex.devices'],
   ['021_product_photos_barcodes', 'invex.product_photos'], ['020_offline_sync', 'invex.stock_reviews'], ['019_roles_sites_signin', 'invex.sessions'],
+  ['018_submissions', 'invex.submissions'],
 ];
+const NAMES_AND_MADE = [MIGRATIONS.map(([name]) => name), MIGRATIONS.map(([, made]) => made)];
 const migration = async () => (await query(
   `SELECT m.name FROM unnest($1::text[], $2::text[]) WITH ORDINALITY m(name, made, place) WHERE to_regclass(m.made) IS NOT NULL ORDER BY m.place LIMIT 1`,
-  [MIGRATIONS.map(([name]) => name), MIGRATIONS.map(([, made]) => made)])).rows[0]?.name ?? null;
+  NAMES_AND_MADE)).rows[0]?.name ?? null;
+/** The files this version needs and the database does not have, in the order to run them. */
+const missingMigrations = async () => (await query(
+  `SELECT m.name || '.sql' AS file FROM unnest($1::text[], $2::text[]) m(name, made) WHERE to_regclass(m.made) IS NULL ORDER BY m.name`,
+  NAMES_AND_MADE)).rows.map((m) => m.file);
 
 /** Browsers of people who move stock, and shared devices, that are signed in for a day or longer and did not sync in the last one. */
 const notSynced = async () => (await query(
@@ -66,4 +72,4 @@ const notSynced = async () => (await query(
       AND (d.id IS NOT NULL OR u.role = ANY($1)) AND COALESCE(s.last_sync_at, s.created_at) < now() - INTERVAL '1 day'
     ORDER BY COALESCE(s.waiting, 0) DESC, s.last_sync_at NULLS FIRST, s.id LIMIT 100`, [rolesWith('stock.move')])).rows;
 
-module.exports = { hourly, pushFailures, signInEvents, lockedPins, errors, databaseSize, biggestTables, waiting, MIGRATIONS, migration, notSynced };
+module.exports = { hourly, pushFailures, signInEvents, lockedPins, errors, databaseSize, biggestTables, waiting, MIGRATIONS, migration, missingMigrations, notSynced };

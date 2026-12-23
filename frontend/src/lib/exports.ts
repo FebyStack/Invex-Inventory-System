@@ -7,10 +7,10 @@ const fileOf = (name: string, filters: Record<string, string>) => {
   return `/export/${name}${query && `?${query}`}`;
 };
 
-export const transfersFile = (filters: { status?: string; location_id: string }) => fileOf('transfers', filters);
+export const transfersFile = (filters: { status?: string; location_id: string; from?: string; to?: string }) => fileOf('transfers', filters);
 
-/** Null when no file has what the page shows: transfers have a file of their own, which knows no period and no person. */
-export function recordsFile({ kind, ...filters }: { kind: string; location_id: string; user_id: string; from: string; to: string }) {
-  if (kind !== 'transfer') return fileOf('records', { ...filters, kind: KINDS[kind] ?? '' });
-  return filters.from || filters.to || filters.user_id ? null : transfersFile({ location_id: filters.location_id });
+/** Null when no file has what the page shows: transfers have a file of their own, which knows no person. */
+export function recordsFile({ kind, user_id, ...filters }: { kind: string; location_id: string; user_id: string; from: string; to: string }) {
+  if (kind !== 'transfer') return fileOf('records', { location_id: filters.location_id, user_id, from: filters.from, to: filters.to, kind: KINDS[kind] ?? '' });
+  return user_id ? null : transfersFile(filters);
 }

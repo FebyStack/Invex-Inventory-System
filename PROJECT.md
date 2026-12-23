@@ -611,5 +611,11 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   is still to be counted, except for its Count card. The scan pages got another layout, not another way to save: `ListSheet.tsx`,
   `Sheet.tsx` and `useSheet.ts` hold the card and the list, `ModeBar.tsx` the five modes (`lib/modes.ts`: + starts with Stock out, a list
   with items asks before another mode). A swipe never changes stock. The super admin moves no stock, so no Today and no +.
+- Clinic 10, fixes after the hard tests (branch `clinic-10-fix2`, on top of 9b, no new migration): a database that misses a migration
+  from 018 on is named in the log and on System, `/api/health` is 503 `UPDATING` and the sign-in page says so (`systemModel.MIGRATIONS`).
+  020 run again changes no function or rule that a later file made; 022 to 025 run again say in a NOTICE which files have to follow
+  (`migrationAgain.test.js`). Old times without a zone are read in the database's zone (`utils/dbTime.js`). Transfers have a period
+  (the day sent, or asked for) on the Done tab and in their file. What an unknown account or iPad left on a device is handed in by an
+  admin who signs in there (`made_as`). A held record of a deleted site says to record it elsewhere and refuse it.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

@@ -183,6 +183,8 @@ PostgreSQL). Later migrations are applied one file at a time by whoever owns the
 
 **019, 020, 023 and 025 each go live together with the code that uses them**: older code reads columns 019 and 023 remove, and calls
 the procedures 020 and 025 drop. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
+When one from 018 on is missing, the log and the System page name its file, `GET /api/health` answers 503 and the sign-in page says that Invex is being updated.
+Each file from 018 on can run twice. When 022 to 025 run again on a database that has later ones, a NOTICE names the files that have to run after it; run those too, because older functions are back. 019 and 021 stop with an error then and change nothing.
 Uploads are no longer written to disk: empty `backend/uploads` once on a server that ran an earlier version.
 **021, 022, 024, 026 and 027 go first, then their code**, which needs them. Products from before it have no photos until an admin adds them.
 

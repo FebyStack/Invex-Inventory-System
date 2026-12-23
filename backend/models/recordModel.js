@@ -107,11 +107,11 @@ const REST = `
 /**
  * The records that match `where`, with names and items. `source`, `row_id`, `uncounted` (sent, and not received) and `too_many` of an item
  * are for the server only, as is `decided`: the correction of a count that an admin approved. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
- * it over for them.
+ * it over for them; `by` is the name on the device when Invex does not know the account.
  */
 const rowsOf = (where, page = '', corrections = IN_ONE) => `
   SELECT r.kind, r.id, r.source, r.row_id, r.at, r.made_at, r.location_id, l.name AS location_name, r.to_location_id, tl.name AS to_location_name,
-         ${name('u')} AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, k.not_saved, k.saved_later, r.status,
+         COALESCE(w.made_as || ' (not confirmed)', ${name('u')}) AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, k.not_saved, k.saved_later, r.status,
          ${name('d')} AS undone_by, r.undone_at, r.undo_reason, t.id AS transfer_id, t.id IS NOT NULL AND t.received_at IS NULL AS uncounted,
          EXISTS (SELECT 1 FROM invex.counts c WHERE ((r.source = 'orders' AND c.order_id = r.row_id) OR (r.source = 'stock_adjustments' AND c.adjustment_id = r.row_id))
                     AND ${decided('c')}) AS decided
@@ -123,7 +123,7 @@ const rowsOf = (where, page = '', corrections = IN_ONE) => `
     LEFT JOIN invex.users d ON d.id = r.undone_by
     LEFT JOIN invex.devices v ON v.id = r.device_id
    CROSS JOIN LATERAL (
-     SELECT max(h.details ->> 'picked_name') AS picked_by, max(h.details ->> 'sent_by_name') AS sent_by FROM invex.stock_reviews h
+     SELECT max(h.details ->> 'picked_name') AS picked_by, max(h.details ->> 'sent_by_name') AS sent_by, max(h.details ->> 'made_as') AS made_as FROM invex.stock_reviews h
       WHERE h.kind IN ('person', 'held') AND ((r.source = 'orders' AND h.order_id = r.row_id) OR (r.source = 'stock_reviews' AND h.submission_id = r.id)
         OR (r.source = 'transfers' AND h.submission_id = t.submission_id))) w
    CROSS JOIN LATERAL (${items(corrections)}) x

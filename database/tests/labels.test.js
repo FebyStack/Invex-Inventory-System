@@ -390,3 +390,47 @@ test('a label that was not received says what to do when the box was here alread
   const [label] = await make(await product());
   assert.match((await take(label, 1)).message, /stock in first\. .*ask an admin .*“Already in stock”/);
 });
+
+const marked = (product_id, pieces, count = 1) => t.call(token.admin, 'POST', '/labels', { product_id, count, pieces, in_stock: { location_id: ids.storeA } });
+const deliver = (product_id, quantity) => send('stock_in', { items: [{ product_id, quantity }] });
+
+test('without lots: undoing a delivery takes back the “already in stock” of its boxes, and only of those', async () => {
+  const id = await product({ tracked: false });
+  // A box that came in with its label, and one of older pieces.
+  const [real] = await make(id, { pieces: 4, lot: undefined, expiry: undefined });
+  saved(await deliver(id, 3));
+  const [old] = (await marked(id, 3)).body.data;
+  const delivery = saved(await deliver(id, 10));
+  const boxes = (await marked(id, 5, 2)).body.data;
+  saved(await receive(real));
+  assert.equal((await undo(delivery)).status, 200);
+  assert.equal(await stock(id), 7);
+  assert.deepEqual([await left(boxes[0]), await left(boxes[1])], [['printed', 5], ['printed', 5]]);
+  assert.deepEqual([await left(real), await left(old)], [['in_stock', 4], ['in_stock', 3]]);
+  // The next delivery gets labels, or comes in by the same stickers.
+  saved(await receive(boxes[0]));
+  saved(await deliver(id, 5));
+  const next = await marked(id, 5);
+  assert.equal(next.status, 201, next.text);
+});
+
+test('no label for pieces that wait to be written off', async () => {
+  const id = await product({ tracked: false });
+  const tracked = await product();
+  await setStock(db, id, ids.storeA, 10);
+  saved(await send('stock_in', { items: [{ product_id: tracked, quantity: 10, lot: 'W1', expiry: GOOD }] }));
+  const batch_id = (await rows('SELECT id FROM invex.product_batches WHERE product_id = $1', [tracked]))[0].id;
+  const mark = (product_id, pieces, lot) => t.call(token.admin, 'POST', '/labels', { product_id, count: 1, pieces, in_stock: { location_id: ids.storeA, ...lot } });
+  for (const [product_id, lot] of [[id, {}], [tracked, { batch_id }]]) {
+    assert.equal((await send('stock_out', { reason: 'damaged', items: [{ product_id, quantity: 4, ...lot }] })).status, 'review');
+    const many = await mark(product_id, 7, lot);
+    assert.deepEqual([many.status, many.body.left], [409, 6], many.text);
+    assert.match(many.body.message, /^Only 6 pieces.* have no label yet\. .* 4 pieces wait to be written off on To review\.$/);
+    // Of a box that has a label they are in that box already, not among the others.
+    const [box] = (await mark(product_id, 3, lot)).body.data;
+    assert.equal((await take(box, 2, { reason: 'damaged' })).status, 'review');
+    const rest = await mark(product_id, 3, lot);
+    assert.equal(rest.status, 201, rest.text);
+    assert.deepEqual([(await mark(product_id, 1, lot)).status], [409]);
+  }
+});

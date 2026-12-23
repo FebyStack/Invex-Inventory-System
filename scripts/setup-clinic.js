@@ -21,6 +21,7 @@ const { createAccount, syncSignIn } = require('../backend/services/accountServic
 const { isSupabaseAuthConfigured } = require('../backend/services/supabaseAuthService');
 const { emailTaken, hashPassword, updateUser } = require('../backend/models/userModel');
 const sessionModel = require('../backend/models/sessionModel');
+const { missingMigrations } = require('../backend/models/systemModel');
 const signInTryModel = require('../backend/models/signInTryModel');
 const { validatePassword } = require('../backend/src/utils/passwordPolicy');
 const { readUsername, sameUsername } = require('../backend/src/utils/username');
@@ -121,9 +122,8 @@ async function main() {
   console.log(`Sites: ${sites.map((site) => `${site.name} (${site.code})`).join(', ')}\nSuper admin: ${owner.username}`);
   if (!args.includes('--yes')) return console.log(ASK_YES);
 
-  if (!(await query("SELECT to_regclass('invex.restock_sends') AS found")).rows[0].found) {
-    throw new Error('This database is missing migrations. Apply database/migrations up to 024 first.');
-  }
+  const missing = await missingMigrations();
+  if (missing.length) throw new Error(`This database is missing migrations. Run these files of database/migrations first, in this order: ${missing.join(', ')}`);
   const { rows: [existing] } = await query(
     "SELECT id, username FROM invex.users WHERE role = 'super_admin' AND is_deleted = FALSE ORDER BY username = $1 DESC, id LIMIT 1",
     [owner.username]);

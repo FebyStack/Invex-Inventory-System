@@ -26,7 +26,7 @@ type Health = {
   errors: Block<{ count: number; latest: { id: number; method: string; path: string; status: number; message: string; username: string | null; created_at: string }[] }>;
   database: Block<{ bytes: number; tables: { name: string; bytes: number; rows: number }[] }>;
   waiting: Block<{ total: number; kinds: { kind: string; count: number; oldest_at: string }[] }>;
-  app: Block<{ version: string; node: string; started_at: string; uptime_seconds: number; migration: string | null; ai: boolean; push: boolean; supabase_sign_in: boolean }>;
+  app: Block<{ version: string; node: string; started_at: string; uptime_seconds: number; migration: string | null; missing: string[]; ai: boolean; push: boolean; supabase_sign_in: boolean }>;
   backup: Block<Backup>;
   devices: Block<{ devices: { session_id: number; person: string | null; device: string; location_name: string | null; last_sync_at: string | null; waiting: number | null }[] }>;
 };
@@ -129,7 +129,11 @@ export default function SystemPage() {
                   <ul>{tables.map((t) => <li key={t.name}><span>{humanize(t.name)}</span><span>{bytesText(t.bytes)}{t.rows > 0 && `, about ${t.rows.toLocaleString('en-US')} ${t.rows === 1 ? 'row' : 'rows'}`}</span></li>)}</ul>
                 </>
               ))}
-              {card('app', (a) => (
+              {card('app', (a) => (<>
+                {a.missing.length > 0 && <div className="warn">
+                  <p>The update of Invex is not finished: the database misses {a.missing.length === 1 ? 'a file' : 'files'} of <code>database/migrations</code>. Whoever looks after the server runs {a.missing.length === 1 ? 'it' : 'them in this order'}:</p>
+                  <ol>{a.missing.map((file) => <li key={file}><code>{file}</code></li>)}</ol>
+                </div>}
                 <ul>
                   <li><span>Version</span><span>{a.version}</span></li>
                   <li><span>Running for</span><span>{longText(a.uptime_seconds)}, since {fmtDateTime(a.started_at)}</span></li>
@@ -139,7 +143,7 @@ export default function SystemPage() {
                   <li><span>Sign-in through Supabase</span><span>{a.supabase_sign_in ? 'Set up' : 'Not set up'}</span></li>
                   <li><span>Node</span><span>{a.node}</span></li>
                 </ul>
-              ))}
+              </>))}
             </div>
           </>
         )}

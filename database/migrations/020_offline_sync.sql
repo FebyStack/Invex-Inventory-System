@@ -66,28 +66,32 @@ CREATE TABLE IF NOT EXISTS invex.stock_reviews (
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
     CONSTRAINT stock_reviews_decided_check CHECK ((status = 'waiting') = (decided_at IS NULL))
 );
--- Later parts add kinds: drop this constraint and add it again with the longer list.
+CREATE INDEX IF NOT EXISTS idx_stock_reviews_waiting ON invex.stock_reviews (location_id, product_id) WHERE status = 'waiting';
+CREATE INDEX IF NOT EXISTS idx_stock_reviews_user ON invex.stock_reviews (user_id);
+
+-- Later parts have longer versions of these two, 022 the first of them: this file run again leaves those alone.
+DO $$
+BEGIN
+IF to_regclass('invex.devices') IS NOT NULL THEN RETURN; END IF;
+
 ALTER TABLE invex.stock_reviews DROP CONSTRAINT IF EXISTS stock_reviews_kind_check;
 ALTER TABLE invex.stock_reviews ADD CONSTRAINT stock_reviews_kind_check
     CHECK (kind IN ('short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held'));
 
-CREATE INDEX IF NOT EXISTS idx_stock_reviews_waiting ON invex.stock_reviews (location_id, product_id) WHERE status = 'waiting';
-CREATE INDEX IF NOT EXISTS idx_stock_reviews_user ON invex.stock_reviews (user_id);
-
 -- As in 005, without what the device sent (details.record): the trail is for reading, and that is anyone's text.
 CREATE OR REPLACE FUNCTION invex.fn_audit_row()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER AS $fn$
 DECLARE
     v_user INTEGER := NULLIF(current_setting('app.user_id', true), '')::INTEGER;
     v_old JSONB;
     v_new JSONB;
 BEGIN
     IF TG_OP <> 'INSERT' THEN
-        v_old := (to_jsonb(OLD) - 'password') #- '{details,record}';
+        v_old := (to_jsonb(OLD) - 'password' - 'pin_hash') #- '{details,record}';
     END IF;
 
     IF TG_OP <> 'DELETE' THEN
-        v_new := (to_jsonb(NEW) - 'password') #- '{details,record}';
+        v_new := (to_jsonb(NEW) - 'password' - 'pin_hash') #- '{details,record}';
     END IF;
 
     INSERT INTO invex.audit_logs (table_name, record_id, action, old_data, new_data, changed_by)
@@ -95,7 +99,8 @@ BEGIN
 
     RETURN NULL;
 END;
-$$ LANGUAGE plpgsql;
+$fn$ LANGUAGE plpgsql;
+END $$;
 
 DROP TRIGGER IF EXISTS trg_audit_stock_reviews ON invex.stock_reviews;
 CREATE TRIGGER trg_audit_stock_reviews

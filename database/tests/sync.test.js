@@ -1023,6 +1023,64 @@ test('records another person left on the device are held for that person, with w
   }
 });
 
+test('an account Invex does not know: an admin hands its records in, and they keep the name they were made under', async () => {
+  const id = await product([['L1', day(30), 9]]);
+  const unknown = 900_000 + n;
+  const boss = await signIn(t.db, ids.admin);
+  const send = (records, token, from_user_id = unknown) => handover({}, records, { from_user_id }, token);
+  const rec = used([{ product_id: id, quantity: 2 }, { product_id: unknown, quantity: 1 }], { ...later, made_as: 'Dan' });
+
+  const no = await send([rec], staff);
+  assert.deepEqual([no.status, no.body.code], [400, 'INVALID_PERSON']);
+  assert.match(no.body.message, /An admin has to sign in on this device/);
+  assert.equal((await reviewsOf(rec.id)).length, 0);
+
+  const r = await send([rec], boss);
+  assert.deepEqual([r.status, r.body.results], [200, [{ id: rec.id, status: 'held' }]]);
+  assert.equal(await stock(id), 9);
+  const listed = async () => (await t.call(boss, 'GET', '/reviews?limit=200')).body.data.filter((x) => x.submission_id === rec.id);
+  const [review] = await listed();
+  assert.deepEqual([review.made_by, review.details.sent_by_name, review.status], ['Dan (not confirmed)', 'manager', 'waiting']);
+  // The answer was lost, and another admin signs in: it leaves the device, and is held once.
+  const second = await signIn(t.db, await addUser(t.db, `boss${n}`, 'admin'));
+  assert.deepEqual((await send([rec], second)).body.results, [{ id: rec.id, status: 'held', duplicate: true }]);
+  assert.equal((await reviewsOf(rec.id)).length, 1);
+  // It is not one of the admin's own records.
+  const own = async () => (await t.call(boss, 'GET', `/reviews?kind=held&status=waiting&limit=200&user_id=${ids.admin}`)).body.data.map((x) => x.submission_id);
+  assert.equal((await own()).includes(rec.id), false);
+  const all = await t.call(boss, 'POST', '/reviews/refuse-held', { user_id: ids.admin, up_to: review.id, note: 'No' });
+  assert.equal(all.status, 200, all.text);
+  assert.equal((await listed())[0].status, 'waiting');
+
+  // Applied in part: the record, its rest and the activity log name them as well.
+  const applied = await t.call(boss, 'POST', `/reviews/${review.id}/decide`, { action: 'apply' });
+  assert.equal(applied.status, 200, applied.text);
+  assert.equal(await stock(id), 7);
+  assert.deepEqual([...new Set((await listed()).map((x) => x.made_by))], ['Dan (not confirmed)']);
+  assert.equal((await listed()).filter((x) => x.kind === 'held' && x.status === 'waiting').length, 1);
+  const row = (await t.call(boss, 'GET', '/records?kind=stock_out&limit=200')).body.data.find((x) => x.id === String(applied.body.result.record.id));
+  assert.deepEqual([row.by, row.sent_by], ['Dan (not confirmed)', 'manager']);
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  const log = await one("SELECT details::jsonb AS details FROM invex.activity_logs WHERE action = 'CREATE_OUT_ORDER' ORDER BY id DESC LIMIT 1");
+  assert.deepEqual([log.details.made_as, log.details.sent_by], ['Dan', 'manager']);
+
+  // From an app that kept no name yet: its number.
+  const old = used([{ product_id: id, quantity: 1 }], later);
+  assert.equal((await send([old], boss)).status, 200);
+  assert.equal((await one('SELECT details FROM invex.stock_reviews WHERE submission_id = $1', [old.id])).details.made_as, `Account ${unknown}`);
+  // A name that is no text, or endless.
+  for (const [made_as, expected] of [[{ x: 1 }, `Account ${unknown}`], ['  ', `Account ${unknown}`], ['x'.repeat(5000), 'x'.repeat(100)]]) {
+    const odd = used([{ product_id: id, quantity: 1 }], { ...later, made_as });
+    assert.equal((await send([odd], boss)).status, 200);
+    assert.equal((await one('SELECT details FROM invex.stock_reviews WHERE submission_id = $1', [odd.id])).details.made_as, expected);
+  }
+  // Whoever Invex knows is named by Invex, whatever the device says.
+  const known = used([{ product_id: id, quantity: 1 }], { ...later, made_as: 'Dan' });
+  assert.equal((await send([known], boss, staffId)).status, 200);
+  const [theirs] = await reviewsOf(known.id);
+  assert.deepEqual([theirs.user_id, theirs.details.made_as], [staffId, undefined]);
+});
+
 // ---- the records list ----
 
 test('the orders list shows what was recorded, without money', async () => {

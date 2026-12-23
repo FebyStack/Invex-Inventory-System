@@ -289,7 +289,7 @@ function RefuseDialog({ review, onRefuse, onClose }: { review: Review; onRefuse:
   const held = review.kind === 'held';
   const delivery = review.kind === 'separate_delivery';
   const count = review.kind === 'count_difference';
-  const same = useLoad(() => (held
+  const same = useLoad(() => (held && !review.details?.made_as // not from an account of Invex: one by one
     ? apiJson<{ total: number; data: Review[] }>(`/reviews?status=waiting&kind=held&limit=1&${new URLSearchParams(Object.entries(from(review)).map(([k, v]) => [k, String(v)]))}`)
     : Promise.resolve(null)), [review.id]);
   const total = same.data?.total ?? 0;

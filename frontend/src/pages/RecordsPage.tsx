@@ -111,9 +111,18 @@ export default function RecordsPage() {
   );
 }
 
+const LINES = 10;
+/** An import can have 2,000 items: the rest opens on a press. */
 const Items = ({ record }: { record: RecordRow }) => (
+  <>
+    <ItemList record={record} items={record.items.slice(0, LINES)} />
+    {record.items.length > LINES && <details className="more-items"><summary>{record.items.length - LINES} more</summary><ItemList record={record} items={record.items.slice(LINES)} /></details>}
+  </>
+);
+
+const ItemList = ({ record, items }: { record: RecordRow; items: RecordRow['items'] }) => (
   <ul className="lots">
-    {record.items.map((i, n) => (
+    {items.map((i, n) => (
       <li key={n}>
         {i.quantity !== null && <><b>{record.kind === 'correction' && i.quantity > 0 && '+'}{i.quantity}</b> × </>}{i.product_name}{i.lot && `, lot ${i.lot}`}{i.expiry && ` (${fmtDay(i.expiry)})`}
         {i.label_code && <span className="sub"> · label {i.label_code}</span>}

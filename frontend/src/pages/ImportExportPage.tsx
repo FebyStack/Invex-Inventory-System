@@ -1,5 +1,6 @@
 import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { humanize } from '@/lib/format';
@@ -23,7 +24,7 @@ type Row = {
 };
 /** `unknown`: columns that are not read. `note`: how the file was read, when that can be wrong. `warnings` need a tick. `file` is its fingerprint, so Invex knows it when it comes again. */
 type Parsed = { data: (Row & { errors: string[] })[]; fields: string[]; unknown: string[]; note: string | null; warnings: string[]; file: string };
-type Result = { ok: boolean; message: string };
+type Result = { ok: boolean; message: string; /** Pieces came in: a delivery at each site. */ delivered?: boolean };
 
 const TEMPLATE_FIELDS = ['name', 'strength', 'initial_quantity', 'unit_of_measure', 'low_level', 'fill_level', 'unit_price', 'expiry_date'];
 const TEMPLATE_ROWS = [
@@ -166,7 +167,7 @@ export default function ImportExportPage() {
 
             {result && (
               <div style={{ marginTop: 16 }}>
-                {result.ok ? <div className="import-success">{result.message}</div> : (
+                {result.ok ? <div className="import-success" role="status">{result.message}{result.delivered && <> What came in is in <Link to="/records" className="link">Records</Link>: you can undo it there.</>}</div> : (
                   <div className="import-errors" role="alert">
                     <h4>Import failed</h4>
                     <p style={{ color: 'var(--fg-2)', fontSize: 12 }}>{result.message}</p>
@@ -198,14 +199,14 @@ export default function ImportExportPage() {
 
       {review && (
         <ReviewDialog parsed={review.parsed} refs={review.refs} onClose={() => setReview(null)}
-          onImported={(message) => { setReview(null); clearFile(); setResult({ ok: true, message }); }} />
+          onImported={(done) => { setReview(null); clearFile(); setResult({ ok: true, ...done }); }} />
       )}
     </>
   );
 }
 
 function ReviewDialog({ parsed, refs, onClose, onImported }: {
-  parsed: Parsed; refs: Refs; onClose: () => void; onImported: (message: string) => void;
+  parsed: Parsed; refs: Refs; onClose: () => void; onImported: (done: Omit<Result, 'ok'>) => void;
 }) {
   const [initial] = useState<Row[]>(() => parsed.data.map(({ errors: _errors, ...r }) => ({ ...r, location_id: '', category_id: '', supplier_id: '' })));
   const [rows, setRows] = useState(initial);
@@ -247,7 +248,7 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
     }));
     try {
       const res = await apiJson<any>('/import/products/commit', { method: 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify({ rows: payload, file: parsed.file, checked: checked ? warnings : [] }) });
-      onImported(res.message);
+      onImported({ message: res.message, delivered: res.records.length > 0 });
     } catch (e: any) {
       // The server numbers what it was sent from 1.
       if (Array.isArray(e.data?.errors)) setRowErrors(Object.fromEntries(e.data.errors.map((x: { row: number; errors: string[] }) => [x.row - 1, x.errors])));

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useBlocker } from 'react-router-dom';
 import { fullName } from '@/lib/format';
 import type { Entry } from '@/lib/offline/db';
+import { asksFirst } from '@/lib/modes';
 import { useDraft } from '@/lib/offline/drafts';
 import { finishedList, isLeft, touchList, useLeftList } from '@/lib/offline/leftList';
 import { getSync, syncNow } from '@/lib/offline/sync';
@@ -54,7 +55,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
     say: (text) => { setAsking(false); setError(text); },
   });
   const left = useRef(false);
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !left.current && currentLocation.pathname !== nextLocation.pathname);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => !left.current && asksFirst(Number(unsaved), currentLocation.pathname, nextLocation.pathname));
   function leave() {
     left.current = true;
     change(null);
@@ -69,7 +70,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
       const before = again && f.rows === last.current?.after && last.current.product === box.product.id ? last.current.before : f.rows;
       if (again && before === f.rows && !box.label) return f; // counted already, and changed by hand since
       const after = addBox(before, box, { out: !counting, counting, whole: !counting, pack, asked });
-      if (after.length > MAX_ITEMS) { setError(`One record holds up to ${MAX_ITEMS} items. Press Done, then add the rest.`); return f; }
+      if (after.length > MAX_ITEMS) { setError(`One record holds up to ${MAX_ITEMS} items. Save this list, then add the rest.`); return f; }
       last.current = { before, after, product: box.product.id };
       const row = after.find((r) => !before.includes(r))!;
       setStatus(`${fullName(box.product)}: ${!box.label ? `${row.quantity || 0} on the list` : counting ? 'the box is on the list. Count what is inside' : `the box${box.label.pieces_left === null ? '' : ` with ${box.label.pieces_left} left`} is on the list`}.`);

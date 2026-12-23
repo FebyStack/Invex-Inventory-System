@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { capabilitiesOf } = require('../../backend/src/utils/capabilities');
 
 let app;
-before(async () => { app = Object.assign({}, await import('../../frontend/src/lib/today.ts'), await import('../../frontend/src/lib/offline/stock.ts')); });
+before(async () => { app = Object.assign({}, await import('../../frontend/src/lib/today.ts'), await import('../../frontend/src/lib/offline/stock.ts'), await import('../../frontend/src/lib/modes.ts')); });
 
 const as = (role) => (capability) => capabilitiesOf(role).includes(capability);
 const inDays = (n) => app.manilaDay(new Date(Date.now() + n * 86_400_000).toISOString());
@@ -136,4 +136,10 @@ test('the modes of the camera are those this person may use; + starts with Stock
   assert.deepEqual(app.modesFor(as('staff')).map((m) => m.to), ['/scan/in', '/scan/out', '/scan/count', '/scan/send', '/scan/receive']);
   assert.deepEqual(app.modesFor(as('super_admin')), []);
   assert.deepEqual(app.modesFor((c) => c === 'stock.move').map((m) => m.to), ['/scan/in', '/scan/out']);
+});
+
+test('another mode asks first while there is something on the list', () => {
+  assert.equal(app.asksFirst(2, '/scan/out', '/scan/send'), true);
+  assert.equal(app.asksFirst(0, '/scan/out', '/scan/send'), false);
+  assert.equal(app.asksFirst(2, '/scan/out', '/scan/out'), false);
 });

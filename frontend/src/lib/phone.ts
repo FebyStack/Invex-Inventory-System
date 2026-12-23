@@ -5,6 +5,8 @@ import { useSyncExternalStore } from 'react';
 const narrow = matchMedia('(max-width: 767px)');
 const subscribe = (tell: () => void) => { narrow.addEventListener('change', tell); return () => narrow.removeEventListener('change', tell); };
 export const usePhone = () => useSyncExternalStore(subscribe, () => narrow.matches);
+/** Where a scan page leads when it is closed: Today on a phone, else `usual`. */
+export const useWayBack = (usual: string) => (usePhone() ? '/today' : usual);
 
 // The bar and the camera reach the edges of an iPhone, so they have to know where its home line is. The other layouts stay inside.
 const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')!;

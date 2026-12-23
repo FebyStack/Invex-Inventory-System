@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { readCodes } from '@/lib/barcode';
 import { frameOf, pictureOf, pixelsOf } from '@/lib/photo';
 
@@ -124,11 +124,13 @@ export default function Camera({ onPicture, onCodes }: Props) {
       <div className="camera-view">
         {stream ? <video ref={video} autoPlay muted playsInline aria-label="Live camera" />
           : <p role="status">{problem || 'Starting the camera…'}</p>}
-        {stream && hasTorch && <button type="button" className="btn btn-secondary camera-torch" aria-pressed={torch} onClick={light}>Light</button>}
+        {stream && hasTorch && <button type="button" className="btn btn-secondary camera-torch" aria-pressed={torch} onClick={light}><SideIcon><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></SideIcon>Light</button>}
         {!stream && problem && navigator.mediaDevices && <button type="button" className="btn btn-secondary" onClick={() => { setProblem(''); setAttempt(attempt + 1); }}>Try the camera again</button>}
       </div>
       <div className="camera-actions">
-        <button type="button" className="btn btn-secondary btn-lg" disabled={busy} onClick={() => files.current?.click()}>{busy ? 'Opening…' : 'Choose a photo'}</button>
+        <button type="button" className="btn btn-secondary btn-lg camera-file" disabled={busy} onClick={() => files.current?.click()}>
+          <SideIcon><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /></SideIcon>{busy ? 'Opening…' : 'Choose a photo'}
+        </button>
         {onPicture && <button type="button" className="shutter" aria-label="Take the photo" disabled={!stream || busy} onClick={shoot} />}
         <input ref={files} type="file" accept="image/*" hidden aria-label="Choose a photo"
           onChange={(e) => { const [file] = e.target.files ?? []; e.target.value = ''; void choose(file); }} />
@@ -137,3 +139,8 @@ export default function Camera({ onPicture, onCodes }: Props) {
     </div>
   );
 }
+
+/** For the buttons at the side of the camera on a phone. Elsewhere they are words only. */
+export const SideIcon = ({ children }: { children: ReactNode }) => (
+  <svg className="side-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">{children}</svg>
+);

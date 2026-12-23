@@ -97,3 +97,113 @@
   .today-steps { grid-template-columns: 1fr; align-content: end; gap: 6px; padding: 8px 16px; }
   .today-steps p { grid-row: 1; }
 }
+
+/* ---------- The camera over the whole screen, dark in both themes ---------- */
+.side-icon, .scan-search, .sheet-grip { display: none; }
+.scan-sheet { display: contents; }
+@media (max-width: 767px) {
+  .main-content:has(> .stock-form) {
+    --modes: calc(52px + env(safe-area-inset-bottom));
+    position: fixed; inset: 0; z-index: 121; display: flex; flex-direction: column; min-height: 0; padding: env(safe-area-inset-top) 0 var(--modes); background: #000; overflow: hidden;
+  }
+  .main-content:has(> .stock-form) > :not(.stock-form) { position: relative; z-index: 1; flex: none; }
+  .main-content > .top-header:has(+ .stock-form) { align-items: center; min-height: 56px; padding: 6px 16px; border: 0; background: none; }
+  .top-header:has(+ .stock-form) h1 { width: max-content; padding: 9px 14px; border-radius: 12px; background: rgba(0, 0, 0, 0.7); color: #F5F5F1; }
+  .top-header:has(+ .stock-form) p { display: none; }
+  .main-content > .top-header:has(+ .stock-form) .header-actions .btn, .main-content:has(> .stock-form) > .sync-label, .stock-form .scan-form .scanner .scan-search.btn, .stock-form .scanner .camera .camera-file.btn, .scanner .camera .camera-view button.btn.btn-secondary {
+    border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(0, 0, 0, 0.7); color: #F5F5F1; box-shadow: none;
+  }
+  .main-content:has(> .stock-form) > .sync-label:not(.synced) { display: inline-flex; position: absolute; top: calc(6px + env(safe-area-inset-top)); right: 88px; z-index: 2; }
+
+  .main-content > .stock-form { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; padding: 0; }
+  .stock-form > .site-picker { margin: 0 16px 8px; }
+  .stock-form > .site-picker label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .stock-form > .site-picker .field-hint:empty { display: none; }
+  .stock-form > .site-picker .field-hint { color: #F5F5F1; }
+  /* No camera on this page: what it says is on a sheet. */
+  .stock-form > :not(.site-picker, .scan-form) { flex: 1; min-height: 0; margin: 0; padding: 16px; border: 0; border-radius: 16px 16px 0 0; background: var(--bg); overflow-y: auto; }
+  .stock-form > .choice-list { align-content: start; }
+
+  .scan-form { flex: 1; min-height: 0; max-width: none; }
+  .scan-form > .scan-about { flex: none; max-height: 34dvh; margin: 0 16px 8px; padding: 12px; border-radius: 12px; background: var(--surface); overflow-y: auto; }
+  .scan-about > :last-child, .scan-about .form-group { margin-bottom: 0; }
+  .scan-about .product-photo { margin: 0; }
+  .scan-form > .scan-find { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .scan-form .scanner { position: relative; flex: 1; min-height: 0; margin: 0; }
+  .scan-form .scan-said { z-index: 1; align-items: center; margin: 0 16px; padding: 10px 14px; border-radius: 12px; background: rgba(0, 0, 0, 0.7); }
+  .scan-form .scan-find .scan-step { min-height: 0; margin: 0; color: #F5F5F1; }
+  .scan-form .scan-find .scan-step strong { color: inherit; }
+  .scanner .camera { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 0 84px 90px 16px; }
+  .scanner .camera-view, .scanner .camera-actions { display: contents; }
+  .scanner .camera-view video { position: fixed; inset: 0; z-index: -1; object-fit: cover; }
+  .scanner .camera-view p { padding: 0; color: #F5F5F1; }
+  .scanner .camera > .field-hint { order: 3; margin: 0; padding: 10px 14px; border-radius: 12px; background: rgba(0, 0, 0, 0.7); color: #FFD27A; font-size: 14px; }
+  .scanner .camera > .field-hint:empty { display: none; }
+  .scanner .shutter { position: absolute; bottom: 16px; left: calc(50% - 36px); border-color: #000; background: #F5F5F1; box-shadow: 0 0 0 3px #F5F5F1; }
+
+  /* At the side, at the thumb: light, search by name, choose a photo. */
+  .scan-form .scanner :is(.camera-torch, .scan-search, .camera-file).btn {
+    position: absolute; top: auto; right: 8px; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    width: 68px; height: auto; min-height: 66px; padding: 7px 4px; border-radius: 12px; font-size: 12px; font-weight: 500; line-height: 1.2; white-space: normal; text-align: center;
+  }
+  .scanner .side-icon { display: block; width: 24px; height: 24px; flex: none; }
+  .scanner .camera-file.btn { bottom: 16px; }
+  .scanner .scan-search.btn { bottom: 90px; }
+  .scan-form .scanner .camera-torch.btn { bottom: 164px; min-height: 52px; }
+
+  /* Search is on the screen while somebody is in it; there is always the field to go to. */
+  .scanner .item-search { position: fixed; inset: 0 0 auto; z-index: 5; margin: 0; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; border-radius: 0 0 16px 16px; background: var(--bg); }
+  .scanner .item-search:not(:focus-within) { height: 1px; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; }
+  .scanner .item-search > .btn { position: absolute; top: calc(4px + env(safe-area-inset-top)); right: 8px; min-height: 44px; }
+  .scanner .item-search label { display: block; padding: 6px 0 12px; }
+  .scanner .item-search-list { position: static; max-height: 44dvh; margin-top: 8px; box-shadow: none; }
+
+  /* The list, and what was scanned last, come up from the bottom. */
+  .scan-sheet { display: flex; flex-direction: column; flex: none; min-height: 0; background: var(--bg); transition: translate 160ms ease; }
+  .scan-sheet .done-bar { position: static; flex: none; margin: 0; padding: 10px 16px; gap: 10px; }
+  .scan-sheet .done-bar .btn { flex: 1 1 0; min-width: 0; padding: 0 10px; font-size: 15px; }
+  .scan-sheet .done-bar .btn-primary { flex-grow: 1.15; }
+  .scan-sheet:not(.open) .scan-list { display: none; }
+  .scan-sheet:not(.open):not(:has(.item-list > li, .checklist)) { display: none; }
+  .scan-sheet.open { position: fixed; inset: auto 0 0; z-index: 4; max-height: 72dvh; border-radius: 16px 16px 0 0; animation: sheet-up 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+  .scan-sheet.open .done-bar { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .scan-sheet.open.all { max-height: none; top: calc(56px + env(safe-area-inset-top)); }
+  .scan-sheet.open .sheet-grip { display: block; flex: none; height: 28px; touch-action: none; cursor: grab; }
+  .sheet-grip::before { content: ''; display: block; width: 40px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--border-strong); translate: 0 12px; }
+  .scan-sheet .scan-list, .scan-sheet .count-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 4px 16px 12px; overflow-y: auto; overscroll-behavior: contain; }
+  .scan-sheet .scan-list > * { flex: none; }
+  /* Only its card: the line that was scanned last, then the reason. */
+  .scan-sheet.open:not(.all) :is(.item-list > li:not(.now), .checklist) { display: none; }
+  .scan-sheet.open:not(.all) .item-list { order: -1; }
+  .scan-sheet.open:not(.all) .item-list > li { margin-bottom: 12px; padding: 0; border: 0; background: none; }
+  .scan-sheet.open:not(.all) .item-name { font-size: 18px; }
+  .scan-sheet .item-name .sub { font-size: 12px; font-weight: 400; }
+  .scan-sheet.open:not(.all) .item-head .product-photo { width: 72px; height: 72px; margin: 0; }
+  .scan-sheet .reasons { gap: 6px; margin-bottom: 8px; }
+  .scan-sheet .reasons span { padding: 0 13px; }
+  .scan-sheet .see-all { align-self: center; min-height: 44px; }
+  .scan-form:has(.scan-sheet.all) .scan-find { visibility: hidden; }
+  @keyframes sheet-up { from { translate: 0 100%; } }
+
+  .mode-bar {
+    position: fixed; inset: auto 0 0; z-index: 122; display: flex; height: calc(52px + env(safe-area-inset-bottom)); padding: 0 8px env(safe-area-inset-bottom); background: #000; overflow-x: auto; scrollbar-width: none;
+  }
+  .mode-bar a { position: relative; flex: 1 0 auto; display: grid; place-items: center; min-width: 48px; padding: 0 5px; color: rgba(245, 245, 241, 0.72); font-size: 14px; font-weight: 500; white-space: nowrap; }
+  .mode-bar a[aria-current="page"] { color: #F5F5F1; font-weight: 700; }
+  .mode-bar a[aria-current="page"]::after { content: ''; position: absolute; bottom: 8px; width: 20px; height: 2px; background: #F5F5F1; }
+  .mode-bar a:focus-visible { outline: 2px solid var(--accent-cool); outline-offset: -4px; border-radius: 10px; }
+  body:has(.scan-sheet.open) .mode-bar { display: none; }
+  body:has(.stock-form) .toast-region { bottom: calc(64px + env(safe-area-inset-bottom)); }
+  body:has(.scan-sheet) .toast-region { bottom: calc(136px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 767px) and (max-height: 500px) { /* a phone on its side: the list beside the camera */
+  .scan-sheet.open { left: 40%; top: 0; max-height: none; border-radius: 16px 0 0 16px; }
+  .scan-sheet.open.all { left: 0; top: 0; border-radius: 0; }
+  .scanner .camera { padding: 0 90px 0 16px; }
+  .scan-form .scan-said { margin-right: 92px; }
+  .scan-form .scan-about { max-height: 26dvh; }
+  .scanner .shutter { width: 60px; height: 60px; bottom: 10px; }
+  .scan-form .scanner :is(.camera-torch, .scan-search, .camera-file).btn { min-height: 58px; bottom: 6px; }
+  .scan-form .scanner .scan-search.btn { bottom: 70px; }
+  .scan-form .scanner .camera-torch.btn { bottom: 134px; min-height: 48px; }
+}

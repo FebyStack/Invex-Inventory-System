@@ -121,10 +121,3 @@ function fromDevice(stock: Snapshot | null, waiting: Entry[], who: number | null
       { key: `transfer ${t.id}`, kind: 'transfer', title: `${t.to.name} asks for stock`, text: askedLine(t.note), items: names(t.items.map((i) => i.product_id)), button: 'Send it', to: `/scan/send/${t.id}` })),
   ];
 }
-
-/** The modes of the camera, as they stand at its bottom. */
-const MODES: { to: string; label: string; needs: Capability }[] = [
-  { to: '/scan/in', label: 'Stock in', needs: 'stock.move' }, { to: '/scan/out', label: 'Stock out', needs: 'stock.move' }, { to: '/scan/count', label: 'Count', needs: 'stock.count' },
-  { to: '/scan/send', label: 'Send', needs: 'transfers.move' }, { to: '/scan/receive', label: 'Receive', needs: 'transfers.move' },
-];
-export const modesFor = (can: Sources['can']) => MODES.filter((m) => can(m.needs));

@@ -17,6 +17,7 @@ import NoLocationDialog from '@/components/NoLocationDialog';
 import PageNotes from '@/components/PageNotes';
 import NotificationsBell from '@/components/NotificationsBell';
 import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
+import ModeBar from '@/components/scan/ModeBar';
 import PlusButton from '@/components/scan/PlusButton';
 import SignOutDialog from '@/components/SignOutDialog';
 import { SyncLabel, SyncSheet } from '@/components/SyncStatus';
@@ -200,6 +201,7 @@ export default function AppLayout() {
     {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}
     {!noLocation && phone && <BottomBar start={barLink(can('stock.move') ? '/today' : '/dashboard')} stock={barLink('/stock')} last={shared ? barLink('/records') : undefined}
       waiting={(transfers.data ?? 0) + (reviews.data ?? 0)} menuOpen={mobileOpen} onMenu={() => setMobileOpen(true)} />}
+    {!noLocation && phone && pathname.startsWith('/scan/') && <ModeBar />}
     {!noLocation && !phone && can('stock.move') && !pathname.startsWith('/scan/') && pathname !== '/transfers/new' && <PlusButton />}
     <UpdateBar />
     </>

@@ -10,7 +10,7 @@ import { pixelsOf, scanPhoto } from '@/lib/photo';
 import { boxOf, labelCode, makeLook, readOf, refusedLabel, SAME_BOX_MS, type Box, type Read } from '@/lib/scan';
 import { useHandScanner } from '@/lib/useHandScanner';
 import ItemSearch from '@/components/stock/ItemSearch';
-import Camera from './Camera';
+import Camera, { SideIcon } from './Camera';
 import ChooseCard from './ChooseCard';
 import MatchCard from './MatchCard';
 import NotFoundDialog from './NotFoundDialog';
@@ -227,6 +227,9 @@ export default function Scanner({ stock, onBox, refuse, paused, status, action, 
         {!busy && step === 'box' && !note && status && action}
       </div>
       <Camera onCodes={inView} onPicture={step === 'box' ? onPicture : undefined} />
+      <button type="button" className="btn btn-secondary scan-search" onClick={() => document.getElementById('item-search')!.focus()}>
+        <SideIcon><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></SideIcon>Search by name
+      </button>
       <ItemSearch products={only ?? products} onHand={!counting} onPick={byName} onCode={typed} />
       {card && (card.sure
         ? <MatchCard product={card.products[0]} onYes={() => confirm(card.products[0])} onNo={() => start('barcode')} />

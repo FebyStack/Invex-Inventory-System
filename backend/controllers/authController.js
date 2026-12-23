@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const userModel = require('../models/userModel');
 const sessionModel = require('../models/sessionModel');
 const signInTryModel = require('../models/signInTryModel');
+const eventModel = require('../models/eventModel');
 const pinService = require('../services/pinService');
 const supabaseAuth = require('../services/supabaseAuthService');
 const realtimeService = require('../services/realtimeService');
@@ -12,6 +13,7 @@ const { logActivity } = require('../src/utils/logger');
 const { validatePassword } = require('../src/utils/passwordPolicy');
 const { HttpError, withTransaction } = require('../src/utils/transaction');
 const { toId } = require('../src/utils/ids');
+const { describeError } = require('../src/utils/describeError');
 
 // Signing in opens a session (invex.sessions). The browser keeps the session's token in a cookie no script can read,
 // sent only to /api (signing in and out, and handing over what a signed-out device still holds), and trades it for a
@@ -115,8 +117,10 @@ exports.login = async (req, res) => {
   const session = matches && await sessionModel.signIn(user, req.get('user-agent'));
   if (!session) {
     if (matches && (await userModel.getUserById(user.id))?.disabled_at) {
+      void eventModel.security('account_disabled_try', user);
       return res.status(403).json({ success: false, code: 'ACCOUNT_DISABLED', message: 'This account is disabled. Ask an admin.' });
     }
+    void eventModel.security('sign_in_failed', user);
     return res.status(401).json({ success: false, code: 'INVALID_LOGIN', message: 'Wrong username or password.' });
   }
   setSession(req, res, session.token, session.user);
@@ -155,7 +159,7 @@ exports.logout = async (req, res) => {
       void logActivity(ended.user_id, 'LOGOUT', 'users', ended.user_id, { message: 'User logged out successfully.' });
     }
   } catch (err) {
-    console.error('[auth] session not ended at sign-out:', err.message);
+    console.error('[auth] session not ended at sign-out:', describeError(err));
   }
   clearSession(req, res);
   return res.json({ success: true, message: 'Signed out.' });
@@ -206,6 +210,9 @@ exports.setPin = async (req, res) => {
   void logActivity(req.user.id, 'SET_PIN', 'users', req.user.id);
   return res.json({ success: true, message: 'PIN saved.' });
 };
+
+/** POST /api/auth/guide-seen: I closed the first-use guide, or skipped it. */
+exports.guideSeen = async (req, res) => res.json({ success: true, data: { guide_seen_at: await userModel.guideSeen(req.user.id) } });
 
 /** GET /api/auth/sessions: the devices I am signed in on. */
 exports.getSessions = async (req, res) => {

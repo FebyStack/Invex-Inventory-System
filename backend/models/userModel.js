@@ -6,7 +6,7 @@ const { plain, sameUsername } = require('../src/utils/username');
 const SALT_ROUNDS = 10;
 
 // Never the password or the PIN.
-const COLUMNS = `u.id, u.username, u.full_name, u.email, u.role, u.location_id, l.name AS location_name, u.disabled_at, u.created_at,
+const COLUMNS = `u.id, u.username, u.full_name, u.email, u.role, u.location_id, l.name AS location_name, u.disabled_at, u.created_at, u.guide_seen_at,
   u.pin_hash IS NOT NULL AS has_pin, CASE WHEN u.pin_locked_until > now() THEN u.pin_locked_until END AS pin_locked_until`;
 const FROM = 'FROM invex.users u LEFT JOIN invex.locations l ON l.id = u.location_id WHERE u.is_deleted = FALSE';
 
@@ -101,9 +101,16 @@ const setPin = async (client, id, pin) => client.query(
   'UPDATE invex.users SET pin_hash = $2, pin_failed = 0, pin_locked_until = NULL, pin_changed_at = now() WHERE id = $1',
   [id, pin && await bcrypt.hash(pin, SALT_ROUNDS)]);
 
+/** Ends the lock after too many wrong PINs. */
+const unlockPin = (id) => query('UPDATE invex.users SET pin_failed = 0, pin_locked_until = NULL WHERE id = $1', [id]);
+
+/** Notes that someone closed the first-use guide; the first time counts. Returns when that was. */
+const guideSeen = async (id) => (await query(
+  'UPDATE invex.users SET guide_seen_at = COALESCE(guide_seen_at, now()) WHERE id = $1 RETURNING guide_seen_at', [id])).rows[0].guide_seen_at;
+
 /** Removes a row created moments ago whose sign-in account could not be made (nothing refers to it yet). */
 const deleteNewUser = async (id) => {
   await query('DELETE FROM invex.users WHERE id = $1', [id]);
 };
 
-module.exports = { getAllUsers, getUserById, findForSignIn, usernameTaken, emailTaken, hashPassword, createUser, lockAccounts, updateUser, deleteNewUser, peopleAt, lockPersonAt, ofDevice, setPin };
+module.exports = { getAllUsers, getUserById, findForSignIn, usernameTaken, emailTaken, hashPassword, createUser, lockAccounts, updateUser, deleteNewUser, peopleAt, lockPersonAt, ofDevice, setPin, unlockPin, guideSeen };

@@ -49,7 +49,14 @@ type SyncState = {
   /** What became of the records sent since the app was opened, by id. */
   sent: Record<string, Result | undefined>;
 };
-let state: SyncState = { phase: 'opening', waiting: [], snapshot: null, siteId: null, syncedAt: null, syncing: false, error: '', blocked: '', notice: '', sent: {} };
+/** Also after a reload, until somebody signs in: it can say that records are missing. */
+const NOTICE = 'invex_notice';
+const oldNotice = () => { try { return localStorage.getItem(NOTICE) ?? ''; } catch { return ''; } };
+const setNotice = (notice: string) => {
+  try { if (notice) localStorage.setItem(NOTICE, notice); else localStorage.removeItem(NOTICE); } catch { /* storage blocked: until the reload */ }
+  set({ notice });
+};
+let state: SyncState = { phase: 'opening', waiting: [], snapshot: null, siteId: null, syncedAt: null, syncing: false, error: '', blocked: '', notice: oldNotice(), sent: {} };
 let lastContact: number | null = null;
 let endedUserId: number | null = null;
 let mark: number | null = null;
@@ -560,7 +567,7 @@ export async function signedIn(token: string, user: InvexUser) {
   setSession(token, user);
   await keepUser(user).catch(() => {}); // without storage the app still works online
   await deviceChanged();
-  set({ notice: '' });
+  setNotice('');
   renewPush().catch(() => {});
   askToKeep().catch(() => {});
   void syncNow();
@@ -584,14 +591,16 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
   await clearDevice([], left ? userId : null).catch(() => {});
   await dropPush().catch(() => {});
   await deviceChanged();
-  if (ended) set({ notice: [userId !== null && userId < 0 ? 'This is no longer a shared device. Sign in with your own account.' : 'You were signed out on this device.',
+  const notice = (ended ? [
+    (kept.user || !state.notice) && (userId !== null && userId < 0 ? 'This is no longer a shared device. Sign in with your own account.' : 'You were signed out on this device.'),
     sent > 0 && `${count(sent, 'waiting record')} ${sent === 1 ? 'was' : 'were'} sent to an admin.`,
     left > 0 && `${count(left)} ${left === 1 ? 'is' : 'are'} still on this device${over ? `. Sign in on this device to send ${left === 1 ? 'it' : 'them'}.` : ' and will be sent to an admin when there is a connection.'}`,
     notesOf(userId ?? 0).length + unansweredOf(userId ?? 0).length > 0 && (userId! < 0 ? 'Some records of this iPad may be missing. Check its last ones in Records.' : 'There is a message about your records. Sign in on this device to read it.'),
-  ].filter(Boolean).join(' ') });
-  else set({ notice: [kept.user && 'Your session ended. Please sign in again.',
+  ] : [
+    kept.user && 'Your session ended. Please sign in again.',
     kept.entries.length > 0 && `${count(kept.entries.length)} ${kept.entries.length === 1 ? 'is' : 'are'} safe on this device. Sign in to send ${kept.entries.length === 1 ? 'it' : 'them'}.`,
-  ].filter(Boolean).join(' ') });
+  ]).filter(Boolean).join(' ');
+  if (notice) setNotice(notice); // a reload asks the server again, and has nothing to add
 });
 
 /** Signs out and clears the device. `deleting`: waiting records the person chose to delete; any other one stays. */

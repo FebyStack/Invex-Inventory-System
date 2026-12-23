@@ -36,7 +36,7 @@ did what.
 2. `authenticate` reads the session, the person, their role and their site from the database on every request, so a
    change works at once. `req.user` has `id, username, role, location_id, capabilities`.
    Then `backend/middleware/limits.js`: how often one person or shared device may ask for what costs much, and how many
-   reports and files are made at the same time. 429 `TOO_MANY_REQUESTS` with `retry_after_seconds`; the app sends waiting
+   reports are made at the same time; exports one by one, because of their memory. 429 `TOO_MANY_REQUESTS` with `retry_after_seconds`; the app sends waiting
    records again by itself. One person also gets at most half of the database connections (`takeShare` in `db.js`).
 3. `requireCan('<capability>')` on the route: 403 `NOT_ALLOWED`.
 4. The controller validates, then `scopeLocation(req, res, id)` holds staff to their own site: 403
@@ -76,6 +76,7 @@ did what.
 | `users.staff`: staff accounts | no | yes | yes |
 | `users.admins`: admin accounts, changing a role | no | no | yes |
 | `settings.manage`: sites with how many products each counts a day, the alert scan | no | no | yes |
+| `system.view`: how the server is doing, "Back up now", the alert of a failed backup | no | no | yes |
 | `devices.manage`: shared iPads | no | yes | yes |
 | `sites.all` | no | yes | yes |
 | `analytics.view`: reports, forecast, money in Ask Invex | no | yes | yes |
@@ -149,6 +150,10 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 | `audit_logs` | old and new row as JSON, written only by triggers |
 | `notifications`, `notification_reads` | low-stock, expiry, restock, transfer and wrong-PIN alerts, each for one site; who read which |
 | `push_subscriptions` | browsers that want push messages, each tied to a session: it is deleted when the session ends |
+| `security_events` | wrong passwords and PINs, locked PINs, tries on a disabled account: which account, never what was typed |
+| `server_errors` | what went wrong inside the server: route, kind of error and place in the code, never a value |
+| `push_failures` | push messages that did not arrive, counted per hour and reason |
+| `backup_runs` | one row per backup, made or failed, with the reason |
 | `ask_history`, `forecast_summaries` | Ask Invex questions, saved summaries |
 
 Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points at something deleted. The views named
@@ -262,6 +267,17 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   `restock_sends` sends it, so two servers send once, and a server that stops half way does not repeat it.
 - **Push** names no site: the message is read on a locked screen. It (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address
   or a key. A message has a number and a link, never a product.
+- **Backups** (`backend/services/backupService.js`, looked at every minute): from `BACKUP_HOUR` on, whoever inserts the night's row in
+  `backup_runs` makes it; one runs at a time. Who makes it holds a database lock on a connection of its own: an open row without
+  that lock is of a server that stopped, whoever looks next closes it (`stopped`), and that night is free again. `pg_dump` is encrypted on its way to the disk and read back before it counts. A
+  failure is a row and an alert to the super admin, never a crash. `scripts/restore-backup.js` writes only to an empty database that
+  is not the app's. A new migration goes on top of `MIGRATIONS` in `systemModel.js`.
+- **What is noted about trouble** (`backend/models/eventModel.js`, `describeError.js`) holds no password, PIN, token, photo, request
+  body or SQL value, nor does the log. An unknown name is counted, not kept. At most 10 alike an hour and 1,000 a day; 90 days.
+- **Every activity action has a name to show** in `backend/src/utils/actionNames.js`; a test fails while one is missing.
+- **A file shows what its page shows.** `GET /export/records` and `/export/transfers` go through `show` of `recordService` and
+  `transferService`: a number a person may not know yet is an empty cell. What was written off is one piece of SQL (`WRITTEN_OFF` in
+  `reportModel.js`) for the totals by month and the comparison of the sites.
 - **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. A label for a box that is in stock already
   (`in_stock` when it is made) adds nothing, and is refused for more pieces than its lot has without a label. Its row is locked after
   the stock rows. Taking pieces without scanning the box leaves `pieces_left` as it was, but never above what its lot has. A label counts as the barcode of a

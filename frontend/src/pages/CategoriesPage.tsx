@@ -46,7 +46,6 @@ export default function CategoriesPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Catalog &middot; Taxonomy</span></div>
           <h1>Categories</h1>
           <p>Group products so they are easier to find and report on</p>
         </div>
@@ -62,7 +61,7 @@ export default function CategoriesPage() {
             <input type="text" placeholder="Search categories…" aria-label="Search categories" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           <div className="spacer" />
-          <span className="count"><strong>{filtered.length}</strong> categories</span>
+          <span className="count"><strong>{filtered.length}</strong> {filtered.length === 1 ? 'category' : 'categories'}</span>
         </div>
 
         {!cats && error ? (
@@ -75,7 +74,7 @@ export default function CategoriesPage() {
             {cats.length === 0 ? (
               <div className="cat-empty">
                 <div className="title">No categories yet</div>
-                <div>Create your first category to organize products.</div>
+                <div>{canEdit ? 'Press New category to add the first one. Every product is in a category.' : 'An admin adds them.'}</div>
               </div>
             ) : (
               <div className="table-container">

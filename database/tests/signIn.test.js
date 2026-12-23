@@ -51,7 +51,7 @@ const sessionRow = async ({ token }) => (await t.db.query('SELECT * FROM invex.s
 
 test('sign-in works with a username or an email and says who the person is', async () => {
   const user = { id: userId, username: `user${n}`, full_name: `user${n}`, email: `User${n}@example.com`, role: 'staff',
-    location_id: t.ids.storeA, location_name: 'Store A', has_pin: false, capabilities: ['stock.move', 'stock.count', 'transfers.move', 'records.view', 'records.undo.own', 'restock.alerts'] };
+    location_id: t.ids.storeA, location_name: 'Store A', has_pin: false, guide_seen_at: null, capabilities: ['stock.move', 'stock.count', 'transfers.move', 'records.view', 'records.undo.own', 'restock.alerts'] };
   for (const who of [{ username: `user${n}` }, { username: undefined, email: `user${n}@EXAMPLE.com` }, { username: `user${n}@example.com` }]) {
     const { status, body } = await login(who);
     assert.equal(status, 200, JSON.stringify(who));

@@ -2,7 +2,13 @@
 // readTime(question, { today, ahead }) -> { days } | { from, to, name } | null. Dates are 'YYYY-MM-DD', inclusive.
 // ahead (expiry questions): this week and this month run from today to their end instead of from their start.
 
-const manilaToday = (now = new Date()) => now.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+// Made once: a formatter costs far more than its use, and an export asks thousands of times.
+const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' });
+const TIME = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' });
+const manilaToday = (now = new Date()) => DAY.format(now);
+
+/** '09:00' in Manila. */
+const manilaTime = (at) => TIME.format(at);
 
 const parse = (ymd) => new Date(`${ymd}T00:00:00Z`);
 const fmt = (d) => d.toISOString().slice(0, 10);
@@ -41,4 +47,4 @@ function readTime(question, { today = manilaToday(), ahead = false } = {}) {
   return found.length === 1 ? found[0] : null;
 }
 
-module.exports = { readTime, manilaToday, addDays, daysBetween };
+module.exports = { readTime, manilaToday, manilaTime, addDays, daysBetween };

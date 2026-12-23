@@ -2,7 +2,7 @@ import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
-import { downloadFile } from '@/lib/download';
+import { downloadFile, saveFile } from '@/lib/download';
 import { humanize } from '@/lib/format';
 import { PICK, stillWrong, whatHappens, type Known } from '@/lib/importRows';
 import { can } from '@/lib/session';
@@ -34,7 +34,7 @@ const TEMPLATE_ROWS = [
 const EXPORTS = [
   ['products', 'Products catalog', 'All active products with categories and suppliers'],
   ['stock-report', 'Stock report', 'Current stock by product and site'],
-  ['movement-log', 'Movement log', 'Stock in / out · last 30 days'],
+  ['movement-log', 'Movement log', 'Everything that changed the stock, since the start'],
 ] as const;
 const PICKS = [['location_id', 'Site', 'locations'], ['category_id', 'Category', 'categories'], ['supplier_id', 'Supplier', 'suppliers']] as const;
 
@@ -52,12 +52,7 @@ const DownloadIcon = () => (
 function downloadTemplate(e: MouseEvent) {
   e.preventDefault();
   const csv = [TEMPLATE_FIELDS, ...TEMPLATE_ROWS].map((r) => r.join(',')).join('\n');
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'invex_product_template.csv';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void saveFile(new File([csv], 'invex_product_template.csv', { type: 'text/csv' }));
 }
 
 /** Two-step product import (upload, review, commit) and bulk exports. */
@@ -118,7 +113,6 @@ export default function ImportExportPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Data &middot; Bulk transfer</span></div>
           <h1>{canImport ? 'Import / Export' : 'Export'}</h1>
           <p>{canImport ? 'Add products from a file, or download your data' : 'Download products, stock and movements'}</p>
         </div>
@@ -180,7 +174,7 @@ export default function ImportExportPage() {
 
           <div>
             <div className="section-head" style={{ padding: 0 }}>
-              <div><div className="title">Export data</div><div className="sub">Generate snapshots and reports</div></div>
+              <div><div className="title">Export data</div><div className="sub">The list, the stock and the movements as a file</div></div>
             </div>
             <div className="ie-export-list">
               {EXPORTS.map(([type, title, sub]) => (

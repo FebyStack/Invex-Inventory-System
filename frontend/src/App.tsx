@@ -6,6 +6,7 @@ import { can } from '@/lib/session';
 import { Toaster } from '@/components/Toast';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import AppLayout from '@/components/AppLayout';
+import FileReady from '@/components/FileReady';
 import OnlinePage from '@/components/OnlinePage';
 import LoginPage from '@/pages/LoginPage';
 import StockPage from '@/pages/StockPage';
@@ -36,6 +37,8 @@ import ForecastPage from '@/pages/ForecastPage';
 import ImportExportPage from '@/pages/ImportExportPage';
 import LogsPage from '@/pages/LogsPage';
 import ProfilePage from '@/pages/ProfilePage';
+import SystemPage from '@/pages/SystemPage';
+import CabinetLinksPage from '@/pages/CabinetLinksPage';
 
 export default function App() {
   const { search } = useLocation();
@@ -53,6 +56,7 @@ export default function App() {
   return (
     <>
     <Toaster />
+    <FileReady />
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<ProtectedRoute />}>
@@ -88,6 +92,7 @@ export default function App() {
               <Route element={<ProtectedRoute capability="products.edit" />}>
                 <Route path="products/new" element={<ProductFormPage key="new" />} />
                 <Route path="products/:id/edit" element={<ProductFormPage />} />
+                <Route path="cabinet-links" element={<CabinetLinksPage />} />
               </Route>
               <Route path="categories" element={<CategoriesPage />} />
               <Route path="suppliers" element={<SuppliersPage />} />
@@ -109,6 +114,7 @@ export default function App() {
               <Route element={<ProtectedRoute capability="devices.manage" />}>
                 <Route path="devices" element={<DevicesPage />} />
               </Route>
+              <Route element={<ProtectedRoute capability="system.view" />}><Route path="system" element={<SystemPage />} /></Route>
               <Route element={<ProtectedRoute capability="logs.view" />}>
                 <Route path="logs" element={<LogsPage />} />
                 <Route path="activity-log" element={<Navigate to="/logs" replace />} />

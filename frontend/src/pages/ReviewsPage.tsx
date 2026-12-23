@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { apiJson, REVIEWS_EVENT } from '@/lib/api';
 import { codeText } from '@/lib/barcode';
 import { fmtDate, fmtDateTime, fmtDay, humanize } from '@/lib/format';
-import { amountOf, backText, canApply, countsText, doneText, maker, type CountAfter } from '@/lib/records';
+import { amountOf, backText, canApply, countsText, doneText, maker, REVIEW_KIND, type CountAfter } from '@/lib/records';
 import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
@@ -31,8 +31,6 @@ type Action = 'approve' | 'apply' | 'accept' | 'checked' | 'refuse';
 
 const PAGE = 50;
 const TABS = [['waiting', 'Waiting'], ['', 'All']] as const;
-const KIND: Record<string, string> = { short: 'Not enough', expired_lot: 'Expired lot', lot_changed: 'Lot changed', clock: 'Date to check', write_off: 'Write-off', held: 'Not applied', person: 'Person not confirmed', no_barcode: 'No barcode', other_product: 'Barcode of another product', pack_size: 'How many inside', label_used: 'Label used before',
-  transfer_difference: 'More than was sent', separate_delivery: 'Separate delivery', count_difference: 'Count is off', count_changed: 'Count changed' };
 /** The record a held review is about, as its title. */
 const RECORD: Record<string, string> = { transfer_send: 'Sending', transfer_receive: 'Count of a transfer', count: 'Count' };
 const TONE: Record<Review['status'], Tone> = { waiting: 'warn', approved: 'ok', checked: 'ok', refused: 'neutral', undone: 'neutral' };
@@ -173,7 +171,7 @@ export default function ReviewsPage() {
             <li key={r.id}>
               <div className="review-head">
                 <span className="name">{titleOf(r)}</span>
-                <StatusBadge tone={TONE[r.status]}>{r.status === 'waiting' ? KIND[r.kind] ?? humanize(r.kind) : r.status}</StatusBadge>
+                <StatusBadge tone={TONE[r.status]}>{r.status === 'waiting' ? REVIEW_KIND[r.kind] ?? humanize(r.kind) : r.status}</StatusBadge>
               </div>
               <p>{sentence(r)}</p>
               {r.note && <p>Note: {r.note}</p>}

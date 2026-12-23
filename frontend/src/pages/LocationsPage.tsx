@@ -248,7 +248,6 @@ export default function LocationsPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Operations &middot; Sites</span></div>
           <h1>Sites</h1>
           <p>{!loc || isAll ? 'Stock at every site at a glance' : `Stock held at ${loc.name}`}</p>
         </div>
@@ -261,7 +260,7 @@ export default function LocationsPage() {
       </header>
 
       <section className="loc-shell locations-page">
-        <ErrorText message={summary ? error : ''} />
+        <ErrorText message={summary ? error : ''} onRetry={reload} />
         <div className="loc-selector">
           {!summary ? (
             error ? <div style={{ padding: '16px 0' }}><ErrorText message={`Couldn't load the sites. ${error}`} onRetry={reload} /></div>

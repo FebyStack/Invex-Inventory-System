@@ -5,6 +5,7 @@ const pushModel = require('../models/pushModel');
 const pushService = require('./pushService');
 const realtimeService = require('./realtimeService');
 const { withTransaction } = require('../src/utils/transaction');
+const { describeError } = require('../src/utils/describeError');
 
 /** Puts one line about a transfer in the bell of a site, as new. */
 const line = (client, { id }, site, key, title, body) => notificationModel.remind(client, {
@@ -52,7 +53,7 @@ async function tellStopped(id, alert, user) {
   try {
     await notificationModel.markRead(user, null, alert.id);
     await tell(id, alert, new Set((await pushModel.ofUser(user.id)).map((s) => s.id)), 'Open Invex to see it.');
-  } catch (err) { console.error(`[transfer] ${id}:`, err.message); }
+  } catch (err) { console.error(`[transfer] ${id}:`, describeError(err)); }
 }
 
 module.exports = { remind, stopped, tellStopped };

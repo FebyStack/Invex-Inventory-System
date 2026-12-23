@@ -1,5 +1,6 @@
 const bcrypt = require('bcrypt');
 const userModel = require('../models/userModel');
+const eventModel = require('../models/eventModel');
 const deviceModel = require('../models/deviceModel');
 const { openPin } = require('../src/utils/pinBox');
 const { can, capabilitiesOf } = require('../src/utils/capabilities');
@@ -92,6 +93,7 @@ async function confirm(user, who, about, contents, { old = false, made_at } = {}
   }
   if (sealed) await deviceModel.isNew(user.device.id);
   const { person, right, alert, tries_left, until, lockedNow } = await check(id, user, sealed || before, made_at);
+  if (right === false) void eventModel.security(lockedNow ? 'pin_locked' : 'pin_failed', person, user.device.id);
   if (alert) realtimeService.broadcast({ type: 'notification:new', data: [alert] }, user.location_id, 'users.staff'); // who can set a new PIN
   if (lockedNow) void logActivity(id, 'PIN_LOCKED', 'users', id, null, user.location_id);
   if (until) {
@@ -103,4 +105,7 @@ async function confirm(user, who, about, contents, { old = false, made_at } = {}
   return { ...user, id, username, full_name, role, capabilities: capabilitiesOf(role) };
 }
 
-module.exports = { confirm, setPin };
+/** Ends a lock, and keeps the PIN. */
+const unlock = (id) => userModel.unlockPin(id);
+
+module.exports = { confirm, setPin, unlock };

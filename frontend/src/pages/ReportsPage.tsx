@@ -5,19 +5,22 @@ import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
 import { downloadFile } from '@/lib/download';
 import { fmtDate, fmtDateTime } from '@/lib/format';
+import { changeText, movementLabel } from '@/lib/movements';
 import { ErrorText } from '@/components/Modal';
 import { TableSkeletonRows } from '@/components/Skeleton';
 import Pager from '@/components/Pager';
 import StatusBadge from '../components/StatusBadge';
 import ExportButton from '@/components/ExportButton';
+import ExportButtons from '@/components/ExportButtons';
+import SiteComparison from '@/components/SiteComparison';
 
 type LowStock = { product_id: number; sku: string; product_name: string; location_name: string | null; current_stock: number; low_level: number; fill_level: number };
 type Expiring = { batch_no: string | null; sku: string; product_name: string; location_name: string; quantity: number; expiry_date: string; days_until_expiry: number };
 type Summary = { location_id: number; location_name: string; total_unique_products: string; total_items: string; total_value: string };
-type Movement = { movement_id: number; movement_date: string; sku: string; product_name: string; quantity_change: number; location_name: string; performed_by: string | null; source_type: string | null; notes: string | null };
+type Movement = { movement_id: number; movement_date: string; sku: string; product_name: string; quantity_change: number | null; location_name: string; performed_by: string | null; source_type: string | null; reason_code: string | null; notes: string | null };
 type Query = { data: unknown[] | null; error: string; loading: boolean; reload: () => void };
 
-const TABS = [['low-stock', 'Low Stock'], ['expiring', 'Expiring Soon'], ['stock-summary', 'Stock Summary'], ['movement-log', 'Movement Log']] as const;
+const TABS = [['low-stock', 'Low stock'], ['expiring', 'Expiring soon'], ['stock-summary', 'Stock summary'], ['compare-sites', 'Compare sites'], ['movement-log', 'Movements']] as const;
 type Tab = (typeof TABS)[number][0];
 const tabFromHash = (hash: string) => TABS.find(([id]) => `#${id}` === hash)?.[0];
 
@@ -61,18 +64,13 @@ export default function ReportsPage() {
   const summary = useLoad(() => apiJson<any>('/reports/stock-summary').then((r) => r.data as Summary[]), []);
   const movements = useLoad(() => apiJson<any>(`/reports/movement-log?limit=200${loc && `&${loc}`}`).then((r) => r.data as Movement[]), [loc]);
 
-  function exportReport(type: string, format: 'csv' | 'xlsx', locId = locationId) {
+  function exportReport(locId: string) {
     setExportError('');
-    downloadFile(`/export/${type}?format=${format}${locId ? `&location_id=${locId}` : ''}`, `${type}.${format}`)
-      .catch((e) => setExportError(e.message || 'Export failed — the server returned an error.'));
+    downloadFile(`/export/stock-report?format=xlsx&location_id=${locId}`, 'stock-report.xlsx')
+      .catch((e) => setExportError(e.message));
   }
 
-  const exportButtons = (type: string) => (
-    <div className="report-actions">
-      <ExportButton format="csv" onClick={() => exportReport(type, 'csv')} />
-      <ExportButton format="xlsx" onClick={() => exportReport(type, 'xlsx')} />
-    </div>
-  );
+  const exportButtons = (type: string, about?: string) => <ExportButtons path={`/export/${type}${loc && `?${loc}`}`} name={type}>{about}</ExportButtons>;
   const panel = (id: Tab) => `tab-panel ${tab === id ? 'active' : ''}`;
   const summaryRows = summary.data ?? [];
   const totalItems = summaryRows.reduce((s, r) => s + (parseInt(r.total_items, 10) || 0), 0);
@@ -82,9 +80,8 @@ export default function ReportsPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Analytics &middot; Stock posture</span></div>
           <h1>Reports</h1>
-          <p>Live cuts of value, throughput, and exception lists</p>
+          <p>What is low, what expires, what the stock is worth, and how the sites compare</p>
         </div>
         <div className="header-actions">
           <Select
@@ -94,12 +91,6 @@ export default function ReportsPage() {
             onChange={(v) => { setLocationId(v); setMovePage(0); }}
             options={[{ value: '', label: 'All sites' }, ...(locations.data?.map((l) => ({ value: String(l.id), label: l.name })) || [])]}
           />
-          <button className="btn btn-primary" onClick={() => exportReport('stock-report', 'xlsx')}>
-            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-            Export
-          </button>
         </div>
       </header>
       <section className="reports-page page-pad">
@@ -111,7 +102,7 @@ export default function ReportsPage() {
         </div>
 
         <div className={panel('low-stock')}>
-          {exportButtons('stock-report')}
+          {exportButtons('stock-report', 'The file has all the stock, not only what is low.')}
           <div className="table-container">
           <table className="stack-table">
             <thead><tr><th>Product</th><th style={right}>Can be used</th><th style={right}>Low</th><th style={right}>Fill up to</th><th>Status</th></tr></thead>
@@ -136,8 +127,8 @@ export default function ReportsPage() {
             </tbody>
           </table>
           </div>
-          {!lowStock.loading && <Status q={lowStock} empty="All products well-stocked." cols={6} />}
-          {lowStock.loading && lowStock.error && <Status q={lowStock} empty="All products well-stocked." cols={6} />}
+          {!lowStock.loading && <Status q={lowStock} empty="Nothing is low." cols={6} />}
+          {lowStock.loading && lowStock.error && <Status q={lowStock} empty="Nothing is low." cols={6} />}
         </div>
 
         <div className={panel('expiring')}>
@@ -177,22 +168,22 @@ export default function ReportsPage() {
           {summaryRows.length > 0 && (
             <div className="stat-row">
               <div className="stat-card"><div className="label">Sites</div><div className="value">{summaryRows.length}</div></div>
-              <div className="stat-card"><div className="label">Total Items</div><div className="value">{totalItems.toLocaleString()}</div></div>
-              <div className="stat-card"><div className="label">Total Value</div><div className="value">{peso(totalValue)}</div></div>
+              <div className="stat-card"><div className="label">Pieces</div><div className="value">{totalItems.toLocaleString()}</div></div>
+              <div className="stat-card"><div className="label">Value</div><div className="value">{peso(totalValue)}</div></div>
             </div>
           )}
           <div className="table-container">
           <table className="stack-table">
-            <thead><tr><th>Site</th><th style={right}>Products</th><th style={right}>Items</th><th style={right}>Value</th><th style={right}>Action</th></tr></thead>
+            <thead><tr><th>Site</th><th style={right}>Products</th><th style={right}>Pieces</th><th style={right}>Value</th><th style={right}>Action</th></tr></thead>
             <tbody>
               {!summary.error && summaryRows.map((l) => (
                 <tr key={l.location_id}>
                   <td style={nameStyle}>{l.location_name}</td>
                   <td data-label="Products" style={num}>{Number(l.total_unique_products) || 0}</td>
-                  <td data-label="Items" style={num}>{(parseInt(l.total_items, 10) || 0).toLocaleString()}</td>
+                  <td data-label="Pieces" style={num}>{(parseInt(l.total_items, 10) || 0).toLocaleString()}</td>
                   <td data-label="Value" style={num}>{peso(parseFloat(l.total_value) || 0)}</td>
                   <td style={right} data-label="Action">
-                    <ExportButton format="xlsx" label={`Export ${l.location_name} as Excel`} onClick={() => exportReport('stock-report', 'xlsx', String(l.location_id))} />
+                    <ExportButton format="xlsx" label={`Export ${l.location_name} as Excel`} onClick={() => exportReport(String(l.location_id))} />
                   </td>
                 </tr>
               ))}
@@ -204,6 +195,8 @@ export default function ReportsPage() {
           {summary.loading && summary.error && <Status q={summary} empty="No sites yet." cols={4} />}
         </div>
 
+        <div className={panel('compare-sites')}>{tab === 'compare-sites' && <SiteComparison site={locationId} />}</div>
+
         <div className={panel('movement-log')}>
           {exportButtons('movement-log')}
           <div className="table-container">
@@ -212,7 +205,7 @@ export default function ReportsPage() {
             <tbody>
               {!movements.error && movements.data?.slice(movePage * 50, (movePage + 1) * 50).map((m, idx) => {
                 const date = new Date(m.movement_date);
-                const positive = m.quantity_change > 0;
+                const tone = m.quantity_change === null ? 'neutral' : m.quantity_change > 0 ? 'ok' : 'danger';
                 return (
                   <tr key={`${m.source_type}-${m.movement_id}-${idx}`}>{/* ids repeat across orders, adjustments and transfers */}
                     <td style={{ color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
@@ -220,8 +213,8 @@ export default function ReportsPage() {
                     </td>
                     <td data-label="Product"><div><div style={nameStyle}>{m.product_name}</div><div style={skuStyle}>{m.sku}</div></div></td>
                     <td data-label="Site" style={{ color: 'var(--fg-2)' }}>{m.location_name}</td>
-                    <td data-label="Qty" style={{ ...num, color: positive ? 'var(--success)' : 'var(--danger)' }}>{positive ? '+' : ''}{Number(m.quantity_change) || 0}</td>
-                    <td data-label="Type"><StatusBadge tone={positive ? 'ok' : 'danger'}>{m.source_type || '-'}</StatusBadge></td>
+                    <td data-label="Qty" style={{ ...num, color: { ok: 'var(--success)', danger: 'var(--danger)', neutral: 'var(--fg-3)' }[tone] }}>{changeText(m)}</td>
+                    <td data-label="Type"><StatusBadge tone={tone}>{movementLabel(m)}</StatusBadge></td>
                     <td data-label="By" style={{ color: 'var(--fg-3)' }}>{m.performed_by || '-'}</td>
                     <td data-label="Notes" style={{ color: 'var(--fg-3)', fontSize: 12 }}>{m.notes || '-'}</td>
                   </tr>

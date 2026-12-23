@@ -10,6 +10,7 @@ const realtimeService = require('./realtimeService');
 const { manilaToday } = require('./askTime');
 const { withTransaction } = require('../src/utils/transaction');
 const { hasDbConfig } = require('../src/config/db');
+const { describeError } = require('../src/utils/describeError');
 
 const MINUTE = 60_000;
 
@@ -45,7 +46,7 @@ async function tick(now = new Date()) {
     try {
       await send(site, hour, manilaToday(now));
     } catch (err) {
-      console.error(`[restock] site ${site.id}:`, err.message);
+      console.error(`[restock] site ${site.id}:`, describeError(err));
     }
   }
 }
@@ -58,8 +59,8 @@ function start() {
   const check = async () => {
     if (running) return;
     running = true;
-    try { await tick(); } catch (err) { console.error('[restock] check failed:', err.message); }
-    try { await transferReminder.remind(); } catch (err) { console.error('[transfer] check failed:', err.message); }
+    try { await tick(); } catch (err) { console.error('[restock] check failed:', describeError(err)); }
+    try { await transferReminder.remind(); } catch (err) { console.error('[transfer] check failed:', describeError(err)); }
     running = false;
   };
   timer = setInterval(check, MINUTE);
@@ -67,4 +68,4 @@ function start() {
   console.log(`[restock] hourly messages on, push ${pushService.key() ? 'on' : 'off'}`);
 }
 
-module.exports = { tick, start, title };
+module.exports = { tick, start, title, isOpen };

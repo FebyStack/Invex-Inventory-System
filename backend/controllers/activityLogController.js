@@ -1,5 +1,6 @@
 const activityLogModel = require('../models/activityLogModel');
 const { scopeLocation } = require('../src/utils/locationScope');
+const { nameOf } = require('../src/utils/actionNames');
 
 /**
  * GET /api/activity-logs
@@ -22,7 +23,7 @@ exports.list = async (req, res, next) => {
       limit: req.query.limit,
       offset: req.query.offset,
     });
-    return res.json({ success: true, count: rows.length, data: rows });
+    return res.json({ success: true, count: rows.length, data: rows.map((row) => ({ ...row, action_label: nameOf(row.action) })) });
   } catch (err) {
     return next(err);
   }
@@ -31,12 +32,12 @@ exports.list = async (req, res, next) => {
 /**
  * GET /api/activity-logs/facets
  * Returns the distinct action names and entity types present in the log table,
- * so the UI can render filter dropdowns without hard-coding.
+ * so the UI can render filter dropdowns without hard-coding. `action_labels` has what to call each action.
  */
 exports.facets = async (req, res, next) => {
   try {
     const data = await activityLogModel.getFacets();
-    return res.json({ success: true, data });
+    return res.json({ success: true, data: { ...data, action_labels: Object.fromEntries(data.actions.map((action) => [action, nameOf(action)])) } });
   } catch (err) {
     return next(err);
   }

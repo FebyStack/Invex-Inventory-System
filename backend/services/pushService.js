@@ -7,6 +7,7 @@ const { ECDH } = require('node:crypto');
 const webpush = require('web-push');
 const config = require('../src/config/env');
 const pushModel = require('../models/pushModel');
+const eventModel = require('../models/eventModel');
 const { HttpError } = require('../src/utils/transaction');
 
 // Wrong or half-filled keys stop the server when it starts, not the messages later.
@@ -73,7 +74,10 @@ async function sendOne(subscription, text, topic) {
   } catch (err) {
     error = err.code || err.name;
   }
-  if (error) console.error(`[push] subscription ${id}: ${error}`); // never its address or keys
+  if (error) {
+    console.error(`[push] subscription ${id}: ${error}`); // never its address or keys
+    void eventModel.pushFailure(error);
+  }
   await pushModel.note(id, error);
   return !error;
 }

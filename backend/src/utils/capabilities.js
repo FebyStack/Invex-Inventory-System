@@ -20,6 +20,7 @@ const CAPABILITIES = {
   'users.staff': [ADMIN, SUPER_ADMIN],
   'users.admins': [SUPER_ADMIN],
   'settings.manage': [SUPER_ADMIN],
+  'system.view': [SUPER_ADMIN], // how the server is doing, and backups
   'devices.manage': [ADMIN, SUPER_ADMIN], // shared iPads
   'sites.all': [ADMIN, SUPER_ADMIN], // without it a request is held to the person's own site; ask everySite()
   'analytics.view': [ADMIN, SUPER_ADMIN],

@@ -8,9 +8,10 @@ const { scopeLocation } = require('../src/utils/locationScope');
 exports.list = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
   if (!scope) return undefined;
+  const kind = optional(req.query.kind, (value) => recordModel.KINDS.includes(value), 'Choose a kind of record from the list.');
   const filter = {
     locationId: scope.locationId,
-    kind: optional(req.query.kind, (kind) => recordModel.KINDS.includes(kind), 'Choose a kind of record from the list.'),
+    kinds: kind && [kind],
     userId: optionalId(req.query.user_id, 'person'),
     from: optional(req.query.from, isDate, 'Choose a real start date.'),
     to: optional(req.query.to, isDate, 'Choose a real end date.'),

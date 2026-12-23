@@ -1,4 +1,5 @@
 const { pool, actor } = require('../config/db');
+const { describeError } = require('./describeError');
 
 /**
  * Asynchronously logs an activity to the database without blocking the main request. The shared device it came from, if any,
@@ -21,7 +22,7 @@ const logActivity = async (userId, action, entityType = null, entityId = null, d
       [userId, action, entityType, entityId, serializedDetails, locationId, actor.getStore()?.device_id ?? null]
     )
     .catch((err) => {
-      console.error('❌ Failed to log activity:', err.message);
+      console.error('❌ Failed to log activity:', describeError(err));
     });
 };
 

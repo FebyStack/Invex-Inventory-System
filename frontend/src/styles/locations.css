@@ -41,7 +41,7 @@
   flex-shrink: 0;
 }
 .loc-chip .code {
-  color: var(--fg-4);
+  color: var(--fg-3);
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 12px;
 }

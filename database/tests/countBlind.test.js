@@ -332,6 +332,12 @@ test('a record of more than there is does not say how many there were, whoever m
   const lines = (await get('a', '/records?limit=200')).data.flatMap((r) => r.items).filter((i) => i.too_many);
   assert.ok(lines.length > 10 && lines.every((i) => i.quantity === null && i.short === null && i.product_name));
   assert.match(JSON.stringify([await get('admin', '/reviews?limit=200'), await get('admin', '/records?limit=200')]), FOUND, 'admins see it');
+  for (const file of ['records', 'transfers']) {
+    const [staff, admin] = await Promise.all(['a', 'admin'].map(async (who) => (await k.t.call(k.token[who], 'GET', `/export/${file}?location_id=${storeA}`)).text));
+    assert.ok(staff.split('\n').length > 2, file);
+    quiet(`${file} for staff`, staff, FOUND);
+    if (file === 'records') assert.match(admin, FOUND, 'admins see it in the file too');
+  }
   const name = async (id) => (await k.rows('SELECT name FROM invex.products WHERE id = $1', [id]))[0].name;
   const user = { id: k.people.a, role: 'staff', location_id: storeA };
   const ask = async () => {

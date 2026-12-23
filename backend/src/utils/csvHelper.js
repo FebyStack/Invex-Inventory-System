@@ -44,11 +44,12 @@ const parseCSV = (file) => {
 /**
  * Convert an array of objects to CSV format
  * @param {Array} data - Array of objects
+ * @param {Array} [columns] - their names, so that a file without rows still has them
  * Text that a spreadsheet would run as a formula (=, +, -, @ first) gets an apostrophe in front.
  * Our own pattern: the library's misses text with a line break in it.
  * @returns {string} CSV formatted string
  */
-const toCSV = (data) => Papa.unparse(data, { escapeFormulae: /^[=+\-@\t\r\n]/ });
+const toCSV = (data, columns) => Papa.unparse(columns ? { fields: columns, data } : data, { escapeFormulae: /^[=+\-@\t\r\n]/ });
 
 module.exports = {
   parseCSV,

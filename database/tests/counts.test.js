@@ -297,8 +297,8 @@ test('a correction nobody is known for is in every list that shows corrections',
     assert.deepEqual((await get(`/products/${p}/history`)).map((x) => [x.source_id, x.quantity_change, x.performed_by]), [[id, -3, null]]);
     assert.deepEqual((await get(`/counts?product_id=${p}`)).map((x) => [x.counted_by, x.device]), [[null, 'Front desk']]);
     if (who === 'a') continue; // the reports are for admins
-    assert.ok((await get('/reports/movement-log?limit=500')).some((x) => x.sku === sku && x.quantity_change === -3));
-    assert.ok((await get('/reports/dashboard')).recentActivity.some((x) => x.sku === sku));
+    assert.ok((await get('/reports/movement-log?limit=500')).some((x) => x.sku === sku && x.quantity_change === -3 && x.reason_code === 'COUNT'));
+    assert.ok((await get('/reports/dashboard')).recentActivity.some((x) => x.sku === sku && x.reason_code === 'COUNT'));
     assert.match((await k.t.call(k.token[who], 'GET', '/export/movement-log')).text, new RegExp(`${sku}.*-3`));
   }
   assert.deepEqual(await k.rows('SELECT quantity, reason_code FROM invex.ask_v_adjustments WHERE product = $1', [sku]), [{ quantity: 3, reason_code: 'COUNT' }]);

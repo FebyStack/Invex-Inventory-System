@@ -17,8 +17,8 @@ const FROM = `FROM invex.sessions s
   WHERE num_nonnulls(u.id, d.id) = 1 AND ${OPEN}`;
 
 /** The signed-in person as the API and the app know them. */
-const toUser = ({ id, username, full_name, email, role, location_id, location_name, has_pin }) => ({
-  id, username, full_name, email, role, location_id, location_name, has_pin, capabilities: capabilitiesOf(role),
+const toUser = ({ id, username, full_name, email, role, location_id, location_name, has_pin, guide_seen_at }) => ({
+  id, username, full_name, email, role, location_id, location_name, has_pin, guide_seen_at, capabilities: capabilitiesOf(role),
 });
 /** The same for a shared device: what staff of its site may do, and nobody yet. */
 const toDevice = ({ device_id, device_name, location_id, location_name }) => ({
@@ -29,7 +29,7 @@ const toDevice = ({ device_id, device_name, location_id, location_name }) => ({
 /** The open session where `condition` holds for $1: { id, user, last_sync_at }, or null. */
 async function find(condition, value, db = pool) {
   const { rows: [row] } = await db.query(
-    `SELECT s.id AS session_id, s.last_sync_at, u.id, u.username, u.full_name, u.email, u.role, u.pin_hash IS NOT NULL AS has_pin,
+    `SELECT s.id AS session_id, s.last_sync_at, u.id, u.username, u.full_name, u.email, u.role, u.pin_hash IS NOT NULL AS has_pin, u.guide_seen_at,
             d.id AS device_id, d.name AS device_name, l.id AS location_id, l.name AS location_name ${FROM} AND ${condition}`, [value]);
   return row ? { id: row.session_id, last_sync_at: row.last_sync_at, user: row.device_id ? toDevice(row) : toUser(row) } : null;
 }

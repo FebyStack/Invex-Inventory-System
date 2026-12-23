@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const { nameOf, TABLES } = require('../src/utils/actionNames');
 const { can } = require('../src/utils/capabilities');
 
 const ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
@@ -116,7 +117,8 @@ exports.getAuditLogs = async (req, res, next) => {
       count: totalCount,
       limit: parsedLimit,
       offset: parsedOffset,
-      data: dataResult.rows,
+      table_labels: TABLES,
+      data: dataResult.rows.map((row) => ({ ...row, action_label: nameOf(row.action), table_label: TABLES[row.table_name] ?? row.table_name })),
     });
   } catch (err) {
     if (err.code === '42P01') {

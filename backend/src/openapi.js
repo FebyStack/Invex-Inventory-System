@@ -106,6 +106,7 @@ const pin = { ...password, pattern: '^[0-9]{4}$', description: 'Four digits, not
 add('Auth', '/auth/pin', 'put', 'Set my PIN for the shared devices', {
   needs: 'stock.move', requestBody: body(object({ pin }, ['pin'])), failures: [400],
 });
+add('Auth', '/auth/guide-seen', 'post', 'Remember that I closed the first-use guide');
 add('Auth', '/auth/change-password', 'put', 'Change the signed-in account password', {
   requestBody: body(object({ current_password: password, new_password: newPassword }, ['current_password', 'new_password'])),
   description: 'Signs out the other devices and ends the wait after wrong tries. A wrong current password counts as a wrong sign-in try: 429 after 5.',
@@ -395,6 +396,7 @@ add('Accounts', '/users/{id}', 'put', 'Update, disable or enable an account', {
 add('Accounts', '/users/{id}/pin', 'put', 'Set or remove the PIN of an account', {
   ...accounts, failures: [400, 404], requestBody: body(object({ pin: { ...pin, nullable: true } }, ['pin'])),
 });
+add('Accounts', '/users/{id}/pin/unlock', 'post', 'Open a PIN that is locked after wrong tries', { ...accounts, failures: [404] });
 add('Accounts', '/users/{id}/sessions', 'get', 'List the devices an account is signed in on', { ...accounts, ...devices, failures: [404] });
 add('Accounts', '/users/{id}/sessions', 'delete', 'Sign an account out everywhere', { ...accounts, failures: [404] });
 add('Accounts', '/users/{id}/sessions/{sessionId}', 'delete', 'Sign an account out on one device', { ...accounts, failures: [404] });
@@ -407,6 +409,10 @@ add('Reports', '/reports/low-stock', 'get', 'List low-stock products', { paramet
 add('Reports', '/reports/expiring', 'get', 'Get the expiring batches report', { needs: 'analytics.view', parameters: [location, days] });
 add('Reports', '/reports/stock-summary', 'get', 'Get the stock summary', { needs: 'analytics.view' });
 add('Reports', '/reports/movement-log', 'get', 'List stock movements', { needs: 'analytics.view', parameters: [location, ...pagination] });
+add('Reports', '/reports/site-comparison', 'get', 'Compare the sites: pieces, counts and transfers', {
+  description: 'Pieces received, used, taken out for another reason and written off (damaged, expired, and lost on the way from the site). counts, and how many of them matched. transfers: received from or at the site, so each is at two sites; transfers_short: with fewer pieces than were sent, whatever became of those.',
+  needs: 'analytics.view', failures: [400], parameters: [query('days', { type: 'integer', enum: [7, 30, 90], default: 30 })],
+});
 add('Reports', '/reports/write-offs', 'get', 'Get the pieces lost per month, site and reason', {
   needs: 'analytics.view', parameters: [location, query('months', { ...id, maximum: 24, default: 12 })], failures: [400],
   description: 'damaged and expired in the month they left the stock; lost: on the way to another site, at the site that sent them, in the month an admin said so.',
@@ -455,6 +461,20 @@ for (const [path, label] of Object.entries({
     response: download,
   });
 }
+
+add('Import and export', '/export/records', 'get', 'Export stock in, stock out, write-offs and corrections', {
+  needs: 'records.view', failures: [400], response: download,
+  description: 'One row per item and lot, newest record first. `from` and `to` are days in Manila, both included. More than 20,000 records: 400 TOO_MANY_ROWS.',
+  parameters: [
+    query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), query('kind', choice('in', 'out', 'write_off', 'correction')),
+    query('from', date), query('to', date), location, query('user_id', id),
+  ],
+});
+add('Import and export', '/export/transfers', 'get', 'Export transfers', {
+  needs: 'records.view', failures: [400], response: download,
+  description: 'One row per item and lot, newest transfer first, with the filters of GET /transfers. While the receiving site has not counted, only who works at the sending site gets the numbers and lots; for the others these cells are empty. More than 5,000 transfers: 400 TOO_MANY_ROWS.',
+  parameters: [query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), location, query('status', { type: 'string', example: 'in_transit,short', description: 'One or more, with commas.' })],
+});
 
 const pdf = { description: 'A4.', content: { 'application/pdf': { schema: binary } } };
 add('Restock', '/restock', 'get', 'List what is low, how much to order and what is ordered already', {
@@ -516,6 +536,13 @@ add('Logs', '/activity-logs/facets', 'get', 'List available activity log filters
 add('Logs', '/audit-logs', 'get', 'Filter database audit records', {
   needs: 'logs.view', failures: [400],
   parameters: [query('table_name'), query('action', choice('INSERT', 'UPDATE', 'DELETE')), query('changed_by', count), ...logDates, ...pagination],
+});
+
+add('System', '/system/health', 'get', 'How the server is doing', {
+  needs: 'system.view', description: 'Blocks with a status each: ok, check, or failed when that block could not be read.',
+});
+add('System', '/system/backup', 'post', 'Back up now', {
+  needs: 'system.view', status: 202, failures: [409], description: 'Answers at once; /system/health says how it goes.',
 });
 
 const toolChoice = object({ tool: text, params: { type: 'object' } }, ['tool', 'params']);

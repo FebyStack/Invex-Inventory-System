@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { isApple, needsHomeScreen } from '@/lib/homeScreen';
 import { useOnline } from '@/lib/online';
 import { pushState, sendTest, turnOff, turnOn } from '@/lib/push';
+import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import { Skeleton } from '@/components/Skeleton';
 
-/** Whether this device shows a notification when something has to be ordered, and how to turn that on. */
+/** Whether this device shows a notification when something has to be ordered, or when a backup fails, and how to turn that on. */
 export default function Notifications() {
+  const restock = can('restock.alerts');
   const online = useOnline();
   const { data: state, error, reload } = useLoad(pushState, [online]);
   const [busy, setBusy] = useState(false);
@@ -28,7 +30,7 @@ export default function Notifications() {
         : !state ? <Skeleton height={44} radius={8} />
         : (
           <>
-            {state === 'server_off' && <p>Notifications are not set up on the server of Invex yet. Ask the person who takes care of Invex. The restock list works without them.</p>}
+            {state === 'server_off' && <p>Notifications are not set up on the server of Invex yet. Ask the person who takes care of Invex. {restock ? 'The restock list works' : 'The bell at the top right works'} without them.</p>}
             {state === 'unsupported' && <p>This browser cannot show notifications. {isApple(navigator) ? 'Update this iPhone or iPad to the newest iOS, then open Invex again.' : 'Open Invex in the newest Chrome, Edge, Firefox or Safari.'}</p>}
             {state === 'blocked' && (
               <details>
@@ -43,13 +45,13 @@ export default function Notifications() {
             )}
             {state === 'off' && (
               <>
-                <p>Get a notification every hour while your site is open and something has to be ordered. It shows how many items, never which.</p>
+                <p>{restock ? 'Get a notification every hour while your site is open and something has to be ordered. It shows how many items, never which.' : 'Get a notification when a backup fails.'}</p>
                 <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(turnOn)}>{busy ? 'Turning on…' : 'Turn on notifications'}</button>
               </>
             )}
             {state === 'on' && (
               <>
-                <p>On for this device: every hour while your site is open and something has to be ordered.</p>
+                <p>On for this device: {restock ? 'every hour while your site is open and something has to be ordered' : 'when a backup fails'}.</p>
                 <div className="notification-actions">
                   <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => run(sendTest, 'Sent. It appears in a few seconds.')}>Send a test</button>
                   <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => run(turnOff)}>Turn off</button>

@@ -6,6 +6,10 @@ const productModel = require('../models/productModel');
 const importModel = require('../models/importModel');
 const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
+const recordModel = require('../models/recordModel');
+const recordService = require('../services/recordService');
+const transferModel = require('../models/transferModel');
+const transferService = require('../services/transferService');
 const countModel = require('../models/countModel');
 const { everySite } = require('../src/utils/capabilities');
 const activityLogModel = require('../models/activityLogModel');
@@ -13,11 +17,11 @@ const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
-const { isDate, cleanText, MAX_INT, MAX_PRICE } = require('../src/utils/input');
+const { MAX_INT, MAX_PRICE, optional, optionalId, isDate, cleanText } = require('../src/utils/input');
 const { nameKey } = require('../src/utils/strength');
 const { MAX_QUANTITY, deliver } = require('../services/records/stock');
 const { MAX_ROWS, isEmpty } = require('../src/utils/importLimits');
-const { manilaToday } = require('../services/askTime');
+const { manilaToday, manilaTime } = require('../services/askTime');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 
 // ── Import-template fields ─────────────────────────────────────────────
@@ -329,17 +333,17 @@ const commitImportedProducts = async (req, res, next) => {
   }
 };
 
-// Helper for exporting
-const sendExportFile = async (res, rows, format, filenameBase) => {
-  const data = rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, v]) => [key, typeof v === 'string' ? cleanText(v) : v])));
+/** Sends `rows` (any iterable: made one by one, they never are all in memory) as a file. Without `columns` they have to be an array. */
+const sendExportFile = async (res, rows, format, filenameBase, columns) => {
+  const clean = (row) => Object.fromEntries(Object.entries(row).map(([key, v]) => [key, typeof v === 'string' ? cleanText(v) : v]));
   if (format === 'xlsx') {
-    const buffer = await excelHelper.toExcel(data);
+    const buffer = await excelHelper.toExcel(Iterator.from(rows).map(clean), columns ?? Object.keys(rows[0] ?? {}));
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.xlsx"`);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     return res.send(buffer);
   } else {
     // Default to CSV
-    const csvStr = csvHelper.toCSV(data);
+    const csvStr = `\ufeff${csvHelper.toCSV(Array.from(rows, clean), columns)}`; // the mark of UTF-8: without it Excel takes ñ for two letters
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.csv"`);
     res.setHeader('Content-Type', 'text/csv');
     return res.send(csvStr);
@@ -351,6 +355,101 @@ const appendLocationToFilename = async (baseName, location_id) => {
   if (!name) return baseName;
   const safeName = name.replace(/[^a-z0-9]/gi, '-');
   return `${baseName}-${safeName}`;
+};
+
+// What a file of records can be about. Transfers get a file of their own.
+const RECORDS = { in: 'stock_in', out: 'stock_out', write_off: 'write_off', correction: 'correction' };
+const MOST_RECORDS = 20_000;
+const MOST_TRANSFERS = 5_000;
+const words = (code) => (code ? (code[0].toUpperCase() + code.slice(1)).replace(/_/g, ' ') : '');
+const TYPES = { stock_in: 'Stock in', stock_out: 'Stock out', write_off: 'Write-off', correction: 'Correction' };
+
+const RECORD_COLUMNS = {
+  Date: (r) => manilaToday(r.made_at),
+  Time: (r) => manilaTime(r.made_at),
+  Type: (r) => TYPES[r.kind],
+  Reference: (r) => r.reference_no,
+  Site: (r) => r.location_name,
+  Product: (r, item) => item.product_name,
+  Code: (r, item) => item.sku,
+  Lot: (r, item) => item.lot,
+  Expiry: (r, item) => item.expiry,
+  Quantity: (r, item) => item.quantity,
+  Missing: (r, item) => item.short || null, // asked for, and not there
+  Reason: (r) => words(r.reason),
+  Note: (r) => r.note,
+  'Made by': (r) => r.by ?? (r.picked_by ? `${r.picked_by} (not confirmed)` : 'Person not confirmed'),
+  'Handed over by': (r) => r.sent_by,
+  Device: (r) => r.device,
+  Status: (r, item) => words(item.status ?? r.status),
+  'Undone by': (r) => r.undone_by,
+  'Undo reason': (r) => r.undo_reason,
+};
+
+/** GET /api/export/records?kind=in|out|write_off|correction&format=csv|xlsx&from=&to=&location_id=&user_id= : a row per item and lot. */
+const exportRecords = async (req, res) => {
+  const scope = scopeLocation(req, res, req.query.location_id);
+  if (!scope) return;
+  const kind = optional(req.query.kind, (value) => Object.hasOwn(RECORDS, value), 'Choose a kind of record from the list.');
+  const format = optional(req.query.format, (value) => ['csv', 'xlsx'].includes(value), 'Choose CSV or Excel.') ?? 'csv';
+  const records = await recordModel.forExport({
+    locationId: scope.locationId,
+    kinds: kind ? [RECORDS[kind]] : Object.values(RECORDS),
+    userId: optionalId(req.query.user_id, 'person'),
+    from: optional(req.query.from, isDate, 'Choose a real start date.'),
+    to: optional(req.query.to, isDate, 'Choose a real end date.'),
+  }, MOST_RECORDS + 1);
+  if (records.length > MOST_RECORDS) {
+    throw new HttpError(400, `That is more than ${MOST_RECORDS.toLocaleString('en-US')} records. Choose a shorter period.`, { code: 'TOO_MANY_ROWS' });
+  }
+  const columns = Object.entries(RECORD_COLUMNS);
+  const rows = Iterator.from(records).map((record) => recordService.show(req.user, record))
+    .flatMap((record) => record.items.map((item) => Object.fromEntries(columns.map(([name, read]) => [name, read(record, item)]))));
+  const base = kind ? `records-${kind.replace('_', '-')}` : 'records';
+  await sendExportFile(res, rows, format, scope.locationId ? await appendLocationToFilename(base, scope.locationId) : base, columns.map(([name]) => name));
+};
+
+const when = (at) => at && `${manilaToday(at)} ${manilaTime(at)}`;
+// Of a transfer, one of its items and one lot of that. Without the numbers there is one empty lot.
+const TRANSFER_COLUMNS = {
+  Transfer: (t) => t.id,
+  Status: (t) => words(t.status),
+  From: (t) => t.from.name,
+  To: (t) => t.to.name,
+  Product: (t, item) => item.product_name,
+  Code: (t, item) => item.sku,
+  Lot: (t, item, lot) => lot.lot,
+  Expiry: (t, item, lot) => lot.expiry,
+  Requested: (t, item, lot, n) => (n ? null : item.requested), // on the first row of a product, so that the column can be added up
+  Sent: (t, item, lot) => lot.sent,
+  Received: (t, item, lot) => lot.received,
+  Missing: (t, item, lot) => (lot.sent == null || lot.received == null ? null : lot.sent - lot.received),
+  Outcome: (t, item) => words(item.outcome),
+  Note: (t) => t.note,
+  'Requested by': (t) => t.requested_by,
+  'Requested on': (t) => when(t.requested_at),
+  'Sent by': (t) => t.sent_by,
+  'Sent on': (t) => when(t.sent_at),
+  'Received by': (t) => t.received_by,
+  'Received on': (t) => when(t.received_at),
+  'Takes back': (t) => t.reversal_of,
+};
+
+/** GET /api/export/transfers?format=csv|xlsx&location_id=&status= : a row per item and lot, with the numbers the Transfers page shows. */
+const exportTransfers = async (req, res) => {
+  const scope = scopeLocation(req, res, req.query.location_id);
+  if (!scope) return;
+  const statuses = optional(req.query.status, (value) => typeof value === 'string' && value.split(',').every((status) => transferModel.STATUSES.includes(status)),
+    'Choose a status from the list.')?.split(',') ?? null;
+  const format = optional(req.query.format, (value) => ['csv', 'xlsx'].includes(value), 'Choose CSV or Excel.') ?? 'csv';
+  const transfers = await transferService.forExport(req.user, { locationId: scope.locationId, statuses }, MOST_TRANSFERS + 1);
+  if (transfers.length > MOST_TRANSFERS) {
+    throw new HttpError(400, `That is more than ${MOST_TRANSFERS.toLocaleString('en-US')} transfers. Choose one site, or fewer kinds.`, { code: 'TOO_MANY_ROWS' });
+  }
+  const columns = Object.entries(TRANSFER_COLUMNS);
+  const rows = Iterator.from(transfers).flatMap((t) => t.items.flatMap((item) => (item.lots?.length ? item.lots : [{}])
+    .map((lot, n) => Object.fromEntries(columns.map(([name, read]) => [name, read(t, item, lot, n)])))));
+  await sendExportFile(res, rows, format, scope.locationId ? await appendLocationToFilename('transfers', scope.locationId) : 'transfers', columns.map(([name]) => name));
 };
 
 // GET /api/export/products
@@ -445,5 +544,7 @@ module.exports = {
   commitImportedProducts,
   exportProducts,
   exportStockReport,
-  exportMovementLog
+  exportMovementLog,
+  exportRecords,
+  exportTransfers,
 };

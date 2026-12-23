@@ -156,6 +156,7 @@ test('a number that is not told is not shown as 0, and a count is called a count
   assert.deepEqual([null, -3, '5'].map((quantity_change) => changeText({ quantity_change })), ['—', '−3', '+5']);
   assert.equal(movementLabel({ source_type: 'ORDER', quantity_change: null }), 'Stock out');
   assert.equal(movementLabel({ source_type: 'ADJUSTMENT', quantity_change: 2, reason_code: 'COUNT' }), 'Count');
+  for (const reason_code of ['DAMAGED', 'EXPIRED']) assert.equal(movementLabel({ source_type: 'ADJUSTMENT', quantity_change: -2, reason_code }), 'Write-off');
   assert.equal(movementLabel({ source_type: 'ADJUSTMENT', quantity_change: 2 }), 'Correction');
   assert.equal(app.countText({ counted: null, expected: null, difference: null, reported: null, as_used: false, status: 'corrected' }), 'Invex has it.');
 });

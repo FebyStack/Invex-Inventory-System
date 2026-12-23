@@ -2,8 +2,11 @@ import { apiJson } from './api';
 import { needsHomeScreen } from './homeScreen';
 import { can, isShared } from './session';
 
-// Notifications of the restock list, also with Invex closed. The browser keeps one subscription for this app; the server
+// Notifications of the restock list and of a failed backup, also with Invex closed. The browser keeps one subscription for this app; the server
 // knows whose it is. The service worker (vite.config.ts) shows them.
+
+/** Whether anything is ever sent to this person. A shared device gets none. */
+export const getsPush = () => !isShared() && (can('restock.alerts') || can('system.view'));
 
 /** "Turn off" on this device. The permission of the browser stays, so without this the next start would turn it on again. */
 const OFF = 'invex_push_off';
@@ -58,7 +61,7 @@ export async function sendTest() {
 
 /** At every start and sign-in: the browser may have made a new subscription, or somebody else was signed in before. */
 export async function renewPush() {
-  if (!supported || Notification.permission !== 'granted' || localStorage.getItem(OFF) || !can('restock.alerts') || isShared()) return;
+  if (!supported || Notification.permission !== 'granted' || localStorage.getItem(OFF) || !getsPush()) return;
   if (await serverKey()) await subscribe();
 }
 

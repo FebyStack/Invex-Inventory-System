@@ -5,6 +5,7 @@ const restockModel = require('../models/restockModel');
 const restockService = require('./restockService');
 const realtimeService = require('./realtimeService');
 const { manilaToday } = require('./askTime');
+const { describeError } = require('../src/utils/describeError');
 
 // ── Email transport (lazy + optional) ─────────────────────────────────
 // nodemailer is optional. If the package isn't installed (or SMTP isn't
@@ -189,7 +190,7 @@ async function scan({ silent = false } = {}) {
       const { row, created } = await notificationModel.upsertNotification(n);
       if (created) newlyCreated.push(row);
     } catch (err) {
-      console.error('[notifications] upsert failed for', n.dedup_key, err.message);
+      console.error('[notifications] upsert failed for', n.dedup_key, describeError(err));
     }
   }
 
@@ -254,7 +255,7 @@ function runScan(options) {
 
 // Fire-and-forget scan after a stock change. A failed scan must never fail (or crash) the request that asked.
 function requestScan() {
-  runScan({ silent: true }).catch((err) => console.error('[notifications] scan failed:', err.message));
+  runScan({ silent: true }).catch((err) => console.error('[notifications] scan failed:', describeError(err)));
 }
 
 let intervalHandle = null;

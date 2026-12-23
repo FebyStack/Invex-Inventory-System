@@ -11,6 +11,7 @@ export const sourceOf = (m: Pick<Movement, 'source_type'>) => (m.source_type ?? 
 export function movementLabel(m: Pick<Movement, 'source_type' | 'quantity_change'> & { reason_code?: string | null }) {
   const source = sourceOf(m);
   if (m.reason_code === 'COUNT') return 'Count';
+  if (m.reason_code === 'DAMAGED' || m.reason_code === 'EXPIRED') return 'Write-off';
   if (source === 'ORDER') return Number(m.quantity_change) > 0 ? LABELS.STOCK_IN : LABELS.STOCK_OUT;
   return LABELS[source] ?? 'Stock changed';
 }

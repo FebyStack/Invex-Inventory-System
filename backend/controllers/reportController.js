@@ -1,8 +1,9 @@
 const reportModel = require('../models/reportModel');
 const countModel = require('../models/countModel');
 const { scopeLocation } = require('../src/utils/locationScope');
-const { empty, wholeNumber } = require('../src/utils/input');
+const { empty, optional, wholeNumber } = require('../src/utils/input');
 const { everySite } = require('../src/utils/capabilities');
+const { manilaToday, addDays } = require('../services/askTime');
 
 // GET /api/reports/dashboard?days=30&location_id=
 // Aggregates everything the dashboard needs in a single round-trip:
@@ -118,6 +119,14 @@ const getMovementLog = async (req, res, next) => {
   }
 };
 
+/** GET /api/reports/site-comparison?days=7|30|90 : today and the days before it, for every site. */
+const getSiteComparison = async (req, res) => {
+  const days = Number(optional(req.query.days, (value) => ['7', '30', '90'].includes(value), 'Choose 7, 30 or 90 days.') ?? 30);
+  const to = manilaToday();
+  const from = addDays(to, 1 - days);
+  res.json({ success: true, data: { days, from, to, sites: await reportModel.getSiteComparison(from, to) } });
+};
+
 // GET /api/reports/write-offs?location_id=&months=
 const getWriteOffs = async (req, res, next) => {
   try {
@@ -136,5 +145,6 @@ module.exports = {
   getExpiringBatches,
   getStockSummary,
   getMovementLog,
+  getSiteComparison,
   getWriteOffs,
 };

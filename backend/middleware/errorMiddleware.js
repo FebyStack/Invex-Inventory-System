@@ -1,4 +1,9 @@
 const { isStuck, isAway } = require('../src/config/db');
+const eventModel = require('../models/eventModel');
+const { describeError, placesOf } = require('../src/utils/describeError');
+
+// Answers that say something is turned off, busy or used up: nobody has to look into those. How photo readings end is counted.
+const EXPECTED = /^(AI_|PUSH_OFF$)/;
 
 /**
  * Global error handling middleware.
@@ -7,6 +12,7 @@ const { isStuck, isAway } = require('../src/config/db');
 const errorHandler = (err, req, res, next) => {
   // Expected failures (HttpError in backend/src/utils/transaction.js): reply as written, no stack, no error log.
   if (err.name === 'HttpError') {
+    if (err.statusCode >= 500 && !EXPECTED.test(err.extra.code)) void eventModel.serverError(req, err.statusCode, err.cause ?? err);
     return res.status(err.statusCode).json({ success: false, message: err.message, ...err.extra });
   }
 
@@ -19,10 +25,12 @@ const errorHandler = (err, req, res, next) => {
   }
 
   const [status, message] = answerFor(err);
-  console.error('❌ Error:', String(err.message).slice(0, 500)); // PostgreSQL quotes the value it refuses, however long
+  // Never the message itself: it can quote what somebody typed. Where it happened says enough.
+  console.error('❌ Error:', describeError(err));
   if (process.env.NODE_ENV === 'development') {
-    console.error(err.stack);
+    console.error(placesOf(err).join('\n'));
   }
+  if (status >= 500) void eventModel.serverError(req, status, err);
 
   res.status(status).json({ success: false, message });
 };

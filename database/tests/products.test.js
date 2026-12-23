@@ -508,6 +508,44 @@ test('what an export puts in front of a text is taken off again', async () => {
   assert.equal((await commit([data[0]])).body.data[0].id, made.body.data[0].id);
 });
 
+test('a CSV file says that it is UTF-8, which Excel does not guess, and can be imported again', async () => {
+  const made = await commit([{ name: 'Piña ñ 😀', unit_price: 1 }]);
+  assert.equal(made.status, 201, made.text);
+  for (const file of ['products', 'stock-report', 'movement-log', 'forecast', 'records', 'transfers']) {
+    const res = await t.page(`/api/export/${file}`, { headers: { Authorization: `Bearer ${tokens.admin}` } });
+    const bytes = Buffer.from(await res.arrayBuffer());
+    assert.equal(bytes.toString('hex', 0, 3), 'efbbbf', file);
+    assert.notEqual(bytes.toString('hex', 3, 6), 'efbbbf', file);
+    if (file !== 'products') continue;
+    assert.ok(bytes.includes('Piña ñ 😀'));
+    // The mark is no part of the name of the first column.
+    const text = `\ufeffname,unit_price\nPiña ñ 😀,1\n`;
+    const { data } = await upload(Buffer.from(text));
+    assert.deepEqual(data.map((r) => [r.name, r.errors]), [['Piña ñ 😀', []]]);
+  }
+});
+
+test('a large Excel file is written row by row, and the server answers others meanwhile', async () => {
+  const ExcelJS = require('exceljs');
+  const { toExcel } = require('../../backend/src/utils/excelHelper');
+  let turns = 0; let open = true;
+  const turn = () => { turns += 1; if (open) setImmediate(turn); };
+  setImmediate(turn);
+  let read = 0; let most = 0;
+  function* rows() {
+    for (let i = 0; i < 5000; i += 1) { read = turns; most = Math.max(most, i); yield { Nr: i, Text: `Ñ ${i}`, On: new Date('2026-01-02T03:04:05Z'), None: null }; }
+  }
+  const file = await toExcel(rows(), ['Nr', 'Text', 'On', 'None']);
+  open = false;
+  assert.ok(read >= 10, `${read} turns for others while it read ${most} rows`);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(file);
+  const [sheet] = book.worksheets;
+  assert.deepEqual([sheet.name, sheet.rowCount, sheet.getRow(1).values.slice(1)], ['Data', 5001, ['Nr', 'Text', 'On', 'None']]);
+  assert.deepEqual([sheet.getCell('A5001').value, sheet.getCell('B5001').value, sheet.getCell('C5001').value], [4999, 'Ñ 4999', new Date('2026-01-02T03:04:05Z')]);
+  assert.equal(sheet.getColumn(1).width, 20);
+});
+
 const lines = (n) => `name,initial_quantity,unit_price\n${Array.from({ length: n }, (_, i) => `Lineful item number ${i},1,1`).join('\n')}\n`;
 test('a file that is read is not too long to be saved; one that is longer says so at once', async () => {
   const { data, file } = await upload(lines(2000));

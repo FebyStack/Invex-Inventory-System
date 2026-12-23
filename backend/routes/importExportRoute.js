@@ -18,6 +18,8 @@ router.post('/import/products/commit', requireCan('products.edit'), asyncHandler
 router.get('/export/products', requireCan('records.view'), importExportController.exportProducts);
 router.get('/export/stock-report', requireCan('records.view'), importExportController.exportStockReport);
 router.get('/export/movement-log', requireCan('records.view'), importExportController.exportMovementLog);
+router.get('/export/records', requireCan('records.view'), asyncHandler(importExportController.exportRecords));
+router.get('/export/transfers', requireCan('records.view'), asyncHandler(importExportController.exportTransfers));
 router.get('/export/forecast', requireCan('analytics.view'), importExportController.exportForecast);
 
 module.exports = router;

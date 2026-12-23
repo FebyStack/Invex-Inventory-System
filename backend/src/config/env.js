@@ -9,10 +9,8 @@ const parseBoolean = (value, defaultValue = false) => {
 
 const databaseUrl = process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || '';
 
-const sslCaPath = process.env.DB_SSL_CA;
-const sslCa = sslCaPath
-  ? fs.readFileSync(path.resolve(__dirname, '../..', sslCaPath), 'utf8')
-  : undefined;
+const sslCaPath = process.env.DB_SSL_CA && path.resolve(__dirname, '../..', process.env.DB_SSL_CA);
+const sslCa = sslCaPath ? fs.readFileSync(sslCaPath, 'utf8') : undefined;
 
 // Supabase/hosted Postgres requires SSL. DATABASE_URL users can still override with DB_SSL=false for local URLs.
 const useSsl = parseBoolean(process.env.DB_SSL, Boolean(databaseUrl));
@@ -25,6 +23,12 @@ if (jwtSecret.length < 32) {
 // A wrong number would let anyone fake the address that sign-in tries are counted by.
 const trustProxy = Number(process.env.TRUST_PROXY || 1);
 if (!Number.isInteger(trustProxy) || trustProxy < 0) throw new Error('TRUST_PROXY must be a whole number, 0 or more.');
+
+// A typing mistake must not quietly turn the backups off, or delete them too soon.
+const backupHour = process.env.BACKUP_HOUR === 'off' ? null : Number(process.env.BACKUP_HOUR || 2);
+if (backupHour !== null && !(Number.isInteger(backupHour) && backupHour >= 0 && backupHour <= 23)) throw new Error('BACKUP_HOUR must be a whole hour from 0 to 23, or off.');
+const backupKeepDays = Number(process.env.BACKUP_KEEP_DAYS || 30);
+if (!Number.isInteger(backupKeepDays) || backupKeepDays < 1) throw new Error('BACKUP_KEEP_DAYS must be a whole number, 1 or more.');
 
 module.exports = {
   trustProxy,
@@ -46,6 +50,7 @@ module.exports = {
         ...(sslCa && { ca: sslCa }),
       }
       : false,
+    sslCaPath, // for pg_dump, which reads the file itself
     // Hosted poolers allow few connections per project; keep this small when four people share one database.
     poolMax: parseInt(process.env.DB_POOL_MAX, 10) || 10,
   },
@@ -104,6 +109,14 @@ module.exports = {
   },
   // The hourly restock messages (restockService). Two servers may both have it on: each hour is sent once.
   restockSender: process.env.RESTOCK_SENDER !== 'off',
+
+  // The nightly backup (backupService). `hour` in Manila; null: this server makes none by itself.
+  backup: {
+    hour: backupHour,
+    dir: process.env.BACKUP_DIR || '',
+    key: process.env.BACKUP_KEY || '',
+    keepDays: backupKeepDays,
+  },
 
   notifications: {
     // 0 disables the scanner entirely. Default: 15 minutes.

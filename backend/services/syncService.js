@@ -11,6 +11,7 @@ const { seesSite } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
 const { cleanText } = require('../src/utils/input');
 const { logActivity } = require('../src/utils/logger');
+const { describeError } = require('../src/utils/describeError');
 const stockModel = require('../src/models/stockModel');
 const labelModel = require('../models/labelModel');
 const barcodeModel = require('../models/productBarcodeModel');
@@ -375,8 +376,7 @@ const saveAs = (record) => actor.run({ user_id: record.user.id, device_id: recor
   }
 });
 
-/** The kind of error and where it was thrown; never its message, which can quote what someone typed. */
-const logError = (err) => console.error('❌ [sync]', err.code || err.name, /\n\s*(at .*)/.exec(err.stack)?.[1] ?? '');
+const logError = (err) => console.error('❌ [sync]', describeError(err));
 
 /**
  * Runs `one` for every record in the order sent. A 503 when the database is not there or a live record cannot be answered;
@@ -398,7 +398,7 @@ async function each(values, user, device_time, one) {
     }
   } catch (err) {
     logError(err);
-    throw new HttpError(503, 'Invex could not save this now. It will be sent again.', { code: 'TRY_AGAIN' });
+    throw Object.assign(new HttpError(503, 'Invex could not save this now. It will be sent again.', { code: 'TRY_AGAIN' }), { cause: err });
   } finally {
     // What was saved before an error stays saved.
     results.forEach(({ after }) => { if (after) void logActivity(...after.log); });

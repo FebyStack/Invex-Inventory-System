@@ -1,5 +1,9 @@
 // About records that are not saved, or only partly: the same rules and words on To review, on Records and after a sync.
 
+/** What waits for an admin, by kind: on To review and on System. */
+export const REVIEW_KIND: Record<string, string> = { short: 'Not enough', expired_lot: 'Expired lot', lot_changed: 'Lot changed', clock: 'Date to check', write_off: 'Write-off', held: 'Not applied', person: 'Person not confirmed', no_barcode: 'No barcode', other_product: 'Barcode of another product', pack_size: 'How many inside', label_used: 'Label used before',
+  transfer_difference: 'More than was sent', separate_delivery: 'Separate delivery', count_difference: 'Count is off', count_changed: 'Count changed' };
+
 /** An item that is not saved, as `details.items` of a held review and `not_saved` of a record give it. */
 export type HeldItem = { name: string | null; quantity: number | null; /** Of a count: 0 is a number too. */ counted?: number; lot?: string | null; label_code?: string | null; code?: string; message?: string };
 type LeftOut = { item: number; code?: string };

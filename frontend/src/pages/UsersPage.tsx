@@ -54,7 +54,6 @@ export default function UsersPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Team &middot; Access</span></div>
           <h1>{allAccounts ? 'Accounts' : 'Staff accounts'}</h1>
           <p>Create accounts and give each staff member a site. Without a site they can sign in but can't use the inventory.</p>
         </div>
@@ -142,18 +141,24 @@ function PinDialog({ user, onClose, onSaved }: { user: User; onClose: () => void
     try { await apiJson(path, { method: 'PUT', body: JSON.stringify({ pin: null }) }); onSaved(`${user.full_name} has no PIN now`); }
     catch (e: any) { setError(e.message); }
   }
+  async function unlock() {
+    setError('');
+    try { await apiJson(`${path}/unlock`, { method: 'POST' }); onSaved(`The PIN of ${user.full_name} is unlocked`); }
+    catch (e: any) { setError(e.message); }
+  }
   return (
     <Modal title={`PIN of ${user.full_name}`} onClose={onClose} width={420}>
       <div className="modal-body">
         <ErrorText message={error} />
         <p style={{ marginBottom: 16 }}>
-          {user.pin_locked_until ? `Locked until ${fmtTime(user.pin_locked_until)} after too many wrong tries. A new PIN unlocks it.`
+          {user.pin_locked_until ? `Locked until ${fmtTime(user.pin_locked_until)} after too many wrong tries. Unlock it when they still know it, or give them a new one.`
             : user.has_pin ? 'They have a PIN. A new one replaces it.' : 'They have no PIN, so their name is not on the shared iPads.'}
         </p>
         <PinForm path={path} onSaved={() => onSaved(`PIN of ${user.full_name} saved`)} />
       </div>
       <div className="modal-footer">
         {user.has_pin && <button type="button" className="btn btn-danger" onClick={remove}>Remove PIN</button>}
+        {user.pin_locked_until && <button type="button" className="btn btn-secondary" onClick={unlock}>Unlock</button>}
         <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
       </div>
     </Modal>

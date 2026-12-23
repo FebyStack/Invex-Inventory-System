@@ -588,5 +588,21 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     `null` into 0. A count is saved through `useSaveList.ts` like every list. Device database version 5. What becomes of a
     count after a refusal or an undo (`counts` in the answers) is said by `countsText` in `lib/records.ts`; what an import does with
     each row by `whatHappens` in `lib/importRows.ts`. No + button on pages with a camera or a Save bar (`OWN_BUTTONS` in `AppLayout.tsx`).
+- Clinic 9 of 11 (branch `clinic-9-system-exports-backups`, migration `027_system_health.sql`), the server half: `GET /api/system/health` for the super admin (hourly messages, push, photo readings,
+  wrong sign-ins, errors, database size, what waits, backups, devices that did not sync for a day; one block that fails leaves
+  the others), wrong sign-ins and server errors noted without any value (`eventModel.js`, `describeError.js`), unlocking a PIN,
+  `users.guide_seen_at`, `GET /api/export/records` and `/export/transfers` (what a person may not know yet is empty there too: both go through
+  `show` of their service), `GET /api/reports/site-comparison`, names for every log action (`actionNames.js`). Nightly backup at 02:00 (`backupService.js`): `pg_dump` of the schema, AES-256-GCM, read back, 30 days;
+  `BACKUP_KEY` and `BACKUP_DIR` on the clinic's server, `BACKUP_HOUR=off` on every other. `scripts/restore-backup.js` puts one into
+  an empty database; README has the steps. Losing `BACKUP_KEY` loses the backups. The script (`makeSafe`) moves every sequence of the schema far ahead, further with every second since the backup (ids are int4: its comment says how long that holds), makes `product_codes_seq` (the floor of new product codes, only there after a restore), and deletes the sessions of people; the iPads keep theirs. Whatever counts up without a sequence has to be added there. Files are never replaced. One goes only when it is older than `BACKUP_KEEP_DAYS` before the one just made and that many days with a backup are newer; files dated later are left alone and named on the System page. A migration that makes a new table: a restore of an older backup needs it run after the script, so its numbers start at 1 again. 027 got the columns `stopped` and `folder` of `backup_runs` before it went anywhere: a test database made with the first form has to be made again. `pnpm start` keeps node's memory for short-lived objects small (`--max-semi-space-size=8`): large exports need half as much. 027 is **not applied on Supabase**; it goes
+  before the code, after 026, by whoever owns the database: `psql -v ON_ERROR_STOP=1 -d "<connection string>" -f
+  database/migrations/027_system_health.sql`. When 023, 024 or 025 runs again later, 027 has to run again after it. A new migration goes on
+  top of `MIGRATIONS` in `systemModel.js` (a test says so).
+  - **The app half** (same branch): the System page (`/system`, `lib/system.ts` has the words of every card), Compare sites as a tab of
+    Reports, CSV and Excel on Records and Transfers with the filters of the page (`lib/exports.ts`, `ExportButtons.tsx`), the guide after
+    the first sign-in (`lib/guide.ts` has the cards per role, `guideSeen.ts` when it shows; on a shared iPad once per device), Cabinet links
+    (`/cabinet-links`, admins: the link to `/scan/out` for an NFC sticker or a QR code), readable names in Activity and Data changes
+    (`lib/activity.ts`). A file in Invex on the Home Screen of an iPhone or iPad goes to the share menu (`lib/download.ts`, `FileReady.tsx`).
+    Expiring soon in Reports leaves out empty lots; the movement log and the dashboard say Count and Write-off instead of Correction.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

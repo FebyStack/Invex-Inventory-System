@@ -53,6 +53,11 @@ async function countChanged(client, count, details) {
   });
 }
 
+/** A count waits now: that review says it all, so "count changed" about the same count is done. */
+const countWaits = (client, countId, userId) => client.query(
+  `UPDATE invex.stock_reviews SET status = 'checked', decided_by = $2, decided_at = now(), decision_note = 'The count waits for a decision now.'
+    WHERE kind = 'count_changed' AND status = 'waiting' AND details ->> 'count_id' = $1::text`, [countId, userId]);
+
 // What was done, as "<who> already …" goes on.
 const DID = {
   write_off: { approved: 'approved this write-off', refused: 'refused this write-off' },
@@ -140,4 +145,4 @@ const leftBy = async ({ id, device }, records) => (await query(
             WHERE s.request_hash IS DISTINCT FROM r.hash AND (s.key IS NULL OR o.request_hash IS DISTINCT FROM r.hash)) AS new`,
   [id == null ? null : String(id), device?.name ?? null, ...['key', 'other', 'hash'].map((k) => records.map((r) => r[k]))])).rows[0];
 
-module.exports = { statusAfter, insert, lock, change, countChanged, decision, decide, get, count, list, refuseHeld, leftBy };
+module.exports = { statusAfter, insert, lock, change, countChanged, countWaits, decision, decide, get, count, list, refuseHeld, leftBy };

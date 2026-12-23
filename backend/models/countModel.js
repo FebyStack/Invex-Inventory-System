@@ -161,9 +161,9 @@ const stockAt = async (client, { product_id, location_id }, at) => (await client
 
 /**
  * Holds the stock of these products at a site, and returns the counts of them that stand or wait and were made after `at`, oldest first.
- * `approved_by`: whose correction it is when an admin decided it.
+ * `approved_by`: whose correction it is when an admin decided it, `approved`: the difference that they saw.
  */
-const COUNT = `SELECT c.*, CASE c.status WHEN 'approved' THEN r.decided_by END AS approved_by FROM invex.counts c LEFT JOIN invex.stock_reviews r ON r.id = c.review_id`;
+const COUNT = `SELECT c.*, CASE c.status WHEN 'approved' THEN r.decided_by END AS approved_by, (r.details ->> 'difference')::int AS approved FROM invex.counts c LEFT JOIN invex.stock_reviews r ON r.id = c.review_id`;
 async function after(client, ids, locationId, at) {
   await client.query('SELECT 1 FROM invex.product_stock WHERE product_id = ANY($1::int[]) AND location_id = $2 ORDER BY product_id FOR UPDATE', [ids, locationId]);
   return (await client.query(
@@ -206,7 +206,7 @@ async function list({ locationId, productId, status, from, to }, { limit, offset
   const { rows: data } = await query(
     `SELECT c.id, c.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku, p.unit_of_measure, c.location_id, l.name AS location_name,
             c.counted, c.expected, c.difference, c.stock - c.expected AS reported, c.as_used, c.status, c.made_at, ${name('u')} AS counted_by, v.name AS device,
-            c.review_id, c.order_id, c.adjustment_id, COALESCE(r.decided_by, c.counted_by) AS by_id
+            c.review_id, c.order_id, c.adjustment_id, CASE c.status WHEN 'approved' THEN r.decided_by ELSE c.counted_by END AS by_id
        FROM invex.counts c JOIN invex.products p ON p.id = c.product_id JOIN invex.locations l ON l.id = c.location_id
        LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id LEFT JOIN invex.stock_reviews r ON r.id = c.review_id
       WHERE ${FILTER} ORDER BY c.made_at DESC, c.id DESC LIMIT $6 OFFSET $7::bigint`, [...filter, limit, offset]);

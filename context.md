@@ -226,8 +226,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what
   was counted, and an admin gets a `count_changed`. `countRandom.test.js` plays random days against a model of its own.
 - **A count that left out pieces of a waiting write-off** believed that they go. When that write-off is refused or taken back, they are noted in
-  `counts.returned`, and the last count that stands is compared again (`settle` in `countService.js`): a small difference, or a count of an admin
-  or one an admin approved, is corrected at once; a larger one waits (`count_difference`). The answer names it in `counts`. Earlier counts keep the
+  `counts.returned`, and the last count that stands is compared again (`settle` in `countService.js`): a small difference, one that is
+  no larger than an admin approved, or a count of the admin who ends the write-off, is corrected at once; any other waits
+  (`count_difference`). A correction is never larger under the name of who approved it than what they approved. The answer names it in `counts`. Earlier counts keep the
   note, and are looked at when the ones after them are refused or undone.
 - **A count is blind.** Five products a day per site (chosen once, `countModel.today`), and until one is counted, staff and shared devices see
   `null` for how many there are: no finished stock figure, and no number that gives it in one step (what a stock out was short of). `countModel.told`

@@ -54,7 +54,7 @@ const lotToFill = async (client, product_id, location_id, lot, expiry) => {
     throw new HttpError(400, 'Choose the lot these pieces go to, or enter the expiry date of a new one. If this page does not ask for a lot, reload it.', { code: 'LOT_REQUIRED' });
   }
   const name = lot || `EXP ${expiry}`;
-  const found = await findLot(client, product, name, expiry);
+  const found = findLot(product, name, expiry);
   if (found && found.expiry !== expiry) throw lotDiffers(product, found, true);
   return (found || await addLot(client, product, location_id, name, expiry)).id;
 };

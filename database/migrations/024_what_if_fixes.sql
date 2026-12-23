@@ -293,8 +293,37 @@ ALTER TABLE invex.product_batches
 
 -- ---------------------------------------------------------------- which lot
 
--- The lot of this name and date at a site: the one that is there, else an empty one of that name, which takes the date,
--- else a new one. When that name holds pieces with another date it is "<name> (<date>)", as in stock in
+-- A lot keeps its date when its pieces are gone: one that is empty (or deleted) makes room for another date of the same name,
+-- hidden and called "<name> (<date>)". When a record is undone, its pieces are in that lot again, with the date they have.
+CREATE OR REPLACE FUNCTION invex.fn_lot_make_room(
+    p_product_id  INTEGER,
+    p_location_id INTEGER,
+    p_batch_no    TEXT,
+    p_expiry_date DATE
+)
+RETURNS VOID
+LANGUAGE plpgsql AS $$
+DECLARE
+    r      RECORD;
+    v_date TEXT;
+    v_name TEXT;
+BEGIN
+    FOR r IN SELECT b.id, b.batch_no, b.expiry_date FROM invex.product_batches b
+              WHERE b.product_id = p_product_id AND b.location_id = p_location_id AND (b.quantity = 0 OR b.is_deleted)
+                AND lower(b.batch_no) = lower(p_batch_no) AND b.expiry_date IS DISTINCT FROM p_expiry_date
+              ORDER BY b.id
+    LOOP
+        v_date := ' (' || COALESCE(to_char(r.expiry_date, 'YYYY-MM-DD'), 'no date') || ')';
+        v_name := left(r.batch_no, 50 - length(v_date)) || v_date;
+        IF EXISTS (SELECT 1 FROM invex.product_batches b WHERE b.product_id = p_product_id AND b.location_id = p_location_id AND lower(b.batch_no) = lower(v_name)) THEN
+            v_name := left(r.batch_no, 38) || ' #' || r.id;
+        END IF;
+        UPDATE invex.product_batches SET batch_no = v_name, quantity = 0, is_deleted = TRUE, deleted_at = COALESCE(deleted_at, now()) WHERE id = r.id;
+    END LOOP;
+END;
+$$;
+
+-- The lot of this name and date at a site: the one that is there, else a new one. When that name holds pieces with another date it is "<name> (<date>)", as in stock in
 -- (backend/services/records/stock.js). The caller holds the lock on the stock row.
 CREATE OR REPLACE FUNCTION invex.fn_lot_for(
     p_product_id  INTEGER,
@@ -321,22 +350,17 @@ BEGIN
     END IF;
 
     FOREACH v_name IN ARRAY ARRAY[v_name, v_long] LOOP
-        SELECT b.id INTO v_id
-          FROM invex.product_batches b
-         WHERE b.product_id = p_product_id AND b.location_id = p_location_id AND NOT b.is_deleted
-           AND lower(b.batch_no) = lower(v_name)
-         ORDER BY b.quantity > 0, (b.batch_no = v_name) DESC, b.id
-         LIMIT 1;
-        IF FOUND THEN
-            UPDATE invex.product_batches SET expiry_date = p_expiry_date WHERE id = v_id AND quantity = 0;
-        ELSE
-            INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-            VALUES (p_product_id, p_location_id, v_name, 0, p_expiry_date)
-            ON CONFLICT (product_id, location_id, batch_no)
-            DO UPDATE SET quantity = 0, expiry_date = EXCLUDED.expiry_date, is_deleted = FALSE, deleted_at = NULL
-            WHERE invex.product_batches.is_deleted
-            RETURNING id INTO v_id;
-        END IF;
+        CONTINUE WHEN EXISTS (
+            SELECT 1 FROM invex.product_batches b
+             WHERE b.product_id = p_product_id AND b.location_id = p_location_id AND NOT b.is_deleted
+               AND lower(b.batch_no) = lower(v_name) AND b.quantity > 0);
+        PERFORM invex.fn_lot_make_room(p_product_id, p_location_id, v_name, p_expiry_date);
+        INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
+        VALUES (p_product_id, p_location_id, v_name, 0, p_expiry_date)
+        ON CONFLICT (product_id, location_id, batch_no)
+        DO UPDATE SET quantity = 0, is_deleted = FALSE, deleted_at = NULL
+        WHERE invex.product_batches.is_deleted
+        RETURNING id INTO v_id;
         IF FOUND THEN
             RETURN v_id;
         END IF;

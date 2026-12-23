@@ -26,19 +26,10 @@ function usedLabel(line, live) {
 /** What a lot is called when its name is taken by one with another date (invex.fn_lot_for in migration 024 does the same). */
 const datedName = (name, expiry) => `${name.slice(0, 37).toWellFormed()} (${expiry})`;
 
-/**
- * The lot of this name and date, else an empty one of that name, which takes the date, else one with another date.
- * Without a date: the lot of that name, whatever its date.
- */
-async function findLot(client, product, name, expiry) {
+/** The lot of this name and date, else one of that name that holds pieces with another date. None: addLot makes it. */
+function findLot(product, name, expiry) {
   const same = lotsNamed(product, name);
-  const found = [...same, ...lotsNamed(product, datedName(name, expiry))].find((l) => l.expiry === expiry)
-    || same.find((l) => (expiry ? !l.quantity : l.quantity)) || same[0];
-  if (found && !found.quantity && found.expiry !== expiry) {
-    await client.query('UPDATE invex.product_batches SET expiry_date = $2 WHERE id = $1', [found.id, expiry]);
-    found.expiry = expiry;
-  }
-  return found;
+  return [...same, ...lotsNamed(product, datedName(name, expiry))].find((l) => l.expiry === expiry) || same.find((l) => l.quantity);
 }
 
 /** Refuses a lot that is there with another date. `admin`: whoever reads this can change that date. */
@@ -47,12 +38,16 @@ const lotDiffers = (product, lot, admin, extra) => new HttpError(409,
     admin ? 'change it on the Batches page.' : 'ask an admin to change it.'}`,
   { code: 'LOT_DATE_DIFFERS', product_id: product.id, lot: lot.lot, expiry: lot.expiry, ...extra });
 
-/** The new lot, empty; saveOrder puts the pieces in. A deleted lot of that name starts again. */
-async function addLot(client, product, locationId, lot, expiry) {
+/** The new lot, empty; saveOrder puts the pieces in. An empty one of that name with another date makes room, a deleted one with this date starts again. */
+async function addLot(client, product, locationId, name, expiry) {
+  await client.query('SELECT invex.fn_lot_make_room($1, $2, $3, $4)', [product.id, locationId, name, expiry]);
+  const old = lotsNamed(product, name);
+  const lot = old[0]?.lot ?? name; // as it was written the first time
+  product.lots = product.lots.filter((l) => !old.includes(l));
   const { rows: [{ id }] } = await client.query(
     `INSERT INTO invex.product_batches (product_id, location_id, batch_no, expiry_date, quantity) VALUES ($1, $2, $3, $4, 0)
      ON CONFLICT (product_id, location_id, batch_no) DO UPDATE
-       SET expiry_date = EXCLUDED.expiry_date, quantity = 0, is_deleted = FALSE, deleted_at = NULL
+       SET quantity = 0, is_deleted = FALSE, deleted_at = NULL
      WHERE product_batches.is_deleted
      RETURNING id`, [product.id, locationId, lot, expiry]);
   const added = { id, lot, expiry, quantity: 0 };
@@ -93,13 +88,13 @@ async function apply(client, { user, record, mode, now, approver }) {
     if (expired && live) throw no('EXPIRED_LOT', `${product.name}: ${showDate(expiry)} is in the past. Check the date.`, { lot: line.lot, expiry });
 
     let name = line.lot || (expiry ? `EXP ${expiry}` : 'No date');
-    let lot = await findLot(client, product, name, expiry);
+    let lot = findLot(product, name, expiry);
     if (lot && expiry && lot.expiry !== expiry) {
       const differs = lotDiffers(product, lot, approver, { item });
       if (live) throw differs;
       const details = { asked_lot: name, saved_lot: datedName(name, expiry), expiry, saved_expiry: lot.expiry };
       name = details.saved_lot;
-      lot = await findLot(client, product, name, expiry);
+      lot = findLot(product, name, expiry);
       if (lot && lot.expiry !== expiry) throw differs;
       reviews.push({ kind: 'lot_changed', product_id, quantity, details });
     }

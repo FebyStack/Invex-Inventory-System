@@ -157,6 +157,43 @@ test('the dashboard counts low and out per product and site, like the low-stock 
   assert.deepEqual([list.length, lowStock, outOfStock], [1, 1, 1]);
 });
 
+test('on the dashboard and per site, expired pieces are nothing to use', async () => {
+  const read = async () => {
+    const { summary, charts } = (await t.call(admin, 'GET', '/reports/dashboard')).body.data;
+    const sites = (await t.call(admin, 'GET', '/locations/summary')).body.data.global.out;
+    return { out: summary.outOfStock, pieces: Number(charts.stockByCategory.find((c) => c.category_name === 'Test').total_quantity), sites };
+  };
+  const before = await read();
+  await setStock(t.db, t.ids.gadget, t.ids.storeB, 7); // no levels there
+  await t.db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date) VALUES ($1, $2, 'PAST', 7, '2020-01-01')`, [t.ids.gadget, t.ids.storeB]);
+  const now = await read();
+  assert.deepEqual(now, before);
+  await setStock(t.db, t.ids.gadget, t.ids.storeB, 0);
+});
+
+test('the dashboard and Ask add up more pieces than fit in one record', async () => {
+  const most = 2147483647;
+  await t.db.query(`WITH o AS (INSERT INTO invex.orders (order_type, source_location_id, user_id, reference_no, reason) VALUES ('OUT', $1, $2, 'BIG', 'used') RETURNING id)
+    INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) SELECT o.id, p, $4, 0 FROM o, unnest($3::int[]) p`, [t.ids.storeA, t.ids.admin, [t.ids.widget, t.ids.gadget], most]);
+  await t.db.query(`WITH o AS (INSERT INTO invex.orders (order_type, source_location_id, user_id, reference_no, reason) VALUES ('OUT', $1, $2, 'BIG', 'used') RETURNING id)
+    INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) SELECT o.id, $3, $4, 0 FROM o`, [t.ids.storeA, t.ids.admin, t.ids.widget, most]);
+  const r = await t.call(admin, 'GET', '/reports/dashboard');
+  assert.equal(r.status, 200, r.text);
+  assert.ok(r.body.data.charts.stockMovementSeries.at(-1).out >= 3 * most);
+  const ask = require('../../backend/models/askModel');
+  assert.equal((await ask.topMovers({ direction: 'fast', days: 30, locationId: null, limit: 1 }))[0].units_out, 2 * most);
+  assert.equal(Math.max(...(await ask.orders({ days: 30, locationId: null })).map((o) => o.total_quantity)), 2 * most);
+  assert.equal(Number((await t.db.query('SELECT max(total_quantity) AS n FROM invex.ask_v_orders')).rows[0].n), 2 * most);
+  const { status, text } = await t.call(admin, 'GET', '/restock/suggestions');
+  assert.equal(status, 200, text);
+  await t.db.query('UPDATE invex.products SET track_expiry = TRUE WHERE id = $1', [t.ids.widget]);
+  for (const lot of ['BIG-1', 'BIG-2']) {
+    await t.db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date) VALUES ($1, $2, $3, $4, '2099-01-31')`, [t.ids.widget, t.ids.storeA, lot, most]);
+  }
+  assert.ok((await t.db.query('SELECT batch_total::float8 AS n FROM invex.vw_batch_drift WHERE product_id = $1', [t.ids.widget])).rows[0].n >= 2 * most);
+  await t.db.query("DELETE FROM invex.product_batches WHERE batch_no LIKE 'BIG-%'");
+});
+
 test('made at the same moment, names and codes still cannot differ in capitals only', async () => {
   const both = async (make) => (await Promise.all(['Dana', 'dana'].map(make))).map((r) => r.status).sort();
   assert.deepEqual(await both((name) => t.call(boss, 'POST', '/users',

@@ -1,4 +1,5 @@
 const path = require('path');
+const { createHash } = require('crypto');
 const fs = require('fs');
 const csvHelper = require('../src/utils/csvHelper');
 const excelHelper = require('../src/utils/excelHelper');
@@ -6,12 +7,15 @@ const productModel = require('../models/productModel');
 const stockModel = require('../src/models/stockModel');
 const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
-const { logActivity } = require('../src/utils/logger');
+const activityLogModel = require('../models/activityLogModel');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
-const { MAX_INT, MAX_PRICE } = require('../src/utils/input');
+const { isDate, printable, MAX_INT, MAX_PRICE } = require('../src/utils/input');
+const { normaliseStrength } = require('../src/utils/strength');
+const { MAX_QUANTITY } = require('../services/records/stock');
+const { manilaToday } = require('../services/askTime');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 
 // ── Import-template fields ─────────────────────────────────────────────
@@ -29,78 +33,112 @@ const TEMPLATE_FIELDS = [
   'expiry_date',
 ];
 
+const MAX_ROWS = 2000;
+const tooMany = (n) => `The file has ${n} rows. Invex imports at most ${MAX_ROWS} at a time. Split it into smaller files and import them one by one.`;
+
+// What a cell of a spreadsheet shows when its formula has no result; #FORMULA! is ours (excelReader.js).
+const NO_RESULT = /^#(NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|SPILL!|CALC!|FORMULA!)$/;
+
 const fullName = ({ name, strength }) => [name, strength].filter(Boolean).join(' ');
 
-const toBool = (v) =>
-  v === true || String(v).toLowerCase() === 'true' || v === 1 || v === '1';
-
-// Stricter numeric parsing — `parseInt('10abc', 10)` returns 10, which we don't
-// want for an import that the user expects to be validated. `Number(s)` returns
-// NaN unless the entire string is numeric, which is what we want here.
-const toIntStrict = (v) => {
-  if (v === undefined || v === null || v === '') return null;
-  const n = Number(v);
-  return Number.isInteger(n) ? n : NaN;
+/** A number in a file: digits only, so 1e3 is none. null when empty; what is no (whole) number stays the text it is. */
+const toNumber = (v, whole = false) => {
+  const text = String(v ?? '').trim();
+  if (!text) return null;
+  const n = /^-?[\d.]+$/.test(text) ? Number(text) : NaN;
+  return Number.isNaN(n) || (whole && !Number.isInteger(n)) ? text : n;
 };
-const toDecimalStrict = (v) => {
-  if (v === undefined || v === null || v === '') return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : NaN;
-};
+const toWhole = (v) => toNumber(v, true);
+const toText = (v) => String(v ?? '').trim();
 
 function normalizeRow(raw) {
-  const get = (k) => (raw[k] === undefined ? raw[k.toUpperCase()] : raw[k]);
-  const name = get('name') ? String(get('name')).trim() : '';
-  const strength = String(get('strength') ?? '').trim() || null;
-  const unit_of_measure = get('unit_of_measure')
-    ? String(get('unit_of_measure')).trim()
-    : 'pcs';
-  const iq = toIntStrict(get('initial_quantity'));
-  const initial_quantity = iq === null ? 0 : iq;
-  // For every site. Left empty, a product that is already there keeps its levels; only the low one: fill up to twice that.
-  const low = toIntStrict(get('low_level') ?? get('reorder_level')); // the second name is that of older files
-  const fill = toIntStrict(get('fill_level'));
-  const low_level = low ?? (fill === null ? null : 0);
-  const fill_level = fill ?? (low === null ? null : Math.min(low * 2, MAX_INT));
-  const up = toDecimalStrict(get('unit_price'));
-  const unit_price = up === null ? NaN : up;
-  const expRaw = get('expiry_date');
-  const expiry_date = expRaw ? String(expRaw).trim() : null;
-  return { name, strength, initial_quantity, unit_of_measure, low_level, fill_level, unit_price, expiry_date };
+  // For the row's site. Left empty, a product that is already there keeps its levels; only the low one: fill up to twice that.
+  const low = toWhole(raw.low_level ?? raw.reorder_level); // the second name is that of older files
+  const fill = toWhole(raw.fill_level);
+  return {
+    name: toText(raw.name),
+    strength: toText(raw.strength) || null,
+    initial_quantity: toWhole(raw.initial_quantity) ?? 0,
+    unit_of_measure: toText(raw.unit_of_measure) || 'pcs',
+    low_level: low ?? (fill === null ? null : 0),
+    fill_level: fill ?? (typeof low === 'number' ? Math.min(low * 2, MAX_INT) : null),
+    unit_price: toNumber(raw.unit_price),
+    expiry_date: toText(raw.expiry_date) || null,
+  };
 }
 
+/** What is wrong with a row, each with the column it is in. */
 function validateRow(row) {
   const errors = [];
+  const isNumber = (field, what) => {
+    if (typeof row[field] === 'number' && row[field] >= 0) return true;
+    errors.push(`${field}${row[field] === null ? '' : ` "${row[field]}"`} must be a ${what}, 0 or more`);
+    return false;
+  };
+  for (const field of ['name', 'strength', 'unit_of_measure']) {
+    if (NO_RESULT.test(row[field])) errors.push(`${field} "${row[field]}" is a formula without a result. Write the value itself.`);
+  }
   if (!row.name) errors.push('name is required');
   if (row.name.length > 100) errors.push('name can have at most 100 characters');
   if (row.strength?.length > 60) errors.push('strength can have at most 60 characters');
+  if (isNumber('initial_quantity', 'whole number') && row.initial_quantity > MAX_QUANTITY) errors.push(`initial_quantity can be at most ${MAX_QUANTITY}`);
   if (!isValidUnit(row.unit_of_measure)) errors.push(UNIT_MESSAGE);
-  if (row.unit_price > MAX_PRICE) errors.push(`unit_price can be at most ${MAX_PRICE}`);
-  if (row.low_level > MAX_INT || row.fill_level > MAX_INT || row.initial_quantity > MAX_INT) errors.push('a quantity is too large');
-  if (Number.isNaN(row.unit_price) || row.unit_price < 0) {
-    errors.push('unit_price must be a non-negative number');
+  if (row.low_level !== null && isNumber('low_level', 'whole number') && isNumber('fill_level', 'whole number')) {
+    if (row.fill_level < row.low_level) errors.push('fill_level must be at least low_level');
+    if (row.fill_level > MAX_INT) errors.push('fill_level is too large');
   }
-  if (Number.isNaN(row.low_level) || row.low_level < 0) {
-    errors.push('low_level must be a non-negative integer');
-  } else if (Number.isNaN(row.fill_level) || row.fill_level < row.low_level) {
-    errors.push('fill_level must be an integer of at least low_level');
-  }
-  if (Number.isNaN(row.initial_quantity) || row.initial_quantity < 0) {
-    errors.push('initial_quantity must be a non-negative integer');
-  }
-  if (row.expiry_date) {
-    const d = new Date(row.expiry_date);
-    if (Number.isNaN(d.getTime())) {
-      errors.push('expiry_date must be a valid date (e.g. 2026-12-31)');
-    }
+  if (isNumber('unit_price', 'number') && row.unit_price > MAX_PRICE) errors.push(`unit_price can be at most ${MAX_PRICE}`);
+  if (row.expiry_date && !isDate(row.expiry_date)) {
+    errors.push(`expiry_date "${row.expiry_date}" is not read. Write it as year-month-day, like 2027-12-31.`);
   }
   return errors;
 }
 
+/**
+ * What can be right but is more often a mistake, so somebody has to say yes to it: a file that was imported before (`day`), a
+ * date that has passed, the same product with the same date twice (at one site, once the sites are chosen). `row` is the number
+ * a row has in the file.
+ */
+function doubtsAbout(rows, day) {
+  const doubts = day ? [`This file was imported already, on ${day}. Its pieces are added again.`] : [];
+  const today = manilaToday();
+  const same = new Map();
+  for (const r of rows) {
+    if (isDate(r.expiry_date) && r.expiry_date < today) doubts.push(`Row ${r.row}: the expiry date ${r.expiry_date} has passed.`);
+    const key = JSON.stringify([r.name.toLowerCase(), normaliseStrength(r.strength), r.expiry_date, r.location_id]);
+    if (!same.has(key)) same.set(key, []);
+    same.get(key).push(r.row);
+  }
+  for (const [key, numbers] of same) {
+    if (numbers.length < 2) continue;
+    const list = `${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`;
+    doubts.push(`Rows ${list}: the same product ${JSON.parse(key)[2] ? 'with the same expiry date' : 'twice'}.`);
+  }
+  return doubts;
+}
+
+/** A file as rows to look at: its lines that hold something, and the columns in it that are not read. */
+function readRows({ headers, rows }) {
+  const isEmpty = (v) => !String(v ?? '').trim();
+  const known = [...TEMPLATE_FIELDS, 'reorder_level'];
+  const lines = rows.filter(({ cells }) => !Object.values(cells).every(isEmpty));
+  const unnamed = lines.some(({ cells }) => Object.keys(cells).some((key) => /^(__parsed_extra|_\d+)?$/.test(key) && !isEmpty(cells[key])));
+  return {
+    unknown: [...headers.filter((h) => !/^(_\d+)?$/.test(h) && !known.includes(h.toLowerCase())), ...(unnamed ? ['(no name)'] : [])],
+    data: lines.map(({ row, cells }) => {
+      // toCSV puts the apostrophe in front.
+      const plain = Object.entries(cells).map(([key, v]) => [key.toLowerCase(), typeof v === 'string' ? v.replace(/^'(?=[=+\-@\t\r\n])/, '') : v]);
+      const read = normalizeRow(Object.fromEntries(plain));
+      return { row, ...read, errors: validateRow(read) };
+    }),
+  };
+}
+
 // POST /api/import/products
-// Step 1 of the import flow. Parses the uploaded file, validates the
-// template fields, and returns the normalized rows for the review modal.
-// Nothing is written to the database yet.
+// Step 1 of the import flow. Parses the uploaded file and returns its rows
+// for the review modal, each with its number in the file and what is wrong
+// in it; `unknown` columns are not read, `warnings` need a yes in step 2,
+// and `file` is its fingerprint. Nothing is written to the database yet.
 const importProducts = async (req, res, next) => {
   if (!req.file) {
     return res.status(400).json({ success: false, message: 'Please upload a CSV or Excel file' });
@@ -108,11 +146,13 @@ const importProducts = async (req, res, next) => {
 
   const filePath = req.file.path;
   const fileExtension = path.extname(req.file.originalname).toLowerCase();
-  let parsed = [];
+  let parsed;
+  let file;
 
   try {
+    file = createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
     if (fileExtension === '.csv') {
-      parsed = await csvHelper.parseCSV(filePath);
+      parsed = csvHelper.parseCSV(filePath);
     } else if (fileExtension === '.xlsx') {
       parsed = await excelHelper.parseExcel(filePath);
     } else {
@@ -121,40 +161,27 @@ const importProducts = async (req, res, next) => {
   } catch (parseError) {
     return res
       .status(400)
-      .json({ success: false, message: 'Error parsing file', error: parseError.message });
+      .json({ success: false, message: parseError instanceof HttpError ? parseError.message : 'Error parsing file', error: parseError.message });
   } finally {
     try { fs.unlinkSync(filePath); } catch { /* ignore */ }
   }
 
-  if (parsed.length === 0) {
+  const { unknown, data } = readRows(parsed);
+  if (data.length === 0) {
     return res.status(400).json({ success: false, message: 'The uploaded file is empty' });
   }
-
-  const rows = [];
-  const errors = [];
-  parsed.forEach((raw, idx) => {
-    const norm = normalizeRow(raw);
-    const rowErrors = validateRow(norm);
-    if (rowErrors.length > 0) {
-      errors.push({ row: idx + 2, errors: rowErrors });
-    } else {
-      rows.push(norm);
-    }
-  });
-
-  if (errors.length > 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'Validation failed. Fix the rows below and re-upload.',
-      errors,
-    });
+  if (data.length > MAX_ROWS) {
+    return res.status(400).json({ success: false, message: tooMany(data.length) });
   }
 
   return res.json({
     success: true,
-    message: `Parsed ${rows.length} row${rows.length === 1 ? '' : 's'}.`,
+    message: `Parsed ${data.length} row${data.length === 1 ? '' : 's'}.`,
     fields: TEMPLATE_FIELDS,
-    data: rows,
+    unknown,
+    warnings: doubtsAbout(data, await activityLogModel.fileImportedOn(file)),
+    file,
+    data,
   });
 };
 
@@ -162,10 +189,15 @@ const importProducts = async (req, res, next) => {
 // Step 2: takes the reviewed rows (each with location_id + category_id +
 // optional supplier_id), gives new products a code, creates them, seeds
 // initial stock, and creates an initial batch when an expiry_date is given.
+// `checked` are the warnings somebody said yes to: 409 CHECK_ROWS names them
+// all when there is another one.
 const commitImportedProducts = async (req, res, next) => {
   const rows = Array.isArray(req.body && req.body.rows) ? req.body.rows : [];
   if (rows.length === 0) {
     return res.status(400).json({ success: false, message: 'No rows to import.' });
+  }
+  if (rows.length > MAX_ROWS) {
+    return res.status(400).json({ success: false, message: tooMany(rows.length) });
   }
 
   // Pre-flight reference checks so we fail fast before opening a tx.
@@ -174,12 +206,15 @@ const commitImportedProducts = async (req, res, next) => {
   const validSups = new Set(supplierIds);
   const validLocs = new Set(locationIds);
 
+  const file = /^[0-9a-f]{64}$/.test(req.body.file) ? req.body.file : null;
+  const checked = Array.isArray(req.body.checked) ? req.body.checked : [];
+
   const errors = [];
   const cleaned = rows.map((raw, idx) => {
     const r = normalizeRow(raw);
     const location_id = toId(raw.location_id);
-    const category_id = toIntStrict(raw.category_id);
-    const supplier_id = toIntStrict(raw.supplier_id);
+    const category_id = toWhole(raw.category_id);
+    const supplier_id = toWhole(raw.supplier_id);
 
     const rowErrors = validateRow(r);
     if (!validLocs.has(location_id)) {
@@ -193,13 +228,13 @@ const commitImportedProducts = async (req, res, next) => {
     }
     if (rowErrors.length) errors.push({ row: idx + 1, errors: rowErrors });
 
-    return { ...r, location_id, category_id, supplier_id };
+    return { ...r, row: Number.isInteger(raw.row) ? raw.row : idx + 1, location_id, category_id, supplier_id };
   });
 
   if (errors.length) {
     return res.status(400).json({
       success: false,
-      message: 'Some rows are missing required selections.',
+      message: 'Nothing was imported: some rows need a change.',
       errors,
     });
   }
@@ -207,6 +242,8 @@ const commitImportedProducts = async (req, res, next) => {
   try {
     const created = await withTransaction(async (client) => {
       await productModel.lockCatalog(client);
+      const warnings = doubtsAbout(cleaned, file && await activityLogModel.fileImportedOn(file, client));
+      if (warnings.some((w) => !checked.includes(w))) throw new HttpError(409, 'Nothing is imported yet. Look at these, and tick that they are right.', { code: 'CHECK_ROWS', warnings });
       const imported = [];
       for (const r of cleaned) {
         // 1. Check for an existing product with this name and strength
@@ -252,30 +289,32 @@ const commitImportedProducts = async (req, res, next) => {
         }
 
         if (trackExpiry) {
-          await productModel.insertInitialBatch(client, {
+          const kept = await productModel.insertInitialBatch(client, {
             product_id: productId,
             location_id: r.location_id,
             sku: productSku,
             expiry_date: r.expiry_date,
           });
+          if (!kept) {
+            throw new HttpError(409, `Nothing was imported: ${fullName(r)} already has its first expiry date at that site. Take that row out, or receive it as stock.`);
+          }
         }
 
         // Also at 0: the product then shows at this site, as out of stock.
         await stockModel.incrementStock(client, productId, r.location_id, r.initial_quantity);
         await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity);
         if (r.low_level !== null) {
-          const { low_level, fill_level } = r;
-          await stockModel.setLevels(client, productId, locationIds.map((location_id) => ({ location_id, low_level, fill_level })));
+          await stockModel.setLevels(client, productId, [r]);
         }
 
         imported.push({ id: productId, sku: productSku, name: r.name });
       }
+      // In the same transaction: the next import of this file asks first.
+      await activityLogModel.insertLog(client, {
+        user_id: req.user.id, action: 'IMPORT_PRODUCTS', entity_type: 'products',
+        details: { count: imported.length, message: `Imported ${imported.length} products via file`, ...(file && { file }) },
+      });
       return imported;
-    });
-
-    void logActivity(req.user.id, 'IMPORT_PRODUCTS', 'products', null, {
-      count: created.length,
-      message: `Imported ${created.length} products via file`
     });
 
     // Trigger notification scan
@@ -287,18 +326,13 @@ const commitImportedProducts = async (req, res, next) => {
       data: created,
     });
   } catch (err) {
-    if (err.code === '23505') {
-      return res.status(409).json({
-        success: false,
-        message: 'Nothing was imported: a product in the file already has its first expiry date at that site. Take that row out, or receive it as stock.',
-      });
-    }
     return next(err);
   }
 };
 
 // Helper for exporting
-const sendExportFile = async (res, data, format, filenameBase) => {
+const sendExportFile = async (res, rows, format, filenameBase) => {
+  const data = rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, v]) => [key, typeof v === 'string' ? printable(v) : v])));
   if (format === 'xlsx') {
     const buffer = await excelHelper.toExcel(data);
     res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.xlsx"`);
@@ -392,6 +426,7 @@ const exportForecast = async (req, res, next) => {
       location_name: row.location_name,
       unit_of_measure: row.unit_of_measure,
       on_hand: row.on_hand,
+      expired: row.expired,
       used_per_day: row.avg_daily_usage,
       days_left: row.days_left,
       runs_out_on: row.runs_out_on,

@@ -105,6 +105,37 @@ test('forecast calculates by location and handles zero stock and missing history
   assert.equal(data.find(row => row.sku === 'W-1' && row.location_id === ids.storeB).avg_daily_usage, 1);
 });
 
+test('expired pieces cannot be used: the forecast counts without them and names them apart', async () => {
+  const lot = (await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
+    VALUES ($1, $2, 'PAST', 6, (now() AT TIME ZONE 'Asia/Manila')::date - 1) RETURNING id`, [ids.widget, ids.storeA])).rows[0].id;
+  const row = (await (await request(`/forecast?location_id=${ids.storeA}`)).json()).data.find(r => r.sku === 'W-1');
+  assert.deepEqual([row.on_hand, row.expired, row.usable, row.days_left, row.suggested_reorder], [10, 6, 4, 2, 56]);
+  const idle = (await (await request('/forecast')).json()).data.filter((r) => !r.avg_daily_usage);
+  assert.ok(idle.length > 0);
+  for (const r of idle) assert.deepEqual([r.days_left, r.runs_out_on], [null, null], 'nothing is used: it does not run out');
+  const csv = await (await request(`/export/forecast?format=csv&location_id=${ids.storeA}`)).text();
+  assert.match(csv.split('\r\n')[0], /,on_hand,expired,used_per_day,/);
+  assert.match(csv, /W-1,.*,10,6,2,2,/);
+  await db.query('DELETE FROM invex.product_batches WHERE id = $1', [lot]);
+});
+
+test('very large and very slow stock still has a forecast', async () => {
+  await setStock(db, ids.widget, ids.storeA, 2147483647);
+  const sold = await addOrder(ids.storeA, ids.widget, 2147483647, 1);
+  const again = await addOrder(ids.storeA, ids.widget, 2147483647, 2);
+  const row = async (horizon) => {
+    const response = await request(`/forecast?horizon=${horizon}`);
+    assert.equal(response.status, 200, await response.clone().text());
+    return (await response.json()).data.find(r => r.sku === 'W-1' && r.location_id === ids.storeA);
+  };
+  assert.equal((await row(90)).suggested_reorder, Math.ceil((2 * 2147483647 + 28) / 14 * 90) - 2147483647);
+  await db.query('UPDATE invex.orders SET is_deleted = TRUE WHERE id = ANY($1)', [[sold.order, again.order]]);
+  await db.query('UPDATE invex.order_items SET quantity = 1 WHERE order_id IN (SELECT id FROM invex.orders WHERE source_location_id = $1 AND NOT is_deleted) AND product_id = $2', [ids.storeA, ids.widget]);
+  assert.match((await row(30)).runs_out_on, /^\d{4}-/);
+  await db.query('UPDATE invex.order_items SET quantity = 28 WHERE order_id IN (SELECT id FROM invex.orders WHERE source_location_id = $1 AND NOT is_deleted) AND product_id = $2', [ids.storeA, ids.widget]);
+  await setStock(db, ids.widget, ids.storeA, 10);
+});
+
 test('API and exports need analytics.view, keep to the chosen site and validate the horizon', async () => {
   assert.equal((await request('/forecast', { token: null })).status, 401);
   // Staff do not see forecasts, not even their own site's.
@@ -225,7 +256,7 @@ test('soft-deleted orders and order items are not demand', async () => {
 test('the Groq request is capped at 30 rows of allowed fields and the reply at 1,500 characters', async () => {
   const rows = Array.from({ length: 35 }, (_, i) => ({
     product_id: i, product_name: `P${i}`, sku: `S${i}`, unit_of_measure: 'pcs', location_id: 1,
-    location_name: 'Store A', on_hand: 10, low_level: 5, avg_daily_usage: 1, days_left: 35 - i,
+    location_name: 'Store A', on_hand: 10, expired: 4, usable: 6, low_level: 5, avg_daily_usage: 1, days_left: 35 - i,
     runs_out_on: '2026-12-31', suggested_reorder: 20, trend: null, unit_price: 99,
   }));
   const original = global.fetch;
@@ -246,6 +277,7 @@ test('the Groq request is capped at 30 rows of allowed fields and the reply at 1
     assert.equal(input.today, '2026-12-04');
     assert.equal(input.products.length, 30);
     assert.equal(input.products[0].sku, 'S34');
+    assert.equal(input.products[0].on_hand, 6, 'only what can be used');
     assert.deepEqual(Object.keys(input.products[0]).sort(), ['days_left', 'name', 'on_hand', 'runs_out_on', 'sku',
       'suggested_reorder', 'trend', 'unit', 'used_per_day']);
   } finally {
@@ -281,7 +313,7 @@ test('Groq 429 is AI_BUSY; a 500 or a timeout is AI_UNAVAILABLE', async () => {
 test('the summary uses plain hyphens and quotes, and the default model is a current one', async () => {
   assert.notEqual(config.groq.forecastModel, 'llama-3.3-70b-versatile'); // retired by Groq; every call would fail
   const rows = [{ product_id: 1, product_name: 'Hotdog', sku: 'L1‑01‑005', unit_of_measure: 'pcs', location_id: 1,
-    location_name: 'Store A', on_hand: 1, low_level: 10, avg_daily_usage: 0.8, days_left: 1,
+    location_name: 'Store A', on_hand: 1, expired: 0, usable: 1, low_level: 10, avg_daily_usage: 0.8, days_left: 1,
     runs_out_on: '2026-12-05', suggested_reorder: 24, trend: null }];
   const original = global.fetch;
   config.groq.apiKey = 'stub';

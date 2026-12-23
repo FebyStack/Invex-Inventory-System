@@ -123,7 +123,7 @@ const updateLocation = async (
  * Returns: [{ id, name, code, color, city, region, type, units, skus, low, out, value }]
  *
  * The first row is the "all" aggregate. `units` sums quantity across every
- * location. `low` counts what is on the restock list with some left, `out` what has nothing to use; the global row adds
+ * location, expired ones too. `low` counts what is on the restock list with some left, `out` what has nothing to use; the global row adds
  * the sites up.
  * `skus` is the count of distinct products with at least one unit at that
  * location (or distinct active products for the global row).
@@ -134,10 +134,11 @@ const getLocationSummary = async (locationId) => {
     `WITH stock AS (
        SELECT ps.location_id,
               ps.product_id,
-              ps.quantity,
+              ps.on_hand AS quantity,
+              ps.usable,
               p.unit_price,
-              r.usable
-       FROM invex.product_stock ps
+              r.product_id AS listed
+       FROM invex.vw_usable_stock ps
        JOIN invex.products p ON p.id = ps.product_id AND p.is_deleted = FALSE
        LEFT JOIN invex.fn_restock($1) r ON r.product_id = ps.product_id AND r.location_id = ps.location_id
      )
@@ -145,8 +146,8 @@ const getLocationSummary = async (locationId) => {
             l.address_line AS city, l.province AS region,
             COALESCE(SUM(s.quantity), 0)::bigint AS units,
             COUNT(DISTINCT CASE WHEN s.quantity > 0 THEN s.product_id END)::int AS skus,
-            COUNT(CASE WHEN s.usable > 0 THEN 1 END)::int AS low,
-            COUNT(CASE WHEN s.quantity = 0 OR s.usable = 0 THEN 1 END)::int AS out_of_stock,
+            COUNT(CASE WHEN s.listed IS NOT NULL AND s.usable > 0 THEN 1 END)::int AS low,
+            COUNT(CASE WHEN s.usable = 0 THEN 1 END)::int AS out_of_stock,
             COALESCE(SUM(s.quantity * s.unit_price), 0)::numeric AS value
      FROM invex.locations l
      LEFT JOIN stock s ON s.location_id = l.id

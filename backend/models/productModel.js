@@ -189,14 +189,18 @@ const applyImportUpdate = async (client, id, { unit_price, unit_of_measure, trac
 
 /**
  * Insert a product_batches row for an initial expiry tracker. Used by
- * product creation/import when track_expiry is on.
+ * product creation/import when track_expiry is on. The one that is there with the same date stays as it is;
+ * false when it has another date.
  */
 const insertInitialBatch = async (client, { product_id, location_id, sku, expiry_date, quantity = 0 }) => {
-  await client.query(
-    `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-     VALUES ($1, $2, $3, $4, $5)`,
+  const { rowCount } = await client.query(
+    `INSERT INTO invex.product_batches AS b (product_id, location_id, batch_no, quantity, expiry_date)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (product_id, location_id, batch_no) DO UPDATE SET batch_no = b.batch_no
+      WHERE b.expiry_date = EXCLUDED.expiry_date AND NOT b.is_deleted`,
     [product_id, location_id, 'INIT-' + sku, quantity, expiry_date]
   );
+  return rowCount > 0;
 };
 
 /**

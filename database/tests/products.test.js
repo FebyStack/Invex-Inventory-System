@@ -608,6 +608,24 @@ test('a file in an older Windows format or in UTF-16 is read with its accents; t
   assert.equal((await commit([data[0]])).body.data[0].id, id);
 });
 
+test('a file without products or column names in the right place says what is wrong with it', async () => {
+  const ExcelJS = require('exceljs');
+  const says = async (fill) => {
+    const book = new ExcelJS.Workbook();
+    fill(book.addWorksheet('First'), book.addWorksheet('Second'));
+    return (await upload(await book.xlsx.writeBuffer(), 'p.xlsx')).message;
+  };
+  const rows = (sheet) => sheet.addRows([['name', 'unit_price'], ['Gauze', 1]]);
+  assert.equal(await says((first, second) => rows(second)), 'The first sheet is empty. Put the products on the first sheet.');
+  assert.equal(await says((first, second) => { first.addRow(['name', 'unit_price']); rows(second); }), 'The first sheet is empty. Put the products on the first sheet.');
+  assert.equal(await says(() => {}), 'The uploaded file is empty');
+  assert.match(await says((first) => { first.addRow([]); rows(first); }), /^The first row must hold the column names\. Invex reads name, /);
+  for (const text of ['Gauze,5,1\n', 'Gauze,5,1\nTape,2,1\n', '\nname,unit_price\nGauze,1\n']) {
+    assert.match((await upload(text)).message, /^The first row must hold the column names\. Invex reads name, /);
+  }
+  for (const text of ['', '\n\n', 'name,unit_price\n']) assert.equal((await upload(text)).message, 'The uploaded file is empty');
+});
+
 test('a long file asks the database no more often than a short one', async () => {
   const { query } = Client.prototype;
   const asked = async (rows) => {

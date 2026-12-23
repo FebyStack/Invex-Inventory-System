@@ -116,12 +116,13 @@ function doubtsAbout(rows, day) {
   return doubts;
 }
 
+const isKnown = (column) => [...TEMPLATE_FIELDS, 'reorder_level'].includes(column.toLowerCase());
+
 /** The rows of a file to look at, and the columns in it that are not read. */
 function readRows({ headers, rows }) {
-  const known = [...TEMPLATE_FIELDS, 'reorder_level'];
   const unnamed = rows.some(({ cells }) => Object.keys(cells).some((key) => /^(__parsed_extra|_\d+)?$/.test(key) && !isEmpty(cells[key])));
   return {
-    unknown: [...headers.filter((h) => !/^(_\d+)?$/.test(h) && !known.includes(h.toLowerCase())), ...(unnamed ? ['(no name)'] : [])],
+    unknown: [...headers.filter((h) => !/^(_\d+)?$/.test(h) && !isKnown(h)), ...(unnamed ? ['(no name)'] : [])],
     data: rows.map(({ row, cells }) => {
       // toCSV puts the apostrophe in front.
       const plain = Object.entries(cells).map(([key, v]) => [key.toLowerCase(), typeof v === 'string' ? v.replace(/^'(?=[=+\-@\t\r\n])/, '') : v]);
@@ -161,12 +162,12 @@ const importProducts = async (req, res, next) => {
       .json({ success: false, message: parseError instanceof HttpError ? parseError.message : 'Error parsing file', error: parseError.message });
   }
 
-  if (parsed.count === 0) {
-    return res.status(400).json({ success: false, message: 'The uploaded file is empty' });
-  }
-  if (parsed.count > MAX_ROWS) {
-    return res.status(400).json({ success: false, message: tooMany(parsed.count) });
-  }
+  const { count, headers, elsewhere, older } = parsed;
+  const wrong = elsewhere ? 'The first sheet is empty. Put the products on the first sheet.'
+    : !headers.some(isKnown) && (count || headers.some(Boolean)) ? `The first row must hold the column names. Invex reads ${TEMPLATE_FIELDS.join(', ')}.`
+      : !count ? 'The uploaded file is empty'
+        : count > MAX_ROWS && tooMany(count);
+  if (wrong) return res.status(400).json({ success: false, message: wrong });
   const { unknown, data } = readRows(parsed);
 
   return res.json({
@@ -174,7 +175,7 @@ const importProducts = async (req, res, next) => {
     message: `Parsed ${data.length} row${data.length === 1 ? '' : 's'}.`,
     fields: TEMPLATE_FIELDS,
     unknown,
-    note: parsed.older ? 'This file was saved in an older format. Check names with accents.' : null,
+    note: older ? 'This file was saved in an older format. Check names with accents.' : null,
     warnings: doubtsAbout(data.filter((r) => !r.errors.length), await activityLogModel.fileImportedOn(file)),
     file,
     data,

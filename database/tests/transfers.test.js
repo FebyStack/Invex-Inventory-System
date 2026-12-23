@@ -347,6 +347,55 @@ test('a repeat of the same submission changes nothing', async () => {
   await k.whole(p);
 });
 
+test('without an answer: the device asks what became of it, and one that was not saved never is', async () => {
+  const p = await k.product();
+  const settle = async (who, id) => { const r = await k.t.call(k.token[who], 'POST', '/sync/settle', { id }); assert.equal(r.status, 200, r.text); return r.body; };
+  const ids = () => ({ id: randomUUID() });
+  const never = ids();
+  assert.deepEqual(await settle('a', never.id), { success: true, saved: false, record: null });
+  k.refused(await k.send([[p, 4]], never), 'ID_TAKEN');
+  assert.equal(await k.stock(p), 10);
+  const sending = await k.send([[p, 4]]);
+  assert.deepEqual((await settle('a', sending.id)).record, sending);
+  assert.deepEqual(await settle('b', sending.id), { success: true, saved: false, record: null }, 'not theirs');
+
+  const { id } = k.saved(sending);
+  const lost = ids();
+  assert.equal((await settle('b', lost.id)).saved, false);
+  k.refused(await k.receive(id, [[p, 4]], lost), 'ID_TAKEN');
+  assert.deepEqual([await statusOf(id), await k.stock(p, k.ids.storeB)], ['in_transit', 0]);
+  // Asked while the count is being saved: one of the two is first, and both answers agree.
+  const count = ids();
+  const [first, asked] = await Promise.all([k.receive(id, [[p, 3]], count), settle('b', count.id)]);
+  assert.equal(asked.saved, first.status === 'saved', JSON.stringify([first, asked]));
+  if (!asked.saved) { k.refused(first, 'ID_TAKEN'); k.saved(await k.receive(id, [[p, 3]])); }
+  k.refused(await k.receive(id, [[p, 3]]), 'ALREADY_RECEIVED');
+  assert.equal(await k.stock(p, k.ids.storeB), 3);
+  await k.whole(p);
+});
+
+test('left on a device by somebody else: sendings and counts are held up to the limit, once each', async (ctx) => {
+  const { HANDOVER } = require('../../backend/models/sessionModel');
+  const p = await k.product();
+  const { id } = k.saved(await k.send([[p, 4]]));
+  const { storeA, storeB } = k.ids;
+  const record = (kind, location_id, data) => ({ id: randomUUID(), v: 1, kind, location_id, made_at: new Date().toISOString(), live: false, data });
+  const handOver = (from, records) => k.t.call(k.token.b2, 'POST', '/sync/handover', { device_time: new Date().toISOString(), records, from_user_id: k.people[from] });
+  const all = HANDOVER.records;
+  HANDOVER.records = 2;
+  ctx.after(() => { HANDOVER.records = all; });
+  const sending = record('transfer_send', storeA, { to_location_id: storeB, items: [{ product_id: p, quantity: 2 }] });
+  const count = record('transfer_receive', storeB, { transfer_id: id, items: [{ product_id: p, quantity: 4 }] });
+  assert.equal((await handOver('a', [sending])).status, 200);
+  assert.equal((await handOver('b', [count])).status, 200);
+  k.no(await handOver('b', [record('transfer_receive', storeB, count.data)]), 429, 'TOO_MANY_HELD');
+  assert.deepEqual((await handOver('b', [count])).body.results, [{ id: count.id, status: 'held', duplicate: true }]);
+  assert.deepEqual([await statusOf(id), await k.stock(p), await k.stock(p, storeB)], ['in_transit', 6, 0]);
+  for (const one of [sending, count]) assert.equal((await k.decide((await k.reviews(one))[0].id, { action: 'apply' })).status, 200);
+  assert.deepEqual([await statusOf(id), await k.stock(p), await k.stock(p, storeB)], ['received', 4, 4]);
+  await k.whole(p);
+});
+
 test('made without a connection: more sent than Invex has', async () => {
   const p = await k.product({ L1: [4, GOOD], OLD: [2, addDays(TODAY, -5)] });
   const r = await k.send([[p, 9]], later);

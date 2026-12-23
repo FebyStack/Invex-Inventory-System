@@ -41,7 +41,8 @@ before(async () => {
   [label] = (await k.t.call(k.token.admin, 'POST', '/labels', { product_id: q, count: 1, pieces: BOX, lot: 'L1', expiry: GOOD })).body.data;
   k.saved(await k.sync('stock_in', { items: [{ product_id: q, label_code: label.code }] }, { by: 'a', site: k.ids.storeA }));
   const asked = await k.request([[p, ASKED]], { by: 'b2' });
-  transfer = k.saved(await k.send([[p, LOOSE], [q, BOX, { label_code: label.code }]], { request_id: asked.id }));
+  const sending = await k.send([[p, LOOSE], [q, BOX, { label_code: label.code }]], { request_id: asked.id });
+  transfer = { ...k.saved(sending), sending };
   await k.rows(`UPDATE invex.transfers SET sent_at = now() - INTERVAL '25 hours' WHERE id = $1`, [transfer.id]);
 });
 after(async () => { await box?.stop(); await k?.t.stop(); });
@@ -135,6 +136,12 @@ test('refusals and what waits for an admin say nothing either', async () => {
   ];
   assert.deepEqual(answers.slice(0, 6).map((r) => r.status), Array(6).fill('refused'), JSON.stringify(answers));
   answers.forEach((r, i) => quiet(`answer ${i}`, r));
+  for (const who of ['b', 'a']) for (const { id: key } of [...answers, transfer.sending]) {
+    const r = await k.t.call(k.token[who], 'POST', '/sync/settle', { id: key });
+    assert.equal(r.status, 200, r.text);
+    if (who === 'b') quiet('what became of a record', r.text);
+    else if (key === transfer.sending.id) assert.match(r.text, SECRET, 'whoever sent it hears it');
+  }
   for (const action of ['decline', 'withdraw', 'cancel', 'confirm-back', 'resolve', 'reverse']) {
     const r = await k.step('b', id, action, { reason: 'x', items: [{ product_id: p, outcome: 'lost' }] });
     assert.ok(r.status >= 400, action);

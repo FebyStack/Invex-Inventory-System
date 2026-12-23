@@ -134,11 +134,11 @@ test('a person whose site was deleted comes back only at another site; pieces le
   assert.equal((await t.call(admin, 'POST', '/adjustments', { product_id: t.ids.widget, location_id: site, adjustment_type: 'DECREASE', quantity_change: 5, reason_code_id })).status, 201);
 });
 
-test('the migration can run again on a database in use', async () => {
+test('the last two migrations can run again, in order, on a database in use', async () => {
   const state = async () => (await t.db.query(`SELECT (SELECT json_agg(u ORDER BY id) FROM invex.users u) AS users, (SELECT json_agg(s ORDER BY id) FROM invex.product_stock s) AS stock,
-    (SELECT json_agg(tgname ORDER BY tgname) FROM pg_trigger WHERE NOT tgisinternal) AS triggers`)).rows[0];
+    (SELECT json_agg(tgname ORDER BY tgname) FROM pg_trigger WHERE NOT tgisinternal) AS triggers,
+    (SELECT json_agg(p.f::regprocedure::text || md5(p.prosrc) ORDER BY p.f::regprocedure::text) FROM (SELECT oid AS f, prosrc FROM pg_proc WHERE pronamespace = 'invex'::regnamespace) p) AS functions`)).rows[0];
   const before = await state();
-  applyMigration('024_what_if_fixes.sql');
-  applyMigration('024_what_if_fixes.sql');
+  for (const file of ['024_what_if_fixes.sql', '025_transfers.sql']) for (let i = 0; i < 2; i += 1) applyMigration(file);
   assert.deepEqual(await state(), before);
 });

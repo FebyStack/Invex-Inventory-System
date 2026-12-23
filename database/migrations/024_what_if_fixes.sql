@@ -393,6 +393,8 @@ END;
 $$;
 
 -- As in 015, but with a destination each piece keeps its date there (fn_lot_for), and what has expired is not taken.
+-- The one of 025 goes first, when this file runs again after it: two that fit the same call are an error. 025 then has to run again too.
+DROP FUNCTION IF EXISTS invex.fn_batches_take(INTEGER, INTEGER, INTEGER, TEXT, BOOLEAN);
 CREATE OR REPLACE FUNCTION invex.fn_batches_take(
     p_product_id     INTEGER,
     p_location_id    INTEGER,

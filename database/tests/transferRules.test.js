@@ -313,6 +313,44 @@ test('undoing what was taken from a box that travelled since: the pieces come ba
   await k.whole(p, 30 - 8 + 1);
 });
 
+test('undoing what was taken from a box in no lot: the pieces wait for their date where they were taken, or are in the lot of the box that came home', async () => {
+  const { storeA, storeB } = k.ids;
+  const p = await k.product(0);
+  const label = await print(p, 30, { lot: undefined, expiry: undefined });
+  const inBox = { label_code: label.code };
+  const taken = [await use(p, 5, inBox), await use(p, 4, inBox), await use(p, 3, inBox)];
+  taken.forEach(k.saved);
+  const back = async (r) => { const done = await undo('stock_out', r); assert.equal(done.status, 200, done.text); };
+  const { id } = k.saved(await k.send([[p, 18, inBox]]));
+  const r = await k.t.call(k.token.admin, 'PUT', `/products/${p}`, { track_expiry: true });
+  assert.equal(r.status, 200, r.text);
+  await back(taken[0]); // on its way
+  assert.deepEqual([await now(label), await k.lots(p, storeA)], [['in_transit', 18, storeA], ['5 No date null']]);
+  k.saved(await k.receive(id, [[p, 18, inBox]]));
+  await back(taken[1]); // at the other site
+  assert.deepEqual([await now(label), await k.lots(p, storeA), await k.lots(p)], [['in_stock', 18, storeB], ['9 No date null'], ['18 No date null']]);
+  await k.whole(p, 30 - 3);
+
+  const [{ batch_id: lot }] = await k.rows('SELECT batch_id FROM invex.box_labels WHERE id = $1', [label.id]);
+  assert.equal((await k.t.call(k.token.admin, 'PUT', `/batches/${lot}/expiry`, { expiry_date: GOOD, reason: 'Read on the box' })).status, 200);
+  const home = k.saved(await k.send([[p, 18, inBox]], { by: 'b', site: storeB, to: storeA }));
+  k.saved(await k.receive(home.id, [[p, 18, inBox]], { by: 'a', site: storeA }));
+  await back(taken[2]);
+  assert.deepEqual([await now(label), await k.lots(p, storeA)], [['in_stock', 21, storeA], [`21 EXP ${GOOD} ${GOOD}`, '9 No date null']]);
+  await k.whole(p, 30);
+});
+
+test('taking a transfer back when some of its lot got a date since: nothing changes, and the answer says why', async () => {
+  const p = await k.product({ 'No date': [6, null] });
+  const { id } = k.saved(await k.send([[p, 4]]));
+  k.saved(await k.receive(id, [[p, 4]]));
+  const [{ id: lot }] = await k.rows('SELECT id FROM invex.product_batches WHERE product_id = $1 AND location_id = $2', [p, k.ids.storeB]);
+  assert.equal((await k.t.call(k.token.admin, 'PUT', `/batches/${lot}/expiry`, { expiry_date: GOOD, reason: 'Read on the box', quantity: 3 })).status, 200);
+  k.no(await k.step('admin', id, 'reverse', { reason: 'Not needed' }), 409, 'LOT_MOVED');
+  assert.deepEqual([await k.stock(p), await k.lots(p)], [2, [`3 EXP ${GOOD} ${GOOD}`, '1 No date null']]);
+  await k.whole(p);
+});
+
 test('refusing a separate delivery takes its labelled box out again, and the box can come in later', async () => {
   const p = await k.product({ L1: [9, GOOD] });
   k.saved(await k.send([[p, 4]]));

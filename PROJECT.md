@@ -55,10 +55,10 @@ start a second server on it (`PORT=3100 DB_NAME=invex_smoke NOTIF_SCAN_INTERVAL_
 `INVEX_URL=http://localhost:3100 INVEX_USER=<user> INVEX_PASS=<pw> ./scripts/smoke-test.sh`. Drop `invex_smoke` after.
 Since 2026-11-27 `backend/.env` points at Supabase, so `DB_NAME` alone is NOT enough: start the test server with
 `PORT=3100 DB_HOST=/tmp DB_PORT=5432 DB_NAME=invex_smoke DB_USER=postgres DB_SSL=false DB_SSL_CA= SUPABASE_URL= SUPABASE_SECRET_KEY= NOTIF_SCAN_INTERVAL_MS=0 JWT_SECRET=<random 64 hex> node server.js`
-(`/tmp` is the local Postgres socket, no password needed; the empty `SUPABASE_*` keep the test scripts on JWT sign-in). Three checks to run on it: `scripts/smoke-test.sh` (39),
-`node scripts/run-postman.js` (144, `INVEX_USER` is the super admin here and an admin for the smoke test; `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
+(`/tmp` is the local Postgres socket, no password needed; the empty `SUPABASE_*` keep the test scripts on JWT sign-in). Three checks to run on it: `scripts/smoke-test.sh` (43),
+`node scripts/run-postman.js` (172, `INVEX_USER` is the super admin here and an admin for the smoke test; `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
 `INVEX_STAFF_PASS`/`INVEX_STAFF_PASS_NEW`/`INVEX_ADMIN_PASS`, any policy-valid throwaway values; see `.env.example`), and
-`node scripts/stock-behaviour-check.js` (64 steps; run before and after a change to stock code and diff the output).
+`node scripts/stock-behaviour-check.js` (48 steps; run before and after a change to stock code and diff the output).
 
 Database: PostgreSQL, schema `invex`. From 2026-11-27 the team uses one shared Supabase database (`invex-sg`, see State;
 setup in `docs/TEAM-SETUP.md`); the owner's old local database is `inventory_db` (user `postgres`). Whole-system description: `context.md`. Config in `backend/.env` (gitignored): `PORT`, `NODE_ENV`,
@@ -545,5 +545,16 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     together with its record (`pinBox.js`, `pin.ts`); the old seal can go once no device has `pin_contents_since` empty.
   - **Accounts and sites** are locked before a decision about them; only fields that were sent change.
   - Uploads stay in memory; `backend/uploads` is not used any more. 024 is **not applied on Supabase**; it runs before the code.
+- Clinic 7 of 11 (branch `clinic-7-transfers`, migration `025_transfers.sql`): a transfer is asked for (optional), sent and
+  counted. Sent pieces are at neither site until they are received (`invex.transfers`, `transfer_items`, `transfer_lots`); sending and
+  receiving are records (`transfer_send`, `transfer_receive` in `backend/services/records/`), so they work without a
+  connection; every other step is a route (`backend/services/transferService.js`). The receiving site never sees the number
+  sent before its count: whatever new code reads those tables has to hide it (`transferBlind.test.js` walks every route).
+  One person cannot send and receive, or send what they asked for; unknown counts as the same person; an admin passes with a
+  reason; the database refuses it too. Missing pieces wait for an admin (found, returned, lost). Cancel ends when the sending site
+  says the stock is back; `reverse` takes a received one back. After 24 hours both sites are reminded, once a day
+  (`transferReminder.js`). A labelled box travels whole and works nowhere meanwhile. The one-step transfer is gone
+  (`POST /api/transfers`, `sp_transfer_stock`, adjustments of type TRANSFER); its rows stay readable. 025 is **not applied on
+  Supabase** and goes live together with the code: older code calls the procedure it drops.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

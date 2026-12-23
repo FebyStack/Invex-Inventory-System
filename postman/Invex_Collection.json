@@ -3140,7 +3140,7 @@
       "name": "Transfers",
       "item": [
         {
-          "name": "Create transfer",
+          "name": "Ask for stock",
           "request": {
             "method": "POST",
             "header": [
@@ -3149,7 +3149,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/transfers",
+            "url": "{{baseUrl}}/transfers/request",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -3162,7 +3162,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"from_location_id\": \"{{locationId}}\",\n  \"to_location_id\": \"{{locationId2}}\",\n  \"quantity\": 3,\n  \"notes\": \"Postman transfer\"\n}",
+              "raw": "{\n  \"from_location_id\": \"{{locationId}}\",\n  \"to_location_id\": \"{{locationId2}}\",\n  \"note\": \"Postman request\",\n  \"items\": [\n    {\n      \"product_id\": \"{{productId}}\",\n      \"quantity\": 3\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3177,14 +3177,15 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
-                  "if ([201].includes(pm.response.code)) pm.environment.set('transferId', String(pm.response.json().data.id));"
+                  "if ([201].includes(pm.response.code)) pm.environment.set('transferId', String(pm.response.json().data.id));",
+                  "pm.test('the transfer is requested', () => pm.expect(pm.response.json().data.status).to.eql('requested'));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Create transfer – insufficient stock (400)",
+          "name": "Send what was asked for (staff)",
           "request": {
             "method": "POST",
             "header": [
@@ -3193,20 +3194,20 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/transfers",
+            "url": "{{baseUrl}}/sync",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{adminToken}}",
+                  "value": "{{staffToken}}",
                   "type": "string"
                 }
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"from_location_id\": \"{{locationId}}\",\n  \"to_location_id\": \"{{locationId2}}\",\n  \"quantity\": 999999\n}",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"transfer_send\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"to_location_id\": \"{{locationId2}}\",\n        \"request_id\": \"{{transferId}}\",\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 3\n          }\n        ]\n      }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3220,7 +3221,52 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 400', () => pm.expect(pm.response.code).to.be.oneOf([400]));"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is saved', () => pm.expect(pm.response.json().results[0].status).to.eql('saved'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send more than there is, refused",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"transfer_send\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"to_location_id\": \"{{locationId2}}\",\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 99999\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is refused', () => pm.expect(pm.response.json().results[0].status).to.eql('refused'));"
                 ]
               }
             }
@@ -3256,6 +3302,79 @@
           ]
         },
         {
+          "name": "How many wait for me",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/transfers/count",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Receive two of three",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"transfer_receive\",\n      \"location_id\": \"{{locationId2}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"transfer_id\": \"{{transferId}}\",\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 2\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is saved', () => pm.expect(pm.response.json().results[0].status).to.eql('saved'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Get transfer by id",
           "request": {
             "method": "GET",
@@ -3278,7 +3397,623 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the transfer is short', () => pm.expect(pm.response.json().data.status).to.eql('short'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "What became of the missing one – staff token (403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers/{{transferId}}/resolve",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"product_id\": \"{{productId}}\",\n      \"outcome\": \"found\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The missing one was found",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers/{{transferId}}/resolve",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"product_id\": \"{{productId}}\",\n      \"outcome\": \"found\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the transfer is received', () => pm.expect(pm.response.json().data.status).to.eql('received'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Take it back – no reason (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers/{{transferId}}/reverse",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.expect(pm.response.code).to.be.oneOf([400]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Take it back",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers/{{transferId}}/reverse",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
                   "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send again (admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"transfer_send\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"to_location_id\": \"{{locationId2}}\",\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 1\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) pm.environment.set('transferId', String(pm.response.json().results[0].record.id));",
+                  "pm.test('the record is saved', () => pm.expect(pm.response.json().results[0].status).to.eql('saved'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Receive what I sent myself, refused",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"transfer_receive\",\n      \"location_id\": \"{{locationId2}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"transfer_id\": \"{{transferId}}\",\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 1\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is refused', () => pm.expect(pm.response.json().results[0].status).to.eql('refused'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel it",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers/{{transferId}}/cancel",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the transfer is cancelling', () => pm.expect(pm.response.json().data.status).to.eql('cancelling'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "It is back (staff)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers/{{transferId}}/confirm-back",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the transfer is cancelled', () => pm.expect(pm.response.json().data.status).to.eql('cancelled'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ask and take it back",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers/request",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from_location_id\": \"{{locationId}}\",\n  \"to_location_id\": \"{{locationId2}}\",\n  \"items\": [\n    {\n      \"product_id\": \"{{productId}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+                  "if ([201].includes(pm.response.code)) pm.environment.set('transferId', String(pm.response.json().data.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Take the request back",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers/{{transferId}}/withdraw",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the transfer is cancelled', () => pm.expect(pm.response.json().data.status).to.eql('cancelled'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ask once more",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers/request",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from_location_id\": \"{{locationId}}\",\n  \"to_location_id\": \"{{locationId2}}\",\n  \"items\": [\n    {\n      \"product_id\": \"{{productId}}\",\n      \"quantity\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+                  "if ([201].includes(pm.response.code)) pm.environment.set('transferId', String(pm.response.json().data.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Decline (staff)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers/{{transferId}}/decline",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"We need it here\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the transfer is declined', () => pm.expect(pm.response.json().data.status).to.eql('declined'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send one that stays there",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"transfer_send\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"to_location_id\": \"{{locationId2}}\",\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 1\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) pm.environment.set('transferId', String(pm.response.json().results[0].record.id));",
+                  "pm.test('the record is saved', () => pm.expect(pm.response.json().results[0].status).to.eql('saved'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Receive it",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"transfer_receive\",\n      \"location_id\": \"{{locationId2}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"transfer_id\": \"{{transferId}}\",\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"quantity\": 1\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is saved', () => pm.expect(pm.response.json().results[0].status).to.eql('saved'));"
                 ]
               }
             }
@@ -5076,35 +5811,6 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Delete transfer",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": "{{baseUrl}}/transfers/{{transferId}}",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{adminToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
                 ]
               }
             }

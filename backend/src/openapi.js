@@ -28,7 +28,7 @@ const location = query('location_id', id); // without `sites.all`: only the pers
 const days = query('days', { ...id, default: 30 });
 const pagination = [query('limit', id), query('offset', count)];
 const orderType = choice('IN', 'OUT', 'TRANSFER');
-const adjustmentType = choice('INCREASE', 'DECREASE', 'TRANSFER');
+const adjustmentType = choice('INCREASE', 'DECREASE');
 const recordKind = choice('stock_in', 'stock_out', 'correction', 'transfer', 'write_off');
 const horizon = { type: 'integer', enum: [7, 14, 30, 60, 90], default: 30 };
 const forecastQuery = [location, query('horizon', horizon)];
@@ -155,7 +155,7 @@ const locationFields = { name: text, code: text, type: choice('warehouse', 'stor
 resource('Sites', '/locations', 'site', {
   needs: 'settings.manage', fields: locationFields, required: ['name'], updateFields: locationFields,
 });
-paths['/locations/{id}'].delete.description = 'Only an empty site. 409 SITE_IN_USE says what is still there: accounts that are not disabled, shared devices, products in stock, open orders, records to review.';
+paths['/locations/{id}'].delete.description = 'Only an empty site. 409 SITE_IN_USE says what is still there: accounts that are not disabled, shared devices, products in stock, open orders, transfers that are not finished, records to review.';
 add('Sites', '/locations/summary', 'get', 'Get stock totals per site');
 add('Sites', '/locations/inventory-matrix', 'get', 'Get every product with its stock per site');
 const upTo = (maxLength, example) => ({ type: 'string', maxLength, nullable: true, ...(example && { example }) });
@@ -189,7 +189,7 @@ resource('Products', '/products', 'product', {
   fields: { ...stockedProduct, ...productOptions, sku: productCode }, required: ['name', 'category_id', 'photos'],
   updateFields: { ...productDetails, ...productOptions, sku: productCode },
   listParameters: [query('search'), query('category_id', id), query('supplier_id', id), location],
-  onDelete: { failures: [404, 409], description: '409 PRODUCT_IN_USE while a site has pieces of it, an order for it is open or a record with it waits to be reviewed; message says where and how many.' },
+  onDelete: { failures: [404, 409], description: '409 PRODUCT_IN_USE while a site has pieces of it, an order for it is open, a transfer with it is not finished or a record with it waits to be reviewed; message says where and how many.' },
 });
 add('Products', '/products/next-sku', 'get', 'Preview the next free product code');
 add('Products', '/products/read-photos', 'post', 'Read what is printed on a box from its photos', {
@@ -237,19 +237,28 @@ const stockItem = object({
   label_code: { ...text, example: 'IVX-ABCDEFGHIKMNPQRS', description: 'The box label. Stock in: the whole box, so quantity, lot and expiry come from the label. Stock out: at most what is left in that box.' },
 }, ['product_id']);
 const deviceRecord = object({
-  id: recordId, kind: choice('stock_in', 'stock_out'), location_id: id, made_at: time,
+  id: recordId, kind: choice('stock_in', 'stock_out', 'transfer_send', 'transfer_receive'), location_id: { ...id, description: 'The site it was made at. transfer_receive: the site that receives.' }, made_at: time,
   live: { ...boolean, description: 'true: the person waits for the answer, so a rule that is broken refuses the record. false: made earlier, so what can be saved is saved, and an admin gets a review of the rest.' },
-  who, data: object({ reason: choice('used', 'damaged', 'expired', 'other'), note: { ...text, maxLength: 500 }, items: { ...list(stockItem), maxItems: 100 } }, ['items']),
+  who, data: object({
+    reason: { ...choice('used', 'damaged', 'expired', 'other'), description: 'Stock out.' }, note: { ...text, maxLength: 500 },
+    to_location_id: { ...id, description: 'transfer_send.' }, request_id: { ...id, description: 'transfer_send: the transfer that was asked for.' },
+    transfer_id: { ...id, description: 'transfer_receive. Or send_id.' }, send_id: { ...text, description: 'transfer_receive: the id of the record that sent it, when the device does not know its transfer yet.' },
+    override_reason: { ...text, maxLength: 500, description: 'transfer_receive: why an admin receives what they sent themselves, or what nobody knows the sender of.' },
+    separate_delivery: { ...object({ reason: { ...text, maxLength: 500 } }, ['reason']), description: 'Stock in, after 409 TRANSFER_ON_WAY: this is not that transfer.' },
+    items: { type: 'array', items: stockItem, maxItems: 100, description: 'At least one, except for transfer_receive: what is left out did not arrive.' },
+  }, ['items']),
 }, ['id', 'kind', 'location_id', 'made_at', 'live', 'data']);
 const deviceRecords = (max) => ({
   device_time: { ...time, description: 'The clock of the device while sending.' }, records: { type: 'array', maxItems: max, items: deviceRecord },
 });
-add('Records from devices', '/sync', 'post', 'Save stock in and stock out records made on this device', {
+add('Records from devices', '/sync', 'post', 'Save stock in, stock out and transfer records made on this device', {
   needs: 'stock.move',
-  description: 'Each record is saved once, however often it is sent, and has at most 100,000 pieces. Results come in the order of the records: saved, review, held or refused. left_out names the items of a saved record that wait for an admin: [{ item, product_id, code, message }]. Refused with TRY_LATER: keep the record, send it again and go on with the next. ID_TAKEN: another record has this id; save it under a new one. 503 TRY_AGAIN: keep them all.',
+  description: 'Each record is saved once, however often it is sent, and has at most 100,000 pieces. Results come in the order of the records: saved, review, held or refused. left_out names the items of a saved record that wait for an admin: [{ item, product_id, code, message }]. Refused with TRY_LATER: keep the record, send it again and go on with the next. ID_TAKEN: another record has this id; save it under a new one. 503 TRY_AGAIN: keep them all. Sending and receiving a transfer: with `live`, SAME_PERSON when the same person did both, OWN_REQUEST when they send what they asked for; made earlier, it is held for an admin. The number sent is in the result of the count, never before it.',
   requestBody: body(object({ ...deviceRecords(50), waiting: count }, ['device_time', 'records']), { examples: {
     stockIn: { summary: 'Stock in', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0001', kind: 'stock_in', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { items: [{ product_id: 1, quantity: 5, lot: 'LX1', expiry: '2027-12-31' }] } }] } },
     stockOut: { summary: 'Stock out', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0002', kind: 'stock_out', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { reason: 'used', items: [{ product_id: 1, quantity: 2 }] } }] } },
+    transferSend: { summary: 'Send a transfer', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0003', kind: 'transfer_send', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { to_location_id: 2, items: [{ product_id: 1, quantity: 2 }] } }] } },
+    transferReceive: { summary: 'Count a transfer that arrived', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0004', kind: 'transfer_receive', location_id: 2, made_at: '2026-12-23T01:00:00Z', live: true, data: { transfer_id: 1, items: [{ product_id: 1, quantity: 2 }] } }] } },
   } }),
   failures: [400, 413, 503],
 });
@@ -264,8 +273,8 @@ add('Records from devices', '/sync/handover', 'post', 'Hand over records that ca
 });
 
 add('Scan', '/scan/code', 'post', 'Find the product of a scanned barcode, with its stock at one site', {
-  needs: 'stock.move', description: 'Saves nothing. `products` has every product with this barcode, `product` and `barcode` are the first. Also takes the code of a box label, and then answers `label`: how many pieces that box has left. 404 UNKNOWN_CODE when no product has it, 409 LABEL_OTHER_SITE for a box at another site.',
-  requestBody: body(object({ code: { ...text, maxLength: 500 }, location_id: id }, ['code'])), failures: [400, 404, 409],
+  needs: 'stock.move', description: 'Saves nothing. `products` has every product with this barcode, `product` and `barcode` are the first. Also takes the code of a box label, and then answers `label`: how many pieces that box has left. 404 UNKNOWN_CODE when no product has it, 409 LABEL_OTHER_SITE for a box at another site, LABEL_IN_TRANSIT for one that is on its way.',
+  requestBody: body(object({ code: { ...text, maxLength: 500 }, location_id: id, for: { ...choice('receive'), description: 'For the count of a transfer: takes a box on its way here, and answers no quantities.' } }, ['code'])), failures: [400, 404, 409],
 });
 add('Scan', '/scan/photo', 'post', 'Find the product on a photo', {
   needs: 'stock.move',
@@ -281,7 +290,7 @@ add('Records', '/records', 'get', 'List every record that moved stock, newest fi
 });
 add('Records', '/records/{kind}/{id}/undo', 'post', 'Undo a record: the pieces go back into the lots they came from', {
   needs: 'records.view',
-  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off, and of a transfer made as an adjustment, is text: use the one in the list. 409 when something else has used the pieces, or it was undone before.',
+  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off is text: use the one in the list. 409 when something else has used the pieces, or it was undone before; CANNOT_UNDO for a transfer: an admin takes it back with /transfers/{id}/reverse.',
   requestBody: body(object({ reason: { ...text, maxLength: 500 }, who }), { required: false }),
   failures: [400, 404, 409],
 });
@@ -298,7 +307,7 @@ add('Shared devices', '/devices/{id}', 'delete', 'Remove a shared device', { ...
 add('Reviews', '/reviews', 'get', 'List things an admin has to look at', {
   description: 'Staff get only those of their own records.',
   parameters: [location, query('user_id', id), query('device_id', id), query('status', choice('waiting', 'approved', 'refused', 'checked', 'undone')),
-    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'other_product', 'pack_size', 'label_used', 'write_off', 'held')), ...pagination],
+    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'other_product', 'pack_size', 'label_used', 'write_off', 'held', 'transfer_difference', 'separate_delivery')), ...pagination],
 });
 add('Reviews', '/reviews/count', 'get', 'Count what waits');
 add('Reviews', '/reviews/refuse-held', 'post', 'Refuse all held records of one person or one device', {
@@ -307,36 +316,50 @@ add('Reviews', '/reviews/refuse-held', 'post', 'Refuse all held records of one p
 });
 add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
   needs: 'reviews.decide',
-  description: 'write_off: approve or refuse. held: apply or refuse (with a note). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved.',
-  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'checked'), note: { ...text, maxLength: 500 }, items: { type: 'array', maxItems: 100, items: object({ item: count, expiry: date }, ['item', 'expiry']), description: 'apply: expiry dates that were missing. item is the place in details.items, from 0.' }, pack_size: { ...packSize, nullable: false, description: 'Only for the kind pack_size: how many are inside this barcode.' }, who }, ['action'])),
+  description: 'write_off: approve or refuse. held: apply or refuse (with a note). separate_delivery: accept or refuse (undoes the stock in). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved.',
+  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'accept', 'checked'), note: { ...text, maxLength: 500 }, items: { type: 'array', maxItems: 100, items: object({ item: count, expiry: date }, ['item', 'expiry']), description: 'apply: expiry dates that were missing. item is the place in details.items, from 0.' }, pack_size: { ...packSize, nullable: false, description: 'Only for the kind pack_size: how many are inside this barcode.' }, override_reason: { ...text, maxLength: 500, description: 'apply: needed for a transfer that the same person, or nobody known, sent and counted.' }, who }, ['action'])),
   failures: [400, 404, 409],
 });
 
-add('Transfers', '/transfers', 'get', 'List between-site transfers', {
-  description: 'current_stock_at_source and current_stock_at_destination come only for a site you may see.',
-  parameters: ['product_id', 'from_location_id', 'to_location_id', 'transferred_by'].map(name => query(name, id)).concat(dates),
+const transferStatus = ['requested', 'declined', 'in_transit', 'received', 'short', 'cancelling', 'cancelled', 'reversed'];
+const reason = { ...text, maxLength: 500 };
+const requestKey = { name: 'Idempotency-Key', in: 'header', schema: { ...text, minLength: 16, maxLength: 64 }, description: 'New for every request. A shared device needs it: the PIN is given for this key.' };
+add('Transfers', '/transfers', 'get', 'List transfers between sites, newest first', {
+  needs: 'records.view',
+  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null for people of the receiving site until they counted. actions: what this person may do now.',
+  parameters: [location, query('status', { ...text, example: 'requested,in_transit', description: `One or more, with commas: ${transferStatus.join(', ')}.` }), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
+  failures: [400],
 });
-add('Transfers', '/transfers/{id}', 'get', 'Get an between-site transfer', { failures: [404] });
-add('Transfers', '/transfers', 'post', 'Transfer stock between sites', {
-  needs: 'stock.move',
-  description: 'Each piece keeps its lot and date. Expired pieces of a product that tracks expiry are refused.',
-  status: 201, failures: [400, 404, 409],
-  requestBody: body(object({
-    product_id: id, from_location_id: id, to_location_id: id, batch_id: id, quantity: id, notes: text,
-  }, ['product_id', 'from_location_id', 'to_location_id', 'quantity'])),
+add('Transfers', '/transfers/count', 'get', 'Count the transfers that wait for this person', { needs: 'records.view', parameters: [location] });
+add('Transfers', '/transfers/{id}', 'get', 'Get a transfer with what happened to it', { needs: 'records.view', failures: [404] });
+add('Transfers', '/transfers/request', 'post', 'Ask another site for stock', {
+  needs: 'transfers.move', status: 201, failures: [400, 409], parameters: [requestKey],
+  description: 'to_location_id: the own site, so only an admin has to say it. Somebody else sends it (OWN_REQUEST).',
+  requestBody: body(object({ from_location_id: id, to_location_id: id, note: reason, items: { ...list(object({ product_id: id, quantity: id }, ['product_id', 'quantity'])), maxItems: 100 }, who }, ['from_location_id', 'items'])),
 });
+for (const [step, needs, summary, description, properties = { reason }, required = []] of [
+  ['decline', 'transfers.move', 'Decline a request', 'Somebody at the site that was asked.'],
+  ['withdraw', 'transfers.move', 'Take a request back', 'Who asked, or an admin: else 403 NOT_YOURS.'],
+  ['cancel', 'transfers.manage', 'Cancel a transfer on its way', 'The pieces are back in stock only after confirm-back.', { reason }, ['reason']],
+  ['confirm-back', 'transfers.move', 'Say that the stock of a cancelled transfer is back', 'Somebody at the sending site.', {}],
+  ['resolve', 'transfers.manage', 'Say what became of missing pieces', 'Some products or all; the last one closes the transfer. found: at the receiving site. returned: at the sending site.',
+    { items: list(object({ product_id: id, outcome: choice('found', 'returned', 'lost') }, ['product_id', 'outcome'])) }, ['items']],
+  ['reverse', 'transfers.manage', 'Take a received transfer back', 'What arrived goes back to the lots it came from. Answers the new transfer. 409 ALREADY_USED when some of it was used.', { reason }, ['reason']],
+]) {
+  add('Transfers', `/transfers/{id}/${step}`, 'post', summary, { needs, description, failures: [400, 404, 409], requestBody: body(object({ ...properties, who }, required), { required: required.length > 0 }) });
+}
 
 add('Adjustments', '/adjustments', 'get', 'List stock adjustments', {
-  parameters: [location, query('product_id', id), query('adjustment_type', adjustmentType)],
+  parameters: [location, query('product_id', id), query('adjustment_type', choice('INCREASE', 'DECREASE', 'TRANSFER'))],
 });
 add('Adjustments', '/adjustments/{id}', 'get', 'Get a stock adjustment', { failures: [404] });
-add('Adjustments', '/adjustments', 'post', 'Increase, decrease or transfer stock', {
+add('Adjustments', '/adjustments', 'post', 'Correct the stock: increase or decrease', {
   needs: 'stock.correct',
-  description: 'TRANSFER requires to_location_id. Use a reason code valid for the adjustment type. INCREASE of a product that tracks expiry needs batch_id, or expiry_date '
+  description: 'Use a reason code valid for the adjustment type. INCREASE of a product that tracks expiry needs batch_id, or expiry_date '
     + '(with lot, when the box has one) for a new batch: else 400 LOT_REQUIRED, and 409 LOT_DATE_DIFFERS when that lot is there with another date.',
   status: 201, failures: [400, 404, 409],
   requestBody: body(object({
-    product_id: id, location_id: id, to_location_id: id, batch_id: id,
+    product_id: id, location_id: id, batch_id: id,
     adjustment_type: adjustmentType, quantity_change: id, reason_code_id: id, notes: text, lot: { ...text, maxLength: 50 }, expiry_date: date,
   }, ['product_id', 'location_id', 'adjustment_type', 'quantity_change', 'reason_code_id'])),
 });

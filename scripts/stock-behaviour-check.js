@@ -80,7 +80,7 @@ async function login(username) {
   const adj = (type, qty, extra = {}) => ({ product_id: P, location_id: A, adjustment_type: type, quantity_change: qty, reason_code_id: reason, ...extra });
 
   // --- adjustments ---
-  const a1 = await step('adj INCREASE 3', admin, 'POST', '/api/adjustments', adj('INCREASE', 3));
+  const a1 = await step('adj INCREASE 3', admin, 'POST', '/api/adjustments', adj('INCREASE', 3, { lot: 'CHECK', expiry_date: '2099-01-31' }));
   const a2 = await step('adj DECREASE 2', admin, 'POST', '/api/adjustments', adj('DECREASE', 2));
   await step('adj TRANSFER (refused)', admin, 'POST', '/api/adjustments', adj('TRANSFER', 1, { to_location_id: B }));
   await step('adj DECREASE too much', admin, 'POST', '/api/adjustments', adj('DECREASE', 99999999));

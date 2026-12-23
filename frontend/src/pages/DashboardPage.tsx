@@ -16,7 +16,7 @@ import StatusBadge from '../components/StatusBadge';
 // Data: GET /api/reports/dashboard?days= and GET /api/reports/low-stock.
 type Summary = { totalProducts: number; lowStock: number; outOfStock: number; ordersThisWeek: number; ordersLastWeek: number; activeLocations: number; productsAdded7d: number };
 type Point = { date: string; in: number; out: number };
-type Activity = Pick<Movement, 'movement_date' | 'quantity_change' | 'source_type'> & {
+type Activity = Pick<Movement, 'movement_date' | 'quantity_change' | 'source_type' | 'reason_code'> & {
   product_name: string; /** The status of its transfer, instead of the number, until somebody counted it. */ uncounted: string | null;
 };
 type Category = { category_name: string; category_color?: string | null; total_quantity: number | string };
@@ -210,7 +210,6 @@ export default function DashboardPage() {
     <>
       <header className="top-header dash-reveal">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Inventory &middot; Live</span></div>
           <h1>Operations overview</h1>
           <p id="header-sub">What needs attention today</p>
         </div>
@@ -220,7 +219,7 @@ export default function DashboardPage() {
       </header>
 
       <section className="dash-reveal">
-        {dash.error && <div style={{ marginBottom: 16 }}><ErrorText message={dash.error} /></div>}
+        {dash.error && <div style={{ marginBottom: 16 }}><ErrorText message={dash.error} onRetry={dash.reload} /></div>}
 
         {can('stock.count') && <CountCard />}
 
@@ -257,7 +256,7 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="chart-card">{!dash.data && dash.loading ? <div style={{padding:'8px 0'}}><Skeleton height={220} radius={8} /></div> : <AreaChart series={series} days={days} />}</div>
+            <div className="chart-card">{!dash.data && dash.loading ? <div style={{padding:'8px 0'}}><Skeleton height={220} radius={8} /></div> : dash.data ? <AreaChart series={series} days={days} /> : note('Could not load this.')}</div>
 
             <div style={{ marginTop: 40 }}>
               <div className="section-head">
@@ -271,9 +270,9 @@ export default function DashboardPage() {
                 </Link>
               </div>
               <div className="needs-list" id="alerts-container">
-                {low.error ? note('Could not load alerts.')
-                  : !low.data ? note('Scanning for alerts…')
-                  : items.length === 0 ? note('All stock levels healthy', '32px')
+                {low.error ? <div style={{ padding: 16 }}><ErrorText message={low.error} onRetry={low.reload} /></div>
+                  : !low.data ? note('Loading…')
+                  : items.length === 0 ? note('Nothing is low.', '32px')
                   : items.slice(0, 6).map((p) => {
                     const isOut = p.current_stock === 0;
                     return (
@@ -302,7 +301,7 @@ export default function DashboardPage() {
             </div>
             <div className="activity-list" id="movements-list">
               {!dash.data && dash.loading ? <div style={{ padding: '8px 0' }}>{Array.from({length:5}).map((_,i)=><div key={i} style={{padding:'14px 0', borderBottom:'1px solid var(--border)'}}><Skeleton width="40%" height={10} style={{marginBottom:10}} /><Skeleton width="75%" height={12} style={{marginBottom:8}} /><Skeleton width="30%" height={10} /></div>)}</div>
-                : !dash.data ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>{dash.error ? 'Could not load activity.' : 'No data'}</div>
+                : !dash.data ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>{'Could not load this.'}</div>
                 : dash.data.recentActivity.length === 0 ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>No recent activity</div>
                 : dash.data.recentActivity.map((m, i) => {
                   const isIn = Number(m.quantity_change) > 0 || m.source_type === 'TRANSFER_IN';
@@ -329,7 +328,7 @@ export default function DashboardPage() {
             </div>
           </div>
           <div className="chart-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 16 }}>
-            <CategoryDonut categories={dash.data?.charts.stockByCategory ?? []} />
+            {dash.data ? <CategoryDonut categories={dash.data.charts.stockByCategory} /> : dash.loading ? <Skeleton width={200} height={200} radius="50%" /> : note('Could not load this.')}
           </div>
         </div>
       </section>

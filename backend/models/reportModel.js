@@ -94,6 +94,7 @@ const getRecentActivity = async (locationId, limit, hide = false, blind = false)
        p.sku,
        CASE WHEN c.uncounted IS NULL AND NOT ${movedAll('sm', '$4')} THEN sm.quantity_change END AS quantity_change,
        sm.source_type,
+       (SELECT code FROM invex.reason_codes WHERE id = sm.reason_code_id) AS reason_code,
        c.uncounted,
        l.name AS location_name,
        COALESCE(NULLIF(u.full_name, ''), u.username) AS performed_by
@@ -177,12 +178,12 @@ const getLowStock = async ({ location_id } = {}) => {
 };
 
 /**
- * Batches expiring within `days` days. Optionally scoped to a location.
+ * Batches with pieces that expire within `days` days, and those that have expired. Optionally scoped to a location.
  */
 const getExpiringBatches = async ({ days, location_id } = {}) => {
   const result = await query(
     `SELECT batch_no, sku, product_name, location_name, quantity, expiry_date, today, days_until_expiry
-     FROM invex.fn_get_expiring_batches($1, $2)`,
+     FROM invex.fn_get_expiring_batches($1, $2) WHERE quantity > 0 ORDER BY expiry_date`,
     [days, location_id || null]
   );
   return result.rows;
@@ -239,6 +240,7 @@ const getMovementLog = async ({ limit = 100, offset = 0, location_id } = {}) => 
       l.name as location_name,
       COALESCE(NULLIF(u.full_name, ''), u.username) as performed_by,
       sm.source_type,
+      (SELECT code FROM invex.reason_codes WHERE id = sm.reason_code_id) AS reason_code,
       sm.notes
     FROM invex.stock_movements sm
     JOIN invex.products p ON sm.product_id = p.id

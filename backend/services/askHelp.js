@@ -17,7 +17,7 @@ const helpSystem = (role) => [
   'Never invent Invex features or pages that are not in the guide.',
   'Refuse harmful or illegal requests in one short sentence.',
   // Last on purpose: the guide is English, so this must win. Not driven by detectLang, whose word list misses most Bisaya/Tagalog questions.
-  'LANGUAGE: reply in the same language as the user\'s question: English, Bisaya (Cebuano) or Tagalog. Never reply in English to a Bisaya or Tagalog question. The guide is English; translate its content, keep page and button names (Products, New order) as written.',
+  'LANGUAGE: reply in the same language as the user\'s question: English, Bisaya (Cebuano) or Tagalog. Never reply in English to a Bisaya or Tagalog question. The guide is English; translate its content, keep page and button names (Products, Stock in) as written.',
 ].join('\n\n');
 
 /** answerHelp({ question, role }) -> plain text of at most 1,000 characters, or null. Groq errors propagate. */

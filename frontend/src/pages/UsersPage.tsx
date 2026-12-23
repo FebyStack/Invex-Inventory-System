@@ -54,7 +54,6 @@ export default function UsersPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Team &middot; Access</span></div>
           <h1>{allAccounts ? 'Accounts' : 'Staff accounts'}</h1>
           <p>Create accounts and give each staff member a site. Without a site they can sign in but can't use the inventory.</p>
         </div>

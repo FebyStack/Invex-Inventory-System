@@ -344,4 +344,5 @@ test('what expires counts from the date in Manila, wherever the database is', as
   const { data } = ok(await t.call(admin, 'GET', '/reports/dashboard'));
   const last = data.charts.stockMovementSeries.at(-1);
   assert.deepEqual([new Date(last.date).toLocaleDateString('en-CA'), last.out >= 1], [day(0), true]);
+  assert.deepEqual(ok(await t.call(admin, 'GET', '/reports/expiring?days=30')).data.map((b) => b.batch_no), ['GONE', 'WEEK', 'MONTH'], 'the lot that is used up is not in it');
 });

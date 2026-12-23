@@ -39,6 +39,7 @@ export default function ProductPage() {
 
   if (!product) return (
     <section className="page-shell page-pad">
+      <h1 className="sr-only">Product</h1>
       {shared ? <p className="list-empty">This product is not on this device.</p>
         : error ? <ErrorText message={online ? error : 'This needs the internet: the product is not on this device.'} onRetry={reload} />
         : <div role="status"><span className="sr-only">Loading…</span><Skeleton width={240} height={24} style={{ marginBottom: 16 }} /><Skeleton height={320} radius={12} /></div>}

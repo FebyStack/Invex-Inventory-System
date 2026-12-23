@@ -31,10 +31,10 @@
   .main-content > .sync-label ~ .top-header .header-actions,
   .main-content > .sync-label ~ .top-header .forecast-actions { margin-right: 260px !important; }
 }
-@media (min-width: 769px) and (max-width: 1100px) { /* three buttons go under the title: beside it they leave no room for a name */
-  .top-header:has(> .header-actions > :nth-child(3)) { flex-wrap: wrap; }
-  .top-header:has(> .header-actions > :nth-child(3)) .header-title { width: 100%; padding-right: 260px; }
-  .sync-label ~ .top-header:has(> .header-actions > :nth-child(3)) .header-actions { margin-right: 0 !important; }
+@media (min-width: 769px) and (max-width: 1100px) { /* three buttons, or two filters, go under the title: beside it they leave no room for a name */
+  .top-header:has(> .header-actions > :nth-child(3)), .forecast-header { flex-wrap: wrap; }
+  .top-header:has(> .header-actions > :nth-child(3)) .header-title, .forecast-header .header-title { width: 100%; padding-right: 260px; }
+  .sync-label ~ .top-header:has(> .header-actions > :nth-child(3)) .header-actions, .main-content > .sync-label ~ .forecast-header .forecast-actions { margin: 0 !important; }
 }
 @media (max-width: 768px) {
   .main-content > .sync-label { display: none; }

@@ -17,7 +17,7 @@ import SiteComparison from '@/components/SiteComparison';
 type LowStock = { product_id: number; sku: string; product_name: string; location_name: string | null; current_stock: number; low_level: number; fill_level: number };
 type Expiring = { batch_no: string | null; sku: string; product_name: string; location_name: string; quantity: number; expiry_date: string; days_until_expiry: number };
 type Summary = { location_id: number; location_name: string; total_unique_products: string; total_items: string; total_value: string };
-type Movement = { movement_id: number; movement_date: string; sku: string; product_name: string; quantity_change: number | null; location_name: string; performed_by: string | null; source_type: string | null; notes: string | null };
+type Movement = { movement_id: number; movement_date: string; sku: string; product_name: string; quantity_change: number | null; location_name: string; performed_by: string | null; source_type: string | null; reason_code: string | null; notes: string | null };
 type Query = { data: unknown[] | null; error: string; loading: boolean; reload: () => void };
 
 const TABS = [['low-stock', 'Low stock'], ['expiring', 'Expiring soon'], ['stock-summary', 'Stock summary'], ['compare-sites', 'Compare sites'], ['movement-log', 'Movements']] as const;
@@ -64,13 +64,13 @@ export default function ReportsPage() {
   const summary = useLoad(() => apiJson<any>('/reports/stock-summary').then((r) => r.data as Summary[]), []);
   const movements = useLoad(() => apiJson<any>(`/reports/movement-log?limit=200${loc && `&${loc}`}`).then((r) => r.data as Movement[]), [loc]);
 
-  function exportReport(locId = locationId) {
+  function exportReport(locId: string) {
     setExportError('');
-    downloadFile(`/export/stock-report?format=xlsx${locId && `&location_id=${locId}`}`, 'stock-report.xlsx')
+    downloadFile(`/export/stock-report?format=xlsx&location_id=${locId}`, 'stock-report.xlsx')
       .catch((e) => setExportError(e.message));
   }
 
-  const exportButtons = (type: string) => <ExportButtons path={`/export/${type}${loc && `?${loc}`}`} name={type} />;
+  const exportButtons = (type: string, about?: string) => <ExportButtons path={`/export/${type}${loc && `?${loc}`}`} name={type}>{about}</ExportButtons>;
   const panel = (id: Tab) => `tab-panel ${tab === id ? 'active' : ''}`;
   const summaryRows = summary.data ?? [];
   const totalItems = summaryRows.reduce((s, r) => s + (parseInt(r.total_items, 10) || 0), 0);
@@ -91,12 +91,6 @@ export default function ReportsPage() {
             onChange={(v) => { setLocationId(v); setMovePage(0); }}
             options={[{ value: '', label: 'All sites' }, ...(locations.data?.map((l) => ({ value: String(l.id), label: l.name })) || [])]}
           />
-          <button className="btn btn-primary" onClick={() => exportReport()}>
-            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-            Export
-          </button>
         </div>
       </header>
       <section className="reports-page page-pad">
@@ -108,7 +102,7 @@ export default function ReportsPage() {
         </div>
 
         <div className={panel('low-stock')}>
-          {exportButtons('stock-report')}
+          {exportButtons('stock-report', 'The file has all the stock, not only what is low.')}
           <div className="table-container">
           <table className="stack-table">
             <thead><tr><th>Product</th><th style={right}>Can be used</th><th style={right}>Low</th><th style={right}>Fill up to</th><th>Status</th></tr></thead>

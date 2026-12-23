@@ -125,7 +125,7 @@ function ForecastResults({ query, horizon, showSite }: { query: string; horizon:
                 <td><Skeleton width={110} height={24} radius={999} /></td>
               </tr>
             ))}
-            {data?.rows.length === 0 && <tr><td colSpan={6}>No stock at this site yet.</td></tr>}
+            {data?.rows.length === 0 && <tr><td colSpan={6}>No stock here yet.</td></tr>}
             {data?.rows.map(row => {
               const { label, tone } = stockStatus(row);
               return (
@@ -163,7 +163,6 @@ export default function ForecastPage() {
     <>
       <header className="top-header forecast-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Planning &middot; Demand</span></div>
           <h1>Forecast</h1>
           <p>Stock outlook and reorder suggestions</p>
         </div>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { Skeleton } from '@/components/Skeleton';
 import Select from '@/components/Select';
@@ -15,7 +15,7 @@ function matchesType(filter: string, src: string) {
   return true;
 }
 
-/** Full movement timeline for one product, opened from "View History" on the Products page (?product_id=N). */
+/** Everything that changed the stock of one product (?product_id=N). Opened from Products and from the product. */
 export default function StockHistoryPage() {
   const [params] = useSearchParams();
   const productId = params.get('product_id');
@@ -25,24 +25,20 @@ export default function StockHistoryPage() {
   const history = useLoad(() => (productId ? apiJson<any>(`/products/${encodeURIComponent(productId)}/history`).then((r) => (r.data ?? []) as Movement[]) : Promise.resolve([])), [productId]);
 
   const shown = (history.data ?? []).filter((m) => !type || matchesType(type, sourceOf(m)));
-  const status = !productId ? 'No product specified. Go back and click "View History" on a product.'
-    : history.error ? history.error
-    : !history.data ? ''
-    : shown.length === 0 ? 'No stock movements found for this product.' : '';
+  const error = history.error || product.error;
 
   return (
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Movement &middot; Ledger</span></div>
-          <h1>Stock History</h1>
-          <p>Full movement timeline for a product</p>
+          <h1>Stock history</h1>
+          <p>Everything that changed the stock of a product</p>
         </div>
       </header>
 
       <section className="stock-history-page page-pad">
         <div className="history-header">
-          <button className="back-btn" onClick={() => navigate(-1)} title="Go back" aria-label="Go back">
+          <button className="back-btn" onClick={() => (window.history.state?.idx ? navigate(-1) : navigate('/products'))} title="Go back" aria-label="Go back">
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
           </button>
           <div className="product-info">
@@ -60,13 +56,15 @@ export default function StockHistoryPage() {
             options={[
               { value: '', label: 'All types' },
               { value: 'ORDER', label: 'Stock in and out' },
-              { value: 'ADJUSTMENT', label: 'Counts and corrections' },
+              { value: 'ADJUSTMENT', label: 'Counts, write-offs and corrections' },
               { value: 'TRANSFER', label: 'Transfers' },
             ]}
           />
         </div>
 
-        {history.loading && !history.data ? <div style={{padding:'16px 0'}} aria-hidden="true">{Array.from({length:5}).map((_,i)=><div key={i} style={{display:'grid',gridTemplateColumns:'60px 1fr',gap:16,padding:'16px 0',borderBottom:'1px solid var(--border)'}}><Skeleton width={44} height={44} radius={8} /><div><Skeleton width="45%" height={12} style={{marginBottom:10}} /><Skeleton width="70%" height={12} style={{marginBottom:8}} /><Skeleton width="30%" height={10} /></div></div>)}</div> : history.error ? <ErrorText message={history.error} onRetry={history.reload} /> : status ? <div className="empty-state">{status}</div> : (
+        {history.loading && !history.data ? <div style={{padding:'16px 0'}} aria-hidden="true">{Array.from({length:5}).map((_,i)=><div key={i} style={{display:'grid',gridTemplateColumns:'60px 1fr',gap:16,padding:'16px 0',borderBottom:'1px solid var(--border)'}}><Skeleton width={44} height={44} radius={8} /><div><Skeleton width="45%" height={12} style={{marginBottom:10}} /><Skeleton width="70%" height={12} style={{marginBottom:8}} /><Skeleton width="30%" height={10} /></div></div>)}</div> : error ? <ErrorText message={error} onRetry={() => { history.reload(); product.reload(); }} />
+          : !productId ? <div className="empty-state">Choose a product on <Link to="/products">Products</Link> first, then press its history.</div>
+          : shown.length === 0 ? <div className="empty-state">{type ? 'Nothing of this kind yet.' : 'Nothing has changed the stock of this product yet.'}</div> : (
           <div className="timeline">
             {shown.map((m) => {
               const src = sourceOf(m);

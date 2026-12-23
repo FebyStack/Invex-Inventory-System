@@ -72,7 +72,7 @@ export default function RestockPage() {
         {!shared && <div className="header-actions"><button type="button" className="btn btn-secondary" disabled={!online || printing} onClick={print}>{printing ? 'Making the PDF…' : 'PDF'}</button></div>}
       </header>
       <section className="page-shell page-pad restock-page">
-        {!online && !shared && <p className="offline-note" role="status">This is the list on this device. {actions ? 'Marking as ordered, the PDF and suggestions need' : 'The PDF needs'} the internet.</p>}
+        {!online && !shared && <p className="offline-note" role="status">{snapshot && 'This is the list on this device. '}{actions ? 'Marking as ordered, the PDF and suggestions need' : 'The PDF needs'} the internet.</p>}
         <ErrorText message={pdfError} />
         <ErrorText message={error} onRetry={reload} />
         {can('restock.alerts') && !shared && <section className="notification-card"><h2>Notifications</h2><Notifications /></section>}

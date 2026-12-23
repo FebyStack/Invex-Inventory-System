@@ -42,7 +42,6 @@ export default function SuppliersPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Catalog &middot; Vendors</span></div>
           <h1>Suppliers</h1>
           <p>Who you buy from, and how to reach them</p>
         </div>
@@ -118,7 +117,7 @@ export default function SuppliersPage() {
         {suppliers?.length === 0 && (
           <div className="list-empty">
             <div className="title">No suppliers yet</div>
-            <div>Add your first supplier to start receiving stock.</div>
+            <div>{canEdit ? 'Press New supplier to add the first one.' : 'An admin adds them.'}</div>
           </div>
         )}
 

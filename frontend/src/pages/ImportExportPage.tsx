@@ -110,7 +110,6 @@ export default function ImportExportPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Data &middot; Bulk transfer</span></div>
           <h1>{canImport ? 'Import / Export' : 'Export'}</h1>
           <p>{canImport ? 'Add products from a file, or download your data' : 'Download products, stock and movements'}</p>
         </div>
@@ -172,7 +171,7 @@ export default function ImportExportPage() {
 
           <div>
             <div className="section-head" style={{ padding: 0 }}>
-              <div><div className="title">Export data</div><div className="sub">Generate snapshots and reports</div></div>
+              <div><div className="title">Export data</div><div className="sub">The list, the stock and the movements as a file</div></div>
             </div>
             <div className="ie-export-list">
               {EXPORTS.map(([type, title, sub]) => (

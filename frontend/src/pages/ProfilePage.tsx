@@ -65,7 +65,6 @@ export default function ProfilePage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Account &middot; Settings</span></div>
           <h1>Profile</h1>
           <p>Your account details</p>
         </div>

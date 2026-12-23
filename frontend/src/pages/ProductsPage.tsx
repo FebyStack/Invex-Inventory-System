@@ -78,7 +78,6 @@ export default function ProductsPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Catalog &middot; Items</span></div>
           <h1>Products</h1>
           <p>Every item on file, with its code, stock and expiry</p>
         </div>
@@ -109,7 +108,7 @@ export default function ProductsPage() {
               options={[{ value: '', label: 'All suppliers' }, ...suppliers.map((s) => ({ value: String(s.id), label: s.name }))]} />
           </div>
         )}
-        {error && <div style={{ marginTop: 12 }}><ErrorText message={error} /></div>}
+        {error && <div style={{ marginTop: 12 }}><ErrorText message={error} onRetry={() => { products.reload(); refs.reload(); }} /></div>}
 
         <div className="table-container">
         <table className="stack-table">
@@ -152,7 +151,7 @@ export default function ProductsPage() {
           </tbody>
         </table>
         </div>
-        {products.data?.length === 0 && <div style={stateText}>No products found.</div>}
+        {products.data?.length === 0 && <div style={stateText}>{search || categoryId || supplierId ? 'No product matches. Change the search, the category or the supplier.' : canEdit ? 'No products yet. Press New product to add the first one.' : 'No products yet. An admin adds them.'}</div>}
 
         {deleting && <ConfirmDialog title="Delete product" text={`Are you sure you want to delete ${fullName(deleting)}?`} confirmLabel="Delete" danger
           onConfirm={() => apiJson(`/products/${deleting.id}`, { method: 'DELETE' }).then(() => { toast(`Product “${fullName(deleting)}” deleted`); products.reload(); })} onClose={() => setDeleting(null)} />}

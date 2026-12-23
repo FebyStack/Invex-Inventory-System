@@ -20,14 +20,20 @@ export type StockProduct = {
 };
 /** Something of the restock list that somebody ordered and that is still to come. Dates are YYYY-MM-DD. */
 export type RestockOrder = { id: number; product_id: number; quantity: number; received: number; expected_date: string; ordered_at: string };
-/** The Invex label on one box: not received yet (`printed`), or in stock at this site. */
+/** The Invex label on one box: not received yet (`printed`), in stock at this site, or on its way here: then nobody here knows how many are in it. */
 export type StockLabel = {
-  code: string; product_id: number; pieces: number; pieces_left: number; lot: string | null; expiry: string | null;
-  status: 'printed' | 'in_stock' | 'empty' | 'void';
+  code: string; product_id: number; pieces?: number; pieces_left?: number; lot: string | null; expiry: string | null;
+  status: 'printed' | 'in_stock' | 'in_transit' | 'empty' | 'void';
+};
+/** On its way to this site (`in_transit`): what comes, never how much. Or `requested`: another site asked this one for it. */
+export type OpenTransfer = {
+  id: number; status: 'in_transit' | 'requested'; from: Site; to: Site; note: string | null;
+  requested_by_id: number | null; requested_at: string | null; sent_by_id: number | null; sent_at: string | null;
+  items: { product_id: number; requested?: number }[];
 };
 /** `people`: who can enter a PIN here, and `pin_key`: what it is encrypted with (lib/pin.ts). Both only on a shared device. */
 export type Snapshot = {
-  site: Site; products: StockProduct[]; restock_orders: RestockOrder[]; labels: StockLabel[]; sites: Site[];
+  site: Site; products: StockProduct[]; restock_orders: RestockOrder[]; labels: StockLabel[]; transfers: OpenTransfer[]; sites: Site[];
   people?: Person[]; pin_key?: string; etag: string | null;
 };
 /** `username` only when somebody else on the list has the same name. */
@@ -78,7 +84,7 @@ const STORES: StoreName[] = ['meta', 'snapshot', 'outbox', 'photos'];
 let opening: Promise<IDBDatabase> | null = null;
 
 const open = () => (opening ||= new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('invex', 3);
+  const request = indexedDB.open('invex', 4);
   request.onupgradeneeded = ({ oldVersion }) => {
     const db = request.result;
     if (oldVersion < 1) {
@@ -89,7 +95,7 @@ const open = () => (opening ||= new Promise<IDBDatabase>((resolve, reject) => {
     if (oldVersion < 2) db.createObjectStore('photos'); // key: PhotoKey
     request.transaction!.objectStore('snapshot').openCursor().onsuccess = (e) => {
       const cursor = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
-      if (cursor) { cursor.update(fromOlder(cursor.value)); cursor.continue(); }
+      if (cursor) { cursor.update(fromOlder(cursor.value, oldVersion)); cursor.continue(); }
     };
   };
   request.onsuccess = () => {

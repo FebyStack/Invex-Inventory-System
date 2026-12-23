@@ -329,7 +329,7 @@ export default function LocationsPage() {
         {editing && <HoursDialog site={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast('Opening hours saved'); reload(); }} />}
         {deleting && (
           <ConfirmDialog title="Delete site?" danger confirmLabel="Delete"
-            text={<>Delete <strong>{deleting.name}</strong>? This works only when nobody and nothing belongs to it any more: no accounts, shared iPads, stock, open orders or records to review.</>}
+            text={<>Delete <strong>{deleting.name}</strong>? This works only when nobody and nothing belongs to it any more: no accounts, shared iPads, stock, open orders, open transfers or records to review.</>}
             onConfirm={async () => { await apiJson(`/locations/${deleting.id}`, { method: 'DELETE' }); toast(`Site “${deleting.name}” deleted`); select('all'); reload(); }}
             onClose={() => setDeleting(null)} />
         )}

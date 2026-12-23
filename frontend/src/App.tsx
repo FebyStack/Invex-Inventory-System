@@ -20,6 +20,11 @@ import ProductFormPage from '@/pages/ProductFormPage';
 import BatchesPage from '@/pages/BatchesPage';
 import StockHistoryPage from '@/pages/StockHistoryPage';
 import RecordsPage from '@/pages/RecordsPage';
+import TransfersPage from '@/pages/TransfersPage';
+import TransferPage from '@/pages/TransferPage';
+import TransferRequestPage from '@/pages/TransferRequestPage';
+import SendPage from '@/pages/SendPage';
+import ReceivePage from '@/pages/ReceivePage';
 import DevicesPage from '@/pages/DevicesPage';
 import AdjustmentsPage from '@/pages/AdjustmentsPage';
 import ReasonCodesPage from '@/pages/ReasonCodesPage';
@@ -58,12 +63,19 @@ export default function App() {
             <Route path="scan/out" element={<ScanPage key="stock_out" kind="stock_out" />} />
             <Route path="scan/in" element={<ScanPage key="stock_in" kind="stock_in" />} />
           </Route>
+          <Route element={<ProtectedRoute capability="transfers.move" />}>
+            <Route path="scan/send/:request?" element={<SendPage />} />
+            <Route path="scan/receive/:id?" element={<ReceivePage />} />
+          </Route>
           <Route path="stock/out" element={<Navigate to="/scan/out" replace />} />
           <Route path="stock/in" element={<Navigate to="/scan/in" replace />} />
           <Route path="orders" element={<Navigate to="/records" replace />} />
           <Route path="products/:id" element={<ProductPage />} />
           <Route element={<OnlinePage />}>
             <Route path="records" element={<RecordsPage />} />
+            <Route path="transfers" element={<TransfersPage />} />
+            <Route path="transfers/:id" element={<TransferPage />} />
+            <Route element={<ProtectedRoute capability="transfers.move" />}><Route path="transfers/new" element={<TransferRequestPage />} /></Route>
             <Route element={<ProtectedRoute personal />}>
               <Route path="dashboard" element={<DashboardPage />} />
               <Route path="products" element={<ProductsPage />} />

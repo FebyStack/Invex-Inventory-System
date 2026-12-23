@@ -104,10 +104,17 @@ export function makeLook() {
 /** Why this labelled box cannot be used, in words; empty when it can. */
 export function labelTrouble({ status, pieces_left }: Pick<StockLabel, 'status' | 'pieces_left'>, out: boolean): string {
   if (status === 'void') return 'This label was cancelled. Print a new one for this box, or search for the product by name.';
+  if (status === 'in_transit') return 'This box comes with a transfer. Press Close, then + and Receive, and count it there.';
   if (!out) return status === 'printed' ? '' : 'This box was already received. If it is another box, it needs its own label.';
   if (status === 'printed') return 'This box was not received yet. Record it as stock in first. If it was here already, ask an admin to print a label for it with “Already in stock”.';
-  return pieces_left > 0 ? '' : 'Invex has nothing left in this box. If there is more in it, search for the product by name.';
+  return pieces_left! > 0 ? '' : 'Invex has nothing left in this box. If there is more in it, search for the product by name.';
 }
+
+/** The same for the count of a transfer: only a box that is on its way here belongs in it. */
+export const receiveTrouble = ({ status }: Pick<StockLabel, 'status'>): string => (status === 'in_transit' ? ''
+  : status === 'void' ? 'This label was cancelled. Search for the product by name and count what is inside.'
+  : status === 'printed' ? 'This box does not come with a transfer. If it is a delivery, record it with Stock in.'
+  : 'This box is in the stock here already. Count only what came with the transfer.');
 
 /** `raw`: how it was scanned. `pack_size`: an answer to "How many inside?" that Invex does not have yet. */
 export type Row = {
@@ -144,17 +151,26 @@ export const withDate = (box: Box, line: Pick<Row, 'expiry' | 'lotNo' | 'photo'>
 /**
  * The list with this box on it: one more (or one pack more) of an item that is there, else a new line on top. What comes
  * in with another expiry date is another line. `asked`: somebody just said how many are inside. `apart`: somebody said that
- * its date is not the one on the list.
+ * its date is not the one on the list. `counting`: a transfer is received. A line per lot that a code names, no dates to enter, and a
+ * labelled box starts without a number: nobody may know yet how many should be in it.
  */
-export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, apart = false }: { out: boolean; pack?: number; asked?: boolean; apart?: boolean }): Row[] {
+export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, apart = false, counting = false }: { out: boolean; pack?: number; asked?: boolean; apart?: boolean; counting?: boolean }): Row[] {
   const { product, raw, lot, expiry, label } = box;
   const pieces = raw ? pack * (box.count || 1) : 1;
   const mine = label || apart ? [] : linesOf(rows, product);
-  const same = out ? mine.find((r) => r.lot && lot && sameName(r.lot.lot, lot)) ?? mine.find((r) => !r.lot) ?? (lot ? undefined : mine[0])
+  const same = counting ? mine.find((r) => sameName(r.lotNo, lot))
+    : out ? mine.find((r) => r.lot && lot && sameName(r.lot.lot, lot)) ?? mine.find((r) => !r.lot) ?? (lot ? undefined : mine[0])
     : !product.track_expiry ? mine[0]
     : expiry ? mine.find((r) => r.expiry === expiry && sameName(r.lotNo, lot))
     : raw ? mine[0] : undefined; // picked by name: the date can differ
   const onBox = out && (lot || expiry) ? { lot, expiry } : null;
+  if (!same && counting) {
+    const { pieces: _pieces, pieces_left: _left, ...blind } = label ?? {} as StockLabel;
+    return [{
+      key: ++lastKey, product_id: product.id, quantity: label ? '' : String(pieces), raw, label: label && blind, pack_size: asked ? pack : null, lot: null, box: null,
+      lotNo: lot ?? '', expiry: expiry ?? '', chosen: box.chosen,
+    }, ...rows];
+  }
   if (!same) {
     const dated = !out && product.track_expiry;
     return [{

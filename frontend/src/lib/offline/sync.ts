@@ -10,7 +10,7 @@ import { notSaved, undoneText, type SavedLater } from '@/lib/records';
 import { can, getToken, getUser, isShared, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
 import {
   addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, lockDevice, readDevice, removeUnsent, settle, StorageError, takeBatch,
-  type Entry, type Kept, type OfflineRecord, type Snapshot,
+  type Entry, type Kept, type OfflineRecord, type OpenTransfer, type Snapshot,
 } from './db';
 import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
@@ -96,13 +96,17 @@ const inTurn = <T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> => 
 
 type Lots = { lot: string | null; expiry: string | null; quantity: number }[];
 /** What the server saved, in the order it was sent. `short` is the part Invex did not have. */
-export type SavedItem = { product_id: number; name: string; quantity: number; short: number; on_hand: number; lots: Lots };
+export type SavedItem = {
+  product_id: number; name: string; quantity: number; short: number; on_hand: number; lots: Lots;
+  /** Only of a received transfer, and only now that it was counted. `extra` is not in the stock. */
+  sent?: number; received?: number; missing?: number; extra?: number;
+};
 /** What POST /records/:kind/:id/undo needs. */
 export type Undo = { kind: string; id: string | number };
 type Result =
-  | { id: string; status: 'saved' | 'review'; record: { items: SavedItem[]; undo: Undo | null }; reviews: string[]; left_out?: { item: number }[] }
+  | { id: string; status: 'saved' | 'review'; record: { id: string | number; items: SavedItem[]; undo: Undo | null }; reviews: string[]; left_out?: { item: number }[]; /** Products that are back because pieces of them came. */ back?: string[] }
   | { id: string; status: 'held'; message: string }
-  | { id: string; status: 'refused'; code: string; message: string; item?: number };
+  | { id: string; status: 'refused'; code: string; message: string; item?: number; /** TRANSFER_ON_WAY */ transfers?: Pick<OpenTransfer, 'id' | 'from' | 'sent_at'>[] };
 export type Saved = Result | { id: string; status: 'waiting' };
 
 /** Someone at the screen waiting for the answer to one record. `claim` is true once: whoever gets it says the outcome. */
@@ -271,8 +275,8 @@ async function fetchStock(siteId: number, etag: string | null): Promise<Snapshot
   if (res.status === 304) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.site) throw new ApiError(data?.message || friendlyError(res.status), res.status, data?.code, data);
-  const { site, products, restock_orders, labels, sites, people, pin_key } = data;
-  return { site, products, restock_orders, labels, sites, people, pin_key, etag: res.headers.get('ETag') };
+  const { site, products, restock_orders, labels, transfers, sites, people, pin_key } = data;
+  return { site, products, restock_orders, labels, transfers, sites, people, pin_key, etag: res.headers.get('ETag') };
 }
 
 async function keepStock(snapshot: Snapshot) {
@@ -414,6 +418,7 @@ export async function takeBack(id: string): Promise<Undo | 'later' | null> {
   }
   const result = state.sent[id];
   if (result && 'record' in result && result.record.undo) return result.record.undo;
+  if (result && 'record' in result) throw new Error('Invex has this record, so it cannot be undone here. Look for it in Records.');
   throw new Error(result?.status === 'held' ? 'An admin will look at this record. It cannot be undone here.' : 'Invex has this record. Undo it in Records.');
 }
 
@@ -537,14 +542,16 @@ export async function signOut(deleting: Entry[] = []) {
 }
 
 /** The lists on the screen are for the site this person belonged to until now, and are gone when the app starts again. */
+const LISTS: Record<string, string> = { stock_in: 'stock in', stock_out: 'stock out', transfer_send: 'send', transfer_receive: 'receive' };
 function tellListsGone() {
   const { site, products } = state.snapshot ?? {};
   for (const [key, draft] of openDrafts()) {
     const { rows = [], expired = [] } = draft as { rows?: { product_id: number; quantity: string }[]; expired?: { product_id: number; quantity: string }[] };
-    if (!site || !rows.length && !expired.length) continue;
+    const list = LISTS[key.split(' ')[0]];
+    if (!list || !site || !rows.length && !expired.length) continue;
     addNote({
       owner: ownerId(),
-      title: `Your ${key.startsWith('stock_in') ? 'stock in' : 'stock out'} list was not saved`,
+      title: `Your ${list} list was not saved`,
       lines: [...rows, ...expired].map((r) => `${products!.find((p) => p.id === r.product_id)?.name ?? 'A product'}: ${r.quantity}`),
       text: `You belong to another site now, and this list was for ${site.name}. If these pieces really moved there, ask an admin to record it.`,
     });

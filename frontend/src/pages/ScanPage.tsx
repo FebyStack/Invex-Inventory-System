@@ -11,6 +11,7 @@ import type { Pin } from '@/lib/pin';
 import { addBox, datedLine, isPast, labelTrouble, lotOf, packOf, takeOff, withDate, type Box, type Row } from '@/lib/scan';
 import { can, isShared } from '@/lib/session';
 import { playSaved, wakeSound } from '@/lib/sound';
+import { comingWith, type Incoming } from '@/lib/transfers';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import Scanner from '@/components/scan/Scanner';
 import WhoAreYou from '@/components/scan/WhoAreYou';
@@ -20,6 +21,8 @@ import ItemList from '@/components/stock/ItemList';
 import SavedSheet from '@/components/stock/SavedSheet';
 import SiteStock from '@/components/stock/SiteStock';
 import Stepper from '@/components/stock/Stepper';
+import { moveToCount } from '@/components/transfers/moveToCount';
+import OnItsWay from '@/components/transfers/OnItsWay';
 
 type Kind = 'stock_out' | 'stock_in';
 /**
@@ -72,6 +75,8 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<{ result: Saved; lines: string[] } | null>(null);
   const [taken, setTaken] = useState<Taken | null>(null);
+  const [coming, setComing] = useState<Incoming[]>([]); // on its way here: is this stock in that transfer?
+  const separate = useRef(''); // why it is not
   const last = useRef<{ before: Row[]; after: Row[]; product: number; apart: boolean }>(null); // so that a box read better a moment later is not counted twice
   const busy = useRef(false); // a double tap comes before React has disabled the button
   const leaving = useRef<AbortController | null>(null);
@@ -185,11 +190,11 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     const title = !out ? 'Stock in' : reason === 'used' ? 'Stock out' : `Stock out, ${reason}`;
     try {
       leaving.current = new AbortController();
-      const result = await saveRecord(kind, stock.site.id, out ? { reason, ...(reason === 'other' && { note: note.trim() }), items } : { items }, { title, lines }, leaving.current.signal, pin);
+      const result = await saveRecord(kind, stock.site.id, out ? { reason, ...(reason === 'other' && { note: note.trim() }), items } : { items, ...(separate.current && { separate_delivery: { reason: separate.current } }) }, { title, lines }, leaving.current.signal, pin);
       if (result.status !== 'refused') {
         finishedList(listKey);
         change((f) => (f.expired.length ? { ...EMPTY, reason: 'expired', rows: f.expired, started: f.started } : EMPTY));
-        last.current = null; chosen.current = null;
+        last.current = null; chosen.current = null; separate.current = '';
         setAsking(false); setStatus('');
         setSaved({ result, lines });
         playSaved();
@@ -197,6 +202,10 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
       }
       void syncNow(); // the numbers on this screen, or the names, were old
       if (pin && ABOUT_PIN.test(result.code)) return result.message;
+      if (result.transfers) { // this device did not know about it yet
+        setAsking(false);
+        return setComing(result.transfers.map((t) => ({ key: String(t.id), from: t.from.name, sent_at: t.sent_at, sent_by_id: 0, product_ids: [rows[result.item!].product_id] })));
+      }
       const row = result.item === undefined ? undefined : rows[result.item];
       if (row) { setRow(row.key, { error: result.message }); document.getElementById(`quantity-${row.key}`)?.scrollIntoView({ block: 'center' }); }
       setError(row ? 'Not saved. Check the item marked below.' : `Not saved. ${result.message}`);
@@ -214,6 +223,13 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     if (found || (unsaved && isLeft(listKey))) return;
     if (!rows.length) return fieldError('item-search', 'Add an item first.');
     wakeSound();
+    const arrivals = out ? [] : comingWith(stock, getSync().waiting, rows.map((r) => r.product_id));
+    if (arrivals.length) setComing(arrivals);
+    else proceed('');
+  }
+  function proceed(why: string) {
+    separate.current = why;
+    setComing([]);
     if (isShared()) setAsking(true);
     else void save();
   }
@@ -237,7 +253,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   return (
     <form onSubmit={done} className="scan-form">
       <fieldset disabled={saving} className="scan-find">
-        <Scanner stock={stock} onBox={onBox} refuse={(label) => labelTrouble(label, out)} status={status} action={otherDate} removed={removed} paused={saving || asking || found || !!question || !!saved || blocker.state === 'blocked'} />
+        <Scanner stock={stock} onBox={onBox} refuse={(label) => labelTrouble(label, out)} status={status} action={otherDate} removed={removed} paused={saving || asking || found || !!question || !!saved || !!coming.length || blocker.state === 'blocked'} />
       </fieldset>
       <fieldset disabled={saving} className="scan-list">
         {out && (
@@ -287,6 +303,9 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
           })}
           onOther={() => answered(() => putApart(question))} />
       ) : <PackSizeDialog box={question.box} onClose={() => answered()} onSave={(pack) => answered(() => add(question.box, question.again, pack, true))} />)}
+      {!!coming.length && !found && <OnItsWay arrivals={coming} reason={separate.current} nameOf={(id) => { const p = stock.products.find((x) => x.id === id); return p ? fullName(p) : 'A deleted product'; }}
+        stays={(t) => rows.some((r) => r.label || !t.product_ids.includes(r.product_id))} onClose={() => setComing([])} onSeparate={proceed}
+        onReceive={(t) => { left.current = true; const stay = moveToCount(stock.site.id, t, rows); change((f) => ({ ...f, rows: stay })); navigate(`/scan/receive/${t.key}`); }} />}
       {asking && !found && <WhoAreYou people={stock.people ?? []} onPerson={takesOver} onPin={save} onClose={() => setAsking(false)} />}
       {saved && <SavedSheet saved={saved.result} lines={saved.lines} onAnother={() => { setSaved(null); document.querySelector('.scanner')?.scrollIntoView({ block: 'center' }); }} onClose={() => { if (unsaved) setSaved(null); else navigate('/stock'); }} />}
       {found && <FoundList started={started} rows={[...rows, ...expired]} products={stock.products} onDecide={decide} />}
@@ -300,7 +319,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
 }
 
 /** On a shared device: a list somebody started and left. Only one of the two buttons answers, so neither has the focus. */
-function FoundList({ started, rows, products, onDecide }: { started: number; rows: Row[]; products: StockProduct[]; onDecide: (keep: boolean) => void }) {
+export function FoundList({ started, rows, products, onDecide }: { started: number; rows: Row[]; products: StockProduct[]; onDecide: (keep: boolean) => void }) {
   const items = rows.map((r) => {
     const product = products.find((p) => p.id === r.product_id);
     return `${r.quantity || 0} ${product ? fullName(product) : 'Unknown product'}`;
@@ -320,7 +339,7 @@ function FoundList({ started, rows, products, onDecide }: { started: number; row
 }
 
 /** Asked once for every barcode: stock is counted in pieces, and one box can hold many. */
-function PackSizeDialog({ box, onSave, onClose }: { box: Box; onSave: (pack: number) => void; onClose: () => void }) {
+export function PackSizeDialog({ box, onSave, onClose }: { box: Box; onSave: (pack: number) => void; onClose: () => void }) {
   const [value, setValue] = useState('');
   useEffect(() => document.getElementById('pack-size')?.focus(), []);
   return (
@@ -357,8 +376,8 @@ function SameDateDialog({ box, expiry, onYes, onOther, onClose }: { box: Box; ex
   );
 }
 
-/** `onRecord`: only where expired pieces can go out. `onWrongDate`: only for a date that was read from a photo. */
-function ExpiredDialog({ box, onRecord, onWrongDate, onClose }: { box: Box; onRecord?: () => void; onWrongDate?: () => void; onClose: () => void }) {
+/** `onRecord`: only where expired pieces can go out. `onWrongDate`: only for a date that was read from a photo. `advice`: what to do instead. */
+export function ExpiredDialog({ box, advice = 'It cannot go into the stock. Put it aside for the supplier.', onRecord, onWrongDate, onClose }: { box: Box; advice?: string; onRecord?: () => void; onWrongDate?: () => void; onClose: () => void }) {
   const expiry = box.expiry ?? lotOf(box)?.expiry;
   const known = box.product.lots.some((l) => isExpired(l) && l.quantity > 0);
   return (
@@ -367,7 +386,7 @@ function ExpiredDialog({ box, onRecord, onWrongDate, onClose }: { box: Box; onRe
         <p><b>{fullName(box.product)}</b>{box.lot && `, lot ${box.lot}`}</p>
         <p className="expired-on">Expired {fmtDay(expiry)}</p>
         <p>{onRecord ? known ? 'Do not use it. Take it off the shelf and record it as expired.'
-          : 'Do not use it. Take it off the shelf and show it to an admin. Invex has no expired pieces of this product here, so there is nothing to record.' : 'It cannot go into the stock. Put it aside for the supplier.'}</p>
+          : 'Do not use it. Take it off the shelf and show it to an admin. Invex has no expired pieces of this product here, so there is nothing to record.' : advice}</p>
       </div>
       <div className="modal-footer sign-out-choices">
         <button type="button" className="btn btn-ghost btn-lg" onClick={onClose}>Close</button>
@@ -378,8 +397,9 @@ function ExpiredDialog({ box, onRecord, onWrongDate, onClose }: { box: Box; onRe
   );
 }
 
-/** Stock out: which lot the pieces come from. Left alone, the one that expires first. */
-function LotChoice({ row, product, reason, onChange }: { row: Row; product: StockProduct; reason: Reason; onChange: (lot: Lot | null) => void }) {
+const THROW_AWAY = 'If you are throwing it away, choose Expired as the reason.';
+/** Stock out: which lot the pieces come from. Left alone, the one that expires first. `advice`: what to do with expired pieces. */
+export function LotChoice({ row, product, reason, advice = THROW_AWAY, onChange }: { row: Row; product: StockProduct; reason: Reason; advice?: string; onChange: (lot: Lot | null) => void }) {
   const quantity = Number(row.quantity) || 0;
   const first = pickLots(product, Math.max(1, quantity), reason);
   const chosen = row.lot && (product.lots.find((l) => lotKey(l) === lotKey(row.lot!)) ?? { ...row.lot, quantity: 0 });
@@ -388,7 +408,7 @@ function LotChoice({ row, product, reason, onChange }: { row: Row; product: Stoc
   const here = chosen ? chosen.quantity : reason === 'expired' ? expired : mustBeGood ? product.on_hand - expired : product.on_hand;
   const lots = chosen && !product.lots.some((l) => lotKey(l) === lotKey(chosen)) ? [chosen, ...product.lots] : product.lots;
   const warning = quantity > here
-    ? here <= 0 && !chosen && expired > 0 && mustBeGood ? 'What is left here has expired. If you are throwing it away, choose Expired as the reason.'
+    ? here <= 0 && !chosen && expired > 0 && mustBeGood ? `What is left here has expired. ${advice}`
       : `Invex has ${Math.max(0, here)} ${chosen ? 'in this lot' : reason === 'expired' ? 'expired here' : 'here'}.`
     : chosen && isExpired(chosen) && mustBeGood ? 'This lot has expired.' : '';
   const scanned = lotOf({ product, lot: row.box?.lot ?? null });
@@ -418,9 +438,9 @@ function LotChoice({ row, product, reason, onChange }: { row: Row; product: Stoc
 }
 
 /** A box with an Invex label: what is known about it, and its expiry date when the label has none. `reason`: null for stock in. */
-function LabelledBox({ row, label, product, reason, onChange }: { row: Row; label: StockLabel; product: StockProduct; reason: Reason | null; onChange: (next: Partial<Row>) => void }) {
+export function LabelledBox({ row, label, product, reason, advice = THROW_AWAY, onChange }: { row: Row; label: StockLabel; product: StockProduct; reason: Reason | null; advice?: string; onChange: (next: Partial<Row>) => void }) {
   const past = product.track_expiry && isExpired(label);
-  const warning = !reason ? '' : past && (reason === 'used' || reason === 'other') ? 'This box has expired. If you are throwing it away, choose Expired as the reason.'
+  const warning = !reason ? '' : past && (reason === 'used' || reason === 'other') ? `This box has expired. ${advice}`
     : !past && reason === 'expired' && label.expiry ? 'This box has not expired yet.' : '';
   return (
     <>

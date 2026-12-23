@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { apiJson, REVIEWS_EVENT } from '@/lib/api';
 import { codeText } from '@/lib/barcode';
 import { fmtDate, fmtDateTime, fmtDay, humanize } from '@/lib/format';
@@ -20,15 +21,19 @@ type Review = {
   decided_by_name: string | null; decided_at: string | null; decision_note: string | null; details: any;
   label_code: string | null; /** What one scan of the barcode counts for now; null when the barcode is gone. */ pack_size: number | null;
   user_id: number | null; device_id: number | null; /** Deleted products that applying this brings back. */ comes_back: string[] | null;
+  /** The transfer it is about. */ transfer_id: number | null;
 };
 type LeftOut = { item: number; code: string; message: string };
-type Action = 'approve' | 'apply' | 'checked' | 'refuse';
+type Action = 'approve' | 'apply' | 'accept' | 'checked' | 'refuse';
 
 const PAGE = 50;
 const TABS = [['waiting', 'Waiting'], ['', 'All']] as const;
-const KIND: Record<string, string> = { short: 'Not enough', expired_lot: 'Expired lot', lot_changed: 'Lot changed', clock: 'Date to check', write_off: 'Write-off', held: 'Not applied', person: 'Person not confirmed', no_barcode: 'No barcode', other_product: 'Barcode of another product', pack_size: 'How many inside', label_used: 'Label used before' };
+const KIND: Record<string, string> = { short: 'Not enough', expired_lot: 'Expired lot', lot_changed: 'Lot changed', clock: 'Date to check', write_off: 'Write-off', held: 'Not applied', person: 'Person not confirmed', no_barcode: 'No barcode', other_product: 'Barcode of another product', pack_size: 'How many inside', label_used: 'Label used before',
+  transfer_difference: 'More than was sent', separate_delivery: 'Separate delivery' };
+/** The record a held review is about, as its title. */
+const RECORD: Record<string, string> = { transfer_send: 'Sending', transfer_receive: 'Count of a transfer' };
 const TONE: Record<Review['status'], Tone> = { waiting: 'warn', approved: 'ok', checked: 'ok', refused: 'neutral', undone: 'neutral' };
-const DONE: Record<Action, string> = { approve: 'Written off', apply: 'Applied', checked: 'Marked as checked', refuse: 'Refused' };
+const DONE: Record<Action, string> = { approve: 'Written off', apply: 'Applied', accept: 'Accepted', checked: 'Marked as checked', refuse: 'Refused' };
 
 const pieces = (n: number | null) => `${n} piece${n === 1 ? '' : 's'}`;
 const lotParts = (lots?: LotPart[]) => (lots ?? []).map((l) => `${l.quantity} from ${l.lot ? `lot ${l.lot}` : 'stock without a lot'}${l.expiry ? ` (expires ${fmtDay(l.expiry)})` : ''}`).join(', ');
@@ -60,9 +65,20 @@ function sentence(r: Review) {
     case 'pack_size': return `${who} said that one scan of barcode ${codeText(d.code)} counts for ${pieces(d.pack_size)}${(d.others ?? []).map((o: any) => `. ${o.made_by ?? `Someone on ${o.device}`} said ${pieces(o.pack_size)}`).join('')}${d.saved ? `, but Invex had ${d.saved} already` : ''}. ${(d.others || d.saved) && r.status === 'waiting' && r.pack_size ? `It counts for ${r.pack_size} now. ` : ''}${r.status !== 'waiting' ? r.pack_size && r.pack_size !== d.pack_size ? `It is ${r.pack_size} now.` : '' : r.pack_size === null ? 'This barcode is no longer on the product.' : 'Look at the box. What was recorded before stays as it is, so count this item if the number is wrong.'}`;
     case 'label_used': return d.status === 'void' ? `${who} received a box with a label that was cancelled. Nothing was added. Print a new label for the box, then record it as stock in.`
       : `${who} received a box that Invex already had${d.received_at ? `, since ${fmtDate(d.received_at)}` : ''}${d.location_name ? ` at ${d.location_name}` : ''}. Nothing was added. Check that the box was counted once.`;
+    case 'transfer_difference': return `${who} counted ${d.counted}, but ${d.sent} ${d.sent === 1 ? 'was' : 'were'} sent. The other ${r.quantity} ${r.quantity === 1 ? 'is' : 'are'} not in the stock. Count again. If they are really there, add them with an adjustment.`;
+    case 'separate_delivery': return `${who} recorded this delivery while a transfer with the same product was on its way${d.transfers?.length ? ` from ${[...new Set(d.transfers.map((t: any) => t.from.name))].join(' and ')}` : ''}. Make sure it is not counted twice.${r.note ? '' : ' No reason was given.'}`;
     case 'held': return `${d.partly ? `These items of a record of ${who} are not saved yet` : `A record of ${who} was not applied`}${d.sent_by_name ? `, sent by ${d.sent_by_name}` : ''}. ${d.partly ? 'The rest is saved.' : d.items?.some((i: any) => i.code) ? '' : d.message ?? ''}`;
     default: return `${who} made a record that needs a look.`;
   }
+}
+
+/** Held sendings and counts: what applying them does, or why it cannot be done. */
+function transferHint(r: Review, applies: boolean) {
+  const kind = r.kind === 'held' && r.status === 'waiting' && r.details?.kind;
+  if (kind === 'transfer_send') return applies && !r.details.partly ? 'If the parcel did leave, apply it. It is then a transfer of its own, without the request.' : '';
+  if (kind !== 'transfer_receive') return '';
+  if (r.details.partly) return 'These pieces count as missing. If they did come, open the transfer and say that they were found. Then refuse this.';
+  return applies ? '' : 'The transfer was counted already. Compare the two counts, then refuse this one.';
 }
 
 /** What an admin can do about an item that could not be saved. */
@@ -77,12 +93,13 @@ export default function ReviewsPage() {
   const [status, setStatus] = useState<string>('waiting');
   const [page, setPage] = useState(0);
   const [refusing, setRefusing] = useState<Review | null>(null);
+  const [overriding, setOverriding] = useState<Review | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [failed, setFailed] = useState<{ id: number; text: string; code?: string; left_out?: LeftOut[] } | null>(null);
   const [dates, setDates] = useState<Record<string, string>>({}); // `review id-item`: expiry dates filled in
   const { data, error, reload } = useLoad(() => apiJson<{ total: number; data: Review[] }>(`/reviews?status=${status}&limit=${PAGE}&offset=${page * PAGE}`), [status, page]);
 
-  async function decide(r: Review, action: Action, more?: { note?: string; pack_size?: number }) {
+  async function decide(r: Review, action: Action, more?: { note?: string; pack_size?: number; override_reason?: string }) {
     const items = action !== 'apply' ? [] : (r.details?.items ?? []).map((_: unknown, item: number) => ({ item, expiry: dates[`${r.id}-${item}`] })).filter((i: { expiry?: string }) => i.expiry);
     const { result } = await apiJson<{ result?: { reviews: string[]; back?: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...more, ...(items.length && { items }) }) });
     toast([result?.reviews.length ? 'Applied, with something new to check' : DONE[action], result?.back && backText(result.back)].filter(Boolean).join('. '));
@@ -122,14 +139,19 @@ export default function ReviewsPage() {
         <ul className="review-list">
           {data?.data.map((r) => {
             const applies = r.kind !== 'held' || canApply(r, failed?.id === r.id ? failed : null);
+            const hint = transferHint(r, applies);
+            const samePerson = r.reason === 'same_person' || (failed?.id === r.id && failed.code === 'SAME_PERSON');
             return (
             <li key={r.id}>
               <div className="review-head">
-                <span className="name">{r.product_name ?? humanize(r.details?.kind ?? 'record')}</span>
+                <span className="name">{r.product_name ?? (r.kind === 'separate_delivery' ? 'Stock in' : RECORD[r.details?.kind] ?? humanize(r.details?.kind ?? 'record'))}</span>
                 <StatusBadge tone={TONE[r.status]}>{r.status === 'waiting' ? KIND[r.kind] ?? humanize(r.kind) : r.status}</StatusBadge>
               </div>
               <p>{sentence(r)}</p>
               {r.note && <p>Note: {r.note}</p>}
+              {r.kind === 'separate_delivery' && (
+                <ul className="lots">{r.details?.items?.map((i: any) => <li key={i.product_id}><b>{i.quantity}</b> × {i.name}</li>)}</ul>
+              )}
               {r.kind === 'held' && r.details?.items?.length > 0 && (
                 <ul className="lots">
                   {r.details.items.map((i: any, n: number) => {
@@ -148,18 +170,19 @@ export default function ReviewsPage() {
                   })}
                 </ul>
               )}
-              {!applies && r.status === 'waiting' && <p>This cannot be applied. Refuse it, then enter what is missing by hand.</p>}
+              {hint ? <p>{hint}</p> : !applies && r.status === 'waiting' && <p>This cannot be applied. Refuse it, then enter what is missing by hand.</p>}
               {applies && r.comes_back && <p>If you apply this, {r.comes_back.join(' and ')} {r.comes_back.length === 1 ? 'is back in Products, because there are pieces of it' : 'are back in Products, because there are pieces of them'}.</p>}
               {r.details?.back && <p>{backText(r.details.back)}</p>}
               <p className="sub">{[r.location_name, r.device, r.sku, r.label_code && `Label ${r.label_code}`, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>
+              {r.transfer_id && <p><Link to={`/transfers/${r.transfer_id}`} className="link">See the transfer</Link></p>}
               {r.status !== 'waiting' && <p className="sub">{humanize(r.status)} by {r.decided_by_name ?? 'someone'} on {fmtDateTime(r.decided_at)}{r.decision_note && `: ${r.decision_note}`}</p>}
               {failed?.id === r.id && <ErrorText message={failed.text} />}
               {r.status === 'waiting' && can('reviews.decide') && (
                 <div className="review-actions">
-                  {r.kind === 'pack_size' && r.pack_size !== null ? <PackSizeForm review={r} busy={busy === r.id} onSave={(pack_size) => press(r, 'checked', { pack_size })} /> : r.kind === 'write_off' || r.kind === 'held' ? (
+                  {r.kind === 'pack_size' && r.pack_size !== null ? <PackSizeForm review={r} busy={busy === r.id} onSave={(pack_size) => press(r, 'checked', { pack_size })} /> : r.kind === 'write_off' || r.kind === 'held' || r.kind === 'separate_delivery' ? (
                     <>
                       <button type="button" className="btn btn-secondary" disabled={busy === r.id} onClick={() => setRefusing(r)}>Refuse</button>
-                      {applies && <button type="button" className="btn btn-primary" disabled={busy === r.id} onClick={() => press(r, r.kind === 'held' ? 'apply' : 'approve')}>{r.kind === 'held' ? 'Apply it now' : 'Approve'}</button>}
+                      {applies && <button type="button" className="btn btn-primary" disabled={busy === r.id} onClick={() => (samePerson ? setOverriding(r) : press(r, r.kind === 'held' ? 'apply' : r.kind === 'write_off' ? 'approve' : 'accept'))}>{r.kind === 'held' ? 'Apply it now' : r.kind === 'write_off' ? 'Approve' : 'Accept'}</button>}
                     </>
                   ) : <button type="button" className="btn btn-primary" disabled={busy === r.id} onClick={() => press(r, 'checked')}>Mark as checked</button>}
                 </div>
@@ -170,8 +193,39 @@ export default function ReviewsPage() {
         </ul>
         <Pager page={page} total={data?.total ?? 0} size={PAGE} onPage={setPage} />
       </section>
+      {overriding && <OverrideDialog review={overriding} onApply={(override_reason) => decide(overriding, 'apply', { override_reason })} onClose={() => setOverriding(null)} />}
       {refusing && <RefuseDialog review={refusing} onRefuse={(note, upTo) => (upTo ? refuseAll(refusing, upTo, note) : decide(refusing, 'refuse', { note }))} onClose={() => setRefusing(null)} />}
     </>
+  );
+}
+
+/** One person sent and received it, or nobody knows who did: an admin allows it and says why. */
+function OverrideDialog({ review, onApply, onClose }: { review: Review; onApply: (reason: string) => Promise<void>; onClose: () => void }) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError('');
+    try { await onApply(reason.trim()); onClose(); } catch (err: any) { setError(err.message); setBusy(false); }
+  }
+  return (
+    <Modal title="Why does one person do both?" onClose={onClose} width={440}>
+      <form onSubmit={submit}>
+        <div className="modal-body">
+          <ErrorText message={error} />
+          <p style={{ marginBottom: 12 }}>{review.details?.message} If you apply it, this count goes into the stock, and your reason stays with the transfer.</p>
+          <div className="form-group">
+            <label htmlFor="override-reason">Reason</label>
+            <textarea id="override-reason" className="form-control" rows={3} maxLength={500} required autoFocus value={reason} onChange={(e) => setReason(e.target.value)} />
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Apply it'}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -195,6 +249,7 @@ const from = (r: Review) => (r.user_id ? { user_id: r.user_id } : { device_id: r
 /** `onRefuse` gets `upTo` when all waiting records of the same person or device are refused: the newest one counted here. */
 function RefuseDialog({ review, onRefuse, onClose }: { review: Review; onRefuse: (note: string, upTo?: number) => Promise<void>; onClose: () => void }) {
   const held = review.kind === 'held';
+  const delivery = review.kind === 'separate_delivery';
   const same = useLoad(() => (held
     ? apiJson<{ total: number; data: Review[] }>(`/reviews?status=waiting&kind=held&limit=1&${new URLSearchParams(Object.entries(from(review)).map(([k, v]) => [k, String(v)]))}`)
     : Promise.resolve(null)), [review.id]);
@@ -209,11 +264,11 @@ function RefuseDialog({ review, onRefuse, onClose }: { review: Review; onRefuse:
     try { await onRefuse(note.trim(), all ? same.data?.data[0].id : undefined); onClose(); } catch (err: any) { setError(err.message); setBusy(false); }
   }
   return (
-    <Modal title={all ? `Refuse ${total} records` : held ? 'Refuse this record' : 'Refuse this write-off'} onClose={onClose} width={440}>
+    <Modal title={all ? `Refuse ${total} records` : held ? 'Refuse this record' : delivery ? 'Refuse this delivery' : 'Refuse this write-off'} onClose={onClose} width={440}>
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error} />
-          <p style={{ marginBottom: 12 }}>{!held ? 'The pieces stay in stock.' : all ? 'The stock stays as it is. The records are kept here with your reason.' : 'The stock stays as it is. The record is kept here with your reason.'}</p>
+          <p style={{ marginBottom: 12 }}>{delivery ? 'The whole stock in is undone: its pieces leave the stock again.' : !held ? 'The pieces stay in stock.' : all ? 'The stock stays as it is. The records are kept here with your reason.' : 'The stock stays as it is. The record is kept here with your reason.'}</p>
           {total > 1 && (
             <label className="refuse-all"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Refuse all {total} records of {review.made_by ?? review.device} that were not applied</label>
           )}

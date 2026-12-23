@@ -173,3 +173,77 @@ test('a barcode that two products have: sending and counting a controlled one as
   await k.whole(mild);
   await k.whole(strong);
 });
+
+// ---------------------------------------------------------------- box labels
+
+const print = async (p, pieces, more) => {
+  const [label] = (await post('admin', '/labels', { product_id: p, count: 1, pieces, lot: 'L1', expiry: GOOD, ...more })).body.data;
+  k.saved(await k.sync('stock_in', { items: [{ product_id: p, label_code: label.code }] }, { by: 'a', site: k.ids.storeA }));
+  return label;
+};
+const now = async ({ id }) => Object.values((await k.rows('SELECT status, pieces_left, location_id FROM invex.box_labels WHERE id = $1', [id]))[0]);
+const use = (p, quantity, more, by = 'a', site = k.ids.storeA) => k.sync('stock_out', { reason: 'used', items: [{ product_id: p, quantity, ...more }] }, { by, site });
+const undo = (kind, r) => post('admin', `/records/${kind}/${r.record.id}/undo`, { reason: 'x' });
+
+test('undoing what was taken from a box that travelled since: the pieces come back, the box keeps its own', async () => {
+  const { storeA, storeB } = k.ids;
+  const p = await k.product({ L1: [0, GOOD] });
+  const label = await print(p, 30);
+  const inBox = { label_code: label.code };
+  const taken = [await use(p, 5, inBox), await use(p, 3, inBox), await use(p, 2, inBox)];
+  taken.forEach(k.saved);
+  const { id } = k.saved(await k.send([[p, 20, inBox]]));
+  assert.equal((await undo('stock_out', taken[0])).status, 200); // on its way
+  assert.deepEqual([await now(label), await k.stock(p)], [['in_transit', 20, storeA], 5]);
+  k.saved(await k.receive(id, [[p, 20, inBox]]));
+  assert.equal((await undo('stock_out', taken[1])).status, 200); // at the other site
+  assert.deepEqual([await now(label), await k.stock(p), await k.stock(p, storeB)], [['in_stock', 20, storeB], 8, 20]);
+  await k.whole(p, 30 - 2);
+
+  // Back here, in a lot of its own: the lot it was in has another date now, and got the pieces that are undone.
+  k.saved(await use(p, 8));
+  k.saved(await k.sync('stock_in', { items: [{ product_id: p, quantity: 1, lot: 'L1', expiry: LATER }] }, { by: 'a', site: storeA }));
+  const home = k.saved(await k.send([[p, 20, inBox]], { by: 'b', site: storeB, to: storeA }));
+  k.saved(await k.receive(home.id, [[p, 20, inBox]], { by: 'a', site: storeA }));
+  assert.equal((await undo('stock_out', taken[2])).status, 200);
+  assert.deepEqual(await now(label), ['in_stock', 20, storeA]);
+  await k.whole(p, 30 - 8 + 1);
+});
+
+test('refusing a separate delivery takes its labelled box out again, and the box can come in later', async () => {
+  const p = await k.product({ L1: [9, GOOD] });
+  k.saved(await k.send([[p, 4]]));
+  const [label] = (await post('admin', '/labels', { product_id: p, count: 1, pieces: 6, lot: 'BOX', expiry: GOOD })).body.data;
+  const bring = (more) => k.sync('stock_in', { items: [{ product_id: p, label_code: label.code }], ...more }, { by: 'b', site: k.ids.storeB });
+  k.refused(await bring(), 'TRANSFER_ON_WAY');
+  const r = await bring({ separate_delivery: { reason: 'From the supplier' } });
+  assert.deepEqual([r.reviews, await now(label)], [['separate_delivery'], ['in_stock', 6, k.ids.storeB]]);
+  assert.equal((await k.decide((await k.reviews(r))[0].id, { action: 'refuse', note: 'Not here' })).status, 200);
+  assert.deepEqual([await now(label), await k.stock(p, k.ids.storeB)], [['printed', 6, null], 0]);
+  await k.whole(p);
+  assert.equal((await bring({ separate_delivery: { reason: 'Here now' } })).status, 'review');
+  await k.whole(p, 6);
+});
+
+test('loose pieces taken from the lot of a box: the box never says more than the lot has, and travels with what is left', async () => {
+  const p = await k.product({ L1: [2, GOOD] });
+  const label = await print(p, 10);
+  k.saved(await use(p, 5));
+  assert.deepEqual(await now(label), ['in_stock', 7, k.ids.storeA]);
+  k.saved(await k.receive(k.saved(await k.send([[p, 3]])).id, [[p, 3]]));
+  assert.deepEqual(await now(label), ['in_stock', 4, k.ids.storeA]);
+  await k.whole(p, 5);
+  k.refused(await k.send([[p, 5, { label_code: label.code }]]), 'NOT_ENOUGH', { left: 4 });
+  k.saved(await k.receive(k.saved(await k.send([[p, 4, { label_code: label.code }]])).id, [[p, 4, { label_code: label.code }]]));
+  assert.deepEqual(await now(label), ['in_stock', 4, k.ids.storeB]);
+  await k.whole(p, 5);
+});
+
+test('the instant transfer is gone, also as an adjustment', async () => {
+  const p = await k.product(5);
+  const [{ id: reason_code_id }] = await k.rows(`SELECT id FROM invex.reason_codes WHERE code = 'TRANSFER'`);
+  const r = await post('admin', '/adjustments', { product_id: p, location_id: k.ids.storeA, to_location_id: k.ids.storeB, adjustment_type: 'TRANSFER', quantity_change: 2, reason_code_id });
+  assert.deepEqual([r.status, r.body.message], [400, 'adjustment_type must be INCREASE or DECREASE.']);
+  assert.equal((await post('admin', '/transfers', { product_id: p, from_location_id: k.ids.storeA, to_location_id: k.ids.storeB, quantity: 2 })).status, 404);
+  assert.deepEqual([await k.stock(p), await k.stock(p, k.ids.storeB)], [5, 0]);
+});

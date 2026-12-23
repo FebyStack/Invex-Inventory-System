@@ -73,12 +73,17 @@ const reported = async (client, ids) => new Map((await client.query(
   `SELECT label_id, sum(quantity)::int AS quantity FROM invex.stock_reviews
     WHERE label_id = ANY($1::int[]) AND kind = 'write_off' AND status = 'waiting' GROUP BY 1`, [ids])).rows.map((r) => [r.label_id, r.quantity]));
 
-/** Undo of what was taken: `boxes` [{ id, quantity }], the pieces are in the box again, unless it went to another site since. */
+/**
+ * Undo of what was taken: `boxes` [{ id, quantity }], the pieces are in the box again, unless it went to another site since. Goes after
+ * the stock: a box never has more than its lot, which is another one now when the old lot took a new date.
+ */
 const putBack = (client, boxes, locationId) => client.query(
-  `WITH held AS (SELECT id FROM invex.box_labels WHERE id IN (SELECT id FROM jsonb_to_recordset($1::jsonb) AS x(id int)) ORDER BY id FOR UPDATE)
-   UPDATE invex.box_labels b SET pieces_left = b.pieces_left + x.quantity, status = CASE WHEN b.status = 'empty' AND x.quantity > 0 THEN 'in_stock' ELSE b.status END
-     FROM (SELECT id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS x(id int, quantity int) GROUP BY 1) x JOIN held USING (id)
-    WHERE b.id = x.id AND b.location_id = $2 AND b.status <> 'in_transit'`, [JSON.stringify(boxes), locationId]);
+  `WITH held AS (SELECT id, pieces_left, batch_id FROM invex.box_labels WHERE id IN (SELECT id FROM jsonb_to_recordset($1::jsonb) AS x(id int)) ORDER BY id FOR UPDATE),
+        now AS (SELECT held.id, LEAST(held.pieces_left + x.quantity, l.quantity) AS pieces
+                  FROM (SELECT id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS x(id int, quantity int) GROUP BY 1) x
+                  JOIN held USING (id) LEFT JOIN invex.product_batches l ON l.id = held.batch_id)
+   UPDATE invex.box_labels b SET pieces_left = now.pieces, status = CASE WHEN b.status = 'empty' AND now.pieces > 0 THEN 'in_stock' ELSE b.status END
+     FROM now WHERE b.id = now.id AND b.location_id = $2 AND b.status <> 'in_transit'`, [JSON.stringify(boxes), locationId]);
 
 /** Whole boxes leave with a transfer. */
 const depart = (client, ids) => client.query(`UPDATE invex.box_labels SET status = 'in_transit' WHERE id = ANY($1::int[]) AND status = 'in_stock'`, [ids]);

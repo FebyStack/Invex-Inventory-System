@@ -236,3 +236,17 @@ test('transfers that arrive late: sent before the count, received before it', as
   await k.right(p, 15, storeA);
   assert.deepEqual((await k.counts(p, storeB)).map((c) => c.status), ['matched']);
 });
+
+test('a count of a product that was deleted since is kept, and an admin can still save it', async () => {
+  const p = await k.product(0);
+  await k.rows('UPDATE invex.products SET is_deleted = TRUE WHERE id = $1', [p]);
+  const r = await k.count([[p, 4]], { live: false });
+  assert.deepEqual([r.status, r.code], ['held', 'PRODUCT_NOT_FOUND']);
+  const [held] = await k.reviews(r);
+  const applied = await k.decide(held.id, { action: 'apply' });
+  assert.equal(applied.status, 200, applied.text);
+  const [waits] = await k.waiting(p, 'count_difference');
+  assert.equal((await k.decide(waits.id, { action: 'approve' })).status, 200);
+  await k.right(p, 4);
+  assert.deepEqual(await k.rows('SELECT is_deleted FROM invex.products WHERE id = $1', [p]), [{ is_deleted: false }]);
+});

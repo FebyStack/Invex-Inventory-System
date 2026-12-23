@@ -1,12 +1,15 @@
 const { query } = require('../src/config/db');
-const { movedAll } = require('./countModel');
+const { tookAll, movedAll } = require('./countModel');
+
+// With `hide` a correction that took all there was has no number (countModel.tookAll).
+const shown = (param) => `NOT (${param}::boolean AND ${tookAll('sa.product_id', 'sa.location_id', "'ADJUSTMENT'", 'sa.id')})`;
 
 /**
  * Get all adjustments with optional filters. `adjusted_by`: the shared device when it did not know who.
  */
-const getAllAdjustments = async ({ product_id, location_id, adjustment_type } = {}) => {
+const getAllAdjustments = async ({ product_id, location_id, adjustment_type, hide = false } = {}) => {
   let sql = `
-    SELECT sa.id, sa.adjustment_type, sa.quantity_change, sa.notes, sa.adjustment_date,
+    SELECT sa.id, sa.adjustment_type, CASE WHEN ${shown('$1')} THEN sa.quantity_change END AS quantity_change, sa.notes, sa.adjustment_date,
            invex.fn_product_label(p.name, p.strength) AS product_name,
            p.sku,
            l.name AS location_name, l.code AS location_code,
@@ -22,8 +25,8 @@ const getAllAdjustments = async ({ product_id, location_id, adjustment_type } = 
     LEFT JOIN invex.devices d ON sa.device_id = d.id
     WHERE sa.is_deleted = FALSE
   `;
-  const values = [];
-  let idx = 1;
+  const values = [hide];
+  let idx = 2;
 
   if (product_id) {
     sql += ` AND sa.product_id = $${idx++}`;
@@ -47,9 +50,9 @@ const getAllAdjustments = async ({ product_id, location_id, adjustment_type } = 
 /**
  * Get a single adjustment by ID.
  */
-const getAdjustmentById = async (id) => {
+const getAdjustmentById = async (id, hide = false) => {
   const result = await query(
-    `SELECT sa.*, invex.fn_product_label(p.name, p.strength) AS product_name,
+    `SELECT sa.*, CASE WHEN ${shown('$2')} THEN sa.quantity_change END AS quantity_change, CASE WHEN ${shown('$2')} THEN sa.lots END AS lots, invex.fn_product_label(p.name, p.strength) AS product_name,
             p.sku,
             l.name AS location_name, l.code AS location_code,
             rc.code AS reason_code, rc.description AS reason_description,
@@ -61,7 +64,7 @@ const getAdjustmentById = async (id) => {
      LEFT JOIN invex.users u ON sa.user_id = u.id
      LEFT JOIN invex.devices d ON sa.device_id = d.id
      WHERE sa.id = $1 AND sa.is_deleted = FALSE`,
-    [id]
+    [id, hide]
   );
   return result.rows[0] || null;
 };

@@ -8,8 +8,8 @@
 --      are the records that would tell them.
 --   3. stock_reviews: the kinds count_difference and count_changed.
 --   4. stock_adjustments.user_id may be empty, as in orders: a shared device did not know who counted.
---   5. ask_v_stock and ask_v_batches give no number of a product in open_counts to people who may count it; ask_v_orders and
---      ask_v_order_lines none of a record in open_shorts.
+--   5. ask_v_stock and ask_v_batches give no number of a product in open_counts to people who may count it; ask_v_orders,
+--      ask_v_order_lines and ask_v_adjustments none of a record in open_shorts.
 --   6. fn_lot_for speaks of the Lots page.
 -- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
 -- Run it before deploying the code that uses it; the older code works with it.
@@ -179,6 +179,23 @@ SELECT t.sent_at::timestamp, 'TRANSFER'::VARCHAR(20), ('TRANSFER-' || t.id)::VAR
    AND (NULLIF(current_setting('ask.location_id', true), '')::int IS NULL
         OR t.from_location_id = NULLIF(current_setting('ask.location_id', true), '')::int
         OR t.to_location_id = NULLIF(current_setting('ask.location_id', true), '')::int);
+
+-- As in 021.
+CREATE OR REPLACE VIEW invex.ask_v_adjustments WITH (security_barrier) AS
+SELECT a.adjustment_date AS adjusted_at, invex.fn_product_label(p.name, p.strength)::VARCHAR(100) AS product, l.name AS location, tl.name AS to_location,
+       a.adjustment_type,
+       CASE WHEN NOT (COALESCE(current_setting('ask.role', true), '') NOT IN ('super_admin', 'admin')
+              AND EXISTS (SELECT 1 FROM invex.open_shorts z WHERE z.product_id = a.product_id AND z.location_id = a.location_id AND z.source = 'ADJUSTMENT' AND z.id = a.id::text)) THEN a.quantity_change END AS quantity,
+       rc.code AS reason_code
+  FROM invex.stock_adjustments a
+  JOIN invex.products p ON p.id = a.product_id AND p.is_deleted = FALSE
+  JOIN invex.locations l ON l.id = a.location_id AND l.is_deleted = FALSE
+  LEFT JOIN invex.locations tl ON tl.id = a.to_location_id
+  LEFT JOIN invex.reason_codes rc ON rc.id = a.reason_code_id
+ WHERE a.is_deleted = FALSE
+   AND (NULLIF(current_setting('ask.location_id', true), '')::int IS NULL
+        OR a.location_id = NULLIF(current_setting('ask.location_id', true), '')::int
+        OR a.to_location_id = NULLIF(current_setting('ask.location_id', true), '')::int);
 
 -- ---------------------------------------------------------------- lots
 

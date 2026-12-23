@@ -104,7 +104,7 @@ const TOOLS = [
     migration: '010_forecast.sql',
     columns: [...stockColumns, col('on_hand', 'On hand'), col('expired', 'Expired'), col('avg_daily_usage', 'Used per day'), col('days_left', 'Days left'),
       col('runs_out_on', 'Runs out on'), col('suggested_reorder', 'Suggested reorder')],
-    stock: ['on_hand', 'expired', 'days_left', 'runs_out_on', 'suggested_reorder'],
+    stock: ['on_hand', 'expired', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder'],
     link: () => '/forecast',
     // One product: its every location. Otherwise only what runs out within the horizon (a reorder is suggested).
     run: async ({ args, product, locationId }) => {

@@ -752,6 +752,10 @@ CREATE INDEX IF NOT EXISTS idx_stock_reviews_order ON invex.stock_reviews (order
 -- And the items of it that were not saved with it.
 CREATE INDEX IF NOT EXISTS idx_stock_reviews_rest_of ON invex.stock_reviews ((details ->> 'rest_of')) WHERE details ->> 'rest_of' IS NOT NULL;
 
+-- The lots of a product at a site. With the site alone (004b) an import read every lot of the site for each of its rows.
+CREATE INDEX IF NOT EXISTS idx_batches_site_product ON invex.product_batches (location_id, product_id) WHERE is_deleted = FALSE;
+DROP INDEX IF EXISTS invex.idx_invex_batches_location;
+
 -- ========================================================================
 -- only the app's own login may run the functions and procedures of the schema. Must come after every CREATE
 -- FUNCTION / PROCEDURE of 024: PostgreSQL lets everybody run a new one until this is taken away.

@@ -58,7 +58,8 @@ async function correct(client, count, user, { mode = 'held', status, old } = {})
 
   const changes = {};
   const asOrder = !same && difference < 0 && count.as_used && !had.difference;
-  if (!same) {
+  if (same) await recordModel.setAside(client, old.ref, false);
+  else {
     if (old) await recordModel.markUndone(client, old.ref, user.id, 'A record from before this count changed it.');
     Object.assign(changes, { status, order_id: null, adjustment_id: null });
   }
@@ -75,9 +76,11 @@ async function correct(client, count, user, { mode = 'held', status, old } = {})
   return countModel.update(client, count.id, changes);
 }
 
-/** The pieces that a count took off are in the stock again, and in their lots and boxes. Its correction stays as it is, for now. */
+/** The pieces that a count took off are in the stock again, and in their lots and boxes, until `correct` decides about them. */
 async function giveBack(client, count) {
-  await putBack(client, { location_id: count.location_id, at: count.made_at }, await recordModel.movesOf(client, correctionOf(count)));
+  const ref = correctionOf(count);
+  await putBack(client, { location_id: count.location_id, at: count.made_at }, await recordModel.movesOf(client, ref));
+  await recordModel.setAside(client, ref, true);
   if (count.boxes.length) await labelModel.putBack(client, count.boxes, count.location_id);
 }
 

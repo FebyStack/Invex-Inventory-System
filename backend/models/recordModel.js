@@ -163,6 +163,9 @@ const boxesOf = async (client, { source, row_id, id }) => (await client.query(so
       WHERE $2 = CASE $1 WHEN 'orders' THEN c.order_id WHEN 'stock_adjustments' THEN c.adjustment_id END`,
 source === 'stock_reviews' ? [id] : [source, row_id])).rows;
 
+/** Leaves an order or an adjustment out of the movements (`aside`) while its pieces are back, or puts it in again. */
+const setAside = (client, { source, row_id }, aside) => client.query(`UPDATE invex.${source} SET is_deleted = $2 WHERE id = $1`, [row_id, aside]);
+
 /** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more, those of its rest too. */
 const markUndone = async (client, { source, row_id, id }, userId, reason) => {
   const table = source === 'orders' ? 'orders' : 'stock_adjustments';
@@ -176,4 +179,4 @@ const markUndone = async (client, { source, row_id, id }, userId, reason) => {
     [source === 'orders' ? row_id : id, userId, reason]);
 };
 
-module.exports = { KINDS, list, get, lock, movesOf, boxesOf, markUndone };
+module.exports = { KINDS, list, get, lock, movesOf, boxesOf, setAside, markUndone };

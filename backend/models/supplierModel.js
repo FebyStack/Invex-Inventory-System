@@ -59,17 +59,18 @@ const create = async ({ name, contact_person, phone, email, address_line, barang
 /**
  * Update an existing supplier.
  * @param {number} id - Supplier ID
- * @param {Object} data - Supplier fields
+ * @param {Object} fields - The fields to change; their names are columns, never text from a request
  * @returns {Promise<Object|null>} Updated supplier or null if not found
  */
-const update = async (id, { name, contact_person, phone, email, address_line, barangay, city, province, postal_code }) => {
+const update = async (id, fields) => {
+  const columns = Object.keys(fields);
+  if (!columns.length) return getById(id);
   const result = await query(
     `UPDATE invex.suppliers
-     SET name = $1, contact_person = $2, phone = $3, email = $4,
-         address_line = $5, barangay = $6, city = $7, province = $8, postal_code = $9
-     WHERE id = $10 AND is_deleted = FALSE
+     SET ${columns.map((column, i) => `${column} = $${i + 2}`).join(', ')}
+     WHERE id = $1 AND is_deleted = FALSE
      RETURNING ${SELECT_COLS}`,
-    [name, contact_person || null, phone || null, email || null, address_line || null, barangay || null, city || null, province || null, postal_code || null, id]
+    [id, ...Object.values(fields)]
   );
   return result.rows[0] || null;
 };

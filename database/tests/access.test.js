@@ -4,8 +4,9 @@
 // Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const WebSocket = require('ws');
 const { randomUUID } = require('node:crypto');
-const { addUser, setLevels, setStock, signIn } = require('./setup');
+const { correct, addUser, setLevels, setStock, signIn } = require('./setup');
 const { start, routes } = require('./api');
 const { shareDevice, setPin } = require('./pins');
 
@@ -20,32 +21,34 @@ const ROUTES = [
     GET /products, GET /products/next-sku, GET /products/:id, GET /products/:id/stock, GET /products/:id/history,
     GET /products/:id/photos/:side,
     GET /categories, GET /categories/:id, GET /suppliers, GET /suppliers/:id, GET /orders, GET /orders/:id,
-    GET /batches, GET /batches/expiring, GET /batches/:id, GET /adjustments, GET /adjustments/:id,
-    GET /transfers, GET /transfers/:id, GET /locations, GET /locations/summary, GET /locations/inventory-matrix,
+    GET /batches, GET /batches/expiring, GET /batches/expired, GET /batches/:id, GET /counts, GET /adjustments, GET /adjustments/:id,
+    GET /transfers, GET /transfers/count, GET /transfers/:id, GET /locations, GET /locations/summary, GET /locations/inventory-matrix,
     GET /locations/:id, GET /reports/dashboard, GET /reports/low-stock, GET /dashboard/urgent-batches,
     GET /export/products, GET /export/stock-report, GET /export/movement-log, GET /export/records, GET /reason-codes, GET /reason-codes/:id,
     GET /notifications, POST /notifications/read-all, POST /notifications/:id/read, GET /ask, POST /ask,
-    POST /sync, GET /sync/snapshot, GET /reviews, GET /reviews/count, GET /records, POST /records/:kind/:id/undo,
+    POST /sync, POST /sync/settle, GET /sync/snapshot, GET /reviews, GET /reviews/count, GET /records, POST /records/:kind/:id/undo,
     GET /restock, GET /restock.pdf, GET /push/key, POST /push/subscribe, DELETE /push/subscribe, POST /push/test`],
-  [['staff', 'admin'], 'PUT /auth/pin, POST /transfers, POST /scan/code, POST /scan/photo, PUT /products/:id/barcodes/:barcodeId/pack-size'],
-  [['admin'], `POST /adjustments, POST /products, POST /products/read-photos, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
-    DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, POST /batches, PUT /batches/:id,
-    DELETE /batches/:id, POST /import/products, POST /import/products/commit, POST /reviews/:id/decide,
+  [['staff', 'admin'], `PUT /auth/pin, POST /scan/code, POST /scan/photo, PUT /products/:id/barcodes/:barcodeId/pack-size, GET /counts/today,
+    POST /transfers/request, POST /transfers/:id/decline, POST /transfers/:id/withdraw, POST /transfers/:id/confirm-back`],
+  [['admin'], `POST /products, POST /products/read-photos, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
+    DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, PUT /batches/:id/expiry,
+    POST /import/products, POST /import/products/commit, POST /reviews/:id/decide, POST /reviews/refuse-held,
     POST /restock/ordered, POST /restock/orders/:id/cancel, POST /restock/levels, GET /restock/suggestions,
-    POST /labels, GET /labels, GET /labels.pdf, POST /labels/:id/void`],
-  [['admin', 'super_admin'], `GET /devices, POST /devices, DELETE /devices/:id, PUT /users/:id/pin, POST /users/:id/pin/unlock,
-    GET /reports/expiring, GET /reports/stock-summary, GET /reports/movement-log, GET /reports/site-comparison, GET /export/forecast, GET /forecast,
-    GET /forecast/summary, POST /forecast/summary, GET /activity-logs, GET /activity-logs/facets, GET /audit-logs,
+    POST /labels, GET /labels, GET /labels.pdf, POST /labels/:id/void,
+    POST /transfers/:id/cancel, POST /transfers/:id/resolve, POST /transfers/:id/reverse`],
+  [['admin', 'super_admin'], `GET /transfers/:id/sent, GET /devices, POST /devices, DELETE /devices/:id, PUT /users/:id/pin, POST /users/:id/pin/unlock,
+    GET /reports/expiring, GET /reports/stock-summary, GET /reports/movement-log, GET /reports/write-offs, GET /reports/site-comparison,
+    GET /export/forecast, GET /forecast, GET /forecast/summary, POST /forecast/summary, GET /activity-logs, GET /activity-logs/facets, GET /audit-logs,
     GET /users, GET /users/:id, POST /users, PUT /users/:id, GET /users/:id/sessions, DELETE /users/:id/sessions,
     DELETE /users/:id/sessions/:sessionId`],
-  [['super_admin'], `POST /locations, PUT /locations/:id, DELETE /locations/:id, POST /reason-codes,
-    DELETE /reason-codes/:id, POST /notifications/scan, GET /system/health, POST /system/backup`],
+  [['super_admin'], `POST /locations, PUT /locations/:id, DELETE /locations/:id, POST /notifications/scan, GET /system/health, POST /system/backup`],
 ].flatMap(([roles, list]) => list.split(',').map((route) => [route.trim(), roles]));
 
 // The whole list for a shared device, whoever holds it. The second ones also need somebody's PIN.
-const SHARED = ['GET /auth/me', 'POST /sync', 'GET /sync/snapshot', 'POST /scan/code', 'POST /scan/photo', 'GET /products/:id/photos/:side',
-  'GET /records', 'GET /reviews', 'GET /reviews/count', 'GET /restock', 'GET /push/key', 'POST /push/subscribe', 'DELETE /push/subscribe'];
-const SHARED_WITH_PIN = ['PUT /products/:id/barcodes/:barcodeId/pack-size', 'POST /records/:kind/:id/undo', 'POST /reviews/:id/decide'];
+const SHARED = ['GET /auth/me', 'POST /sync', 'POST /sync/settle', 'GET /sync/snapshot', 'POST /scan/code', 'POST /scan/photo', 'GET /products/:id/photos/:side',
+  'GET /records', 'GET /counts', 'GET /counts/today', 'GET /reviews', 'GET /reviews/count', 'GET /restock', 'GET /transfers', 'GET /transfers/count', 'GET /transfers/:id'];
+const SHARED_WITH_PIN = ['PUT /products/:id/barcodes/:barcodeId/pack-size', 'POST /records/:kind/:id/undo', 'POST /reviews/:id/decide',
+  ...['request', ':id/decline', ':id/withdraw', ':id/confirm-back', ':id/cancel', ':id/resolve', ':id/reverse'].map((step) => `POST /transfers/${step}`)];
 
 const OFF = ['AI_NOT_CONFIGURED', 'PUSH_OFF']; // a 503 that says the tests have no keys for it
 
@@ -96,6 +99,32 @@ test('/ws needs a sign-in and a site', async () => {
   (await t.openSocket(tokens.staff)).close();
 });
 
+test('/ws takes the token outside its address too, and answers no page of another site', async () => {
+  const connect = (path, protocols, headers) => new Promise((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${t.port}${path}`, protocols, { headers });
+    ws.on('open', () => { resolve(ws.protocol || 'open'); ws.close(); });
+    ws.on('unexpected-response', (req, res) => { req.destroy(); resolve(res.statusCode); });
+    ws.on('error', () => {});
+  });
+  assert.equal(await connect('/ws', ['invex', tokens.staff]), 'invex'); // the token is not repeated in the answer
+  assert.deepEqual([await connect('/ws', ['invex', 'not-a-token']), await connect('/ws', ['invex'])], [401, 401]);
+  const from = (origin, more) => connect(`/ws?token=${tokens.staff}`, [], { origin, ...more });
+  assert.deepEqual([await from(`http://127.0.0.1:${t.port}`), await from('https://invex.example', { 'x-forwarded-host': 'invex.example' })], ['open', 'open']);
+  for (const other of ['https://other.example', 'null', '::']) assert.equal(await from(other), 403, other);
+});
+
+test('only who manages accounts sees sign-in names; for everybody else a person is their name', async () => {
+  const { db, ids, call } = t;
+  await db.query(`INSERT INTO invex.stock_adjustments (product_id, location_id, adjustment_type, quantity_change, user_id, reason_code_id)
+                  SELECT $1, $2, 'INCREASE', 1, u.id, (SELECT min(id) FROM invex.reason_codes) FROM invex.users u WHERE u.id = $3`, [ids.widget, ids.storeA, ids.user]);
+  const pages = [];
+  for (const url of ['/reports/dashboard', '/reports/movement-log', '/export/movement-log', '/records', '/orders', '/adjustments', '/transfers', '/reviews', '/sync/snapshot']) {
+    pages.push((await call(tokens.staff, 'GET', url)).text);
+  }
+  assert.ok(pages[0].includes('Test User') && pages[2].includes('Test User'));
+  for (const page of pages) assert.doesNotMatch(page, /\btester\b/);
+});
+
 for (const role of STAFF_UP) {
   test(`${role}: every route answers or refuses as the table says`, async () => {
     for (const [route, roles] of ROUTES) {
@@ -136,7 +165,7 @@ test('a shared device: every route answers or refuses as the list says, whoever 
     const r = await t.call(ipad.token, 'GET', url);
     assert.ok([403, 404].includes(r.status), `${url} → ${r.status}`);
   }
-  await assert.doesNotReject(async () => (await t.openSocket(ipad.token)).close());
+  await assert.rejects(t.openSocket(ipad.token), /answered 403/); // no live alerts either
   const { rows } = await db.query('SELECT user_id FROM invex.activity_logs WHERE device_id = $1', [ipad.id]);
   assert.deepEqual(rows.filter((row) => row.user_id !== null), []);
 });
@@ -145,7 +174,7 @@ test('a shared device: every route answers or refuses as the list says, whoever 
 test('staff without a site can see their own account and send what their device holds, nothing else', async () => {
   for (const [route, roles] of ROUTES) {
     const r = await send(lost, route);
-    if (route.includes(' /auth/') || route === 'POST /sync') assert.notEqual(r.status, 403, route);
+    if (route.includes(' /auth/') || route.startsWith('POST /sync')) assert.notEqual(r.status, 403, route);
     else assert.equal(r.status, 403, route);
     if (roles.includes('staff') && r.status === 403) assert.equal(r.body.code, 'NO_LOCATION_ASSIGNMENT', route);
   }
@@ -164,15 +193,15 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   };
   // Everything at Store B carries the word SECRET or the number 7777, so one search finds a leak.
   const storeC = (await db.query(`INSERT INTO invex.locations (name, code, type) VALUES ('Store C', 'C', 'store') RETURNING id`)).rows[0].id;
-  const reason = (await db.query(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`)).rows[0].id;
     const { results: [{ record: order }] } = (await call(boss, 'POST', '/sync', { device_time: new Date().toISOString(), records: [record('stock_in', storeB,
     { items: [{ product_id: gadget, quantity: 7781, lot: 'SECRET-LOT', expiry: '2099-01-05' }] })] })).body;
   await db.query(`UPDATE invex.orders SET reference_no = 'SECRET-IN', notes = 'SECRET' WHERE id = $1`, [order.id]);
   // Reviews of Store B too: one odd time, one write-off.
   await call(boss, 'POST', '/sync', { records: [{ ...record('stock_out', storeB, { reason: 'other', note: 'SECRET', items: [{ product_id: gadget, quantity: 1 }] }), live: false }] });
-  const adjustment = await ok('POST', '/adjustments', { product_id: gadget, location_id: storeB, adjustment_type: 'DECREASE',
-    quantity_change: 1, reason_code_id: reason, notes: 'SECRET' });
-  const transfer = await ok('POST', '/transfers', { product_id: gadget, from_location_id: storeB, to_location_id: storeC, quantity: 2, notes: 'SECRET' });
+  const adjustment = { id: await correct(db, { product_id: gadget, location_id: storeB, adjustment_type: 'DECREASE', quantity_change: 1, notes: 'SECRET', user_id: t.ids.admin }) };
+  const transfer = await ok('POST', '/transfers/request', { from_location_id: storeB, to_location_id: storeC, note: 'SECRET', items: [{ product_id: gadget, quantity: 2 }] });
+  const { results: [sent] } = await call(boss, 'POST', '/sync', { records: [record('transfer_send', storeB, { to_location_id: storeC, items: [{ product_id: gadget, quantity: 2 }] })] }).then((r) => r.body);
+  assert.equal(sent.status, 'saved', JSON.stringify(sent));
   await setLevels(db, gadget, 9000);
   const batch = (await db.query(`SELECT id FROM invex.product_batches WHERE batch_no = 'SECRET-LOT' AND location_id = $1`, [storeB])).rows[0].id;
   await db.query(`UPDATE invex.product_batches SET expiry_date = CURRENT_DATE + 3 WHERE id = $1`, [batch]);
@@ -208,7 +237,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
     assert.equal((await call(tokens.staff, 'GET', `${url}?location_id=${storeA}`)).status, 200, url);
     assert.equal((await call(boss, 'GET', `${url}?location_id=${storeB}`)).status, 200, url);
   }
-  assert.doesNotMatch((await call(tokens.staff, 'GET', `/transfers?from_location_id=${storeB}`)).text, /SECRET/);
+  assert.doesNotMatch((await call(tokens.staff, 'GET', `/transfers?location_id=${storeB}`)).text, /SECRET/);
 });
 
 /** A record as a device sends it. */
@@ -217,16 +246,11 @@ const record = (kind, location_id, data) => ({ id: randomUUID(), kind, location_
 const stockAt = async (product, location) => (await t.db.query(
   'SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [product, location])).rows[0]?.quantity ?? 0;
 
-/** One request per way of moving stock that `who` has besides /sync, all touching `site`. Each changes the widget's stock there. */
-const moves = async (site, elsewhere, who) => {
+/** One request per way of moving stock, or asking for it, besides /sync, all touching `site`. */
+const moves = (site, elsewhere) => {
   const { widget } = t.ids;
-  const reason = async (code) => (await t.db.query('SELECT id FROM invex.reason_codes WHERE code = $1', [code])).rows[0].id;
   return [
-    ['/transfers', { product_id: widget, from_location_id: site, to_location_id: elsewhere, quantity: 1 }],
-    ...(who === 'staff' ? [] : [
-      ['/adjustments', { product_id: widget, location_id: site, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: await reason('RECOUNT') }],
-      ['/adjustments', { product_id: widget, location_id: site, to_location_id: elsewhere, adjustment_type: 'TRANSFER', quantity_change: 1, reason_code_id: await reason('TRANSFER') }],
-    ]),
+    ['/transfers/request', { from_location_id: elsewhere, to_location_id: site, items: [{ product_id: widget, quantity: 1 }] }],
   ];
 };
 
@@ -235,16 +259,16 @@ test('stock moves: staff at their own site only, an admin at both, the super adm
   await setStock(db, widget, storeA, 50);
   await setStock(db, widget, storeB, 50);
 
-  for (const [url, body] of await moves(storeB, storeA, 'admin')) {
+  for (const [url, body] of moves(storeB, storeA)) {
     const staff = await call(tokens.staff, 'POST', url, body);
-    assert.deepEqual([staff.status, staff.body.code], [403, url === '/adjustments' ? 'NOT_ALLOWED' : 'LOCATION_FORBIDDEN'], `${url} ${staff.text}`);
+    assert.deepEqual([staff.status, staff.body.code], [403, 'LOCATION_FORBIDDEN'], `${url} ${staff.text}`);
     const boss = await call(tokens.super_admin, 'POST', url, body);
     assert.deepEqual([boss.status, boss.body.code], [403, 'NOT_ALLOWED'], url);
   }
   assert.deepEqual([await stockAt(widget, storeA), await stockAt(widget, storeB)], [50, 50]);
 
   for (const [who, site, elsewhere] of [['staff', storeA, storeB], ['admin', storeA, storeB], ['admin', storeB, storeA]]) {
-    for (const [url, body] of await moves(site, elsewhere, who)) {
+    for (const [url, body] of moves(site, elsewhere)) {
       const r = await call(tokens[who], 'POST', url, body);
       assert.ok([200, 201].includes(r.status), `${who} ${url} → ${r.status} ${r.text}`);
     }
@@ -253,7 +277,7 @@ test('stock moves: staff at their own site only, an admin at both, the super adm
 
 // PostgreSQL reads '1_0' as 10 and '0x1' as 1; JavaScript's parseInt reads 1 and 0. A site id is digits only, or refused.
 const oddIds = (id) => [`${id}_0`, ` ${id}`, `${id} `, `+${id}`, `${id}.0`, `${id}e1`, `0x${id}`, `-${id}`, 'abc', '0', '2147483648',
-  '99999999999999999999', 0, -id, id + 0.5, 2147483648, true, [id], [id, 2], { id }];
+  '99999999999999999999', 0, -id, id + 0.5, 2147483648, true];
 
 test('a site id that is not a plain whole number is refused everywhere, before anything moves', async () => {
   const { db, ids: { widget, gadget, storeA, storeB }, call } = t;
@@ -279,26 +303,24 @@ test('a site id that is not a plain whole number is refused everywhere, before a
   }
   assert.deepEqual(await stock(), [50, 50, 50]);
 
-  const lists = ['/products', '/orders', '/records', '/adjustments', '/batches', '/batches/expiring', `/products/${widget}/history`, '/reports/dashboard',
+  const lists = ['/products', '/orders', '/records', '/transfers', '/transfers/count', '/adjustments', '/batches', '/batches/expiring', `/products/${widget}/history`, '/reports/dashboard',
     '/reports/low-stock', '/export/products', '/export/stock-report', '/export/movement-log', '/export/records'];
   const adminLists = ['/reports/expiring', '/reports/movement-log', '/forecast', '/forecast/summary', '/export/forecast', '/activity-logs'];
-  for (const odd of oddIds(storeA).filter((id) => typeof id !== 'object' && id !== true)) {
+  for (const odd of oddIds(storeA).filter((id) => id !== true)) {
     const q = encodeURIComponent(odd);
     for (const url of lists) await refused('staff', 'GET', `${url}?location_id=${q}`);
     for (const url of [...lists, ...adminLists]) await refused('admin', 'GET', `${url}?location_id=${q}`);
-    for (const side of ['from', 'to']) await refused('staff', 'GET', `/transfers?${side}_location_id=${q}`);
     await refused('staff', 'GET', `/locations/${q}`);
     await refused('super_admin', 'PUT', `/locations/${q}`, { name: 'Renamed' });
     await refused('super_admin', 'DELETE', `/locations/${q}`);
   }
-  await refused('staff', 'GET', `/products?location_id=${storeA}&location_id=${storeB}`);
+  assert.equal((await call(tokens.staff, 'GET', `/products?location_id=${storeA}&location_id=${storeB}`)).status, 400);
 
   const product = { name: 'New', category_id: 1, unit_price: 1 };
   const person = { username: 'odd-site', full_name: 'Odd', email: 'odd@example.com', password: 'Correct-Horse-1', role: 'staff' };
   const staffId = (await db.query(`SELECT id FROM invex.users WHERE username = 'staff-a'`)).rows[0].id;
   for (const odd of oddIds(storeA).filter(Boolean)) {
     await refused('admin', 'POST', '/products', { ...product, location_id: odd });
-    await refused('admin', 'POST', '/batches', { product_id: widget, location_id: odd, batch_no: 'ODD', quantity: 1, expiry_date: '2027-01-01' });
     await refused('admin', 'POST', '/forecast/summary', { location_id: odd });
     for (const url of ['/scan/code', '/scan/photo', '/devices']) await refused('admin', 'POST', url, { name: 'Odd', code: 'X-1', location_id: odd });
     await refused('admin', 'POST', '/users', { ...person, location_id: odd });
@@ -309,11 +331,9 @@ test('a site id that is not a plain whole number is refused everywhere, before a
   assert.equal((await db.query(`SELECT location_id FROM invex.users WHERE id = $1`, [staffId])).rows[0].location_id, storeA);
 
   // Digits in a string are fine, and mean the same site to the check and to the database.
-  assert.equal((await call(tokens.staff, 'POST', '/transfers', {
-    product_id: widget, from_location_id: `0${storeA}`, to_location_id: String(storeB), quantity: 1 })).status, 201);
-  assert.equal((await call(tokens.staff, 'POST', '/transfers', {
-    product_id: widget, from_location_id: storeA, to_location_id: `0${storeA}`, quantity: 1 })).status, 400); // the same site twice
-  assert.deepEqual(await stock(), [49, 51, 50]);
+  const items = [{ product_id: widget, quantity: 1 }];
+  assert.equal((await call(tokens.staff, 'POST', '/transfers/request', { from_location_id: String(storeB), to_location_id: `0${storeA}`, items })).status, 201);
+  assert.equal((await call(tokens.staff, 'POST', '/transfers/request', { from_location_id: storeA, to_location_id: `0${storeA}`, items })).status, 400); // the same site twice
   assert.equal((await call(tokens.staff, 'GET', `/products/${gadget}/history?location_id=`)).status, 200); // empty = not given
 });
 

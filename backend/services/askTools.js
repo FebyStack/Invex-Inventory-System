@@ -14,20 +14,21 @@ const col = (key, label) => ({ key, label });
 const PAGES = [
   ['dashboard', 'Dashboard', '/dashboard'], ['products', 'Products', '/products'],
   ['categories', 'Categories', '/categories'], ['suppliers', 'Suppliers', '/suppliers'],
-  ['locations', 'Sites', '/locations', 'sites.all'], ['batches', 'Batches', '/batches'],
-  ['orders', 'Records', '/records'], ['adjustments', 'Adjustments', '/adjustments'],
+  ['locations', 'Sites', '/locations', 'sites.all'], ['batches', 'Lots', '/batches'],
+  ['counts', 'Counts', '/counts'],
+  ['orders', 'Records', '/records'],
   ['reports', 'Reports', '/reports', 'analytics.view'], ['import-export', 'Import / Export', '/import-export'],
   ['stock-history', 'Stock History', '/stock-history'], ['profile', 'Profile', '/profile'],
   ['forecast', 'Forecast', '/forecast', 'analytics.view'], ['users', 'Staff', '/users', 'users.staff'],
   // Activity and the audit trail are two tabs of one Logs page; the old keys stay so saved questions keep working.
   ['logs', 'Logs', '/logs', 'logs.view'], ['activity-log', 'Activity Log', '/logs', 'logs.view'],
   ['audit-logs', 'Audit Logs', '/logs?tab=audit', 'logs.view'],
-  ['reason-codes', 'Reason Codes', '/reason-codes', 'settings.manage'],
 ].map(([key, label, route, needs = 'records.view']) => ({ key, label, route, needs }));
 
 const stockColumns = [col('product_name', 'Product'), col('sku', 'Code'), col('location_name', 'Site')];
 
-const tool = (t) => ({ private: false, needsProduct: false, migration: null, needs: 'records.view', ...t });
+// `stock`: the columns that say how much there is; empty of what somebody has to count first.
+const tool = (t) => ({ private: false, needsProduct: false, migration: null, needs: 'records.view', stock: [], ...t });
 
 // The Forecast page's horizons. An integer parameter with an enum snaps any other number to the nearest value.
 const HORIZONS = [7, 14, 30, 60, 90];
@@ -39,7 +40,8 @@ const TOOLS = [
     description: 'How much stock of one product is on hand, and its low level. Use it for every question about how many of one product are left or whether it is still in stock. English: how many ... left, do we still have, is there any ... left. Tagalog: ilan pa, ilan na lang, meron pa ba, may natitira pa ba. Not for when it will run out or how long it will last (run_out). Bisaya: pila pa ang nabilin, pila nalang, naa pa ba, naa pay stock.',
     parameters: { product: str('Product name or code.'), location },
     required: ['product'], needsProduct: true,
-    columns: [...stockColumns, col('on_hand', 'On hand'), col('low_level', 'Low level')],
+    columns: [...stockColumns, col('on_hand', 'On hand'), col('expired', 'Expired'), col('low_level', 'Low level')],
+    stock: ['on_hand', 'expired'],
     link: ({ product }) => `/products${product ? `?focus=${product.id}` : ''}`,
     run: ({ product, locationId }) => askModel.stockOfProduct(product.id, locationId),
   }),
@@ -47,7 +49,8 @@ const TOOLS = [
     name: 'low_stock', label: 'Low stock',
     description: 'Products at or below their low level now. Not for when stock will run out, how long it will last or how much to reorder (run_out answers those). Bisaya: hapit na mahurot, kulang og stock, unsay kinahanglan i-order.',
     parameters: { location },
-    columns: [...stockColumns, col('current_stock', 'On hand'), col('low_level', 'Low level')],
+    columns: [...stockColumns, col('current_stock', 'Usable'), col('low_level', 'Low level')],
+    stock: ['current_stock'],
     link: () => '/reports#low-stock',
     run: ({ locationId }) => reportModel.getLowStock({ location_id: locationId }),
   }),
@@ -60,6 +63,7 @@ const TOOLS = [
       location,
     },
     columns: [...stockColumns.slice(0, 2), col('batch_no', 'Batch'), stockColumns[2], col('quantity', 'Quantity'), col('expiry_date', 'Expiry date'), col('days_until_expiry', 'Days left')],
+    stock: ['quantity'],
     link: () => '/batches',
     run: ({ args, locationId }) => askModel.expiringBatches({ days: args.days, locationId, status: args.status }),
   }),
@@ -70,7 +74,7 @@ const TOOLS = [
     required: ['product'], needsProduct: true,
     columns: [col('movement_date', 'Date'), ...stockColumns, col('quantity_change', 'Change'), col('source_type', 'Type')],
     link: ({ product }) => `/stock-history?product_id=${product.id}`,
-    run: ({ args, product, locationId }) => askModel.productMovements({ productId: product.id, days: args.days, from: args.from, to: args.to, locationId }),
+    run: ({ args, product, locationId, hide }) => askModel.productMovements({ productId: product.id, days: args.days, from: args.from, to: args.to, locationId, hide }),
   }),
   tool({
     name: 'orders', label: 'Orders',
@@ -78,14 +82,15 @@ const TOOLS = [
     parameters: { type: { type: 'string', enum: ['IN', 'OUT', 'TRANSFER'] }, days: int('Look-back in days.', 1, 365, 30), location },
     columns: [col('order_date', 'Date'), col('order_type', 'Type'), col('reference_no', 'Reference'), col('source_location_name', 'From'), col('destination_location_name', 'To'), col('item_count', 'Items'), col('total_quantity', 'Total quantity')],
     link: () => '/records',
-    run: ({ args, locationId }) => askModel.orders({ type: args.type, days: args.days, from: args.from, to: args.to, locationId }),
+    run: ({ args, locationId, hide }) => askModel.orders({ type: args.type, days: args.days, from: args.from, to: args.to, locationId, hide }),
   }),
   tool({
     name: 'top_movers', label: 'Fast or slow movers',
     description: 'Products that sell out fastest or slowest. Bisaya: kusog mahalin, hinay mahalin, dili mahalin.',
     parameters: { direction: { type: 'string', enum: ['fast', 'slow'] }, days: int('Look-back in days.', 7, 365, 30), location, limit: int('How many rows.', 1, 20, 10) },
     required: ['direction'], migration: '011_ask.sql',
-    columns: [...stockColumns, col('units_out', 'Units out'), col('on_hand', 'On hand')],
+    columns: [...stockColumns, col('units_out', 'Units out'), col('on_hand', 'Can be used')],
+    stock: ['units_out', 'on_hand'], // what went out can be all there was
     link: () => '/reports#movement-log',
     run: ({ args, locationId }) => askModel.topMovers({ direction: args.direction, days: args.days, locationId, limit: args.limit }),
   }),
@@ -98,8 +103,9 @@ const TOOLS = [
       horizon: { ...int('Days the suggested reorder should cover.', 7, 90, 30), enum: HORIZONS },
     },
     migration: '010_forecast.sql',
-    columns: [...stockColumns, col('on_hand', 'On hand'), col('avg_daily_usage', 'Used per day'), col('days_left', 'Days left'),
+    columns: [...stockColumns, col('on_hand', 'On hand'), col('expired', 'Expired'), col('avg_daily_usage', 'Used per day'), col('days_left', 'Days left'),
       col('runs_out_on', 'Runs out on'), col('suggested_reorder', 'Suggested reorder')],
+    stock: ['on_hand', 'expired', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder'],
     link: () => '/forecast',
     // One product: its every location. Otherwise only what runs out within the horizon (a reorder is suggested).
     run: async ({ args, product, locationId }) => {
@@ -134,7 +140,7 @@ const TOOLS = [
   // Layers 3 and 4 run no fixed query: askService sends them to askSql (an AI-written SELECT over the ask views) and askHelp.
   tool({
     name: 'query_data', label: 'Custom query',
-    description: 'ONLY when none of the other tools can answer; never for the stock of one product, low stock, expiry, orders, movements or fast/slow sellers. Other questions about the inventory data: totals, counts, lists, comparisons, categories, products, batches, adjustments, order lines. Bisaya: pila tanan, ilista ang, itandi.',
+    description: 'ONLY when none of the other tools can answer; never for the stock of one product, low stock, expiry, orders, movements or fast/slow sellers. Other questions about the inventory data: totals, counts, lists, comparisons, categories, products, batches, corrections, order lines. Bisaya: pila tanan, ilista ang, itandi.',
     parameters: {}, columns: [],
   }),
   tool({

@@ -1,5 +1,6 @@
 const { query } = require('../src/config/db');
-const { nameOf } = require('../src/utils/actionNames');
+const { nameOf, TABLES } = require('../src/utils/actionNames');
+const { can } = require('../src/utils/capabilities');
 
 const ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
 const INT_MAX = 2147483647;
@@ -38,7 +39,7 @@ function parseFilters(q) {
 /**
  * GET /api/audit-logs
  * Retrieves immutable audit records with filtering, pagination, and JSON state diffs.
- * Super admin only.
+ * Admins and the super admin. What changed in an account is only for those who may manage that account.
  */
 exports.getAuditLogs = async (req, res, next) => {
   try {
@@ -49,6 +50,10 @@ exports.getAuditLogs = async (req, res, next) => {
     // Build dynamic query
     const conditions = [];
     const values = [];
+    if (!can(req.user.role, 'users.admins')) {
+      values.push(req.user.id);
+      conditions.push(`(table_name <> 'users' OR record_id = $1 OR EXISTS (SELECT 1 FROM invex.users x WHERE x.id = record_id AND x.role = 'staff'))`);
+    }
 
     if (table_name) {
       values.push(table_name);
@@ -112,7 +117,8 @@ exports.getAuditLogs = async (req, res, next) => {
       count: totalCount,
       limit: parsedLimit,
       offset: parsedOffset,
-      data: dataResult.rows.map((row) => ({ ...row, action_label: nameOf(row.action) })),
+      table_labels: TABLES,
+      data: dataResult.rows.map((row) => ({ ...row, action_label: nameOf(row.action), table_label: TABLES[row.table_name] ?? row.table_name })),
     });
   } catch (err) {
     if (err.code === '42P01') {

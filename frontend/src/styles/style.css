@@ -167,6 +167,8 @@ h2 { font-size: 16px; }
 h3 { font-size: 14px; }
 
 a { text-decoration: none; color: var(--fg-1); transition: color var(--transition-speed); }
+.link { display: inline-block; text-decoration: underline; text-underline-offset: 2px; } /* a link in a sentence */
+@media (pointer: coarse) { .link { padding-block: 15px; margin-block: -15px; } }
 
 input, button, select, textarea { font-family: inherit; color: inherit; }
 input:focus, textarea:focus, select:focus { outline: none; }
@@ -1028,14 +1030,13 @@ img, svg, video, canvas { max-width: 100%; height: auto; }
   .stack-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .table-container:has(> .stack-table) { border: 0; overflow: visible; }
   .stack-table tr { display: block; border: 1px solid var(--border); border-radius: 8px; padding: 6px 14px; margin-bottom: 10px; background: var(--surface); }
-  .stack-table td { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 7px 0 !important; border: 0 !important; text-align: right !important; min-height: 32px; }
+  .stack-table td { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 7px 0 !important; border: 0 !important; text-align: right !important; min-height: 32px; overflow-wrap: anywhere; }
   .stack-table td + td { border-top: 1px solid var(--border) !important; }
   .stack-table td[data-label]::before { content: attr(data-label); font-size: 11px; font-family: 'IBM Plex Mono', ui-monospace, monospace; letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-3); text-align: left; flex-shrink: 0; margin-right: auto; padding-right: 8px; font-weight: 400; }
   .stack-table .action-btn { width: 40px; height: 40px; }
   /* The first cell is the card's title: full width, no label. */
   .stack-table td:first-child { justify-content: flex-start; text-align: left !important; }
   .stack-table td:first-child::before { content: none; }
-  .stack-table td > .name + .sub { white-space: nowrap; }
   .stack-table .col-wide { display: none; }
 }
 
@@ -1053,6 +1054,11 @@ img, svg, video, canvas { max-width: 100%; height: auto; }
   content: ''; flex: 0 0 auto; width: 13px; height: 13px; margin-top: 2px; background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7.5v5.5M12 16.5h.01'/%3E%3C/svg%3E") center / contain no-repeat;
 }
+
+/* The open list of a search field goes below its message, not over it. */
+.form-group:has(> .field-error):has(.combobox-panel, .item-search-list) { display: flex; flex-direction: column; }
+.form-group:has(> .field-error) .combobox { display: contents; }
+.form-group:has(> .field-error) :is(.combobox-panel, .item-search-list) { position: static; order: 1; margin-top: 6px; }
 
 /* Fingers (phones, iPads): every control is at least 44px. min-* wins over the fixed sizes set elsewhere. */
 @media (pointer: coarse) {

@@ -329,6 +329,10 @@ body.light .list-table th { background: #ECEEF2; }
 }
 .list-empty .title { font-size: 14px; font-weight: 500; color: var(--fg-2); margin-bottom: 4px; }
 
+/* The status of a lot with its button, under it where there is no room beside it */
+.lot-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+@media (max-width: 767px) { .lot-status { justify-content: flex-end; } }
+
 /* ── Action buttons in row ──────────── */
 .row-actions {
   display: inline-flex;

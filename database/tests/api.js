@@ -1,5 +1,6 @@
 // Runs the real app on the throwaway test database, for tests that go through HTTP.
 // Require it before anything from backend/: it sets the database the backend connects to.
+const { inflateSync } = require('node:zlib');
 const WebSocket = require('ws');
 const { DB, rebuild, seed, connect } = require('./setup');
 
@@ -17,7 +18,7 @@ if (pool.options.host !== DB.host || pool.options.database !== DB.database) {
   throw new Error(`Backend pool points at ${pool.options.host}/${pool.options.database}, not the test database.`);
 }
 
-/** Rebuilds and seeds the database and starts the app: { db, ids, call, raw, page, openSocket, stop }. */
+/** Rebuilds and seeds the database and starts the app: { db, ids, port, call, raw, page, openSocket, during, stop }. */
 async function start() {
   rebuild();
   const db = await connect();
@@ -53,6 +54,21 @@ async function start() {
     ws.on('unexpected-response', (req, res) => { req.destroy(); reject(new Error(`/ws answered ${res.statusCode}`)); });
     ws.on('error', reject);
   });
+  /**
+   * The answer to `request()`, sent while somebody else's change (`sql`) is made but not saved yet. It is saved as soon as
+   * the request waits for it, or after half a second when it does not.
+   */
+  const during = async (sql, params, request) => {
+    await db.query('BEGIN');
+    await db.query(sql, params);
+    const answer = request();
+    for (let i = 0; i < 25; i += 1) {
+      await new Promise((done) => { setTimeout(done, 20); });
+      if ((await db.query('SELECT 1 FROM pg_locks WHERE NOT granted AND transactionid = pg_current_xact_id()::xid')).rowCount) break;
+    }
+    await db.query('COMMIT');
+    return answer;
+  };
   const stop = async () => {
     sockets.forEach((ws) => ws.terminate());
     server.closeAllConnections();
@@ -60,7 +76,7 @@ async function start() {
     await db.end();
     await pool.end();
   };
-  return { db, ids, call, raw, page, openSocket, stop };
+  return { db, ids, port, call, raw, page, openSocket, during, stop };
 }
 
 const mountOf = ({ regexp }) => (regexp.fast_slash ? '' : regexp.source.replace('\\/?(?=\\/|$)', '').slice(1).replaceAll('\\/', '/'));
@@ -71,4 +87,9 @@ const routes = (stack = app._router.stack, prefix = '') => stack.flatMap((layer)
   return layer.handle.stack ? routes(layer.handle.stack, prefix + mountOf(layer)) : [];
 });
 
-module.exports = { start, routes };
+/** What is written in a PDF, as far as numbers go. */
+const pdfText = (bytes) => bytes.toString('latin1').split(/\nstream\r?\n/).slice(1).map((part) => {
+  try { return inflateSync(Buffer.from(part.split('\nendstream')[0], 'latin1')).toString('latin1'); } catch { return ''; }
+}).join('\n');
+
+module.exports = { start, routes, pdfText };

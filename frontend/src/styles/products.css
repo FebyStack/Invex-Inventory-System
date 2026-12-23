@@ -1,4 +1,4 @@
-/* .form-grid and .combobox* are also defined in locations.css / adjustments.css: scope them to this page. */
+/* .form-grid is also defined in locations.css: scope it to this page. */
 .products-page .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
@@ -82,7 +82,7 @@ a.name:hover, a.product-name:hover { text-decoration: underline; }
 .reading:not(:empty) { margin-bottom: 16px; padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); }
 .from-photo .form-control { border-color: var(--warning); }
 .field-hint.read { color: var(--warning); }
-.product-fields .check-row { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0 0; font-size: 14px; color: var(--fg-1); text-transform: none; letter-spacing: 0; cursor: pointer; }
+.product-fields .check-row, .review-notes .check-row { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0 0; font-size: 14px; color: var(--fg-1); text-transform: none; letter-spacing: 0; cursor: pointer; }
 .check-row input { width: 22px; height: 22px; flex-shrink: 0; accent-color: var(--accent-cool); }
 .barcodes { margin-bottom: 16px; padding: 16px 0; border-block: 1px solid var(--border) !important; }
 .barcodes legend { float: left; width: 100%; margin-bottom: 8px; font-size: 15px; font-weight: 600; color: var(--fg-1); }
@@ -92,6 +92,8 @@ a.name:hover, a.product-name:hover { text-decoration: underline; }
 .barcode-list .form-control { width: 110px; }
 .barcode-list li > p { grid-column: 1 / -1; margin: 0; }
 .field-error a, .done-bar [role="alert"] a { display: block; padding-block: 14px; color: inherit; text-decoration: underline; }
+.barcode-list .both-have { grid-column: 1 / -1; justify-self: start; white-space: normal; }
+.also-on a { display: inline-block; padding-block: 14px; color: inherit; text-decoration: underline; }
 .barcodes > .btn { width: 100%; height: 48px; margin: 12px 0 16px; }
 .barcode-typed { margin: 0; }
 .barcode-typed > div { display: flex; gap: 8px; }
@@ -111,9 +113,22 @@ a.name:hover, a.product-name:hover { text-decoration: underline; }
 .product-fields .done-bar [role="alert"] { min-width: 0; overflow-wrap: anywhere; }
 .product-fields .done-bar .btn { margin-left: auto; flex-shrink: 0; }
 .product-page h2 { margin: 20px 0 4px; font-size: 15px; }
+.product-labels { font-size: 14px; color: var(--fg-2); }
+.product-labels .btn { min-height: 44px; }
+.label-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.label-list { list-style: none; }
+.label-list li { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 12px; min-height: 60px; padding: 8px 0; border-top: 1px solid var(--border); }
+.label-list li > div { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.label-list .mono { font-size: 13px; color: var(--fg-1); }
+.label-list .sub { font-size: 12px; color: var(--fg-3); }
 .facts > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
 .facts dt { color: var(--fg-3); }
 .facts dd { color: var(--fg-1); overflow-wrap: anywhere; white-space: pre-wrap; }
+.levels { padding: 16px 0 8px; border-top: 1px solid var(--border) !important; }
+.levels legend { float: left; width: 100%; font-size: 15px; font-weight: 600; color: var(--fg-1); }
+.levels > .field-hint { clear: both; margin: 0 0 12px; }
+.levels > div { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.levels > div > b { grid-column: 1 / -1; margin-bottom: 6px; font-size: 14px; font-weight: 500; color: var(--fg-1); }
 @media (min-width: 768px) {
   .product-form:not(.capturing), .product-page { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; }
   .product-form:not(.capturing) .photo-pair, .product-page .photo-pair { position: sticky; top: 16px; grid-template-columns: 1fr; }

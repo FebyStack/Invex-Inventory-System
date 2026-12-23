@@ -17,5 +17,6 @@ router.get('/expiring', requireCan('analytics.view'), reportController.getExpiri
 router.get('/stock-summary', requireCan('analytics.view'), reportController.getStockSummary);
 router.get('/movement-log', requireCan('analytics.view'), reportController.getMovementLog);
 router.get('/site-comparison', requireCan('analytics.view'), asyncHandler(reportController.getSiteComparison));
+router.get('/write-offs', requireCan('analytics.view'), reportController.getWriteOffs);
 
 module.exports = router;

@@ -1,7 +1,7 @@
 # Invex
 
 Inventory for a business with several sites: products with photos and barcodes, stock per site, batches with expiry dates,
-stock in and stock out (also without a connection), transfers, stock corrections, alerts, reports, a stock forecast, and **Ask Invex**,
+stock in and stock out (also without a connection), transfers that are sent and counted, stock corrections, alerts, reports, a stock forecast, and **Ask Invex**,
 a question box that answers from the data.
 
 Built for an Advanced Database course, so a lot of the work lives in PostgreSQL: stored procedures, triggers,
@@ -38,8 +38,9 @@ pnpm dev                                 # http://localhost:5173, proxies /api t
 Or build it once (`cd frontend && pnpm build`) and the backend serves it on port 3000.
 
 Never commit a `.env` file. `backend/.env.example` explains every setting. `JWT_SECRET` (32 characters or more) is
-always required. `TRUST_PROXY` is the number of proxies in front of the server: 1 unless set, 0 when nothing sits in
-front of it. `CORS_ORIGIN` stays empty unless another website may call the API.
+always required. `TRUST_PROXY` must be exactly the number of proxies in front of the server: 1 unless set, 0 when nothing sits in
+front of it. Too high, and anyone can make up the address they come from, so the limit on wrong passwords stops nobody. Too
+low, and everybody seems to come from one address, so one person's wrong passwords lock out all. `CORS_ORIGIN` stays empty unless another website may call the API.
 
 ### First set-up
 
@@ -54,6 +55,16 @@ node scripts/setup-clinic.js --yes               # does it; asks for the passwor
 It is safe to run again: it updates names and the opening hours in the file, and never makes a second super admin. The super admin then adds the admins,
 and admins add the staff, on the Accounts page (admins see it as Staff).
 
+**A lost password.** Staff ask an admin, admins ask the super admin: a new password is set on the Accounts page. When the super
+admin loses theirs, whoever runs the server gives them a new one there. It cannot be done from the app or over the web:
+
+```bash
+node scripts/setup-clinic.js --new-password        # shows the database and the super admin, changes nothing
+node scripts/setup-clinic.js --new-password --yes  # asks for the new password twice, without showing it
+```
+
+The super admin is then signed out everywhere and signs in with the new password. The activity log shows that it was done.
+
 ### Hourly restock messages and push
 
 From opening to closing time of a site, every full hour in Manila, its people and the admins hear how many items are to order:
@@ -64,7 +75,8 @@ in the bell, and on their phone when they turned that on. The clinic's server ne
   `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT=mailto:` with an address of whoever runs the server. A new pair ends every
   subscription. Without them the bell works and push is off.
 
-Push needs https and an outgoing connection to the push services of Google, Apple and Mozilla. A message never names a product.
+Push needs https and an outgoing connection to the push services of Google, Apple and Mozilla. A message never names a product or a site.
+A shared iPad gets no push.
 
 ### Backups
 
@@ -149,14 +161,18 @@ after it, in name order.
 | 021 | Products: strength, form, maker, photos (`product_photos`), barcodes (`product_barcodes`), the count of photo readings (`photo_reads`). `fn_product_label`: name and strength together. New products track expiry unless told otherwise |
 | 022 | Undo (who, when, why), shared devices (`devices`), PINs (`users.pin_hash`), which device made a record, the reviews `person` and `no_barcode` |
 | 023 | Stock levels per site (`low_level`, `fill_level`) instead of `products.reorder_level`; the restock list (`fn_restock`, `restock_orders`), opening hours, `restock_sends`, notifications read per person, `push_subscriptions`, `box_labels` |
+| 024 | What can be used (`vw_usable_stock`) behind the restock list, forecast and Ask Invex; orders stay open until all of it came (`open_restock_orders`); a product in use cannot be deleted; another date is another lot (`fn_lot_for`), also in a transfer; lots without a date yet (`fn_undated_lots`); "today" is the date in Manila; barcodes on more than one product; more kinds of review; a deleted site stays empty (`trg_site_open`); records that come late may name a deleted product; when a PIN was changed (`users.pin_changed_at`), `devices.pin_contents_since`, `sessions.handed_over`, the alert `WRONG_PINS` |
+| 025 | Transfers in steps (`transfers`, `transfer_items`, `transfer_lots`): request, send, receive. The database refuses that one person sends and receives. The one-step transfer goes: `sp_transfer_stock`, `fn_move_batches`, type `TRANSFER` in `sp_adjust_stock`. Reviews and alerts of transfers, boxes on their way |
+| 026 | Counts (`counts`, `count_tasks`, `locations.daily_counts`): the only way to correct the stock. `open_counts` and `open_shorts` say what staff may not see yet; reason code `COUNT`; a correction can be without a person (`stock_adjustments.user_id`), keeps its lots and the device |
 | 027 | The System page and backups: `security_events`, `server_errors`, `push_failures`, `backup_runs`, `users.guide_seen_at`, notifications of the type BACKUP |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
 
-**019, 020 and 023 each go live together with the code that uses them**: older code reads columns 019 and 023 remove, and calls
-the procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
-**021, 022 and 027 go first, then their code**, which reads what they add. Products from before 021 have no photos until an admin adds them.
+**019, 020, 023 and 025 each go live together with the code that uses them**: older code reads columns 019 and 023 remove, and calls
+the procedures 020 and 025 drop. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
+Uploads are no longer written to disk: empty `backend/uploads` once on a server that ran an earlier version.
+**021, 022, 024, 026 and 027 go first, then their code**, which needs them. Products from before it have no photos until an admin adds them.
 
 ### Stored procedures
 
@@ -165,12 +181,11 @@ does, so a refusal undoes everything.
 
 | Procedure | Used by |
 |---|---|
-| `sp_transfer_stock` | `POST /api/transfers` |
-| `sp_adjust_stock` | `POST /api/adjustments`, an approved write-off |
+| `sp_adjust_stock` | an approved write-off |
 | `sp_soft_delete_product` | `DELETE /api/products/:id` |
 
-Stock in and stock out are saved in JavaScript (`backend/services/records`), because each line names its lots. So are
-undoing a record and the CSV product import (`backend/src/models/stockModel.js`).
+Stock in, stock out, transfers and counts are saved in JavaScript (`backend/services/records`, `transferService.js`, `countService.js`), because each line names its lots. So are
+undoing a record (`backend/src/models/stockModel.js`) and the product import (`backend/models/importModel.js`).
 
 ### Audit trail
 
@@ -184,43 +199,79 @@ writes a row to `audit_logs` with the old and new values and who did it. The aut
   same, `250` and `250 mg` do not. `backend/src/utils/strength.js` decides, and says "not the same" when it is not sure.
 - **Photos.** A new product needs a photo of the front and the back, as JPEG: at most 1280 px and 1.5 MB, with a small copy.
   They are kept in `product_photos` only. The server takes out everything a phone adds, such as the place and the time.
-- **Barcodes.** One code belongs to one product. EAN-8, UPC, EAN-13 and ITF-14 forms of one number are the same code, and the
-  product number is taken out of a GS1 code. How many are inside a pack is asked at its first scan.
+- **Barcodes.** One code belongs to one product, until an admin says that another one has it too (`shared`): some makers use one
+  code for two strengths. A scan then asks which one it is. EAN-8, UPC, EAN-13 and ITF-14 forms of one number are the same code,
+  and the product number is taken out of a GS1 code. How many are inside a pack is asked at its first scan; an admin sees what
+  staff answered under To review and can correct it.
 - **Reading the box.** `POST /api/products/read-photos` sends the photos to Groq and answers with what is printed, for
   someone to check. It saves neither the photos nor the answer, only that a reading happened: at most `PHOTO_READS_PER_DAY`.
   When it fails or takes over 8 seconds, the form is filled in by hand.
-- The CSV import makes products without photos. A row goes to an existing product only when name and strength agree.
+- The import (CSV or Excel) makes products without photos. A row goes to an existing product when name and strength
+  agree, however they are spelled; the review says when the spelling differs.
+  Dates are `YYYY-MM-DD` or date cells; what cannot be read or looks wrong is named by row before anything is saved. At most 2,000 rows at a time.
 
 ## Records from devices
 
-Stock in and stock out are saved on the device first and sent with `POST /api/sync`, so they work without a connection.
+Stock in, stock out and the sending and receiving of a transfer are saved on the device first and sent with `POST /api/sync`, so they work without a connection.
 
 - **Once.** Every record has an id made by the device. The server keeps the first answer in `submissions` and gives it
   again when the record comes back, so sending again is always safe.
 - **Never lost.** A record the person can still change (`live`) is refused with a reason. One made earlier is saved as far
-  as the stock goes, and an admin gets a review (`stock_reviews`) of what did not match. What cannot be saved at all is
-  held, whole, in a review too.
+  as it can be, and an admin gets a review (`stock_reviews`) of what did not match. Items that cannot be saved are held in a
+  review that names them: the admin applies them later, fills in a missing expiry date, or refuses them.
 - **The server decides** who made it and at which site, from the session, and corrects the time with the device's clock.
 - **Damaged and expired** pieces stay in stock until an admin approves the write-off.
+- **On the device** (`frontend/src/lib/offline`). A record that fails alone does not hold up the others; it is tried again more
+  and more rarely. One that may have reached the server is never called undone or removed: it is undone there at the next
+  connection, and a message says how that went. When the browser deleted waiting records, a message names them to the person who made them. After 7 days
+  without a connection the app locks and keeps only what waits.
+- **iPhone and iPad.** Safari deletes what a site keeps, so there records wait only in Invex on the Home Screen
+  (`frontend/src/lib/homeScreen.ts`). In the browser saving needs a connection. When the answer to a list gets lost there, Invex
+  first finds out whether that list is saved, and says so, before it saves another one. iOS 16.4 or newer.
+- **New versions** are taken only when every file is exactly the one of the build (`frontend/vite.config.ts`), so nothing between
+  the server and the device may change them. A version that raised the number of the device database (`db.ts`) cannot be
+  rolled back: publish a corrected one.
 
 `GET /api/sync/snapshot` is all a device may keep: the products (with their barcodes) and lots of one site, no prices or suppliers. A new kind
 of record is a file in `backend/services/records` with `capability`, `validate` and `apply`, registered in its `index.js`.
 
+## Transfers
+
+A site asks for stock (optional), the other one sends it, and the first one counts what arrived.
+
+- **On the way.** Sent pieces leave the stock at once and are at neither site until somebody receives them, with their lot and date.
+  A box whose label was scanned travels as a box.
+- **Counted, not read.** People at the receiving site are never told how many were sent before they counted; no route, list, alert or
+  answer of Ask Invex says it. `database/tests/transferBlind.test.js` walks all of them. Nor does Invex tell admins by itself: they press
+  **Show the number sent** (`GET /api/transfers/:id/sent`), or look it up in Records, the movement log, the history of a product, the audit
+  log or Ask Invex.
+- **Two people.** Who sent it does not receive it, and nobody sends what they asked for. An admin may receive with a reason. The database refuses it too.
+- **Missing pieces** keep the transfer open until an admin says found, returned or lost. After 24 hours on the way both sites get a reminder every day.
+- **It does not come.** When a request is declined, or an admin stops a request or a transfer, the site that waits for it is told, in the bell and by push.
+- **Cancel** (admin): the pieces are back in stock only when the sending site says they are there. **Reverse** (admin): a received transfer
+  returns to the lots it came from, as a transfer of its own.
+- **A delivery of a product that is on its way** is asked about: receive the transfer, or a separate delivery, which an admin looks at.
+- **In the app.** Send (`/scan/send`) and Receive (`/scan/receive`) use the scanner of stock in and out and work without a connection; asking,
+  declining, cancelling and the decisions of an admin (`/transfers`) need one. The page shows only the steps the server lists in `actions`.
+
 ## Finding a product, undo and shared iPads
 
-- **Scan.** `POST /api/scan/code` finds the product of a barcode. `POST /api/scan/photo` has Groq read a photo of the box and
+- **Scan.** `POST /api/scan/code` finds the product of a barcode, or all products that have it. `POST /api/scan/photo` has Groq read a photo of the box and
   compares name and strength with the products (`backend/services/matchService.js`). It names one product only when both are
-  certainly the same; otherwise it gives up to three to pick from, or none. For a controlled product only the barcode counts.
+  certainly the same; otherwise it gives up to three to pick from, or none. For a controlled product only the barcode counts,
+  and when other products have it too, only after somebody chose (`chosen` in the record).
   Neither the photo nor what was read is kept.
 - **Undo.** `GET /api/records` lists everything that moved stock. `POST /api/records/:kind/:id/undo` puts the pieces back into
   the lots they came from, once. Staff undo their own for 5 minutes, admins anything. What has been used since cannot be
-  undone: count it instead. Transfers cannot be undone.
+  undone: count it instead. A transfer is not undone here: an admin takes it back as a whole (see Transfers).
 - **Shared iPads.** An admin turns a browser into a device of one site with `POST /api/devices`. It stays signed in until
   an admin removes it, and may call only the routes listed in `backend/middleware/authMiddleware.js`.
-- **PIN.** On a shared iPad each record names a person, with their 4-digit PIN encrypted for that record only
+- **PIN.** On a shared iPad each record names a person, with their 4-digit PIN encrypted for exactly that record
   (`backend/src/utils/pinBox.js`; the key comes from `JWT_SECRET`, so a new secret makes waiting PINs unreadable). Five
-  wrong ones lock the person for 15 minutes. A record made without a connection is saved even when its PIN is wrong; an
-  admin then sees "person not confirmed".
+  wrong ones lock the person for 15 minutes; ten within a day tell the admins in the bell. A record made without a connection is saved even when its PIN is wrong; an
+  admin then sees "person not confirmed". People with the same name are shown with their username.
+- **A list somebody left.** When nobody touched a list on a shared iPad for 10 minutes, or somebody finished a record there since,
+  Invex asks whether to go on or start again.
 
 ## Tests
 
@@ -254,11 +305,14 @@ scripts/                clinic set-up, restoring a backup, checks and evaluation
 
 | Role | Can |
 |---|---|
-| `super_admin` | Adds and disables admins and staff, manages sites and reason codes, sees every site, the reports, the logs and how the server is doing, makes a backup, undoes a record. Moves no stock. |
-| `admin` | All inventory work at every site: products, stock, undo, reports, logs. Adds and disables staff. |
-| `staff` | Day-to-day stock work and records at their own site |
+| `super_admin` | Adds and disables admins and staff, manages sites, sees every site, the reports, the logs and how the server is doing, makes a backup, undoes a record. Moves no stock. |
+| `admin` | All inventory work at every site: products, stock, counts, undo, reports, logs. Adds and disables staff. |
+| `staff` | Day-to-day stock work, counts and records at their own site |
 
 `backend/src/utils/capabilities.js` is the only place that says what a role may do.
 
 Accounts are disabled, never deleted: the person is signed out everywhere at once, and their records keep their name.
-After 5 wrong passwords in 15 minutes an account waits 15 minutes on that network; after 30, the whole network does.
+After 5 wrong passwords in 15 minutes an account waits 15 minutes on that network; after 30, the whole network does. A new
+password ends the wait of that account.
+A site can be deleted when nothing belongs to it any more: no accounts that can sign in, shared iPads, stock, open orders or
+records to review.

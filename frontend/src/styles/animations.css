@@ -254,3 +254,6 @@ body.light .toast { background: #FFFFFF; box-shadow: 0 16px 36px -16px rgba(0,0,
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 @media (max-width: 640px) { .toast-region { left: 12px; right: 12px; bottom: 12px; align-items: stretch; } .toast { max-width: none; } }
+
+/* Below 16px an iPhone zooms in on a field when it is tapped, and stays there. */
+@media (pointer: coarse) { input:not(.stepper *), select, textarea { font-size: 16px !important; } }

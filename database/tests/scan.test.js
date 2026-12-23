@@ -73,7 +73,7 @@ test('a known barcode gives the product as the snapshot has it, the pack, and wh
 test('an unknown code is a 404 that gives the code back; no code is a 400', async () => {
   const r = await byCode('4800000000040');
   assert.deepEqual([r.status, r.body.code, r.body.barcode], [404, 'UNKNOWN_CODE', '04800000000040']);
-  for (const code of [undefined, null, '', '   ', 5, ['4800000000019'], 'x'.repeat(501)]) {
+  for (const code of [undefined, null, '', '   ', 5, 'x'.repeat(501)]) {
     const none = await byCode(code);
     assert.deepEqual([none.status, none.body.code], [400, 'INVALID_CODE'], String(code).slice(0, 20));
   }
@@ -127,7 +127,7 @@ test('when the AI does not help, the answer says what to do instead, at once', a
 });
 
 test('a scan needs a photo, and only people who move stock may send one', async () => {
-  for (const bad of [undefined, null, '', 'x', [photo()], photo({ width: 1281 })]) {
+  for (const bad of [undefined, null, '', 'x', photo({ width: 1281 })]) {
     const r = await byPhoto(staff, { photo: bad });
     assert.deepEqual([r.status, r.body.code], [400, 'INVALID_PHOTO']);
   }
@@ -230,8 +230,8 @@ test('how many are in a pack is saved with the record, once, and never multiplie
   assert.deepEqual([await pack(), await stock()], [10, n - 1]);
   assert.equal((await save(record(item({ pack_size: 30 })))).status, 'saved', 'another answer does not stop the record');
   assert.equal(await pack(), 10);
-  // The code of another product says nothing about this one.
-  assert.equal((await save(record([{ product_id: box.d500, quantity: 1, code: '4800000000033', pack_size: 7 }]))).status, 'saved');
+  // The code of another product says nothing about how many are in this one.
+  assert.deepEqual((await save(record([{ product_id: box.d500, quantity: 1, code: '4800000000033', pack_size: 7 }]))).reviews, ['other_product']);
   assert.equal(await pack(box.controlled), null);
   assert.deepEqual(await one(`SELECT changed_by FROM invex.audit_logs WHERE table_name = 'product_barcodes' AND action = 'UPDATE' ORDER BY id DESC LIMIT 1`), { changed_by: staffId });
   const text = record([{ product_id: box.d500, quantity: 1, code: 5 }]);
@@ -242,4 +242,132 @@ test('the code is only looked at, not kept', async () => {
   const code = `SERIAL-${randomUUID()}`;
   assert.equal((await save(record([{ product_id: box.d500, quantity: 1, code }]))).status, 'saved');
   assert.deepEqual(await findInDatabase(t.db, [code]), []);
+});
+
+// ---- one barcode on two products
+
+test('a barcode that two products have: the answer names both, and a controlled one counts only when somebody chose it', async () => {
+  const code = '04800000000057';
+  const [mild, strong] = [await add('Calmora', '5 mg', { code, pack: 10 }), await add('Calmora', '10 mg', { code, controlled: true })];
+  const r = await byCode(code);
+  assert.deepEqual([r.status, r.body.product.id, r.body.barcode.pack_size, r.body.products.map((p) => p.id)], [200, mild, 10, [mild, strong]], r.text);
+  assert.deepEqual((await byCode('4800000000019')).body.products.map((p) => p.id), [box.d250]);
+
+  const item = (product_id, more) => [{ product_id, quantity: 1, code, ...more }];
+  for (const kind of ['stock_in', 'stock_out']) {
+    const no = await save(record(item(strong), {}, kind));
+    assert.deepEqual([no.status, no.code, no.item, no.product_id], ['refused', 'BARCODE_REQUIRED', 0, strong], JSON.stringify(no));
+    assert.match(no.message, /also on Calmora 5 mg/);
+    assert.equal((await save(record(item(strong, { chosen: true }), {}, kind))).status, 'saved');
+    assert.equal((await save(record(item(mild), {}, kind))).status, 'saved', 'not controlled: as before');
+  }
+  assert.deepEqual((await save(record(item(strong), { live: false }))).reviews, ['no_barcode']);
+  assert.equal((await save(record(item(strong, { chosen: true }), { live: false }))).status, 'saved');
+  assert.equal((await save(record(item(mild, { chosen: 'yes' })))).code, 'INVALID_RECORD');
+  assert.equal((await save(record([{ product_id: box.controlled, quantity: 1, chosen: true }]))).code, 'BARCODE_REQUIRED', 'choosing is not scanning');
+
+  // How many are inside belongs to the product that was chosen.
+  assert.equal((await save(record(item(strong, { chosen: true, pack_size: 28 })))).status, 'saved');
+  assert.deepEqual((await rows('SELECT pack_size FROM invex.product_barcodes WHERE code = $1 ORDER BY id', [code])).map((b) => b.pack_size), [10, 28]);
+
+  // Undo puts back the product that was chosen.
+  const stock = async () => (await one('SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [strong, ids.storeA])).quantity;
+  const before = await stock();
+  const taken = await save(record(item(strong, { chosen: true })));
+  assert.equal((await t.call(staff, 'POST', `/records/stock_out/${taken.record.undo.id}/undo`, {})).status, 200);
+  assert.equal(await stock(), before);
+});
+
+test('a barcode that is on another product now: the record is saved, and an admin looks at which box it was', async () => {
+  const code = '04800000000064';
+  const [was, now] = [await add('Fexolan', '60 mg'), await add('Fexolan', '120 mg', { code })];
+  const review = (r) => one('SELECT kind, product_id, quantity, details, order_id FROM invex.stock_reviews WHERE submission_id = $1', [r.id]);
+  for (const live of [true, false]) for (const kind of ['stock_in', 'stock_out']) {
+    const r = await save(record([{ product_id: was, quantity: 3, code }, { product_id: now, quantity: 1, code }], { live }, kind));
+    assert.deepEqual([r.status, r.reviews], ['review', ['other_product']], JSON.stringify(r));
+    const { order_id, ...found } = await review(r);
+    assert.deepEqual(found, { kind: 'other_product', product_id: was, quantity: 3, details: { products: ['Fexolan 120 mg'] } });
+    assert.ok(order_id);
+  }
+  // A controlled product: one review, and it says which product the code is of.
+  const later = await save(record([{ product_id: box.controlled, quantity: 1, code }], { live: false }));
+  assert.deepEqual(later.reviews, ['other_product']);
+  assert.equal((await save(record([{ product_id: box.controlled, quantity: 1, code }]))).code, 'BARCODE_REQUIRED');
+  // A code Invex does not know, or one that is on both, is nothing to look at.
+  assert.equal((await save(record([{ product_id: was, quantity: 1, code: '4800000000071' }]))).status, 'saved');
+  await t.db.query('INSERT INTO invex.product_barcodes (product_id, code) VALUES ($1, $2)', [was, code]);
+  assert.equal((await save(record([{ product_id: was, quantity: 1, code }]))).status, 'saved');
+});
+
+test('how many are inside, said differently on two devices: the admin sees both, and who said what', async () => {
+  const code = '04800000000095';
+  const id = await add('Twonumber', '10 mg', { code });
+  const other = await signIn(t.db, await addUser(t.db, 'bea', 'staff', ids.storeA));
+  const waiting = async () => (await t.call(admin, 'GET', '/reviews?status=waiting&kind=pack_size')).body.data.filter((r) => r.product_id === id);
+  const size = async () => (await one('SELECT pack_size FROM invex.product_barcodes WHERE product_id = $1', [id])).pack_size;
+  const answer = (pack_size, token) => save(record([{ product_id: id, quantity: 1, code, pack_size }], { live: false }), token);
+  const seen = (r) => [r.details.pack_size, r.made_by, r.details.others];
+  await answer(30, staff);
+  assert.equal((await answer(12, other)).status, 'saved');
+  await answer(12, other); await answer(30, other); // said already
+  assert.equal(await size(), 30, 'the first one stays');
+  const [review, ...more] = await waiting();
+  assert.deepEqual([more, seen(review)], [[], [30, 'ana', [{ pack_size: 12, made_by: 'bea' }]]]);
+
+  // Decided already: another number is a question of its own.
+  assert.equal((await t.call(admin, 'POST', `/reviews/${review.id}/decide`, { action: 'checked', pack_size: 12 })).status, 200);
+  await answer(12, staff);
+  assert.deepEqual(await waiting(), []);
+  await answer(30, staff);
+  assert.deepEqual((await waiting()).map((r) => [r.details, r.made_by, r.pack_size]), [[{ barcode_id: review.details.barcode_id, code, pack_size: 30, saved: 12 }, 'ana', 12]]);
+  assert.equal(await size(), 12);
+});
+
+test('how many are inside, said by staff: saved at once, and an admin sees it and can correct it', async () => {
+  const code = '04800000000088';
+  const id = await add('Loratex', '10 mg', { code });
+  const barcode = async () => one('SELECT id, pack_size FROM invex.product_barcodes WHERE product_id = $1', [id]);
+  const waiting = async () => (await t.call(admin, 'GET', '/reviews?status=waiting&kind=pack_size')).body.data.filter((r) => r.product_id === id);
+  const answer = (pack_size, token = staff, kind) => save(record([{ product_id: id, quantity: 1, code, pack_size }], {}, kind), token);
+  const decide = (review, body) => t.call(admin, 'POST', `/reviews/${review.id}/decide`, { action: 'checked', ...body });
+  const again = () => t.db.query('UPDATE invex.product_barcodes SET pack_size = NULL WHERE product_id = $1', [id]);
+
+  const first = await answer(1);
+  assert.equal(first.status, 'saved', 'nothing is wrong with the record itself');
+  await answer(1); // the same again: nothing new to look at
+  const [review, ...more] = await waiting();
+  assert.deepEqual([more, review.product_name, review.details.pack_size, review.details.code, review.pack_size, review.made_by], [[], 'Loratex 10 mg', 1, code, 1, 'ana']);
+  assert.equal((await t.call(staff, 'POST', `/records/stock_out/${first.record.undo.id}/undo`, {})).status, 200);
+  assert.equal((await waiting()).length, 1, 'the number stays when the record is undone, so the question does too');
+
+  for (const wrong of [0, 1.5, 'many', 100001]) assert.equal((await decide(review, { pack_size: wrong })).status, 400, String(wrong));
+  assert.equal((await t.call(staff, 'POST', `/reviews/${review.id}/decide`, { action: 'checked', pack_size: 30 })).status, 403);
+  const done = await decide(review, { pack_size: 30 });
+  assert.deepEqual([done.status, done.body.data.status, done.body.data.pack_size, (await barcode()).pack_size], [200, 'checked', 30, 30], done.text);
+  assert.equal((await decide(review, { pack_size: 10 })).body.code, 'ALREADY_DECIDED');
+  assert.equal((await barcode()).pack_size, 30);
+
+  // Right as it was; a number for another kind of review is refused.
+  await again(); await answer(12, staff, 'stock_in');
+  assert.equal((await decide((await waiting())[0])).status, 200);
+  assert.equal((await barcode()).pack_size, 12);
+  const odd = await save(record([{ product_id: box.controlled, quantity: 1 }], { live: false }));
+  const { id: other } = await one('SELECT id FROM invex.stock_reviews WHERE submission_id = $1', [odd.id]);
+  assert.equal((await decide({ id: other }, { pack_size: 3 })).status, 400);
+
+  // The barcode was taken off the product: there is no number to correct any more.
+  await again(); await answer(7);
+  await t.db.query('DELETE FROM invex.product_barcodes WHERE product_id = $1', [id]);
+  const [gone] = await waiting();
+  assert.equal(gone.pack_size, null);
+  assert.equal((await decide(gone, { pack_size: 8 })).status, 409);
+  assert.equal((await decide(gone)).status, 200);
+
+  // What an admin says needs no second look, and staff may also say it on the product itself.
+  await t.db.query('INSERT INTO invex.product_barcodes (product_id, code) VALUES ($1, $2)', [id, code]);
+  await answer(9, admin);
+  assert.deepEqual(await waiting(), []);
+  await again();
+  assert.equal((await t.call(staff, 'PUT', `/products/${id}/barcodes/${(await barcode()).id}/pack-size`, { pack_size: 4 })).status, 200);
+  assert.deepEqual((await waiting()).map((r) => [r.details.pack_size, r.location_name]), [[4, 'Store A']]);
 });

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
+import { changed } from '@/lib/changed';
 import { useLoad } from '@/lib/useLoad';
 import { can } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -16,7 +17,8 @@ const rowAction = (fn: () => void, label: string) => ({
 });
 import ColorPicker from '@/components/ColorPicker';
 import { Skeleton, SkeletonCards, TableSkeletonRows } from '@/components/Skeleton';
-import StatusBadge, { stockTone } from '../components/StatusBadge';
+import StatusBadge, { stockTone, type Tone } from '../components/StatusBadge';
+import { isLow, type Levels } from '@/lib/offline/stock';
 
 // Shapes of GET /api/locations/summary and /api/locations/inventory-matrix. In the summary, `city` holds the
 // address line and `region` the province (backend locationModel.getLocationSummary).
@@ -24,10 +26,14 @@ type LocStat = { id: number | 'all'; name: string; code: string; color: string |
 type Loc = LocStat & { id: number };
 type Summary = { global: LocStat; locations: Loc[] };
 type MatrixRow = {
-  id: number; name: string; sku: string; category_name: string | null; reorder_level: number | null;
-  unit_price: number | string; total: number | string; by_location: Record<string, number>;
+  id: number; name: string; sku: string; category_name: string | null;
+  unit_price: number | string; total: number | string; by_location: Record<string, number>; levels: Record<string, Levels>;
 };
-type Status = { type: string; label: string; tone: string };
+
+type Hours = { id: number; name: string; open_time: string; close_time: string; daily_counts: number };
+
+const LABEL = { ok: 'IN', warn: 'LOW', danger: 'OUT', neutral: '' };
+const NO_LEVELS: Levels = { low_level: 0, fill_level: 0 };
 
 const SWATCHES = ['#7C7CFF', '#5EEAD4', '#D4D4D8', '#F472B6', '#A78BFA', '#F87171', '#4ADE80', '#60A5FA'];
 const FALLBACK_DOTS = ['#7C7CFF', '#F472B6', '#D4D4D8', '#A78BFA', '#F87171', '#5EEAD4', '#4ADE80', '#60A5FA'];
@@ -69,13 +75,15 @@ export default function LocationsPage() {
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Loc | null>(null);
+  const [editing, setEditing] = useState<Hours | null>(null);
   const { data, error, reload } = useLoad(() => Promise.all([
-    apiJson<any>('/locations/summary'), apiJson<any>('/locations/inventory-matrix'),
-  ]).then(([s, m]) => ({ summary: s.data as Summary, matrix: (m.data || []) as MatrixRow[] })), []);
+    apiJson<any>('/locations/summary'), apiJson<any>('/locations/inventory-matrix'), apiJson<any>('/locations'),
+  ]).then(([s, m, l]) => ({ summary: s.data as Summary, matrix: (m.data || []) as MatrixRow[], hours: l.data as Hours[] })), []);
 
   const summary = data?.summary;
   const idx = summary ? summary.locations.findIndex((l) => l.id === active) : -1;
   const isAll = idx < 0;
+  const hours = data?.hours.find((h) => h.id === active);
   const loc: LocStat | undefined = isAll ? summary?.global : summary?.locations[idx];
 
   const select = (id: number | 'all') => { setParams(id === 'all' ? {} : { location_id: String(id) }); setSearch(''); };
@@ -95,9 +103,9 @@ export default function LocationsPage() {
     const rows = matrix
       .map((p) => {
         const total = Number(p.total || 0);
-        const reorder = p.reorder_level || 0;
-        const status = total === 0 ? ['out-of-stock', 'OUT'] : total <= reorder ? ['low-stock', 'LOW'] : ['in-stock', 'IN'];
-        return { p, total, reorder, status, sku: p.sku, cat: p.category_name || '—' };
+        const low = (id: number | string) => isLow(p.levels[id] ?? NO_LEVELS, Number(p.by_location[id] || 0));
+        const tone: Tone = total === 0 ? 'danger' : Object.keys(p.levels).some(low) ? 'warn' : 'ok';
+        return { p, total, low, tone, sku: p.sku, cat: p.category_name || '—' };
       })
       .filter((r) => matches(r.p.name, r.sku, r.cat));
     return (
@@ -155,17 +163,17 @@ export default function LocationsPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ p, total, reorder, status, sku, cat }) => (
+              {rows.map(({ p, total, low, tone, sku, cat }) => (
                 <tr key={p.id} {...rowAction(() => goToProduct(p.id), `Open ${p.name}`)}>
                   <td style={{ color: 'var(--fg-1)', fontWeight: 500 }}>{p.name}</td>
                   <td data-label="Code" style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)', fontSize: 12 }}>{sku}</td>
                   <td data-label="Category" style={{ color: 'var(--fg-3)' }}>{cat}</td>
                   {s.locations.map((l) => {
                     const n = Number(p.by_location[l.id] || 0);
-                    return <td key={l.id} data-label={l.name} style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: n === 0 ? 'var(--fg-4)' : n <= reorder / 2 ? 'var(--warning)' : 'var(--fg-2)' }}>{n}</td>;
+                    return <td key={l.id} data-label={l.name} style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: low(l.id) ? 'var(--warning)' : n === 0 ? 'var(--fg-4)' : 'var(--fg-2)' }}>{n}{low(l.id) && ' low'}</td>;
                   })}
                   <td data-label="Total" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-1)' }}>{fmt(total)}</td>
-                  <td data-label="Status"><StatusBadge tone={stockTone(total, reorder)}>{status[1]}</StatusBadge></td>
+                  <td data-label="Status"><StatusBadge tone={tone}>{LABEL[tone]}</StatusBadge></td>
                 </tr>
               ))}
               {matrix.length === 0 ? <tr><td colSpan={5 + s.locations.length} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No products to show.</td></tr>
@@ -182,14 +190,12 @@ export default function LocationsPage() {
     const items = matrix
       .map((p) => {
         const qty = Number(p.by_location[l.id] || 0);
-        const status: Status = qty === 0 ? { type: 'out-of-stock', label: 'OUT', tone: 'danger' }
-          : qty <= (p.reorder_level || 0) ? { type: 'low-stock', label: 'LOW', tone: 'warn' }
-          : { type: 'in-stock', label: 'IN', tone: '' };
-        return { p, qty, status, sku: p.sku, cat: p.category_name || '—', keep: String(l.id) in p.by_location };
+        const levels = p.levels[l.id] ?? NO_LEVELS;
+        return { p, qty, levels, tone: stockTone(qty, levels), sku: p.sku, cat: p.category_name || '—', keep: String(l.id) in p.by_location };
       })
       .filter((r) => r.keep);
     const rows = items.filter((r) => matches(r.p.name, r.sku, r.cat));
-    const qtyColor = (tone: string) => (tone === 'danger' ? 'var(--danger)' : tone === 'warn' ? 'var(--warning)' : 'var(--fg-1)');
+    const qtyColor = (tone: Tone) => (tone === 'danger' ? 'var(--danger)' : tone === 'warn' ? 'var(--warning)' : 'var(--fg-1)');
     return (
       <>
         <div className="loc-section-head">
@@ -203,25 +209,26 @@ export default function LocationsPage() {
           <table className="stack-table">
             <thead>
               <tr>
-                <th>Product</th><th>Code</th><th>Category</th><th style={{ textAlign: 'right' }}>Qty</th><th style={{ textAlign: 'right' }}>Min</th>
+                <th>Product</th><th>Code</th><th>Category</th><th style={{ textAlign: 'right' }}>Qty</th><th style={{ textAlign: 'right' }}>Low</th><th style={{ textAlign: 'right' }}>Fill up to</th>
                 <th style={{ textAlign: 'right' }}>Price</th><th style={{ textAlign: 'right' }}>Total</th><th>Status</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ p, qty, status, sku, cat }) => (
+              {rows.map(({ p, qty, levels, tone, sku, cat }) => (
                 <tr key={p.id} {...rowAction(() => goToProduct(p.id), `Open ${p.name}`)}>
                   <td style={{ color: 'var(--fg-1)', fontWeight: 500 }}>{p.name}</td>
                   <td data-label="Code" style={{ fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)', fontSize: 12 }}>{sku}</td>
                   <td data-label="Category" style={{ color: 'var(--fg-3)' }}>{cat}</td>
-                  <td data-label="Qty" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontWeight: 500, color: qtyColor(status.tone) }}>{fmt(qty)}</td>
-                  <td data-label="Min" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-4)' }}>{fmt(p.reorder_level || 0)}</td>
+                  <td data-label="Qty" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", fontWeight: 500, color: qtyColor(tone) }}>{fmt(qty)}</td>
+                  <td data-label="Low" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)' }}>{fmt(levels.low_level)}</td>
+                  <td data-label="Fill up to" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace", color: 'var(--fg-3)' }}>{fmt(levels.fill_level)}</td>
                   <td data-label="Price" className="num" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>₱{Number(p.unit_price).toFixed(2)}</td>
                   <td data-label="Total" style={{ textAlign: 'right', fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace" }}>{fmtMoney(qty * Number(p.unit_price || 0))}</td>
-                  <td data-label="Status"><StatusBadge tone={stockTone(qty, p.reorder_level || 0)}>{status.label}</StatusBadge></td>
+                  <td data-label="Status"><StatusBadge tone={tone}>{LABEL[tone]}</StatusBadge></td>
                 </tr>
               ))}
-              {items.length === 0 ? <tr><td colSpan={8} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No stock at this site yet.</td></tr>
-                : rows.length === 0 && <tr><td colSpan={8} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No products matching "{search.trim()}"</td></tr>}
+              {items.length === 0 ? <tr><td colSpan={9} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No stock at this site yet.</td></tr>
+                : rows.length === 0 && <tr><td colSpan={9} style={{ padding: 24, textAlign: 'center', color: 'var(--fg-4)' }}>No products matching "{search.trim()}"</td></tr>}
             </tbody>
           </table>
         </div>
@@ -289,13 +296,16 @@ export default function LocationsPage() {
               <div>
                 <div className="loc-eyebrow">{isAll ? 'All sites together' : `Site · ${loc.code}`}</div>
                 <div className="loc-title"><span className="dot" style={{ background: dotFor(loc, idx + 1) }} /><span>{loc.name}</span></div>
-                <div className="loc-meta">{isAll ? `${summary.locations.length} sites` : [loc.city, loc.region].filter(Boolean).join(' · ')}</div>
+                <div className="loc-meta">{isAll ? `${summary.locations.length} sites` : [loc.city, loc.region, hours && `Open ${hours.open_time} to ${hours.close_time}`, hours && (hours.daily_counts ? `${hours.daily_counts} counts a day` : 'No daily counts')].filter(Boolean).join(' · ')}</div>
               </div>
               {!isAll && canManageSites && (
+                <div className="loc-headline-actions">
+                {hours && <button type="button" className="btn btn-sm btn-secondary" onClick={() => setEditing(hours)}>Opening hours and counts</button>}
                 <button type="button" className="btn btn-sm" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => setDeleting(summary.locations[idx])}>
                   <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></svg>
                   Delete site
                 </button>
+                </div>
               )}
             </div>
             <div className="loc-stats">
@@ -316,9 +326,10 @@ export default function LocationsPage() {
         {adding && summary && (
           <AddLocationDialog codes={summary.locations.map((l) => l.code)} onClose={() => { setAdding(false); reload(); }} onSaved={() => { setAdding(false); reload(); }} />
         )}
+        {editing && <HoursDialog site={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast('Site saved'); reload(); }} />}
         {deleting && (
           <ConfirmDialog title="Delete site?" danger confirmLabel="Delete"
-            text={<>Delete <strong>{deleting.name}</strong>? Only a site with no stock left can be deleted.</>}
+            text={<>Delete <strong>{deleting.name}</strong>? This works only when nobody and nothing belongs to it any more: no accounts, shared iPads, stock, open orders, open transfers or records to review.</>}
             onConfirm={async () => { await apiJson(`/locations/${deleting.id}`, { method: 'DELETE' }); toast(`Site “${deleting.name}” deleted`); select('all'); reload(); }}
             onClose={() => setDeleting(null)} />
         )}
@@ -327,7 +338,58 @@ export default function LocationsPage() {
   );
 }
 
-const emptyLocation = { name: '', address_line: '', barangay: '', city: '', province: '', postal_code: '' };
+/** The hourly restock notifications go out from the one to the other. */
+function HoursFields({ open, close, onOpen, onClose, autoFocus }: { autoFocus?: boolean; open: string; close: string; onOpen: (time: string) => void; onClose: (time: string) => void }) {
+  return (
+    <>
+      <div className="form-group"><label htmlFor="site-open">Opens at</label>
+        <input type="time" id="site-open" className="form-control" required autoFocus={autoFocus} value={open} onChange={(e) => onOpen(e.target.value)} /></div>
+      <div className="form-group"><label htmlFor="site-close">Closes at</label>
+        <input type="time" id="site-close" className="form-control" required aria-describedby="site-hours-hint" value={close} onChange={(e) => onClose(e.target.value)} /></div>
+      <p className="field-hint span-2" id="site-hours-hint">Philippine time. Between these hours Invex tells people every hour what to order.</p>
+    </>
+  );
+}
+
+function DailyCounts({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <div className="form-group span-2"><label htmlFor="site-counts">Products to count each day</label>
+      <input type="number" inputMode="numeric" id="site-counts" className="form-control" required min={0} max={50} step={1} aria-describedby="site-counts-hint" value={value} onChange={(e) => onChange(e.target.value)} />
+      <span className="field-hint" id="site-counts-hint">0 to 50. With 0 there is no list. A change counts from tomorrow's list on.</span></div>
+  );
+}
+
+function HoursDialog({ site, onClose, onSaved }: { site: Hours; onClose: () => void; onSaved: () => void }) {
+  const [open, setOpen] = useState(site.open_time);
+  const [close, setClose] = useState(site.close_time);
+  const [counts, setCounts] = useState(String(site.daily_counts));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const body = changed({ open_time: open, close_time: close, daily_counts: Number(counts) }, site);
+    if (!Object.keys(body).length) return onClose();
+    setSaving(true); setError('');
+    try {
+      await apiJson(`/locations/${site.id}`, { method: 'PUT', body: JSON.stringify(body) });
+      onSaved();
+    } catch (err: any) { setError(err.message); setSaving(false); }
+  }
+  return (
+    <Modal scope="locations-page" title={`Opening hours and counts of ${site.name}`} onClose={onClose} width={420}>
+      <form onSubmit={submit}>
+        <ErrorText message={error} />
+        <div className="form-grid"><HoursFields autoFocus open={open} close={close} onOpen={setOpen} onClose={setClose} /><DailyCounts value={counts} onChange={setCounts} /></div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+const emptyLocation = { name: '', address_line: '', barangay: '', city: '', province: '', postal_code: '', open_time: '09:00', close_time: '18:00', daily_counts: '5' };
 
 function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState(emptyLocation);
@@ -350,6 +412,7 @@ function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClo
         body: JSON.stringify({
           name, code, address_line: opt(f.address_line), barangay: opt(f.barangay), city: opt(f.city),
           province: opt(f.province), postal_code: opt(f.postal_code), color,
+          open_time: f.open_time, close_time: f.close_time, daily_counts: Number(f.daily_counts),
         }),
       });
       setCreated(`${r.data.name} · ${r.data.code}`);
@@ -378,6 +441,8 @@ function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClo
               <input type="text" id="al-province" className="form-control" value={f.province} onChange={set('province')} /></div>
             <div className="form-group"><label htmlFor="al-postal">Postal code</label>
               <input type="text" id="al-postal" className="form-control" maxLength={10} value={f.postal_code} onChange={set('postal_code')} /></div>
+            <HoursFields open={f.open_time} close={f.close_time} onOpen={(open_time) => setF((s) => ({ ...s, open_time }))} onClose={(close_time) => setF((s) => ({ ...s, close_time }))} />
+            <DailyCounts value={f.daily_counts} onChange={(daily_counts) => setF((s) => ({ ...s, daily_counts }))} />
             <div className="form-group span-2"><ColorPicker id="al-color" label="Color" colors={SWATCHES} value={color} onChange={setColor} /></div>
           </div>
           <div className="modal-footer">

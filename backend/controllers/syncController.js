@@ -1,6 +1,8 @@
 const { createHash } = require('node:crypto');
 const syncService = require('../services/syncService');
 const snapshotModel = require('../models/snapshotModel');
+const countModel = require('../models/countModel');
+const reviewModel = require('../models/reviewModel');
 const sessionModel = require('../models/sessionModel');
 const userModel = require('../models/userModel');
 const deviceModel = require('../models/deviceModel');
@@ -34,6 +36,7 @@ exports.snapshot = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
   if (!scope) return undefined;
   if (!scope.locationId) throw new HttpError(400, 'Choose a site.', { code: 'INVALID_SITE' });
+  await countModel.choose(scope.locationId);
   const snapshot = await snapshotModel.read(scope.locationId);
   if (!snapshot) throw new HttpError(404, 'This site no longer exists.', { code: 'INVALID_SITE' });
   if (req.user.device) Object.assign(snapshot, { people: await userModel.peopleAt(scope.locationId), pin_key: pinKey });
@@ -52,18 +55,28 @@ const CLOSED = {
   SESSION_OPEN: [409, 'You are still signed in on this device.'],
 };
 
-/** Records of a session that someone ended, with that session's cookie. Nothing is applied. */
+const closed = (code) => new HttpError(CLOSED[code][0], CLOSED[code][1], { code });
+
+/** Records of a session that someone ended, with that session's cookie. Nothing is applied. It is over once the device says so (`more`). */
 async function handOverEnded(req, res) {
-  const { code, userId, deviceId } = await sessionModel.whyClosed(cookieToken(req));
-  if (code !== 'SESSION_ENDED') {
-    const [status, message] = CLOSED[code || 'SESSION_OPEN'];
-    throw new HttpError(status, message, { code: code || 'SESSION_OPEN' });
-  }
+  const { code, id, userId, deviceId } = await sessionModel.whyClosed(cookieToken(req));
+  if (code !== 'SESSION_ENDED') throw closed(code || 'SESSION_OPEN');
   const records = readRecords(req, 200);
+  // Too many: the rest stays on the device and is sent when someone signs in there.
+  if (!await sessionModel.handsOver(id, records.length)) throw closed('SESSION_EXPIRED');
   const from = { id: userId, ...(deviceId && { device: { id: deviceId } }) };
-  const results = await actor.run({ user_id: userId, device_id: deviceId }, () => syncService.holdAll(from, records, req.body.device_time,
-    { code: 'SESSION_ENDED', message: 'The device was signed out before this record was sent.' }));
-  if (req.body.more !== true) clearSession(req, res);
+  let results = [];
+  try {
+    results = await actor.run({ user_id: userId, device_id: deviceId }, () => syncService.holdAll(from, records, req.body.device_time,
+      { code: 'SESSION_ENDED', message: 'The device was signed out before this record was sent.' }));
+  } finally { // only what is held now counts, or all of it when the database is away now too
+    const held = results.filter((r) => r.status === 'held' && !r.duplicate).length;
+    if (held < records.length) await sessionModel.handsOver(id, held - records.length).catch(() => {});
+  }
+  if (req.body.more !== true && !results.some((r) => r.code === 'TRY_LATER')) {
+    await sessionModel.finish(id);
+    clearSession(req, res);
+  }
   return answer(res, results);
 }
 
@@ -75,7 +88,12 @@ async function handOverLeft(req, res) {
   if (!(person ? await userModel.getUserById(person) : device && await deviceModel.exists(device))) {
     throw new HttpError(400, 'This person or device is not in Invex.', { code: 'INVALID_PERSON' });
   }
+  // One request may name anybody, so there is a limit here as well. What does not fit stays on the device.
   const from = person ? { id: person } : { id: null, device: { id: device } };
+  const left = await reviewModel.leftBy(req.user, syncService.marksOf(from, records));
+  if (left.new && left.wait + left.new > sessionModel.HANDOVER.records) {
+    throw new HttpError(429, 'Too many records of others wait for an admin. An admin decides them on To review first, then the rest is sent.', { code: 'TOO_MANY_HELD' });
+  }
   return answer(res, await syncService.holdAll(from, records, req.body.device_time,
     { code: 'LEFT_ON_DEVICE', message: 'Another person was signed in on the device when the record was sent.', sent_by: req.user }));
 }

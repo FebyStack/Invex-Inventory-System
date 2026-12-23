@@ -1,8 +1,10 @@
 const { query } = require('../src/config/db');
 const photoModel = require('./productPhotoModel');
 const barcodeModel = require('./productBarcodeModel');
+const activityLogModel = require('./activityLogModel');
+const { HttpError } = require('../src/utils/transaction');
 const { parseCode } = require('../src/utils/barcode');
-const { sameStrength, normaliseStrength, normaliseName } = require('../src/utils/strength');
+const { normaliseName, nameKey } = require('../src/utils/strength');
 const { escapeLike, MAX_INT } = require('../src/utils/input');
 
 const DETAILS = `p.strength, p.form, p.maker, p.is_controlled, COALESCE(photo.has_both, FALSE) AS has_photos, photo.version AS photo_version`;
@@ -87,6 +89,10 @@ const getProductById = async (id, locationId = null) => {
               ORDER BY pb.created_at ASC
               LIMIT 1) AS initial_expiry_date,
             ${barcodeModel.LIST} AS barcodes,
+            (SELECT COALESCE(json_agg(json_build_object('code', b.code, 'id', o.id, 'name', o.name, 'strength', o.strength) ORDER BY b.id, x.id), '[]')
+               FROM invex.product_barcodes b JOIN invex.product_barcodes x ON x.code = b.code AND x.product_id <> b.product_id
+               JOIN invex.active_products o ON o.id = x.product_id
+              WHERE b.product_id = p.id) AS shared_barcodes,
             (SELECT COALESCE(json_agg(json_build_object('location_id', l.id, 'location_name', l.name, 'low_level', COALESCE(ps.low_level, 0),
                                                         'fill_level', COALESCE(ps.fill_level, 0)) ORDER BY l.name, l.id), '[]')
                FROM invex.active_locations l LEFT JOIN invex.product_stock ps ON ps.location_id = l.id AND ps.product_id = p.id
@@ -109,14 +115,15 @@ const getProductById = async (id, locationId = null) => {
 const lockCatalog = (client) => client.query("SELECT pg_advisory_xact_lock(hashtext('invex.products.sku'))");
 
 /**
- * The next free code: P-00001, P-00002, … (deleted products keep theirs).
- * To save a product with it, call lockCatalog first.
+ * The next `n` free codes: P-00001, P-00002, … (deleted products keep theirs).
+ * To save a product with one, call lockCatalog first.
  */
-const getNextCode = async (client) => {
-  const { rows } = await (client || { query }).query(
+const getNextCodes = async (n, client = { query }) => {
+  const { rows } = await client.query(
     `SELECT COALESCE(MAX(substring(UPPER(sku) FROM '^P-([0-9]{1,9})$')::int), 0) + 1 AS n FROM invex.products`);
-  return `P-${String(rows[0].n).padStart(5, '0')}`;
+  return Array.from({ length: n }, (_, i) => `P-${String(rows[0].n + i).padStart(5, '0')}`);
 };
+const getNextCode = async (client) => (await getNextCodes(1, client))[0];
 
 /**
  * True when another product (deleted ones keep theirs) has this code, whatever the capitals. A product that already has
@@ -153,8 +160,7 @@ const updateProduct = async (client, id, data) => {
 const lockProduct = async (client, id) => (await client.query(
   'SELECT id, name, strength, form, maker FROM invex.products WHERE id = $1 AND is_deleted = FALSE FOR NO KEY UPDATE', [id])).rows[0];
 
-const identity = ({ name, strength, form, maker }) => JSON.stringify(
-  [normaliseName(name), normaliseStrength(strength), normaliseName(form), normaliseName(maker)]);
+const identity = (product) => JSON.stringify([nameKey(product), normaliseName(product.form), normaliseName(product.maker)]);
 const isSame = (a, b) => identity(a) === identity(b);
 
 /** Another active product with the same name, strength, form and maker, however they are spelled. */
@@ -162,83 +168,53 @@ const findSame = async (client, product, exceptId = null) => (await client.query
   'SELECT id, name, strength, form, maker FROM invex.active_products WHERE id IS DISTINCT FROM $1 ORDER BY id', [exceptId])).rows
   .find((other) => isSame(other, product));
 
-/** Just a product's name with its strength, where loading the full row would be wasteful (activity log). */
-const getProductName = async (id, client) =>
-  (await client.query('SELECT invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = $1', [id])).rows[0]?.name;
-
-/** The active products an imported row can mean: the same name, and certainly the same strength. */
-const findForImport = async (client, { name, strength }) => (await client.query(
-  'SELECT id, name, strength, sku, track_expiry FROM invex.active_products WHERE TRIM(LOWER(name)) = TRIM(LOWER($1)) ORDER BY id', [name])).rows
-  .filter((p) => sameStrength(p.strength, strength));
+/** Before the stock is locked: a deleted one of these products may come back (bringBack), which needs the catalog. */
+const lockIfDeleted = async (client, ids) => {
+  const { rowCount } = await client.query('SELECT 1 FROM invex.products WHERE id = ANY($1::int[]) AND is_deleted LIMIT 1', [ids]);
+  if (rowCount) await lockCatalog(client);
+};
 
 /**
- * Update the writable subset of fields used by the import flow when an
- * incoming row matches an existing product. Existing values are preserved
- * if the corresponding parameter is null/undefined.
+ * A product that has pieces at a site is not deleted: those of `lines` ([{ product_id, item? }]) that were, and have pieces at
+ * `locationId` now, are in Products again. Returns their names. `leaving`: a Map of product id → pieces that are still to go
+ * in this transaction, or null when they are on their way to another site: then what is left here does not matter. 409 when one
+ * cannot come back. Its barcodes were free since it was deleted, and are not given back.
  */
-const applyImportUpdate = async (client, id, { unit_price, unit_of_measure, track_expiry }) => {
-  await client.query(
-    `UPDATE invex.products
-     SET unit_price = COALESCE($1, unit_price),
-         unit_of_measure = COALESCE($2, unit_of_measure),
-         track_expiry = CASE WHEN $3 = TRUE THEN TRUE ELSE track_expiry END
-     WHERE id = $4`,
-    [unit_price, unit_of_measure, track_expiry, id]
-  );
+const bringBack = async (client, lines, locationId, userId, leaving = new Map()) => {
+  const { rows } = await client.query(
+    `SELECT p.id, p.name, p.strength, p.form, p.maker, invex.fn_product_label(p.name, p.strength) AS label, s.quantity,
+            c.name AS category, c.is_deleted AS category_deleted
+       FROM invex.products p
+       JOIN invex.product_stock s ON s.product_id = p.id AND s.location_id = $2
+       JOIN invex.categories c ON c.id = p.category_id
+      WHERE p.id = ANY($1::int[]) AND p.is_deleted ORDER BY p.id FOR UPDATE OF p`, [lines.map((line) => line.product_id), locationId]);
+  const back = rows.filter((p) => !leaving || p.quantity > (leaving.get(p.id) ?? 0));
+  for (const p of back) {
+    const no = (code, message) => new HttpError(409, message, { code, product_id: p.id, item: lines.find((line) => line.product_id === p.id).item });
+    if (await findSame(client, p)) {
+      throw no('PRODUCT_NAME_TAKEN', `${p.label} was deleted, and another product has this name now. Change the name of that one first, or count these pieces under it.`);
+    }
+    if (p.category_deleted) {
+      throw no('CATEGORY_DELETED', `${p.label} was deleted, and its category ${p.category} too. Add the product again and count its pieces.`);
+    }
+    await client.query(
+      `UPDATE invex.products p SET is_deleted = FALSE, deleted_at = NULL,
+              supplier_id = (SELECT id FROM invex.suppliers WHERE id = p.supplier_id AND NOT is_deleted) WHERE id = $1`, [p.id]);
+    await activityLogModel.insertLog(client, {
+      user_id: userId, action: 'RESTORE_PRODUCT', entity_type: 'products', entity_id: p.id, location_id: locationId, details: { name: p.label },
+    });
+  }
+  return back.map((p) => p.label);
 };
 
 /**
  * Insert a product_batches row for an initial expiry tracker. Used by
- * product creation/import when track_expiry is on.
+ * product creation when track_expiry is on: the lot of this date (fn_lot_for), so another date is another lot.
+ * Returns { id }. The caller holds the stock row.
  */
-const insertInitialBatch = async (client, { product_id, location_id, sku, expiry_date, quantity = 0 }) => {
-  await client.query(
-    `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [product_id, location_id, 'INIT-' + sku, quantity, expiry_date]
-  );
-};
-
-/**
- * Return the id of an existing INIT-* batch for a product, if any.
- */
-const findInitBatchByProduct = async (client, product_id) => {
-  const result = await client.query(
-    `SELECT id FROM invex.product_batches
-     WHERE product_id = $1 AND batch_no LIKE 'INIT-%'
-     LIMIT 1`,
-    [product_id]
-  );
-  return result.rows[0] || null;
-};
-
-/**
- * Update the expiry_date on all INIT-* batches for a product.
- */
-const updateInitBatchExpiry = async (client, product_id, expiry_date) => {
-  await client.query(
-    `UPDATE invex.product_batches
-     SET expiry_date = $1
-     WHERE product_id = $2 AND batch_no LIKE 'INIT-%'`,
-    [expiry_date, product_id]
-  );
-};
-
-/**
- * Insert an INIT batch using a SKU pulled from the products row inline —
- * used by updateProduct when no INIT batch yet exists. It holds the stock there that no other batch covers.
- */
-const insertInitialBatchFromProductSku = async (client, product_id, location_id, expiry_date) => {
-  await client.query(
-    `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-     VALUES ($1, $2, 'INIT-' || (SELECT sku FROM invex.products WHERE id = $1),
-             GREATEST(0,
-               COALESCE((SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2), 0)
-               - COALESCE((SELECT SUM(quantity) FROM invex.product_batches
-                            WHERE product_id = $1 AND location_id = $2 AND is_deleted = FALSE), 0)),
-             $3)`,
-    [product_id, location_id, expiry_date]
-  );
+const insertInitialBatch = async (client, { product_id, location_id, sku, expiry_date }) => {
+  const { rows } = await client.query("SELECT invex.fn_lot_for($1, $2, left('INIT-' || $3::text, 50), $4) AS id", [product_id, location_id, sku, expiry_date]);
+  return rows[0];
 };
 
 /**
@@ -269,18 +245,15 @@ module.exports = {
   getProductById,
   lockCatalog,
   getNextCode,
+  getNextCodes,
   codeTaken,
   createProduct,
   updateProduct,
   lockProduct,
   isSame,
   findSame,
-  getProductName,
-  findForImport,
-  applyImportUpdate,
+  lockIfDeleted,
+  bringBack,
   insertInitialBatch,
-  findInitBatchByProduct,
-  updateInitBatchExpiry,
-  insertInitialBatchFromProductSku,
   getActiveImportReferenceIds,
 };

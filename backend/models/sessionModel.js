@@ -2,6 +2,7 @@ const { createHash, randomBytes } = require('node:crypto');
 const { pool } = require('../src/config/db');
 const { capabilitiesOf } = require('../src/utils/capabilities');
 const { deviceLabel } = require('../src/utils/deviceLabel');
+const { withTransaction } = require('../src/utils/transaction');
 
 // One row per browser that is signed in (migration 019), as a person or as a shared device (022). The browser's cookie
 // holds a random token; only its sha256 is stored.
@@ -25,12 +26,12 @@ const toDevice = ({ device_id, device_name, location_id, location_name }) => ({
   device: { id: device_id, name: device_name }, capabilities: capabilitiesOf('staff'),
 });
 
-/** The open session where `condition` holds for $1: { id, user }, or null. */
-async function find(condition, value) {
-  const { rows: [row] } = await pool.query(
-    `SELECT s.id AS session_id, u.id, u.username, u.full_name, u.email, u.role, u.pin_hash IS NOT NULL AS has_pin, u.guide_seen_at,
+/** The open session where `condition` holds for $1: { id, user, last_sync_at }, or null. */
+async function find(condition, value, db = pool) {
+  const { rows: [row] } = await db.query(
+    `SELECT s.id AS session_id, s.last_sync_at, u.id, u.username, u.full_name, u.email, u.role, u.pin_hash IS NOT NULL AS has_pin, u.guide_seen_at,
             d.id AS device_id, d.name AS device_name, l.id AS location_id, l.name AS location_name ${FROM} AND ${condition}`, [value]);
-  return row ? { id: row.session_id, user: row.device_id ? toDevice(row) : toUser(row) } : null;
+  return row ? { id: row.session_id, last_sync_at: row.last_sync_at, user: row.device_id ? toDevice(row) : toUser(row) } : null;
 }
 
 /** Opens a session of a person, or of a shared device: that one lasts until it is removed. Returns { id, token }; the token is given out this once. */
@@ -43,33 +44,64 @@ async function create({ userId = null, deviceId = null }, userAgent, db = pool) 
   return { id, token };
 }
 
+/**
+ * Opens a session for the person whose password was just checked: { id, token, user }, with the role and site of this
+ * moment. Null when the password or the account changed since `user` was read. The row stays locked meanwhile, so a change
+ * at the same moment either comes first or finds this session and ends it.
+ */
+const signIn = (user, userAgent) => withTransaction(async (client) => {
+  const { rowCount } = await client.query(
+    'SELECT 1 FROM invex.users WHERE id = $1 AND password = $2 AND is_deleted = FALSE AND disabled_at IS NULL FOR SHARE', [user.id, user.password]);
+  if (!rowCount) return null;
+  const session = await create({ userId: user.id }, userAgent, client);
+  return { ...session, user: (await find('s.id = $1', session.id, client)).user };
+});
+
+/** Locks the account and its session, and says whether that is still open and the password still the one `user` was read with, if it was. */
+const stillValid = async (client, user, sessionId) => (await client.query(
+  `SELECT 1 FROM invex.users u JOIN invex.sessions s ON s.user_id = u.id
+    WHERE u.id = $1 AND u.password = COALESCE($2, u.password) AND NOT u.is_deleted AND u.disabled_at IS NULL AND s.id = $3 AND ${OPEN}
+      FOR NO KEY UPDATE OF u FOR SHARE OF s`, [user.id, user.password, sessionId])).rowCount > 0;
+
 /** The person or shared device behind session `id`, or null when it ended, expired, or they may not use it any more. */
 const findUser = async (id) => (await find('s.id = $1', id))?.user ?? null;
 
-/** The session behind a cookie token: { id, user }, or null as above. */
+/** The session behind a cookie token, or null as above. */
 const findByToken = (token) => find('s.token_hash = $1', hash(token));
 
-/** The same, marked as used now. */
+/** The same, marked as used now. It is read last, so what comes back is what holds at this moment. */
 async function use(token) {
+  await pool.query(`UPDATE invex.sessions s SET last_used_at = now() WHERE s.token_hash = $1 AND ${OPEN}`, [hash(token)]);
   const session = await findByToken(token);
-  if (session) {
-    await pool.query('UPDATE invex.sessions SET last_used_at = now() WHERE id = $1', [session.id]);
-    await seen(session.user.device?.id);
-  }
+  await seen(session?.user.device?.id);
   return session;
 }
 const seen = async (deviceId) => deviceId && pool.query('UPDATE invex.devices SET last_seen_at = now() WHERE id = $1', [deviceId]);
 
-/** Why the session behind a cookie token is not open: { code, userId?, deviceId? }. `code` is null when it is open after all. */
+// What was still on a device when its session was ended can be handed over for this long, and this many records of it.
+const HANDOVER = { days: 14, records: 1000 };
+
+/** Why the session behind a cookie token is not open: { code, id?, userId?, deviceId? }. `code` is null when it is open after all. */
 async function whyClosed(token) {
   const { rows: [row] } = token ? await pool.query(
-    `SELECT s.user_id, s.device_id, s.expires_at <= now() AS expired,
+    `SELECT s.id, s.user_id, s.device_id,
+            s.expires_at <= now() OR COALESCE(s.ended_at, u.disabled_at, d.revoked_at) < now() - make_interval(days => $2) AS expired,
             s.ended_at IS NOT NULL OR COALESCE(u.is_deleted OR u.disabled_at IS NOT NULL, d.revoked_at IS NOT NULL) AS ended
        FROM invex.sessions s LEFT JOIN invex.users u ON u.id = s.user_id LEFT JOIN invex.devices d ON d.id = s.device_id
-      WHERE s.token_hash = $1`, [hash(token)]) : { rows: [] };
+      WHERE s.token_hash = $1`, [hash(token), HANDOVER.days]) : { rows: [] };
   if (!row) return { code: 'NO_SESSION' };
   if (row.expired) return { code: 'SESSION_EXPIRED' };
-  return row.ended ? { code: 'SESSION_ENDED', userId: row.user_id, deviceId: row.device_id } : { code: null };
+  return row.ended ? { code: 'SESSION_ENDED', id: row.id, userId: row.user_id, deviceId: row.device_id } : { code: null };
+}
+
+/** An ended session is over for handing over too: its cookie is worth nothing any more. */
+const finish = (id) => pool.query('UPDATE invex.sessions SET expires_at = now(), ended_at = COALESCE(ended_at, now()) WHERE id = $1', [id]);
+
+/** Counts `n` more records that an ended session hands over; a negative `n` takes some back. False when it may not: then it is over. */
+async function handsOver(id, n) {
+  const { rowCount } = await pool.query('UPDATE invex.sessions SET handed_over = handed_over + $2 WHERE id = $1 AND handed_over + $2 <= $3', [id, n, HANDOVER.records]);
+  if (!rowCount) await finish(id);
+  return rowCount > 0;
 }
 
 /** Notes that a browser synced now and how many records it still holds, when it says so. */
@@ -113,4 +145,4 @@ async function endByToken(token) {
   return rows[0];
 }
 
-module.exports = { FROM, toUser, create, findUser, findByToken, use, whyClosed, synced, list, end, endDevice, endByToken };
+module.exports = { HANDOVER, FROM, create, signIn, stillValid, findUser, findByToken, use, whyClosed, finish, handsOver, synced, list, end, endDevice, endByToken };

@@ -47,23 +47,26 @@ const resolve = async (key) => (await query(
 
 /**
  * Close every alert whose problem is gone (`activeKeys` = the dedup keys the scan just found): it leaves the bell, the
- * row stays as history, and its dedup_key is freed so the same problem coming back is a new alert. Returns their ids.
- * A restock alert is not found by the scan: it stays as long as its site has something to order. One about the backup is not about
- * stock at all: the next good backup closes it.
+ * row stays as history, and its dedup_key is freed so the same problem coming back is a new alert. Returns their ids and sites.
+ * Some are not found by the scan: a restock alert stays as long as its site has something to order, one of a transfer until that
+ * is received or cancelled, that it does not come for a week, wrong PINs until read, a failed backup until the next good one.
  */
 async function resolveMissing(activeKeys) {
   const result = await query(
     `UPDATE invex.notifications SET dedup_key = 'resolved:' || id, updated_at = CURRENT_TIMESTAMP
-      WHERE dedup_key <> ALL($1::text[]) AND dedup_key NOT LIKE 'resolved:%' AND type <> 'BACKUP'
-        AND (type <> 'RESTOCK' OR NOT EXISTS (SELECT 1 FROM invex.fn_restock(location_id) r WHERE r.state <> 'ordered'))
-      RETURNING id`,
+      WHERE dedup_key <> ALL($1::text[]) AND dedup_key NOT LIKE 'resolved:%'
+        AND type NOT IN ('WRONG_PINS', 'BACKUP') AND (type <> 'RESTOCK' OR NOT EXISTS (SELECT 1 FROM invex.fn_restock(location_id) r WHERE r.state <> 'ordered'))
+        AND (type <> 'TRANSFER' OR NOT EXISTS (
+          SELECT 1 FROM invex.transfers t WHERE (t.status = 'in_transit' AND dedup_key = 'TRANSFER:' || t.id || ':' || location_id)
+             OR (t.stopped_at > now() - INTERVAL '7 days' AND dedup_key = 'TRANSFER:' || t.id || ':stopped')))
+      RETURNING id, location_id`,
     [activeKeys]
   );
-  return result.rows.map((r) => r.id);
+  return result.rows;
 }
 
 // These are only for who has the capability; the others are for everyone at the site.
-const ONLY_FOR = { RESTOCK: 'restock.alerts', BACKUP: 'system.view' };
+const ONLY_FOR = { RESTOCK: 'restock.alerts', TRANSFER: 'restock.alerts', WRONG_PINS: 'users.staff', BACKUP: 'system.view' };
 
 // What `$1` (a person's id) has not read yet. `$2` keeps to one site's alerts, null means every site; `$3` are the types that are
 // not for this person.

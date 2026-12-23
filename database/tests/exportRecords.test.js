@@ -46,7 +46,7 @@ after(() => t.stop());
 
 test('one row per item and lot, newest first, in words and in Manila time', async () => {
   const out = await csv('?kind=out');
-  assert.deepEqual(Object.keys(out[0]), ['Date', 'Time', 'Type', 'Reference', 'Site', 'Product', 'Code', 'Lot', 'Expiry', 'Quantity', 'Missing', 'Reason', 'Note', 'Made by', 'Device', 'Status', 'Undone by', 'Undo reason']);
+  assert.deepEqual(Object.keys(out[0]), ['Date', 'Time', 'Type', 'Reference', 'Site', 'Product', 'Code', 'Lot', 'Expiry', 'Quantity', 'Missing', 'Reason', 'Note', 'Made by', 'Handed over by', 'Device', 'Status', 'Undone by', 'Undo reason']);
   assert.deepEqual(out.map((r) => [r.Product, r.Lot, r.Expiry, r.Quantity, r.Reason]), [
     ['GADGET', '', '', '2', 'Other'],
     ['Item 5 mg', 'L-1', addDays(today, 100), '5', 'Used'],
@@ -69,12 +69,10 @@ test('late in the evening in UTC is the next day in Manila, and both ends of a p
 });
 
 test('a correction that took from two lots and from pieces in none has a row for each', async () => {
-  const [{ id: reason }] = await rows(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`);
-  const r = await t.call(admin, 'POST', '/adjustments', { product_id: item, location_id: ids.storeA, reason_code_id: reason, adjustment_type: 'DECREASE', quantity_change: 5 });
-  assert.equal(r.status, 201, r.text);
+  await sync(admin, 'count', ids.storeA, { items: [{ product_id: item, counted: 0 }] });
   const out = await csv('?kind=correction');
-  assert.deepEqual(out.map((x) => [x.Lot, x.Quantity, x.Reason]).sort(), [["'@L-2", '-3'], ['', '-2']].map((x) => [...x, 'Quantity correction after recount']).sort());
-  await t.db.query('UPDATE invex.stock_adjustments SET lots = NULL'); // older than migration 020: nobody noted the lots
+  assert.deepEqual(out.map((x) => [x.Lot, x.Quantity, x.Reason]).sort(), [["'@L-2", '-3'], ['', '-2']].map((x) => [...x, 'Count']).sort());
+  await t.db.query('UPDATE invex.stock_adjustments SET lots = NULL, batch_id = NULL'); // older than migration 020: nobody noted the lots
   assert.deepEqual((await csv('?kind=correction')).map((x) => [x.Lot, x.Quantity]), [['', '-5']]);
 });
 

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
+import { needsHomeScreen } from '@/lib/homeScreen';
 import { lastAnswer, useOnline } from '@/lib/online';
 
 /** Around every page whose data is not on the device: without a connection it says so instead of failing. */
@@ -15,7 +16,7 @@ function Gate() {
   return (
     <section className="needs-internet">
       <h1>This page needs the internet</h1>
-      <p>It opens by itself when the connection is back. Stock, Stock out and Stock in work without it.</p>
+      <p>It opens by itself when the connection is back. {needsHomeScreen() ? 'Stock and Restock can be read' : 'Stock, Restock, Stock out, Stock in, Count, Send and Receive work'} without it.</p>
       <Link to="/stock" className="btn btn-primary">Go to Stock</Link>
     </section>
   );

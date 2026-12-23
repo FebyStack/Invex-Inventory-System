@@ -148,7 +148,9 @@ for path in \
   "/api/orders" \
   "/api/records" \
   "/api/adjustments" \
+  "/api/counts" \
   "/api/transfers" \
+  "/api/transfers/count" \
   "/api/reason-codes" \
   "/api/reports/dashboard" \
   "/api/reports/low-stock" \
@@ -164,10 +166,6 @@ do
   last "$(api GET "$path")"
   expect_ok "GET $path"
 done
-
-# Filtered reason-codes (used by the Adjustments form)
-last "$(api GET '/api/reason-codes?type=INCREASE')"
-expect_ok "GET /api/reason-codes?type=INCREASE"
 
 # ── 4. One code per product ─────────────────────────────────────────────
 section "Product code"
@@ -190,15 +188,13 @@ else
   expect_ok "GET /api/products/:id/stock"
 fi
 
-# ── 5. A correction and its undo (admin-only) ───────────────────────────
-section "Correction and undo"
+# ── 5. A count and its undo (admin-only) ────────────────────────────────
+section "Count and undo"
 
 if [[ -n "${PRODUCT_ID:-}" && "$PRODUCT_ID" != "null" ]]; then
   last "$(api GET "/api/products/$PRODUCT_ID/stock")"
   LOC_ID="$(printf '%s' "$BODY" | jq -r '[.data[] | select(.quantity|tonumber > 0)][0].location_id // empty')"
   START_QTY="$(printf '%s' "$BODY" | jq -r '[.data[] | select(.quantity|tonumber > 0)][0].quantity // 0')"
-  last "$(api GET '/api/reason-codes?type=INCREASE')"
-  REASON_ID="$(printf '%s' "$BODY" | jq -r '.data[0].id // empty')"
   quantity_now() {
     last "$(api GET "/api/products/$PRODUCT_ID/stock")"
     printf '%s' "$BODY" | jq -r --arg lid "$LOC_ID" '.data[] | select(.location_id==($lid|tonumber)).quantity'
@@ -208,15 +204,15 @@ if [[ -n "${PRODUCT_ID:-}" && "$PRODUCT_ID" != "null" ]]; then
     if [[ "$got" == "$2" ]]; then ok "$1 ($got)"; else fail "$1" "want $2, got $got"; fi
   }
 
-  if [[ -n "$LOC_ID" && -n "$REASON_ID" ]]; then
-    correction() {
-      jq -n --argjson p "$PRODUCT_ID" --argjson l "$LOC_ID" --argjson r "$REASON_ID" --argjson q "$1" \
-        '{product_id:$p,location_id:$l,reason_code_id:$r,adjustment_type:"INCREASE",quantity_change:$q}'
+  if [[ -n "$LOC_ID" ]]; then
+    count() {
+      jq -n --arg id "$(uuidgen | tr 'A-Z' 'a-z')" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson p "$PRODUCT_ID" --argjson l "$LOC_ID" --argjson n "$1" \
+        '{device_time:$now,records:[{id:$id,kind:"count",location_id:$l,made_at:$now,live:true,data:{items:[{product_id:$p,counted:$n}]}}]}'
     }
-    last "$(api POST /api/adjustments "$(correction 1)")"
-    expect_ok "POST /api/adjustments (+1)"
-    RECORD_ID="$(printf '%s' "$BODY" | jq -r '.data.id // empty')"
-    expect_quantity "Stock went up" "$((START_QTY + 1))"
+    last "$(api POST /api/sync "$(count "$((START_QTY + 1))")")"
+    expect_ok "POST /api/sync (a count, 1 more)"
+    RECORD_ID="$(printf '%s' "$BODY" | jq -r '.results[0].record.undo.id // empty')"
+    expect_quantity "Stock is what was counted" "$((START_QTY + 1))"
 
     last "$(api POST "/api/records/correction/$RECORD_ID/undo" '{}')"
     expect_ok "POST /api/records/correction/:id/undo"
@@ -224,10 +220,12 @@ if [[ -n "${PRODUCT_ID:-}" && "$PRODUCT_ID" != "null" ]]; then
 
     last "$(api POST "/api/records/correction/$RECORD_ID/undo" '{}')"
     expect_status "undo twice → 409" "409"
-    last "$(api POST /api/adjustments "$(correction -5)")"
-    expect_status "a negative quantity → 400" "400"
+    last "$(api POST /api/sync "$(count -5)")"
+    if [[ "$(printf '%s' "$BODY" | jq -r '.results[0].code')" == "INVALID_RECORD" ]]; then ok "a negative count is refused"; else fail "a negative count is refused" "$BODY"; fi
+    last "$(api POST /api/adjustments '{}')"
+    expect_status "stock cannot be changed without a count → 404" "404"
   else
-    fail "Correction and undo" "no site with stock, or no reason code"
+    fail "Count and undo" "no site with stock"
   fi
 fi
 

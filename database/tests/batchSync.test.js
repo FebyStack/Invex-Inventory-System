@@ -2,7 +2,7 @@
 // Drives the real Express app on a local port against the throwaway test database. Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { DB, rebuild, seed, connect, setStock, signIn } = require('./setup');
+const { correct, DB, rebuild, seed, connect, setStock, signIn } = require('./setup');
 const { photos } = require('./photos');
 
 Object.assign(process.env, {
@@ -62,14 +62,12 @@ before(async () => {
                       VALUES ('MED', 'MED', $1, 10, TRUE)`, [ids.category]);
   await setStock(db, ids.med, ids.storeA, 10);
   ids.init = await id(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-                       VALUES ($1, $2, 'INIT-MED', 6, '2027-06-30')`, [ids.med, ids.storeA]);
+                       VALUES ($1, $2, 'INIT-MED', 6, '2037-06-30')`, [ids.med, ids.storeA]);
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-                  VALUES ($1, $2, 'LOT-E', 4, '2027-01-15')`, [ids.med, ids.storeA]);
+                  VALUES ($1, $2, 'LOT-E', 4, '2037-01-15')`, [ids.med, ids.storeA]);
   // Untracked product with a batch that must never move.
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
                   VALUES ($1, $2, 'G-1', 3, '2027-02-01')`, [ids.gadget, ids.storeA]);
-  ids.reason = (await one(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`)).id;
-  ids.reasonT = (await one(`SELECT id FROM invex.reason_codes WHERE code = 'TRANSFER'`)).id;
 
   token = await signIn(db, ids.admin);
   config.supabase.url = '';
@@ -83,16 +81,15 @@ after(async () => {
   await pool.end();
 });
 
-// Stock in and out by lot: sync.test.js. Here: every other way stock moves, where the lot is a hint or not given at all.
-const adjust = (adjustment_type, location_id, product_id, quantity_change, extra) => ok('POST', '/adjustments',
-  { adjustment_type, location_id, product_id, quantity_change, reason_code_id: ids.reason, ...extra });
+// Stock in and out by lot: sync.test.js. Changing dates, switching tracking on, expired lots: lots.test.js. Here: every other way stock moves, where the lot is a hint or not given at all.
+const adjust = (adjustment_type, location_id, product_id, quantity_change, extra) => correct(db, { adjustment_type, location_id, product_id, quantity_change, user_id: ids.admin, ...extra });
 
-const undo = (created) => ok('POST', `/records/correction/${created.data.id}/undo`, {});
+const undo = (id) => ok('POST', `/records/correction/${id}/undo`, {});
 
 test('starts in step', async () => { await noDrift(); });
 
-test('adding without a batch tops up the INIT batch', async () => {
-  await adjust('INCREASE', ids.storeA, ids.med, 5);
+test('adding goes to the batch that is named', async () => {
+  await adjust('INCREASE', ids.storeA, ids.med, 5, { batch_id: ids.init });
   assert.deepEqual(await batches(ids.med, ids.storeA), { 'INIT-MED': 11, 'LOT-E': 4 });
   await noDrift();
 });
@@ -118,61 +115,26 @@ test('taking away never leaves a batch below 0 and does not fail when batches ar
   assert.equal(await stockAt(short, ids.storeA), 2);
 });
 
-test('TRANSFER adjustment follows the chosen batch and keeps the body batch_id', async () => {
-  const created = await ok('POST', '/adjustments', { product_id: ids.med, location_id: ids.storeA, to_location_id: ids.storeB,
-    batch_id: ids.init, adjustment_type: 'TRANSFER', quantity_change: 3, reason_code_id: ids.reasonT });
-  assert.equal(created.data.batch_id, ids.init);
-  assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 4, 'expires first, but was not the one chosen');
-  assert.equal((await batches(ids.med, ids.storeB))['INIT-MED'], 3);
+test('a chosen batch is the one that is taken from, and stays on the record', async () => {
+  const created = await adjust('DECREASE', ids.storeA, ids.med, 3, { batch_id: ids.init });
+  assert.equal((await one('SELECT batch_id FROM invex.stock_adjustments WHERE id = $1', [created])).batch_id, ids.init);
+  assert.deepEqual(await batches(ids.med, ids.storeA), { 'INIT-MED': 8, 'LOT-E': 4 }, 'LOT-E expires first, but was not the one chosen');
   await noDrift();
 });
 
-test('a batch_id of another product is refused', async () => {
-  const r = await api('POST', '/adjustments', { product_id: ids.med, location_id: ids.storeA,
-    batch_id: ids.batch, adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: ids.reason });
-  assert.equal(r.status, 400);
-  await noDrift();
-  // Without a batch named, the earliest goes first.
-  const created = await ok('POST', '/adjustments', { product_id: ids.med, location_id: ids.storeA,
-    adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: ids.reason });
+test('without a batch named, the earliest goes first', async () => {
+  const created = await adjust('DECREASE', ids.storeA, ids.med, 1);
   assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 3);
   await undo(created);
   assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 4);
   await noDrift();
 });
 
-test('/api/transfers with and without batch_id, into a batch_no whose expiry differs', async () => {
-  await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-                  VALUES ($1, $2, 'LOT-E', 0, '2028-01-01')`, [ids.med, ids.storeB]);
-  const lotE = (await one(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND location_id = $2 AND batch_no = 'LOT-E'`,
-    [ids.med, ids.storeA])).id;
-  const r = await api('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB,
-    product_id: ids.med, batch_id: lotE, quantity: 4 });
-  assert.equal(r.status, 201);
-  assert.equal(r.body.data.batch_id, lotE);
-  assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 0);
-  assert.equal((await batches(ids.med, ids.storeB))['LOT-E'], 4);
-  assert.equal((await one(`SELECT expiry_date::text AS d FROM invex.product_batches
-                           WHERE product_id = $1 AND location_id = $2 AND batch_no = 'LOT-E'`, [ids.med, ids.storeB])).d, '2028-01-01');
-  await noDrift();
-
-  await ok('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB, product_id: ids.med, quantity: 1 });
-  await noDrift();
-
-  const missing = await api('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB,
-    product_id: ids.med, batch_id: 999999, quantity: 1 });
-  assert.equal(missing.status, 400);
-  const tooMany = await api('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB,
-    product_id: ids.med, batch_id: lotE, quantity: 1 });
-  assert.equal(tooMany.status, 400);
-  await noDrift();
-});
-
-test('a location with no batch gets INIT-<sku> with the copied expiry', async () => {
-  await adjust('INCREASE', ids.storeC, ids.med, 4);
+test('a location with no batch gets the one that is named, with its date', async () => {
+  await adjust('INCREASE', ids.storeC, ids.med, 4, { lot: 'INIT-MED', expiry_date: '2037-06-30' });
   const row = await one(`SELECT batch_no, quantity, expiry_date::text AS d FROM invex.product_batches
                           WHERE product_id = $1 AND location_id = $2`, [ids.med, ids.storeC]);
-  assert.deepEqual(row, { batch_no: 'INIT-MED', quantity: 4, d: '2027-06-30' });
+  assert.deepEqual(row, { batch_no: 'INIT-MED', quantity: 4, d: '2037-06-30' });
   await noDrift();
 });
 
@@ -181,17 +143,6 @@ test('product create with expiry and initial quantity fills its INIT batch', asy
     unit_price: 3, track_expiry: true, expiry_date: '2027-09-09', initial_quantity: 8, photos: photos() });
   assert.deepEqual(Object.values(await batches(created.data.id, ids.storeA)), [8]);
   await noDrift(created.data.id);
-});
-
-test('product edit seeds a new INIT batch with the stock no other batch covers', async () => {
-  const p = (await one(`INSERT INTO invex.products (name, sku, category_id, unit_price, track_expiry)
-                        VALUES ('LATE', 'LATE', $1, 10, FALSE) RETURNING id`, [ids.category])).id;
-  await setStock(db, p, ids.storeA, 9);
-  await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-                  VALUES ($1, $2, 'L-1', 2, '2027-01-01')`, [p, ids.storeA]);
-  await ok('PUT', `/products/${p}`, { track_expiry: true, expiry_date: '2027-08-08' });
-  assert.deepEqual(await batches(p, ids.storeA), { 'INIT-LATE': 7, 'L-1': 2 });
-  await noDrift(p);
 });
 
 test('CSV import adds the imported quantity to the INIT batch', async () => {
@@ -208,18 +159,12 @@ test('untracked products keep their batches untouched', async () => {
   assert.deepEqual(await batches(ids.gadget, ids.storeA), { 'G-1': 3 });
 });
 
-test('an untracked product still honours a named batch on /api/transfers', async () => {
+test('an untracked product still honours a named batch', async () => {
   await setStock(db, ids.empty, ids.storeA, 7);
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-                  VALUES ($1, $2, 'U-1', 4, '2027-04-04'), ($1, $2, 'U-2', 3, '2027-01-01')`, [ids.empty, ids.storeA]);
+                  VALUES ($1, $2, 'U-1', 4, '2037-04-04'), ($1, $2, 'U-2', 3, '2027-01-01')`, [ids.empty, ids.storeA]);
   const u1 = (await one(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND location_id = $2 AND batch_no = 'U-1'`,
     [ids.empty, ids.storeA])).id;
-  await ok('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB,
-    product_id: ids.empty, batch_id: u1, quantity: 3 });
+  await adjust('DECREASE', ids.storeA, ids.empty, 3, { batch_id: u1 });
   assert.deepEqual(await batches(ids.empty, ids.storeA), { 'U-1': 1, 'U-2': 3 });
-  assert.deepEqual(await batches(ids.empty, ids.storeB), { 'U-1': 3 });
-  // No hint: an untracked product's batches stay as they are.
-  await ok('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB, product_id: ids.empty, quantity: 1 });
-  assert.deepEqual(await batches(ids.empty, ids.storeA), { 'U-1': 1, 'U-2': 3 });
-  assert.deepEqual(await batches(ids.empty, ids.storeB), { 'U-1': 3 });
 });

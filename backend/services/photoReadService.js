@@ -3,6 +3,7 @@ const { chat, isConfigured } = require('./groqClient');
 const photoReadModel = require('../models/photoReadModel');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { parseCode, toGtin, toDate } = require('../src/utils/barcode');
+const { describeError } = require('../src/utils/describeError');
 
 // Reads what is printed on a box from its photos. The photos and the answer pass through: neither may be saved or logged
 // here, error texts included (photoReads.test.js searches for them).
@@ -97,7 +98,7 @@ async function readBox({ front, back }, { userId, purpose }) {
     throw failed(code); // never err itself: a JSON error quotes the answer
   } finally {
     await photoReadModel.finish(id, code ? code.slice(3).toLowerCase() : 'ok', Date.now() - started)
-      .catch((err) => console.error('[photos] reading not counted:', err.message));
+      .catch((err) => console.error('[photos] reading not counted:', describeError(err)));
   }
 }
 

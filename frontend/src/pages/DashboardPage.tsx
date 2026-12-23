@@ -1,9 +1,14 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
+import { useRestock } from '@/lib/restock';
 import { can } from '@/lib/session';
+import { changeText, movementLabel, type Movement } from '@/lib/movements';
+import type { Pieces } from '@/lib/offline/db';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
+import CountCard from '@/components/stock/CountCard';
+import CountFirst from '@/components/stock/CountFirst';
 import { Skeleton, SkeletonCards } from '@/components/Skeleton';
 import StatusBadge from '../components/StatusBadge';
 
@@ -11,10 +16,12 @@ import StatusBadge from '../components/StatusBadge';
 // Data: GET /api/reports/dashboard?days= and GET /api/reports/low-stock.
 type Summary = { totalProducts: number; lowStock: number; outOfStock: number; ordersThisWeek: number; ordersLastWeek: number; activeLocations: number; productsAdded7d: number };
 type Point = { date: string; in: number; out: number };
-type Activity = { movement_date: string; product_name: string; quantity_change: number; source_type: string };
+type Activity = Pick<Movement, 'movement_date' | 'quantity_change' | 'source_type'> & {
+  product_name: string; /** The status of its transfer, instead of the number, until somebody counted it. */ uncounted: string | null;
+};
 type Category = { category_name: string; category_color?: string | null; total_quantity: number | string };
 type Dashboard = { summary: Summary; recentActivity: Activity[]; charts: { stockMovementSeries: Point[]; stockByCategory: Category[] } };
-type LowStock = { product_id: number; product_name: string; sku: string; current_stock: number | string; reorder_level: number };
+type LowStock = { product_id: number; product_name: string; location_name: string; /** Null: to be counted first. */ current_stock: Pieces; low_level: number };
 
 const fmtNum = (n: unknown) => Number(n || 0).toLocaleString();
 
@@ -34,17 +41,6 @@ function delta(value: number | null, suffix: string, title: string, invert = fal
   if (value == null || Number.isNaN(value)) return null;
   const good = invert ? value < 0 : value > 0;
   return { text: `${value > 0 ? '+' : ''}${value} ${suffix}`, cls: value === 0 ? 'neutral' : good ? 'up' : 'down', title };
-}
-
-function activityTitle(m: Activity) {
-  const isIn = Number(m.quantity_change || 0) > 0;
-  switch (m.source_type) {
-    case 'TRANSFER_IN': return 'Transfer received';
-    case 'TRANSFER_OUT': return 'Transfer sent';
-    case 'ADJUSTMENT': return isIn ? 'Adjustment +' : 'Adjustment −';
-    case 'ORDER': return isIn ? 'Order received' : 'Order shipped';
-    default: return isIn ? 'Stock added' : 'Stock removed';
-  }
 }
 
 function Sparkline({ points, color }: { points: number[]; color: string }) {
@@ -174,9 +170,9 @@ const tail = <T,>(arr: T[], n: number) => arr.slice(Math.max(arr.length - n, 0))
 const note = (text: string, padding = '24px') => <div style={{ padding, textAlign: 'center', color: 'var(--fg-4)', fontSize: 13 }}>{text}</div>;
 
 export default function DashboardPage() {
-  const nav = useNavigate();
   const [days, setDays] = useState(30);
   const dash = useLoad(() => apiJson<{ data: Dashboard }>(`/reports/dashboard?days=${days}`).then((r) => r.data), [days]);
+  const { toOrder } = useRestock();
   const low = useLoad(() => apiJson<{ data: LowStock[] }>('/reports/low-stock').then((r) => r.data || []), []);
 
   const s = dash.data?.summary;
@@ -192,7 +188,7 @@ export default function DashboardPage() {
       delta: delta(s && s.productsAdded7d > 0 ? s.productsAdded7d : null, 'this wk', 'Products added in the last 7 days'), spark: netSeries, color: 'var(--accent)',
     },
     {
-      tag: 'warn', label: 'Below reorder', value: s?.lowStock, hint: 'flagged for replenishment',
+      tag: 'warn', label: 'Low stock', value: s?.lowStock, hint: 'down to the "Low" level',
       // No historical baseline: the chip repeats the count, red while anything is low.
       // No history to compare with: the chip says how many of these are already at zero.
       delta: s ? { text: `${s.outOfStock || 0} out`, cls: s.outOfStock > 0 ? 'down' : 'neutral', title: `${s.outOfStock || 0} more out of stock` } : null, spark: outSeries, color: 'var(--warning)',
@@ -208,10 +204,7 @@ export default function DashboardPage() {
   ];
 
   const items = low.data ?? [];
-  const alertsSub = low.error ? 'Items below minimum stock level'
-    : !low.data ? 'Items below minimum stock level'
-    : items.length === 0 ? 'No items below minimum'
-    : `${items.length} item${items.length === 1 ? '' : 's'} below minimum stock level`;
+  const alertsSub = !items.length ? 'Items at their "Low" level' : `${items.length} item${items.length === 1 ? '' : 's'} at or under the "Low" level`;
 
   return (
     <>
@@ -228,6 +221,8 @@ export default function DashboardPage() {
 
       <section className="dash-reveal">
         {dash.error && <div style={{ marginBottom: 16 }}><ErrorText message={dash.error} /></div>}
+
+        {can('stock.count') && <CountCard />}
 
         <div className="dash-stats">
           {!dash.data && dash.loading ? <SkeletonCards count={4} minHeight={132} /> : stats.map((st) => (
@@ -270,27 +265,26 @@ export default function DashboardPage() {
                   <div className="section-title">Needs attention</div>
                   <div className="section-sub" id="alerts-sub">{alertsSub}</div>
                 </div>
-                <span className="view-all" role="link" tabIndex={0} onClick={() => nav('/products')} onKeyDown={(e) => { if (e.key === 'Enter') nav('/products'); }}>
-                  View all
+                <Link to="/restock" className="view-all">
+                  Restock list {toOrder > 0 && <span className="nav-badge">{toOrder} to order</span>}
                   <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
-                </span>
+                </Link>
               </div>
               <div className="needs-list" id="alerts-container">
                 {low.error ? note('Could not load alerts.')
                   : !low.data ? note('Scanning for alerts…')
                   : items.length === 0 ? note('All stock levels healthy', '32px')
                   : items.slice(0, 6).map((p) => {
-                    const stock = Number(p.current_stock || 0);
-                    const isOut = stock === 0;
+                    const isOut = p.current_stock === 0;
                     return (
-                      <div className={`needs-row${isOut ? ' critical' : ''}`} key={`${p.product_id}-${p.sku}`}>
+                      <div className={`needs-row${isOut ? ' critical' : ''}`} key={`${p.product_id}-${p.location_name}`}>
                         <div className="needs-name">{p.product_name}</div>
-                        <div className="needs-sku">{p.sku}</div>
+                        <div className="needs-sku">{p.location_name}</div>
                         <div className="needs-qty" style={{ color: isOut ? 'var(--danger)' : 'var(--warning)' }}>
-                          {stock}<span className="max">{p.reorder_level}</span>
+                          {p.current_stock === null ? '—' : <>{p.current_stock}<span className="max">{p.low_level}</span></>}
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                          <StatusBadge tone={isOut ? 'danger' : 'warn'}>{isOut ? 'Out' : 'Low'}</StatusBadge>
+                          {p.current_stock === null ? <CountFirst id={p.product_id} /> : <StatusBadge tone={isOut ? 'danger' : 'warn'}>{isOut ? 'Out' : 'Low'}</StatusBadge>}
                         </div>
                       </div>
                     );
@@ -311,15 +305,14 @@ export default function DashboardPage() {
                 : !dash.data ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>{dash.error ? 'Could not load activity.' : 'No data'}</div>
                 : dash.data.recentActivity.length === 0 ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>No recent activity</div>
                 : dash.data.recentActivity.map((m, i) => {
-                  const qty = Number(m.quantity_change || 0);
-                  const isIn = qty > 0;
+                  const isIn = Number(m.quantity_change) > 0 || m.source_type === 'TRANSFER_IN';
                   return (
                     <div className="activity-item" key={i}>
                       <div className={`activity-dot ${isIn ? 'in' : 'out'}`} />
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="activity-title">{activityTitle(m)}</div>
+                        <div className="activity-title">{m.uncounted && m.source_type === 'TRANSFER_IN' ? 'Transfer came back' : movementLabel(m)}</div>
                         <div className="activity-item-name">{m.product_name || '—'}</div>
-                        <div className="activity-meta">{`${isIn ? '+' : ''}${qty}`} · {timeAgo(m.movement_date)}</div>
+                        <div className="activity-meta">{m.uncounted ? (m.uncounted === 'in_transit' ? 'on its way' : 'cancelled') : changeText(m)} · {timeAgo(m.movement_date)}</div>
                       </div>
                     </div>
                   );

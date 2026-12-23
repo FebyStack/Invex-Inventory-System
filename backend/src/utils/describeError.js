@@ -5,6 +5,9 @@ const root = path.resolve(__dirname, '../../..') + path.sep;
 // PostgreSQL's words for these classes name tables, columns and roles. Other classes (22, P0) quote what was sent.
 const NO_VALUES = /^(08|23|25|28|3D|40|42|53|54|55|57|58|XX)/;
 
+// What pg says, always in these words, when the database does not answer.
+const OF_THE_DRIVER = /^(Query read timeout|Connection terminated( unexpectedly| due to connection timeout)?|timeout exceeded when trying to connect)$/;
+
 /** Where an error came from, one line per call. The message comes first in a stack, and may hold anything: it is cut off. */
 function placesOf({ stack, message }) {
   if (typeof stack !== 'string') return [];
@@ -22,6 +25,7 @@ function describeError(err) {
     return `PostgreSQL ${err.code}: ${NO_VALUES.test(err.code) ? err.message : about || 'refused'}`.slice(0, 300);
   }
   if (err?.syscall) return `${err.code} (${err.syscall})`;
+  if (OF_THE_DRIVER.test(err?.message)) return err.message;
   const code = err?.extra?.code ?? err?.code;
   const ours = placesOf(err ?? {}).find((line) => line.includes(root) && !line.includes('node_modules'));
   return [

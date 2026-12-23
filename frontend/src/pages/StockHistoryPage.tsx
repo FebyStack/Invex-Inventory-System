@@ -3,20 +3,10 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { Skeleton } from '@/components/Skeleton';
 import Select from '@/components/Select';
+import { changeText, movementLabel, sourceOf, type Movement } from '@/lib/movements';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import { fmtDateTime, fullName } from '@/lib/format';
-
-// Field names follow GET /api/products/:id/history (stock_movements view).
-type Movement = {
-  movement_id: number; movement_date: string; quantity_change: number | string; source_type: string | null;
-  notes: string | null; location_name: string | null; performed_by: string | null;
-};
-
-const LABELS: Record<string, string> = {
-  ORDER: 'Stock Order', STOCK_IN: 'Stock In', STOCK_OUT: 'Stock Out', ADJUSTMENT: 'Adjustment',
-  TRANSFER: 'Transfer', TRANSFER_IN: 'Transfer In', TRANSFER_OUT: 'Transfer Out',
-};
 
 function matchesType(filter: string, src: string) {
   if (filter === 'ORDER') return src.includes('ORDER') || src.includes('STOCK');
@@ -34,7 +24,7 @@ export default function StockHistoryPage() {
   const product = useLoad(() => (productId ? apiJson<any>(`/products/${encodeURIComponent(productId)}`).then((r) => r.data) : Promise.resolve(null)), [productId]);
   const history = useLoad(() => (productId ? apiJson<any>(`/products/${encodeURIComponent(productId)}/history`).then((r) => (r.data ?? []) as Movement[]) : Promise.resolve([])), [productId]);
 
-  const shown = (history.data ?? []).filter((m) => !type || matchesType(type, (m.source_type || '').toUpperCase()));
+  const shown = (history.data ?? []).filter((m) => !type || matchesType(type, sourceOf(m)));
   const status = !productId ? 'No product specified. Go back and click "View History" on a product.'
     : history.error ? history.error
     : !history.data ? ''
@@ -70,7 +60,7 @@ export default function StockHistoryPage() {
             options={[
               { value: '', label: 'All types' },
               { value: 'ORDER', label: 'Stock in and out' },
-              { value: 'ADJUSTMENT', label: 'Adjustments' },
+              { value: 'ADJUSTMENT', label: 'Counts and corrections' },
               { value: 'TRANSFER', label: 'Transfers' },
             ]}
           />
@@ -79,16 +69,16 @@ export default function StockHistoryPage() {
         {history.loading && !history.data ? <div style={{padding:'16px 0'}} aria-hidden="true">{Array.from({length:5}).map((_,i)=><div key={i} style={{display:'grid',gridTemplateColumns:'60px 1fr',gap:16,padding:'16px 0',borderBottom:'1px solid var(--border)'}}><Skeleton width={44} height={44} radius={8} /><div><Skeleton width="45%" height={12} style={{marginBottom:10}} /><Skeleton width="70%" height={12} style={{marginBottom:8}} /><Skeleton width="30%" height={10} /></div></div>)}</div> : history.error ? <ErrorText message={history.error} onRetry={history.reload} /> : status ? <div className="empty-state">{status}</div> : (
           <div className="timeline">
             {shown.map((m) => {
-              const src = (m.source_type || '').toUpperCase();
-              const qty = Number(m.quantity_change) || 0;
-              const dot = src === 'ORDER' || src === 'STOCK_IN' ? 'dot-in' : src === 'STOCK_OUT' ? 'dot-out' : 'dot-adjustment';
+              const src = sourceOf(m);
+              const positive = Number(m.quantity_change) > 0;
+              const dot = src === 'ADJUSTMENT' ? 'dot-adjustment' : positive ? 'dot-in' : 'dot-out';
               const date = new Date(m.movement_date);
               return (
                 <div className="timeline-item" key={`${src}-${m.movement_id}`}>
                   <div className={`timeline-dot ${dot}`} />
                   <div className="timeline-row">
                     <div className="timeline-main">
-                      <div className="timeline-type">{LABELS[src] || src}</div>
+                      <div className="timeline-type">{movementLabel(m)}</div>
                       <div className="timeline-meta">
                         <span>{fmtDateTime(date)}</span>
                         <span>{m.location_name || '-'}</span>
@@ -96,7 +86,7 @@ export default function StockHistoryPage() {
                       </div>
                       {m.notes && <div className="timeline-notes">{m.notes}</div>}
                     </div>
-                    <div className={`timeline-qty ${qty > 0 ? 'positive' : 'negative'}`}>{qty > 0 ? '+' : ''}{qty}</div>
+                    <div className={`timeline-qty ${positive ? 'positive' : 'negative'}`}>{changeText(m)}</div>
                   </div>
                 </div>
               );

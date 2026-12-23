@@ -250,12 +250,12 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
 
   const defaults = [
     'What products are low on stock?',
-    'Which batches are expiring soon?',
+    'Which lots are expiring soon?',
     'Show recent stock in and out',
     'How many products do we have?',
     'What items are out of stock?',
-    'Which products need reorder?',
-    'Show recent stock adjustments',
+    'What do we need to restock?',
+    'Show recent stock corrections',
     'What is the total stock value?',
   ];
   const suggestions = (recent.length > 0
@@ -309,7 +309,7 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
           <div>
             <div className="ask-panel-eyebrow">Invex Assistant</div>
             <h2 id="ask-title" ref={promptRef} className="ask-prompt">{aiOff ? 'Ask Invex is off' : 'Ask Invex'}</h2>
-            <p className="ask-panel-sub">{aiOff ? 'AI is not configured right now.' : 'Ask about stock, orders, batches, and more.'}</p>
+            <p className="ask-panel-sub">{aiOff ? 'AI is not configured right now.' : 'Ask about stock, orders, lots, and more.'}</p>
           </div>
           <button type="button" className="ask-close" aria-label="Close" onClick={onClose}>
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>

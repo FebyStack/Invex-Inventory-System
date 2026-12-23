@@ -20,6 +20,8 @@ type ForecastRow = {
   sku: string;
   unit_of_measure: string;
   on_hand: number;
+  /** Of those on hand; they are not counted in the forecast. */
+  expired: number;
   avg_daily_usage: number | null;
   days_left: number | null;
   runs_out_on: string | null;
@@ -139,7 +141,7 @@ function ForecastResults({ query, horizon, showSite }: { query: string; horizon:
               return (
                 <tr key={`${row.product_id}-${row.location_id}`}>
                   <td><div><strong>{row.product_name}</strong><small>{showSite ? `${row.sku} · ${row.location_name}` : row.sku}</small></div></td>
-                  <td className="num" data-label="On hand">{row.on_hand} {row.unit_of_measure}</td>
+                  <td className="num" data-label="On hand"><div>{row.on_hand} {row.unit_of_measure}{row.expired > 0 && <small>{row.expired} expired</small>}</div></td>
                   <td className="num" data-label="Used/day">{row.avg_daily_usage ?? '—'}</td>
                   <td data-label="Runs out">{row.runs_out_on && row.days_left !== null ? <div>{row.days_left === 0 ? 'Today' : `In ${row.days_left} days`}<small>{dateFormat.format(new Date(row.runs_out_on))}</small></div> : '—'}</td>
                   <td className="num" data-label="Reorder">{row.suggested_reorder ?? '—'}</td>

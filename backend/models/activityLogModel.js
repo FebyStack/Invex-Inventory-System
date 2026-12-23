@@ -56,7 +56,7 @@ const getAll = async (filters = {}) => {
 
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const limit = Math.min(parseInt(filters.limit, 10) || 200, 1000);
-  const offset = Math.max(parseInt(filters.offset, 10) || 0, 0);
+  const offset = Math.min(Math.max(parseInt(filters.offset, 10) || 0, 0), 2147483647);
 
   const result = await query(
     `SELECT al.id, al.user_id, u.username, u.full_name, u.role,
@@ -109,4 +109,9 @@ const insertLog = async (client, { user_id, action, entity_type, entity_id, loca
   );
 };
 
-module.exports = { getAll, getFacets, insertLog };
+/** The day (in Manila) a file with this fingerprint was last imported, or undefined. */
+const fileImportedOn = async (file, client = { query }) => (await client.query(
+  `SELECT to_char(created_at::timestamptz AT TIME ZONE 'Asia/Manila', 'YYYY-MM-DD') AS day FROM invex.activity_logs
+    WHERE action = 'IMPORT_PRODUCTS' AND details LIKE $1 ORDER BY id DESC LIMIT 1`, [`%"file":"${file}"%`])).rows[0]?.day;
+
+module.exports = { getAll, getFacets, insertLog, fileImportedOn };

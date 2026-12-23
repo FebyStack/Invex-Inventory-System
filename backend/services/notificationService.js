@@ -5,6 +5,7 @@ const restockModel = require('../models/restockModel');
 const restockService = require('./restockService');
 const realtimeService = require('./realtimeService');
 const { manilaToday } = require('./askTime');
+const { describeError } = require('../src/utils/describeError');
 
 // ── Email transport (lazy + optional) ─────────────────────────────────
 // nodemailer is optional. If the package isn't installed (or SMTP isn't
@@ -42,20 +43,19 @@ async function sendEmail({ subject, html, text }) {
   const admins = await notificationModel.getAdminEmails();
   if (admins.length === 0) return { sent: false, reason: 'no-admins' };
 
-  const to = admins.map((a) => `${a.full_name} <${a.email}>`).join(', ');
-  try {
-    await transport.sendMail({
-      from: env.smtp.from || env.smtp.user,
-      to,
-      subject,
-      text,
-      html,
-    });
-    return { sent: true, recipients: admins.length };
-  } catch (err) {
-    console.error('[notifications] email send failed:', err.message);
-    return { sent: false, reason: 'send-error', error: err.message };
-  }
+  // One message each, so nobody sees the others' addresses. Name and address go apart: as one text, a comma in a name
+  // would make a second address of it.
+  const results = await Promise.allSettled(admins.map((a) => transport.sendMail({
+    from: env.smtp.from || env.smtp.user,
+    to: { name: a.full_name, address: a.email },
+    subject,
+    text,
+    html,
+  })));
+  const failed = results.filter((r) => r.status === 'rejected').map((r) => r.reason.message);
+  for (const message of failed) console.error('[notifications] email send failed:', message);
+  if (failed.length === admins.length) return { sent: false, reason: 'send-error', error: failed[0] };
+  return { sent: true, recipients: admins.length - failed.length };
 }
 
 // ── Scanners ────────────────────────────────────────────────────────────
@@ -67,6 +67,7 @@ async function scanLowStock() {
     FROM invex.fn_restock() r
     JOIN invex.products p ON p.id = r.product_id
     JOIN invex.locations l ON l.id = r.location_id
+    WHERE r.state <> 'ordered' -- quiet until the day it is expected
   `);
 
   return rows.map((r) => {
@@ -80,7 +81,7 @@ async function scanLowStock() {
       title: `${isOut ? 'Out of stock' : 'Low stock'} — ${r.name}`,
       body: isOut
         ? `${r.name} (${r.sku}) is out of stock at ${r.location_name}. Low level is ${r.low_level}.`
-        : `${r.name} (${r.sku}) is at ${r.usable} units at ${r.location_name} (low level ${r.low_level}).`,
+        : `${r.name} (${r.sku}) is low at ${r.location_name}. Low level is ${r.low_level}.`, // not how many are left: somebody may have to count them
       link: '/reports#low-stock',
     };
   });
@@ -94,9 +95,8 @@ async function scanExpiring(daysAhead = 7) {
     SELECT
       pb.id           AS batch_id,
       pb.batch_no,
-      pb.quantity,
       pb.expiry_date,
-      (pb.expiry_date - CURRENT_DATE)::int AS days_until_expiry,
+      (pb.expiry_date - (now() AT TIME ZONE 'Asia/Manila')::date)::int AS days_until_expiry,
       invex.fn_product_label(p.name, p.strength) AS product_name,
       l.id            AS location_id,
       l.name          AS location_name
@@ -105,7 +105,7 @@ async function scanExpiring(daysAhead = 7) {
     JOIN invex.active_locations l ON pb.location_id = l.id
     WHERE pb.is_deleted = FALSE
       AND pb.quantity > 0
-      AND pb.expiry_date <= CURRENT_DATE + ($1 || ' days')::interval
+      AND pb.expiry_date <= (now() AT TIME ZONE 'Asia/Manila')::date + ($1 || ' days')::interval
     ORDER BY pb.expiry_date ASC
     `,
     [daysAhead]
@@ -127,7 +127,7 @@ async function scanExpiring(daysAhead = 7) {
       severity: expired || r.days_until_expiry <= 2 ? 'critical' : 'warning',
       dedup_key: `${expired ? 'EXPIRED' : 'EXPIRING'}:batch:${r.batch_id}`,
       title: `${expired ? 'Expired' : 'Expiring'} — ${r.product_name}`,
-      body: `Batch ${r.batch_no} (${r.quantity} units) at ${r.location_name} ${dayLabel} (${exp}).`,
+      body: `Lot ${r.batch_no} at ${r.location_name} ${dayLabel} (${exp}).`,
       location_id: r.location_id,
       link: '/batches',
     };
@@ -190,7 +190,7 @@ async function scan({ silent = false } = {}) {
       const { row, created } = await notificationModel.upsertNotification(n);
       if (created) newlyCreated.push(row);
     } catch (err) {
-      console.error('[notifications] upsert failed for', n.dedup_key, err.message);
+      console.error('[notifications] upsert failed for', n.dedup_key, describeError(err));
     }
   }
 
@@ -201,7 +201,9 @@ async function scan({ silent = false } = {}) {
 
   // Restocked items and used-up batches leave the bell, and alert again if the problem returns.
   const cleared = await notificationModel.resolveMissing(findings.map((n) => n.dedup_key));
-  if (cleared.length > 0) realtimeService.broadcast({ type: 'notification:read', data: { ids: cleared } });
+  for (const site of new Set(cleared.map((n) => n.location_id))) {
+    realtimeService.broadcast({ type: 'notification:read', data: { ids: cleared.filter((n) => n.location_id === site).map((n) => n.id) } }, site);
+  }
 
   // Push new alerts to the connected bells of that site at once instead of waiting for the next poll.
   for (const { id, type, severity, title, body, link, location_id, created_at } of newlyCreated) {
@@ -253,7 +255,7 @@ function runScan(options) {
 
 // Fire-and-forget scan after a stock change. A failed scan must never fail (or crash) the request that asked.
 function requestScan() {
-  runScan({ silent: true }).catch((err) => console.error('[notifications] scan failed:', err.message));
+  runScan({ silent: true }).catch((err) => console.error('[notifications] scan failed:', describeError(err)));
 }
 
 let intervalHandle = null;

@@ -1,9 +1,11 @@
 const { query } = require('../src/config/db');
+const { tookAll } = require('./countModel');
 
 // Everything that changed the stock, as one list. Each row comes from one place (`source`, `row_id`):
 //   orders                   stock in, stock out, older transfers
-//   stock_adjustments        corrections and transfers. One that an approved write-off made is part of that write-off.
-//   location_transfer_logs   transfers
+//   transfers                transfers, from the moment they are sent (migration 025); undone when cancelled or taken back
+//   stock_adjustments        corrections and older transfers. One that an approved write-off made is part of that write-off.
+//   location_transfer_logs   older transfers
 //   stock_reviews            a write-off: the lots reported in one record, whose id it has
 const KINDS = ['stock_in', 'stock_out', 'correction', 'transfer', 'write_off'];
 
@@ -30,6 +32,14 @@ const RECORDS = `
          CASE WHEN t.is_deleted THEN 'undone' ELSE 'saved' END, NULL, NULL, NULL
     FROM invex.location_transfer_logs t
   UNION ALL
+  SELECT 'transfer', 'transfer-' || t.id, 'transfers', t.id, t.sent_at, t.sent_at, t.from_location_id, t.to_location_id, t.sent_by, t.sent_device_id,
+         NULL, NULL, t.note, CASE WHEN x.at IS NULL THEN 'saved' ELSE 'undone' END, x.by, x.at, x.reason
+    FROM invex.transfers t LEFT JOIN invex.transfers v ON v.reversal_of = t.id
+   CROSS JOIN LATERAL (SELECT CASE t.status WHEN 'cancelled' THEN t.back_at WHEN 'reversed' THEN v.sent_at END AS at,
+                              CASE t.status WHEN 'cancelled' THEN t.stopped_by WHEN 'reversed' THEN v.sent_by END AS by,
+                              CASE t.status WHEN 'cancelled' THEN t.stop_reason WHEN 'reversed' THEN v.override_reason END AS reason) x
+   WHERE t.sent_at IS NOT NULL
+  UNION ALL
   SELECT 'write_off', r.submission_id, 'stock_reviews', min(r.id), min(r.made_at), min(r.created_at), min(r.location_id), NULL,
          min(r.user_id), min(r.device_id), NULL, min(r.reason), min(r.note),
          CASE WHEN bool_or(r.status = 'waiting') THEN 'waiting' WHEN bool_or(r.status = 'approved') THEN 'approved'
@@ -38,31 +48,40 @@ const RECORDS = `
          min(r.decision_note) FILTER (WHERE r.status = 'undone')
     FROM invex.stock_reviews r WHERE r.kind = 'write_off' GROUP BY r.submission_id`;
 
+const SOURCE = `CASE r.source WHEN 'orders' THEN 'ORDER' WHEN 'transfers' THEN 'TRANSFER' WHEN 'stock_adjustments' THEN 'ADJUSTMENT' ELSE 'WRITE_OFF' END`;
+// `too_many`: see countModel.tookAll.
+const TOO_MANY = (product) => tookAll(product, 'r.location_id', SOURCE, `CASE r.source WHEN 'stock_reviews' THEN r.id ELSE r.row_id::text END`);
+
 const SIGNED = `CASE adjustment_type WHEN 'DECREASE' THEN -quantity_change ELSE quantity_change END`;
 // A correction as one line, with its lot when there was only one; or a line for each lot, and one for pieces that were in none.
 const IN_ONE = `SELECT id, product_id, COALESCE(batch_id, CASE jsonb_array_length(lots) WHEN 1 THEN (lots -> 0 ->> 'batch_id')::int END), NULL,
-                 ${SIGNED}, 0, NULL FROM invex.stock_adjustments`;
-const BY_LOT = `SELECT id, product_id, part.batch_id, NULL, part.quantity, 0, NULL FROM invex.stock_adjustments
+                 ${SIGNED}, 0, NULL, NULL FROM invex.stock_adjustments`;
+const BY_LOT = `SELECT id, product_id, part.batch_id, NULL, part.quantity, 0, NULL, NULL FROM invex.stock_adjustments
             CROSS JOIN LATERAL (
               SELECT x.batch_id, x.quantity FROM jsonb_to_recordset(lots) x(batch_id int, quantity int)
               UNION ALL
               SELECT CASE WHEN lots IS NULL THEN stock_adjustments.batch_id END, ${SIGNED} - COALESCE(sum(x.quantity), 0)::int
                 FROM jsonb_to_recordset(lots) x(quantity int) HAVING ${SIGNED} <> COALESCE(sum(x.quantity), 0)) part`;
 
-// What was in record `r`. A correction shows what it added or took away; a write-off how far each lot is.
+// What was in record `r`. A correction shows what it added or took away; a write-off how far each lot is; a transfer what was
+// sent, by lot, and what of it arrived.
 const items = (corrections) => `
   SELECT COALESCE(jsonb_agg(jsonb_build_object('product_id', i.product_id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
-                    'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date, 'label_code', x.code)
-                  || CASE WHEN i.status IS NULL THEN '{}' ELSE jsonb_build_object('status', i.status) END ORDER BY i.id), '[]') AS items
-    FROM (SELECT id, product_id, batch_id, label_id, quantity, short_quantity AS short, NULL AS status FROM invex.order_items
+                    'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date, 'label_code', x.code, 'too_many', ${TOO_MANY('i.product_id')})
+                  || CASE WHEN i.status IS NULL THEN '{}' ELSE jsonb_build_object('status', i.status) END
+                  || CASE WHEN r.source = 'transfers' THEN jsonb_build_object('received', i.received) ELSE '{}' END ORDER BY i.id), '[]') AS items
+    FROM (SELECT id, product_id, batch_id, label_id, quantity, short_quantity AS short, NULL AS status, NULL::int AS received FROM invex.order_items
            WHERE r.source = 'orders' AND order_id = r.row_id
           UNION ALL
           ${corrections} WHERE r.source = 'stock_adjustments' AND id = r.row_id
           UNION ALL
-          SELECT id, product_id, batch_id, NULL, quantity, 0, NULL FROM invex.location_transfer_logs
+          SELECT id, product_id, batch_id, NULL, quantity, 0, NULL, NULL FROM invex.location_transfer_logs
            WHERE r.source = 'location_transfer_logs' AND id = r.row_id
           UNION ALL
-          SELECT id, product_id, batch_id, label_id, quantity, 0, status FROM invex.stock_reviews
+          SELECT y.id, z.product_id, y.batch_id, y.label_id, y.sent, 0, NULL, y.received FROM invex.transfer_lots y JOIN invex.transfer_items z ON z.id = y.item_id
+           WHERE r.source = 'transfers' AND z.transfer_id = r.row_id
+          UNION ALL
+          SELECT id, product_id, batch_id, label_id, quantity, 0, status, NULL FROM invex.stock_reviews
            WHERE r.source = 'stock_reviews' AND submission_id = r.id AND kind = 'write_off') i
     JOIN invex.products p ON p.id = i.product_id
     LEFT JOIN invex.product_batches b ON b.id = i.batch_id
@@ -70,18 +89,43 @@ const items = (corrections) => `
 
 const ORDER = 'ORDER BY r.made_at DESC, r.at DESC, r.source, r.row_id DESC';
 const name = (table) => `COALESCE(NULLIF(${table}.full_name, ''), ${table}.username)`;
-/** The records that match `where`, with names and items. `source` and `row_id` are for the server only. */
+// What of record `r` an admin has to look at first, so it is not saved, and what an admin saved of it later: records of their
+// own, which stay when `r` is undone (a write-off is one record with its rest). `rest_of` is the order that was saved first. What is
+// saved later of a transfer is another transfer.
+const REST = `
+  SELECT (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', i -> 'name', 'quantity', i -> 'quantity', 'lot', i -> 'lot', 'label_code', i -> 'label_code') ORDER BY h.id, n), '[]')
+            FROM invex.stock_reviews h, jsonb_array_elements(h.details -> 'items') WITH ORDINALITY AS e(i, n)
+           WHERE h.kind = 'held' AND h.status = 'waiting'
+             AND ((r.source = 'orders' AND h.details ->> 'rest_of' = r.row_id::text) OR (r.source = 'stock_reviews' AND h.submission_id = r.id)
+               OR (r.source = 'transfers' AND h.transfer_id = r.row_id AND h.details ? 'partly' AND h.details ->> 'kind' = 'transfer_send'))) AS not_saved,
+         (SELECT COALESCE(jsonb_agg(jsonb_build_object('kind', r.kind, 'id', o.id::text, 'reference_no', o.reference_no, 'items',
+                    (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', invex.fn_product_label(p.name, p.strength), 'quantity', i.quantity, 'too_many', ${tookAll('p.id', 'r.location_id', "'ORDER'", 'o.id')}) ORDER BY i.id), '[]')
+                       FROM invex.order_items i JOIN invex.products p ON p.id = i.product_id WHERE i.order_id = o.id AND i.quantity > 0)) ORDER BY o.id), '[]')
+            FROM invex.stock_reviews h JOIN invex.orders o ON o.id = h.order_id AND NOT o.is_deleted
+           WHERE r.source = 'orders' AND h.kind = 'held' AND h.status = 'approved' AND h.details ->> 'rest_of' = r.row_id::text) AS saved_later`;
+
+/**
+ * The records that match `where`, with names and items. `source`, `row_id`, `uncounted` (sent, and not received) and `too_many` of an item
+ * are for the server only. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
+ * it over for them.
+ */
 const rowsOf = (where, page = '', corrections = IN_ONE) => `
   SELECT r.kind, r.id, r.source, r.row_id, r.at, r.made_at, r.location_id, l.name AS location_name, r.to_location_id, tl.name AS to_location_name,
-         ${name('u')} AS by, r.by_id, v.name AS device, r.reference_no, r.reason, r.note, x.items, r.status,
-         ${name('d')} AS undone_by, r.undone_at, r.undo_reason
+         ${name('u')} AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, k.not_saved, k.saved_later, r.status,
+         ${name('d')} AS undone_by, r.undone_at, r.undo_reason, t.id AS transfer_id, t.id IS NOT NULL AND t.received_at IS NULL AS uncounted
     FROM (SELECT * FROM (${RECORDS}) r WHERE ${where} ${ORDER} ${page}) r
+    LEFT JOIN invex.transfers t ON r.source = 'transfers' AND t.id = r.row_id
     LEFT JOIN invex.locations l ON l.id = r.location_id
     LEFT JOIN invex.locations tl ON tl.id = r.to_location_id
     LEFT JOIN invex.users u ON u.id = r.by_id
     LEFT JOIN invex.users d ON d.id = r.undone_by
     LEFT JOIN invex.devices v ON v.id = r.device_id
-   CROSS JOIN LATERAL (${items(corrections)}) x ${ORDER}`;
+   CROSS JOIN LATERAL (
+     SELECT max(h.details ->> 'picked_name') AS picked_by, max(h.details ->> 'sent_by_name') AS sent_by FROM invex.stock_reviews h
+      WHERE h.kind IN ('person', 'held') AND ((r.source = 'orders' AND h.order_id = r.row_id) OR (r.source = 'stock_reviews' AND h.submission_id = r.id)
+        OR (r.source = 'transfers' AND h.submission_id = t.submission_id))) w
+   CROSS JOIN LATERAL (${items(corrections)}) x
+   CROSS JOIN LATERAL (${REST}) k ${ORDER}`;
 
 // A filter that is empty is left out. `from` and `to` are days in Manila, both included.
 const FILTER = `($1::int IS NULL OR $1 IN (r.location_id, r.to_location_id)) AND ($2::text[] IS NULL OR r.kind = ANY($2)) AND ($3::int IS NULL OR r.by_id = $3)
@@ -114,24 +158,34 @@ const ADJUSTMENTS = {
 };
 
 /**
- * What a record did to the stock of its site: [{ type, product_id, batch_id, quantity, lots }], for services/recordService.
+ * What a record did to the stock of its site: [{ type, product_id, batch_id, quantity, lots }], for services/putBack.
  * `lots`: [{ batch_id, quantity }], with its sign; null when nobody noted it (records from before migrations 020 and 022).
  */
 const movesOf = async (client, { source, row_id, id }) => (await client.query(source === 'orders'
+  // What was taken from a box out of no lot, or out of one without a date, belongs where the box is now: that has the date since.
   ? `SELECT o.order_type AS type, i.product_id, i.batch_id, i.quantity,
-            CASE WHEN o.made_at IS NULL THEN NULL WHEN i.batch_id IS NULL THEN '[]'
-                 ELSE jsonb_build_array(jsonb_build_object('batch_id', i.batch_id, 'quantity', CASE o.order_type WHEN 'IN' THEN i.quantity ELSE -i.quantity END)) END AS lots
-       FROM invex.orders o JOIN invex.order_items i ON i.order_id = o.id WHERE o.id = $1 AND i.quantity > 0 ORDER BY i.id`
+            CASE WHEN o.made_at IS NULL THEN NULL WHEN COALESCE(now.id, i.batch_id) IS NULL THEN '[]'
+                 ELSE jsonb_build_array(jsonb_build_object('batch_id', COALESCE(now.id, i.batch_id), 'quantity', CASE o.order_type WHEN 'IN' THEN i.quantity ELSE -i.quantity END)) END AS lots
+       FROM invex.orders o JOIN invex.order_items i ON i.order_id = o.id
+       LEFT JOIN invex.product_batches l ON l.id = i.batch_id
+       LEFT JOIN invex.box_labels b ON b.id = i.label_id AND b.status IN ('in_stock', 'empty') AND o.order_type = 'OUT' AND l.expiry_date IS NULL
+       LEFT JOIN invex.product_batches now ON now.id = b.batch_id AND now.location_id = o.source_location_id AND NOT now.is_deleted
+      WHERE o.id = $1 AND i.quantity > 0 ORDER BY i.id`
   : `SELECT adjustment_type AS type, product_id, batch_id, quantity_change AS quantity, lots FROM invex.stock_adjustments
       WHERE ${ADJUSTMENTS[source]} ORDER BY id`, [source === 'stock_reviews' ? id : row_id])).rows;
 
-/** The boxes a record moved pieces of: [{ id, quantity }]. */
+/** The boxes a record moved pieces of: [{ id, quantity }]; those of a correction are in its count. */
 const boxesOf = async (client, { source, row_id, id }) => (await client.query(source === 'stock_reviews'
   ? `SELECT label_id AS id, quantity FROM invex.stock_reviews WHERE submission_id = $1 AND kind = 'write_off' AND status = 'approved' AND label_id IS NOT NULL`
-  : `SELECT label_id AS id, quantity FROM invex.order_items WHERE $1 = 'orders' AND order_id = $2 AND label_id IS NOT NULL`,
+  : `SELECT label_id AS id, quantity FROM invex.order_items WHERE $1 = 'orders' AND order_id = $2 AND label_id IS NOT NULL
+     UNION ALL SELECT b.id, b.quantity FROM invex.counts c, jsonb_to_recordset(c.boxes) AS b(id int, quantity int)
+      WHERE $2 = CASE $1 WHEN 'orders' THEN c.order_id WHEN 'stock_adjustments' THEN c.adjustment_id END`,
 source === 'stock_reviews' ? [id] : [source, row_id])).rows;
 
-/** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more. */
+/** Leaves an order or an adjustment out of the movements (`aside`) while its pieces are back, or puts it in again. */
+const setAside = (client, { source, row_id }, aside) => client.query(`UPDATE invex.${source} SET is_deleted = $2 WHERE id = $1`, [row_id, aside]);
+
+/** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more, those of its rest too. */
 const markUndone = async (client, { source, row_id, id }, userId, reason) => {
   const table = source === 'orders' ? 'orders' : 'stock_adjustments';
   await client.query(
@@ -140,8 +194,8 @@ const markUndone = async (client, { source, row_id, id }, userId, reason) => {
   if (source === 'stock_adjustments') return;
   await client.query(
     `UPDATE invex.stock_reviews SET status = 'undone', decided_by = $2, decided_at = now(), decision_note = $3
-      WHERE ${source === 'orders' ? 'order_id' : 'submission_id'} = $1 AND (status = 'waiting' OR (kind = 'write_off' AND status = 'approved'))`,
+      WHERE ${source === 'orders' ? "(order_id = $1 OR details ->> 'rest_of' = $1::text)" : 'submission_id = $1'} AND ((status = 'waiting' AND kind <> 'pack_size') OR (kind = 'write_off' AND status = 'approved'))`,
     [source === 'orders' ? row_id : id, userId, reason]);
 };
 
-module.exports = { KINDS, list, forExport, get, lock, movesOf, boxesOf, markUndone };
+module.exports = { KINDS, list, forExport, get, lock, movesOf, boxesOf, setAside, markUndone };

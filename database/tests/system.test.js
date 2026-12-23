@@ -15,10 +15,10 @@ const config = require('../../backend/src/config/env');
 const eventModel = require('../../backend/models/eventModel');
 const systemModel = require('../../backend/models/systemModel');
 const { describeError } = require('../../backend/src/utils/describeError');
-const { nameOf, NAMES } = require('../../backend/src/utils/actionNames');
+const { nameOf, NAMES, TABLES } = require('../../backend/src/utils/actionNames');
 
 // Earlier versions wrote these; their rows are still in the log.
-const OLDER = ['UPDATE_ORDER', 'DELETE_ORDER', 'CREATE_TRANSFER_ORDER', 'REGISTER', 'DELETE_USER', 'SECURITY_VIOLATION', 'DELETE_TRANSFER',
+const OLDER = ['UPDATE_ORDER', 'DELETE_ORDER', 'CREATE_TRANSFER_ORDER', 'REGISTER', 'DELETE_USER', 'SECURITY_VIOLATION', 'TRANSFER', 'DELETE_TRANSFER', 'CREATE_REASON_CODE', 'DELETE_REASON_CODE',
   'DELETE_ADJUSTMENT', 'ADJUST_STOCK_BATCH', 'IMPORT_STOCK', 'EXPORT_PRODUCTS', 'STOCK_ADJUSTMENT'];
 
 let t; let ids; let boss; let admin; let ana; let staff;
@@ -118,9 +118,8 @@ test('wrong PINs and the lock are noted with the device; the super admin sees it
   const ipad = await shareDevice(t);
   const send = async (pin) => {
     const id = randomUUID();
-    const r = await t.call(ipad.token, 'POST', '/sync', { device_time: new Date().toISOString(), records: [
-      { id, kind: 'stock_out', location_id: ids.storeA, made_at: new Date().toISOString(), live: true, who: await ipad.who(ana, id, pin),
-        data: { reason: 'used', items: [{ product_id: ids.widget, quantity: 1 }] } }] });
+    const record = { id, kind: 'stock_out', location_id: ids.storeA, made_at: new Date().toISOString(), live: true, data: { reason: 'used', items: [{ product_id: ids.widget, quantity: 1 }] } };
+    const r = await t.call(ipad.token, 'POST', '/sync', { device_time: new Date().toISOString(), records: [{ ...record, who: await ipad.sign(record, ana, pin) }] });
     return r.body.results?.[0] ?? r.body;
   };
   for (let i = 0; i < 6; i += 1) await send('9999');
@@ -313,9 +312,9 @@ test('the guide: seen once is seen for good, and every answer with a person has 
 test('every action of the activity log and of Data changes has a name', async () => {
   const code = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? code(path.join(dir, f.name)) : f.name.endsWith('.js') ? [fs.readFileSync(path.join(dir, f.name), 'utf8')] : []));
   const used = new Set(code(path.join(__dirname, '../../backend')).flatMap((file) => [
-    ...file.matchAll(/\b(?:logActivity|insertLog|log)\((?:[^()']|\([^()]*\))*'([A-Z][A-Z_]+)'/g), ...file.matchAll(/\b(?:action|log): '([A-Z][A-Z_]+)'/g),
+    ...file.matchAll(/\b(?:logActivity|insertLog|log|change)\((?:[^()']|\([^()]*\))*'([A-Z][A-Z_]+)'/g), ...file.matchAll(/\b(?:action|log): '([A-Z][A-Z_]+)'/g),
   ].map((m) => m[1])));
-  for (const known of ['LOGIN', 'CREATE_IN_ORDER', 'RESTOCK_ORDERED', 'UNDO_RECORD', 'CREATE_LABELS', 'BACKUP_NOW', 'DECIDE_REVIEW', 'TRANSFER']) assert.ok(used.has(known), `the search misses ${known}`);
+  for (const known of ['LOGIN', 'CREATE_IN_ORDER', 'RESTOCK_ORDERED', 'UNDO_RECORD', 'CREATE_LABELS', 'BACKUP_NOW', 'DECIDE_REVIEW', 'SEND_TRANSFER', 'PIN_WRONG']) assert.ok(used.has(known), `the search misses ${known}`);
   for (const action of [...used, 'STOCK_INCREASE', 'STOCK_DECREASE', 'STOCK_TRANSFER', ...OLDER]) assert.ok(NAMES[action], `${action} has no name in backend/src/utils/actionNames.js`);
   assert.ok(Object.values(NAMES).every((name) => !name.includes('_')));
   assert.equal(nameOf('SOMETHING_NEW'), 'Something new');
@@ -326,6 +325,9 @@ test('every action of the activity log and of Data changes has a name', async ()
   assert.equal(data[0].action_label, 'Unlocked a PIN');
   const facets = (await t.call(admin, 'GET', '/activity-logs/facets')).body.data;
   assert.deepEqual([Object.keys(facets.action_labels), facets.action_labels.UNLOCK_PIN], [facets.actions, 'Unlocked a PIN']);
-  const audit = (await t.call(boss, 'GET', '/audit-logs?limit=100')).body.data;
+  const { data: audit, table_labels } = (await t.call(boss, 'GET', '/audit-logs?limit=100')).body;
+  assert.deepEqual(Object.keys(table_labels).sort(), (await rows(
+    `SELECT DISTINCT c.relname FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid WHERE g.tgfoid = 'invex.fn_audit_row'::regproc`)).map((r) => r.relname).sort());
+  assert.ok(audit.every((row) => row.table_label === TABLES[row.table_name]));
   assert.ok(audit.length && audit.every((row) => ({ INSERT: 'Added', UPDATE: 'Changed', DELETE: 'Deleted' })[row.action] === row.action_label));
 });

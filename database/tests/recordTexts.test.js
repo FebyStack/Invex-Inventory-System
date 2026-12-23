@@ -1,0 +1,81 @@
+// What the app says about records that are not saved, or only partly: which held ones an admin can still apply, who made them,
+// and what stays after an undo. Node strips the types of the app's own file. Run: pnpm test
+const { test, before } = require('node:test');
+const assert = require('node:assert/strict');
+
+let texts;
+before(async () => { texts = { ...await import('../../frontend/src/lib/records.ts'), ...await import('../../frontend/src/lib/format.ts') }; });
+
+const held = (codes, reason = codes[0]) => ({ reason: reason?.toLowerCase() ?? null, details: { items: codes.map((code) => ({ name: 'ITEM', quantity: 1, ...(code && { code }) })) } });
+
+test('a held record is only offered to be applied when something of it can be saved', () => {
+  for (const codes of [['LABEL_UNKNOWN'], ['LABEL_PRODUCT'], ['INVALID_RECORD'], ['CATEGORY_DELETED'], ['LABEL_UNKNOWN', 'INVALID_RECORD']]) assert.equal(texts.canApply(held(codes)), false, codes.join());
+  for (const codes of [['EXPIRY_REQUIRED'], ['PRODUCT_NOT_FOUND'], ['LOT_DATE_DIFFERS'], ['PRODUCT_NAME_TAKEN'], ['TOO_MANY_PIECES'], ['LABEL_UNKNOWN', 'EXPIRY_REQUIRED']]) assert.equal(texts.canApply(held(codes)), true, codes.join());
+  // The whole record is wrong, or nothing is known about it but why it was not sent in time.
+  for (const [reason, can] of [['INVALID_RECORD', false], ['NOTE_REQUIRED', false], ['INVALID_SITE', false], ['INVALID_ID', true], ['UNKNOWN_KIND', true], ['SESSION_ENDED', true]]) {
+    assert.equal(texts.canApply(held([undefined], reason)), can, reason);
+    assert.equal(texts.canApply({ reason: reason.toLowerCase(), details: {} }), can, reason);
+  }
+  // A product that never was in Invex; a deleted one still has its name.
+  assert.equal(texts.canApply({ reason: 'product_not_found', details: { items: [{ name: null, quantity: 1, code: 'PRODUCT_NOT_FOUND' }] } }), false);
+});
+
+test('what the last try answered counts more than what was known before', () => {
+  const r = held([undefined, undefined], 'SESSION_ENDED');
+  assert.equal(texts.canApply(r, { code: 'LABEL_UNKNOWN', left_out: [{ item: 0, code: 'LABEL_UNKNOWN' }, { item: 1, code: 'INVALID_RECORD' }] }), false);
+  assert.equal(texts.canApply(r, { code: 'LABEL_UNKNOWN', left_out: [{ item: 0, code: 'LABEL_UNKNOWN' }, { item: 1, code: 'EXPIRY_REQUIRED' }] }), true);
+  assert.equal(texts.canApply(r, { code: 'INVALID_RECORD' }), false);
+  assert.equal(texts.canApply(r, { code: undefined }), true); // no connection
+});
+
+test('an item always says how much, and a record who made it as far as that is known', () => {
+  assert.equal(texts.itemText({ name: 'ITEM', quantity: 4, lot: 'L1' }), '4 × ITEM, lot L1');
+  assert.equal(texts.itemText({ name: 'ITEM', quantity: null, lot: null, label_code: 'IVX-A' }), '1 box × ITEM, label IVX-A');
+  assert.equal(texts.itemText({ name: null, quantity: 0 }), '0 × Unknown product');
+  assert.equal(texts.maker({ made_by: 'Ana', device: 'Desk', details: {} }), 'Ana');
+  assert.equal(texts.maker({ made_by: null, device: 'Desk', details: { picked_name: 'Ana' } }), 'Ana (not confirmed) on Desk');
+  assert.equal(texts.maker({ made_by: null, device: 'Desk', details: null }), 'Someone on Desk');
+});
+
+test('the items that were not saved are named: all of a held record, or the ones left out', () => {
+  const lines = ['1 × A', '2 × B', '3 × C'];
+  assert.deepEqual(texts.notSaved({ status: 'held' }, lines), lines);
+  assert.deepEqual(texts.notSaved({ status: 'review', left_out: [{ item: 0 }, { item: 2 }] }, lines), ['1 × A', '3 × C']);
+  assert.deepEqual(texts.notSaved({ status: 'saved' }, lines), []);
+});
+
+test('after an undo it is said what stays, and which product came back', () => {
+  const plain = 'The stock is as it was before.';
+  assert.equal(texts.undoneText({ saved_later: [] }), plain);
+  assert.equal(texts.undoneText(undefined), plain); // the answer to an earlier try got lost
+  const later = [{ reference_no: 'IN-A-00009', items: [{ name: 'ITEM', quantity: 7 }, { name: 'OTHER', quantity: 1 }] }];
+  const text = texts.undoneText({ saved_later: later });
+  assert.match(text, /stays: 7 × ITEM; 1 × OTHER\./);
+  assert.match(text, /IN-A-00009 in Records/);
+  assert.doesNotMatch(text, /The stock is as it was/);
+  const nothing = { reference_no: null, items: [] }; // an admin decided the rest, and none of it could be saved
+  assert.equal(texts.staysText([nothing]), '');
+  assert.equal(texts.undoneText({ saved_later: [nothing] }), plain);
+  assert.equal(texts.undoneText({ saved_later: [nothing, ...later] }), text);
+  assert.match(texts.undoneText({ saved_later: [], back: ['ITEM'] }), /ITEM was deleted\. It is back in Products/);
+});
+
+test('a transfer is counted once: a second count, or what was left out of the first, cannot be applied', () => {
+  const held = (kind, reason, more) => ({ reason, details: { kind, items: [{ name: 'Gloves', quantity: 2 }], ...more } });
+  // Held for another reason, and counted by somebody else meanwhile.
+  for (const [status, can] of [['in_transit', true], ['received', false], ['short', false], ['reversed', false]]) assert.equal(texts.canApply({ ...held('transfer_receive', 'same_person'), transfer_status: status }), can, status);
+  for (const reason of ['already_received', 'already_reversed']) {
+    assert.equal(texts.canApply(held('transfer_receive', reason)), false, reason);
+    assert.equal(texts.canApply(held('transfer_send', reason)), true, reason); // then it goes without its request
+  }
+  assert.equal(texts.canApply(held('transfer_receive', 'invalid_item', { partly: true })), false);
+  assert.equal(texts.canApply(held('transfer_send', 'invalid_item', { partly: true })), true);
+  for (const reason of ['same_person', 'transfer_not_found', 'transfer_cancelled']) assert.equal(texts.canApply(held('transfer_receive', reason)), true, reason);
+  assert.equal(texts.canApply(held('transfer_receive', 'transfer_not_found'), { code: 'ALREADY_RECEIVED' }), false); // as the last try answered
+});
+
+test('the name of a field stands in a sentence without the signs around it', () => {
+  for (const [label, name] of [['Unit price (₱)', 'Unit price'], ['Name *', 'Name'], ['Reason:', 'Reason'], ['How many have this date?', 'How many have this date'], ['Low level', 'Low level'], ['', '']]) {
+    assert.equal(texts.labelText(label), name);
+  }
+});

@@ -16,17 +16,19 @@ function requireId(raw, label) {
 /** An id that may be left out: null then. */
 const optionalId = (raw, label) => (empty(raw) ? null : requireId(raw, label));
 
-/** A filter that may be left out: null then. Anything else has to be `ok`. */
+/** A filter that may be left out: null then. Anything that is not `ok` is refused with `message`. */
 function optional(value, ok, message) {
   if (empty(value)) return null;
   if (!ok(value)) throw new HttpError(400, message);
   return value;
 }
 
-/** A whole number from `min` up: a number, or a string of digits. */
-function wholeNumber(raw, label, min = 0) {
+/** A whole number from `min` up, or up to `max`: a number, or a string of digits. */
+function wholeNumber(raw, label, min = 0, max = null) {
   const n = typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw)) ? Number(raw) : NaN;
-  if (!Number.isInteger(n) || n < min) throw new HttpError(400, `${label} must be a whole number, ${min} or more.`);
+  if (!Number.isInteger(n) || n < min || (max !== null && n > max)) {
+    throw new HttpError(400, `${label} must be a whole number, ${max === null ? `${min} or more` : `from ${min} to ${max}`}.`);
+  }
   if (n > MAX_INT) throw new HttpError(400, `${label} is too large.`);
   return n;
 }
@@ -60,11 +62,21 @@ function checkText(body, limits) {
   }
 }
 
-/** A real day of this century: '2028-02-29'. */
-const isDate = (value) => typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value)
+/** A day that exists: '2028-02-29'. */
+const isRealDay = (value) => typeof value === 'string' && /^(?!0000)\d{4}-\d\d-\d\d$/.test(value)
   && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
+
+/** A real day of this century. */
+const isDate = (value) => isRealDay(value) && value.startsWith('20');
+
+// Not text: control characters other than tab and line breaks, two that never are a character, and halves of one. Files
+// for Excel cannot hold them.
+const NOT_TEXT = /[\0-\x08\v\f\x0e-\x1f\ufffe\uffff\p{Cs}]/gu;
+
+/** Text without them. In a scanned `code` \x1d stays: it ends a part of a GS1 code. */
+const cleanText = (text, key) => text.replace(NOT_TEXT, (c) => (c === '\x1d' && key === 'code' ? c : ''));
 
 /** Text for a LIKE pattern: its own % and _ are ordinary characters. */
 const escapeLike = (text) => text.replace(/[\\%_]/g, '\\$&');
 
-module.exports = { escapeLike, isDate, MAX_INT, MAX_PRICE, empty, requireId, optionalId, optional, wholeNumber, price, yesNo, checkText };
+module.exports = { cleanText, escapeLike, isDate, isRealDay, MAX_INT, MAX_PRICE, empty, requireId, optionalId, optional, wholeNumber, price, yesNo, checkText };

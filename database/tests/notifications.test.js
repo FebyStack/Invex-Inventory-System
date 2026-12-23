@@ -51,6 +51,23 @@ test('restocking clears an unread alert from the bell and keeps it in the record
   assert.equal((await db.query('SELECT count(*)::int AS n FROM invex.notifications WHERE id = $1', [id])).rows[0].n, 1);
 });
 
+test('an ordered item is quiet until the day it is expected', async () => {
+  await stockA(2);
+  await scan();
+  assert.equal((await unreadLow()).length, 1);
+  const { rows: [{ id }] } = await db.query(
+    `INSERT INTO invex.restock_orders (product_id, location_id, quantity, expected_date, ordered_by)
+     VALUES ($1, $2, 10, (now() AT TIME ZONE 'Asia/Manila')::date, $3) RETURNING id`, [ids.gadget, ids.storeA, ids.admin]);
+  await scan();
+  assert.equal((await unreadLow()).length, 0);
+
+  await db.query('UPDATE invex.restock_orders SET expected_date = expected_date - 1 WHERE id = $1', [id]); // it did not come
+  assert.equal((await scan()).newlyCreated.filter(isLow).length, 1);
+  await db.query('DELETE FROM invex.restock_orders WHERE id = $1', [id]);
+  await stockA(50);
+  await scan();
+});
+
 test('an expiry alert comes back when the batch is refilled', async () => {
   const setBatch = (quantity) => db.query(
     'UPDATE invex.product_batches SET quantity = $1, expiry_date = CURRENT_DATE + 3 WHERE id = $2', [quantity, ids.batch]);
@@ -106,6 +123,14 @@ test('each site has its own alert, and staff only get their own site\'s: list, l
   await new Promise((resolve) => { setTimeout(resolve, 50); });
   const reads = (who) => socket[who].messages.filter((m) => m.type.startsWith('notification:read') && !m.data?.ids).map((m) => m.type);
   assert.deepEqual(['a', 'b', 'admin', 'boss'].map(reads), [['notification:read-all'], [], ['notification:read', 'notification:read'], []]);
+
+  // What was solved is told to its own site only.
+  await setStock(db, ids.gadget, ids.storeB, 50);
+  await scan();
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  const solved = (who) => socket[who].messages.flatMap((m) => m.data?.ids ?? []);
+  assert.ok(solved('b').includes(id) && solved('admin').includes(id));
+  assert.equal(solved('a').includes(id), false);
 });
 
 test('low is what can still be used: expired pieces do not count, and without levels nothing is asked for', async () => {
@@ -116,7 +141,7 @@ test('low is what can still be used: expired pieces do not count, and without le
   await setStock(db, ids.widget, ids.storeA, 10);
   await db.query(`UPDATE invex.product_batches SET quantity = 7, expiry_date = CURRENT_DATE - 5 WHERE id = $1`, [ids.batch]);
   await setLevels(db, ids.widget, 3);
-  assert.deepEqual(await mine(), ['LOW_STOCK WIDGET (WIDGET) is at 3 units at Store A (low level 3).']);
+  assert.deepEqual(await mine(), ['LOW_STOCK WIDGET (WIDGET) is low at Store A. Low level is 3.']);
   await setStock(db, ids.widget, ids.storeA, 7);
   assert.deepEqual(await mine(), ['OUT_OF_STOCK WIDGET (WIDGET) is out of stock at Store A. Low level is 3.']);
 });

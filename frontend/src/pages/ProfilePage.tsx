@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { apiJson } from '@/lib/api';
 import DeviceList from '@/components/DeviceList';
+import Notifications from '@/components/Notifications';
 import PasswordField from '@/components/PasswordField';
 import PinForm from '@/components/PinForm';
 import { roleLabel } from '@/lib/format';
@@ -103,6 +104,8 @@ export default function ProfilePage() {
               <PinForm path="/auth/pin" onSaved={() => { setSession(getToken(), { ...me, has_pin: true }); setHasPin(true); toast('PIN saved'); }} />
             </div>
           )}
+
+          {can('restock.alerts') && <div style={card}><h2 style={cardTitle}>Notifications</h2><Notifications /></div>}
 
           <div style={card}>
             <h2 style={cardTitle}>Signed-in devices</h2>

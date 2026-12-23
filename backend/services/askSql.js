@@ -8,6 +8,7 @@
 //   3. runSql throws away any result whose query changed its own role or scope.
 // No connection is held during a Groq call. The views carry no user names, emails, passwords or notes.
 const { Pool } = require('pg');
+const { isStuck } = require('../src/config/db');
 const groqClient = require('./groqClient');
 const config = require('../src/config/env');
 const { numbersGrounded } = require('./askText');
@@ -17,14 +18,14 @@ const MAX_ROWS = 50;
 const MAX_ANSWER_CHARS = 500;
 
 const VIEWS = {
-  ask_v_stock: { about: 'stock on hand per product and site', columns: 'product, sku (the product code), category, location, on_hand, low_level (low at or under it), fill_level (order up to it), unit_of_measure' },
+  ask_v_stock: { about: 'stock on hand per product and site', columns: 'product, sku (the product code), category, location, on_hand (pieces that can be used; empty while the product is to be counted today), low_level (low at or under it), fill_level (order up to it), unit_of_measure, expired (pieces past their date, not in on_hand)' },
   ask_v_products: { about: 'the product list', columns: 'product, sku, category, unit_of_measure, track_expiry (boolean)' },
-  ask_v_orders: { about: 'one row per order', columns: 'order_date (timestamp), order_type (IN = stock came in, OUT = sold or sent out, TRANSFER = moved between sites), reference_no, from_location, to_location, item_count, total_quantity' },
-  ask_v_order_lines: { about: 'one row per product in an order', columns: 'order_date, order_type, reference_no, product, quantity, from_location, to_location' },
-  ask_v_batches: { about: 'stock batches with expiry dates', columns: 'product, batch_no, location, quantity, expiry_date (date), days_until_expiry (negative = already expired)' },
-  ask_v_adjustments: { about: 'manual stock corrections', columns: 'adjusted_at (timestamp), product, location, to_location (TRANSFER only), adjustment_type (INCREASE, DECREASE, TRANSFER), quantity, reason_code' },
+  ask_v_orders: { about: 'one row per order', columns: 'order_date (timestamp), order_type (IN = stock came in, OUT = sold or sent out, TRANSFER = moved between sites), reference_no, from_location, to_location, item_count, total_quantity (empty for a transfer on its way to the asker, who counts it first)' },
+  ask_v_order_lines: { about: 'one row per product in an order', columns: 'order_date, order_type, reference_no, product, quantity (empty as in ask_v_orders), from_location, to_location' },
+  ask_v_batches: { about: 'stock batches with expiry dates', columns: 'product, batch_no, location, quantity (empty as on_hand in ask_v_stock), expiry_date (date), days_until_expiry (negative = already expired)' },
+  ask_v_adjustments: { about: 'stock corrections: counts, write-offs, older manual ones', columns: 'adjusted_at (timestamp), product, location, to_location (old transfers only), adjustment_type (INCREASE, DECREASE; TRANSFER in old rows, new transfers are in ask_v_orders), quantity, reason_code' },
   ask_v_locations: { about: 'the sites', columns: 'location, code, type (warehouse, store, storeroom)' },
-  ask_v_stock_value: { money: true, about: 'stock value', columns: 'product, location, on_hand, unit_price, stock_value (on_hand x unit_price)' },
+  ask_v_stock_value: { money: true, about: 'stock value', columns: 'product, location, on_hand (expired pieces too), unit_price, stock_value (on_hand x unit_price)' },
   ask_v_order_value: { money: true, about: 'value of each order', columns: 'order_date, order_type, reference_no, from_location, to_location, total_value' },
   ask_v_suppliers: { money: true, about: 'which supplier supplies each product', columns: 'supplier, product' },
 };
@@ -119,9 +120,11 @@ const askPool = () => {
       target = { connectionString: url.toString() };
     }
     readerPool = new Pool({
-      ...target, ssl: db.ssl, max: 2, connectionTimeoutMillis: 10_000, allowExitOnIdle: true,
+      ...target, ssl: db.ssl, max: 2, connectionTimeoutMillis: 10_000, query_timeout: 10_000, allowExitOnIdle: true, // the role itself stops at 3 s
     });
     readerPool.on('error', (err) => console.error('Ask: idle reader connection closed:', err.message));
+    // The same for a connection in use (see db.js).
+    readerPool.on('connect', (client) => client.on('error', (err) => console.error('Ask: reader connection closed:', err.message)));
   }
   return readerPool;
 };
@@ -155,8 +158,11 @@ async function runSql(sql, { locationId, role }) {
       throw new Error('The query changed its own role or scope.');
     }
     return { rows: result.rows, columns: result.fields.map((f) => f.name) };
+  } catch (err) {
+    broken = isStuck(err);
+    throw err;
   } finally {
-    await client.query('ROLLBACK').catch(() => { broken = true; });
+    if (!broken) await client.query('ROLLBACK').catch(() => { broken = true; });
     client.release(broken);
   }
 }

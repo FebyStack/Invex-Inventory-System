@@ -5,6 +5,7 @@ import { useLoad } from '@/lib/useLoad';
 import { can } from '@/lib/session';
 import { ConfirmDialog, ErrorText } from '@/components/Modal';
 import ProductPhoto from '@/components/ProductPhoto';
+import CountFirst from '@/components/stock/CountFirst';
 import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
@@ -13,8 +14,8 @@ import { fmtDate, fullName } from '@/lib/format';
 
 // Field names follow GET /api/products.
 type Product = {
-  id: number; name: string; strength: string | null; sku: string; unit_price: string; reorder_level: number;
-  category_name?: string | null; total_stock?: string | number; location_stock?: string | number;
+  id: number; name: string; strength: string | null; sku: string; unit_price: string; low_level: number; fill_level: number;
+  category_name?: string | null; total_stock?: string | number | null; location_stock?: string | number | null;
   earliest_expiry?: string | null; has_photos: boolean; photo_version: string | null;
 };
 type Option = { id: number; name: string };
@@ -42,9 +43,10 @@ function expiry(date?: string | null) {
 }
 
 function stockBadge(p: Product) {
+  if (p.total_stock === null || p.location_stock === null) return <CountFirst id={p.id} />;
   // The list already carries the total: every site for admins, their own site for staff.
   const total = Number(p.total_stock ?? p.location_stock ?? 0);
-  return <StatusBadge tone={stockTone(total, p.reorder_level)}>{total} in stock</StatusBadge>;
+  return <StatusBadge tone={stockTone(total, p)}>{total} in stock</StatusBadge>;
 }
 
 export default function ProductsPage() {

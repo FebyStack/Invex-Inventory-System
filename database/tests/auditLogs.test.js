@@ -39,7 +39,7 @@ const callApi = (query) => new Promise((resolve, reject) => {
     status(code) { this.statusCode = code; return this; },
     json(body) { resolve({ status: this.statusCode, body }); },
   };
-  getAuditLogs({ query }, res, reject);
+  getAuditLogs({ query, user: { id: ids.user, role: 'super_admin' } }, res, reject);
 });
 
 test('user rows are audited without the password', async () => {

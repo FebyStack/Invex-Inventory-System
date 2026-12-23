@@ -11,8 +11,8 @@ const { asyncHandler } = require('../middleware/errorMiddleware');
 // Import Products — two-step flow:
 //   POST /import/products         → parse + validate the upload, returns rows
 //   POST /import/products/commit  → create products from the reviewed rows
-router.post('/import/products', requireCan('products.edit'), upload.single('file'), importExportController.importProducts);
-router.post('/import/products/commit', requireCan('products.edit'), importExportController.commitImportedProducts);
+router.post('/import/products', requireCan('products.edit'), upload.single('file'), asyncHandler(importExportController.importProducts));
+router.post('/import/products/commit', requireCan('products.edit'), asyncHandler(importExportController.commitImportedProducts));
 
 // Export Routes
 router.get('/export/products', requireCan('records.view'), importExportController.exportProducts);

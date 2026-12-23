@@ -300,6 +300,22 @@ test('no rows for a product uses its database name', async () => {
   assert.equal(r.answer, 'No stock movement for WIDGET PRO today.');
 });
 
+test('the low-stock answer counts every product, also those after the 50 that are shown', async () => {
+  try {
+    await db.query(`WITH p AS (INSERT INTO invex.products (name, sku, category_id, unit_price) SELECT 'Bulk low ' || n, 'BULKLOW-' || n, (SELECT min(id) FROM invex.categories), 1 FROM generate_series(1, 60) n RETURNING id)
+                    INSERT INTO invex.product_stock (product_id, location_id, quantity, low_level, fill_level) SELECT id, $1, 0, 5, 10 FROM p`, [ids.storeA]);
+    groq(...agreed('low_stock', {}));
+    const r = await run(boss(), 'which goods are nearly gone?');
+    const { rows: [{ n }] } = await db.query('SELECT count(*)::int AS n FROM invex.fn_get_low_stock()');
+    assert.ok(n >= 60);
+    assert.equal(r.rows.length, MAX_ROWS);
+    assert.match(r.answer, new RegExp(`^${n} products are below low level`));
+  } finally {
+    await db.query(`DELETE FROM invex.product_stock USING invex.products p WHERE p.id = product_id AND p.sku LIKE 'BULKLOW-%'`);
+    await db.query(`DELETE FROM invex.products WHERE sku LIKE 'BULKLOW-%'`);
+  }
+});
+
 test('more than 50 rows are cut and flagged', async () => {
   try {
     for (let n = 0; n < 60; n++) {
@@ -1057,6 +1073,7 @@ test('a location named in the question overrides the pick: another branch is for
     refused(await run(boss(), 'hotdog sa cafeteria ug sa lab 1?'), 'which_location');
   } finally {
     await db.query('DELETE FROM invex.ask_history');
+    await db.query('DELETE FROM invex.count_tasks');
     await db.query('DELETE FROM invex.product_stock WHERE location_id = ANY($1) OR product_id = $2', [[lab1, lab2, cafe], hotdog]);
     await db.query('DELETE FROM invex.products WHERE id = $1', [hotdog]);
     await db.query('DELETE FROM invex.locations WHERE id = ANY($1)', [[lab1, lab2, cafe]]);
@@ -1217,10 +1234,10 @@ test('run_out: "when will WIDGET run out?" answers from the forecast by rule, in
   assert.deepEqual(r.source.params, { product: 'WIDGET', horizon: 30 });
   assert.equal(r.locationId, ids.storeA);
   assert.deepEqual(r.columns.map((c) => c.key),
-    ['product_name', 'sku', 'location_name', 'on_hand', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder']);
+    ['product_name', 'sku', 'location_name', 'on_hand', 'expired', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder']);
   assert.equal(r.rows.length, 1);
   assert.deepEqual({ ...r.rows[0], runs_out_on: undefined }, {
-    product_name: 'WIDGET', sku: 'W-1', location_name: 'Store A', on_hand: 10, avg_daily_usage: 2, days_left: 5,
+    product_name: 'WIDGET', sku: 'W-1', location_name: 'Store A', on_hand: 10, expired: 0, avg_daily_usage: 2, days_left: 5,
     runs_out_on: undefined, suggested_reorder: 50,
   });
   runOutAnswer(r, /^WIDGET at Store A runs out in 5 days \(DATE\): 10 on hand, about 2 used a day\. Reorder 50 to cover 30 days\.$/);

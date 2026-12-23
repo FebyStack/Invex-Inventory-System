@@ -5,6 +5,7 @@ const { requireCan } = require('../src/utils/capabilities');
 const adjustmentController = require('../controllers/adjustmentController');
 const { asyncHandler } = require('../middleware/errorMiddleware');
 
+// Only for reading: the stock changes by stock in and out, transfers, counts, write-offs and undo.
 router.use(authenticate);
 router.use(requireCan('records.view'));
 
@@ -13,8 +14,5 @@ router.get('/', asyncHandler(adjustmentController.getAllAdjustments));
 
 // GET    /api/adjustments/:id
 router.get('/:id', asyncHandler(adjustmentController.getAdjustmentById));
-
-// POST   /api/adjustments
-router.post('/', requireCan('stock.correct'), asyncHandler(adjustmentController.createAdjustment));
 
 module.exports = router;

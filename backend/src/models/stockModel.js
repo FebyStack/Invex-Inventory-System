@@ -42,18 +42,6 @@ const setLevels = (client, productId, levels) => client.query(
     WHERE (product_stock.low_level, product_stock.fill_level) IS DISTINCT FROM (EXCLUDED.low_level, EXCLUDED.fill_level)`,
   [productId, JSON.stringify(levels)]);
 
-/** The site holding the most of a product, or null when it was never stocked anywhere. */
-const getPrimaryLocationId = async (productId, client = { query }) => {
-  const result = await client.query(
-    `SELECT location_id FROM invex.product_stock
-      WHERE product_id = $1
-      ORDER BY quantity DESC, location_id ASC
-      LIMIT 1`,
-    [productId]
-  );
-  return result.rows[0]?.location_id ?? null;
-};
-
 /**
  * Lock every stock row a change will touch, always in the same order, so two changes naming the same products the
  * other way round cannot wait on each other. A row missing so far is created at 0: a refused change takes it back.
@@ -79,20 +67,10 @@ const lockStock = async (client, productIds, locationIds) => {
   return rows;
 };
 
-/** Refuses a chosen batch that is not this product's at this site. */
-const requireBatch = async (client, batchId, productId, locationId) => {
-  const { rowCount } = await client.query(
-    'SELECT 1 FROM invex.product_batches WHERE id = $1 AND product_id = $2 AND location_id = $3 AND is_deleted = FALSE',
-    [batchId, productId, locationId]);
-  if (!rowCount) throw new HttpError(400, 'That batch is not of this product at this site. Choose another one.');
-};
-
-const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE', 'TRANSFER'];
-
 /**
  * Batches of a tracked product (track_expiry) follow its stock: after every movement the non-deleted batches at a
- * location add up to product_stock.quantity there. The rules live in the database (migration 015:
- * invex.fn_sync_batches / fn_move_batches), shared with the stored procedures; this is the app's way in.
+ * location add up to product_stock.quantity there. The rules live in the database (migrations 015 and 024:
+ * invex.fn_sync_batches), shared with the stored procedures; this is the app's way in.
  * Called inside the movement's transaction, after the stock UPDATE (which holds the product_stock row lock).
  * Never throws on a shortfall: a removal stops at 0.
  *
@@ -106,13 +84,14 @@ const syncBatches = async (client, op, productId, locationId, qty, hint) => {
   await client.query('SELECT invex.fn_sync_batches($1, $2, $3, $4, $5)', [op, productId, locationId, amount, hint?.id || null]);
 };
 
+/** For a product that tracks lots from now on: its pieces that are in none go to a lot without a date, per site. */
+const undatedLots = (client, productId) => client.query('SELECT invex.fn_undated_lots($1)', [productId]);
+
 module.exports = {
-  ADJUSTMENT_TYPES,
   syncBatches,
   getStockByProduct,
   incrementStock,
   setLevels,
-  getPrimaryLocationId,
+  undatedLots,
   lockStock,
-  requireBatch,
 };

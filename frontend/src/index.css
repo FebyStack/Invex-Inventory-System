@@ -1,3 +1,4 @@
+@import "./styles/fonts.css";
 @import "./styles/style.css";
 @import "./styles/sidebar.css";
 @import "./styles/notifications.css";
@@ -10,12 +11,11 @@
 @import "./styles/locations.css";
 @import "./styles/categories.css";
 @import "./styles/reports.css";
-@import "./styles/adjustments.css";
 @import "./styles/import-export.css";
-@import "./styles/reason-codes.css";
 @import "./styles/alerts.css";
 @import "./styles/ask.css";
 @import "./styles/stock.css";
+@import "./styles/transfers.css";
 @import "./styles/animations.css";
 @import "./styles/tailwind.css";
 

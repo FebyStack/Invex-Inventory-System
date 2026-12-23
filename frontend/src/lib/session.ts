@@ -1,6 +1,7 @@
 /** Mirrors backend/src/utils/capabilities.js. The server decides what each role can do and sends the list with the user. */
-export type Capability = 'stock.move' | 'stock.correct' | 'records.view' | 'records.undo' | 'records.undo.own' | 'products.edit' | 'users.staff'
-  | 'users.admins' | 'settings.manage' | 'sites.all' | 'analytics.view' | 'logs.view' | 'reviews.decide' | 'devices.manage';
+export type Capability = 'stock.move' | 'stock.count' | 'stock.correct' | 'records.view' | 'records.undo' | 'records.undo.own' | 'products.edit' | 'users.staff'
+  | 'users.admins' | 'settings.manage' | 'sites.all' | 'analytics.view' | 'logs.view' | 'reviews.decide' | 'devices.manage'
+  | 'restock.order' | 'restock.alerts' | 'transfers.move' | 'transfers.manage';
 /** On a shared device nobody is signed in, but the device itself: it has no id and no name, and `device` says which one it is. */
 export type InvexUser = {
   id: number | null; username: string | null; full_name: string | null; email: string | null; role: string;
@@ -18,7 +19,17 @@ export const isShared = () => !!user?.device;
 /** Whose records are made here: a person's id, or a shared device's with a minus. 0 is nobody. */
 export const ownerId = (u: InvexUser | null = user) => (u?.device ? -u.device.id : u?.id ?? 0);
 /** Without a token the app was opened offline: the person is known from the device and the server has not confirmed it yet. */
-export const setSession = (newToken: string | null, newUser: InvexUser) => { token = newToken; user = newUser; };
+export const setSession = (newToken: string | null, newUser: InvexUser) => { token = newToken; user = newUser; leaving = false; };
+
+/** Fired once before the app starts again: this person belongs to another site now (`detail`), or is signed out. */
+export const LEAVING_EVENT = 'invex:leaving';
+let leaving = false;
+export const isLeaving = () => leaving;
+export function startsAgain(moved: boolean) {
+  if (!leaving) window.dispatchEvent(new CustomEvent(LEAVING_EVENT, { detail: moved }));
+  leaving = true;
+}
+
 export const clearSession = () => {
   token = null;
   user = null;
@@ -29,6 +40,7 @@ export const clearSession = () => {
 const tabs = new BroadcastChannel('invex_session');
 tabs.onmessage = () => {
   if (!user) return;
+  startsAgain(false);
   clearSession();
   window.location.replace('/login');
 };

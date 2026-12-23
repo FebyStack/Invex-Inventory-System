@@ -1,6 +1,8 @@
 const reportModel = require('../models/reportModel');
+const countModel = require('../models/countModel');
 const { scopeLocation } = require('../src/utils/locationScope');
-const { optional } = require('../src/utils/input');
+const { empty, optional, wholeNumber } = require('../src/utils/input');
+const { everySite } = require('../src/utils/capabilities');
 const { manilaToday, addDays } = require('../services/askTime');
 
 // GET /api/reports/dashboard?days=30&location_id=
@@ -13,6 +15,8 @@ const getDashboardData = async (req, res, next) => {
     const scope = scopeLocation(req, res, req.query.location_id);
     if (!scope) return;
     const { locationId } = scope;
+    const hide = (await countModel.hidden(req.user)).size > 0;
+    const blind = everySite(req.user);
 
     const [
       totalProductsRow,
@@ -26,12 +30,12 @@ const getDashboardData = async (req, res, next) => {
     ] = await Promise.all([
       reportModel.getTotalProducts(locationId),
       reportModel.getStockStatusCounts(locationId),
-      reportModel.getTotalInventoryValue(locationId),
+      reportModel.getTotalInventoryValue(locationId, hide),
       reportModel.getActiveLocationsCount(locationId),
       reportModel.getOrdersWeekComparison(locationId),
-      reportModel.getRecentActivity(locationId, 8),
-      reportModel.getStockByCategory(locationId),
-      reportModel.getStockMovementSeries(locationId, days),
+      reportModel.getRecentActivity(locationId, 8, hide, blind),
+      reportModel.getStockByCategory(locationId, hide),
+      reportModel.getStockMovementSeries(locationId, days, hide, blind),
     ]);
 
     const stockMovementSeries = seriesRows.map((r) => ({
@@ -71,7 +75,7 @@ const getLowStock = async (req, res, next) => {
   try {
     const scope = scopeLocation(req, res, req.query.location_id);
     if (!scope) return;
-    const rows = await reportModel.getLowStock({ location_id: scope.locationId });
+    const rows = await countModel.hide(req.user, await reportModel.getLowStock({ location_id: scope.locationId }), ['current_stock']);
     res.json({ success: true, count: rows.length, data: rows });
   } catch (error) {
     next(error);
@@ -123,6 +127,18 @@ const getSiteComparison = async (req, res) => {
   res.json({ success: true, data: { days, from, to, sites: await reportModel.getSiteComparison(from, to) } });
 };
 
+// GET /api/reports/write-offs?location_id=&months=
+const getWriteOffs = async (req, res, next) => {
+  try {
+    const months = empty(req.query.months) ? 12 : wholeNumber(req.query.months, 'How many months', 1, 24);
+    const scope = scopeLocation(req, res, req.query.location_id);
+    if (!scope) return;
+    res.json({ success: true, data: await reportModel.getWriteOffs({ months, location_id: scope.locationId }) });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getDashboardData,
   getLowStock,
@@ -130,4 +146,5 @@ module.exports = {
   getStockSummary,
   getMovementLog,
   getSiteComparison,
+  getWriteOffs,
 };

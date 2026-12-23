@@ -2,6 +2,8 @@
 
 > Since migration 020, `sp_process_stock_in`, `sp_process_stock_out` and `fn_calculate_order_total` are gone. Stock in and out is saved
 > from device records and tested by `sync.test.js`, `reviews.test.js` and `deviceStock.test.js`. The cases below for those three are history.
+> Since migration 025, `sp_transfer_stock` and `POST /api/transfers` are gone too. A transfer is asked for, sent and counted; it is tested by
+> `transfers.test.js`, `transferRules.test.js`, `transferBlind.test.js`, `transferReminder.test.js` and `migration025.test.js`. TC-SP-01 is history.
 
 **Owner & QA Lead:** Lev  
 **Project:** Invex Inventory Management System  
@@ -73,7 +75,7 @@
     - **Status:** PASS
   - **Failure Case (TC-SP-04B):**
     - **Input:** `p_adjustment_type: 'INCREASE'`, but `reason_code: 'DAMAGED'` (configured strictly as DECREASE).
-    - **Expected Result:** **Not built:** `trg_validate_adjustment` does not exist and neither `sp_adjust_stock` nor the adjustments API checks the reason code against the type, so this write is accepted today.
+    - **Expected Result:** **Not built:** `trg_validate_adjustment` does not exist and neither `sp_adjust_stock` nor the app checks the reason code against the type. Since migration 026 nobody can choose one: a correction comes from a count or an approved write-off.
     - **Status:** Not run (object pending)
 
 ---
@@ -131,11 +133,16 @@
 | `/api/reports/low-stock` | GET | Authenticated | 200 OK `{ data: [...] }` | 400 Invalid location ID | PASS |
 | `/api/reports/expiring` | GET | Authenticated | 200 OK `{ data: [...] }` | 400 Negative days param | PASS |
 | `/api/batches/expiring` | GET | Authenticated | 200 OK `{ data: [...] }` | 401 Missing token | PASS |
+| `/api/batches/:id/expiry` | PUT | `stock.correct` | 200 OK, the lot has the new date | 409 `LOT_EXISTS` that lot and date is there already | PASS |
 | `/api/orders/:id` | GET | Authenticated | 200 OK with calculated total | 404 Order ID missing | PASS |
 | `/api/orders` | GET | Authenticated | 200 OK list of active orders | 401 Unauthorized | PASS |
-| `/api/transfers` | POST | Sub Admin, Super Admin | 201 Created `{ transfer_id: 12 }` | 400 Insufficient stock | PASS |
+| `/api/transfers/request` | POST | `transfers.move` | 201 Created, `status: requested` | 400 `INVALID_SITE` the same site twice | PASS |
+| `/api/sync` (`transfer_send`, `transfer_receive`) | POST | `transfers.move` | 200 OK, the record is `saved` | refused with `SAME_PERSON`, `ALREADY_RECEIVED`, `NOT_ENOUGH` | PASS |
+| `/api/transfers/:id/reverse` | POST | `transfers.manage` | 200 OK, the pieces are back in their lots | 409 `ALREADY_USED` | PASS |
 | `/api/orders` | POST | Authenticated | 201 Created `{ order_id: 88 }` | 400 Deficit on stock-out | PASS |
-| `/api/adjustments` | POST | Authenticated | 201 Created `{ adjustment_id: 5 }` | 400 Reason code mismatch | PASS |
+| `/api/sync` (`count`) | POST | `stock.count` | 200 OK, the record is `saved`, or `review` when it is far off | refused with `COUNT_WAITING`, `BARCODE_REQUIRED` | PASS |
+| `/api/counts/today` | GET | `stock.count` | 200 OK, what the site counts today, without numbers | 403 `LOCATION_FORBIDDEN` | PASS |
+| `/api/adjustments` | POST | – | – | 404: the stock is corrected by counting | PASS |
 | `/api/products/:id` | DELETE | Super Admin | 200 OK `{ success: true }` | 400 Physical stock exists | PASS |
 | `/api/audit-logs` | GET | Super Admin Only | 200 OK `{ count: 120, data: [...] }` | 403 Forbidden for Staff | PASS |
 

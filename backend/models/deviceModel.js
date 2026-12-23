@@ -3,9 +3,10 @@ const sessionModel = require('./sessionModel');
 
 // iPads that several people use (migration 022): signed in as the device, at one site, until an admin removes it.
 
+/** A new one never ran the app from before 024 (mayBeOld). */
 const create = async (client, { name, location_id, created_by }) => (await client.query(
-  `INSERT INTO invex.devices (name, location_id, created_by)
-   SELECT $1, id, $3 FROM invex.active_locations WHERE id = $2 RETURNING id, name, location_id, created_at`, [name, location_id, created_by])).rows[0];
+  `INSERT INTO invex.devices (name, location_id, created_by, pin_contents_since)
+   SELECT $1, id, $3, now() FROM invex.active_locations WHERE id = $2 RETURNING id, name, location_id, created_at`, [name, location_id, created_by])).rows[0];
 
 /** Those in use. `waiting` is how many records it still held when it last synced. */
 const list = async () => (await query(
@@ -20,6 +21,10 @@ const list = async () => (await query(
 /** Removed ones too: what they left behind can still be handed over. */
 const exists = async (id) => (await query('SELECT 1 FROM invex.devices WHERE id = $1', [id])).rowCount > 0;
 
+/** Until it sent a PIN sealed with the contents (024), it may still run the app from before that. */
+const mayBeOld = async (id) => (await query('SELECT 1 FROM invex.devices WHERE id = $1 AND pin_contents_since IS NULL', [id])).rowCount > 0;
+const isNew = (id) => query('UPDATE invex.devices SET pin_contents_since = now() WHERE id = $1 AND pin_contents_since IS NULL', [id]);
+
 /** Removes a device and ends its session: { name, location_id, ended: [session ids] }, or undefined when it was not in use. */
 const revoke = async (client, id) => {
   const { rows: [device] } = await client.query(
@@ -27,4 +32,4 @@ const revoke = async (client, id) => {
   return device && { ...device, ended: await sessionModel.endDevice(id, client) };
 };
 
-module.exports = { create, list, exists, revoke };
+module.exports = { create, list, exists, mayBeOld, isNew, revoke };

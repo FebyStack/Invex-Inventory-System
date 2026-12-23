@@ -6,9 +6,9 @@ const GAP = 8; // between two columns
 const COLUMNS = [
   { label: 'Product', width: 190, text: (r) => [r.product.name, r.product.strength].filter(Boolean).join(' ') },
   { label: 'Code', width: 90, text: (r) => r.product.sku },
-  { label: 'On hand', width: 75, align: 'right', text: (r) => (r.expired ? `${r.on_hand} (${r.expired} expired)` : String(r.on_hand)) },
-  { label: 'Order', width: 50, align: 'right', text: (r) => String(r.amount) },
-  { label: 'State', width: 110, text: (r) => (r.state === 'to_order' ? 'To order' : `${r.state === 'late' ? 'Late' : 'Ordered'}, expected ${showDate(r.expected_date)}`) },
+  { label: 'On hand', width: 75, align: 'right', text: (r) => (r.on_hand === null ? 'Count first' : r.expired ? `${r.on_hand} (${r.expired} expired)` : String(r.on_hand)) },
+  { label: 'Order', width: 50, align: 'right', text: (r) => (r.amount === null ? '' : String(r.amount)) },
+  { label: 'State', width: 110, text: (r) => (r.state === 'to_order' ? 'To order' : `${r.state === 'late' ? 'Late' : 'Ordered'}, expected ${showDate(r.expected_date)}${r.received ? `, ${r.received} of ${r.ordered} arrived` : ''}`) },
 ];
 
 /** The restock list (restockModel.list) on paper: one part for each site, its name and the columns again on every page. */

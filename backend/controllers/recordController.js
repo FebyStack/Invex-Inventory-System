@@ -1,7 +1,7 @@
 const recordModel = require('../models/recordModel');
 const recordService = require('../services/recordService');
 const { toId } = require('../src/utils/ids');
-const { optional, isDate, optionalId } = require('../src/utils/input');
+const { isDate, optional, optionalId } = require('../src/utils/input');
 const { scopeLocation } = require('../src/utils/locationScope');
 
 /** GET /api/records?location_id=&kind=&user_id=&from=&to=&page=&limit= */

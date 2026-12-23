@@ -1,7 +1,16 @@
 const { query } = require('../src/config/db');
+const { manilaDate } = require('./askModel');
+const { known, movedAll } = require('./countModel');
 
 // The dashboard numbers take a `locationId` that keeps them to one site; null means every site.
 const AT_SITE = (column) => `($1::int IS NULL OR ${column} = $1)`;
+// The status of the transfer that movement `sm` is of, while nobody has counted it. Who works at every site may count it
+// themselves, so for them (`blind`) the dashboard leaves its number out: they find it where they look it up.
+const UNCOUNTED = `(SELECT t.status FROM invex.transfers t
+         JOIN invex.transfer_items i ON i.transfer_id = t.id
+         JOIN invex.transfer_lots x ON x.item_id = i.id
+        WHERE sm.source_type IN ('TRANSFER_IN', 'TRANSFER_OUT') AND t.id = sm.source_id AND x.id = sm.movement_id AND t.received_at IS NULL
+          AND sm.movement_date IN (t.sent_at::timestamp, t.back_at::timestamp))`;
 
 /**
  * Active product count plus how many were added in the last 7 days. For one site: the products stocked there.
@@ -19,16 +28,16 @@ const getTotalProducts = async (locationId) => {
 };
 
 /**
- * How many are low (on the restock list with some left) and out (nothing to use), one per product and site. An empty shelf
+ * How many are low (on the restock list with some left) and out (nothing to use), one per product and site. Nothing to use
  * is out even where the product has no levels. Keeps to `locationId` when given.
  */
 const getStockStatusCounts = async (locationId) => {
   const result = await query(`
     SELECT
-      COUNT(*) FILTER (WHERE r.usable > 0)::int                      AS low_stock,
-      COUNT(*) FILTER (WHERE ps.quantity = 0 OR r.usable = 0)::int   AS out_of_stock
+      COUNT(*) FILTER (WHERE r.usable > 0)::int    AS low_stock,
+      COUNT(*) FILTER (WHERE ps.usable = 0)::int   AS out_of_stock
     FROM invex.active_products p
-    JOIN invex.product_stock ps ON p.id = ps.product_id
+    JOIN invex.vw_usable_stock ps ON p.id = ps.product_id
     JOIN invex.active_locations l ON l.id = ps.location_id
     LEFT JOIN invex.fn_restock($1) r ON r.product_id = ps.product_id AND r.location_id = ps.location_id
     WHERE ${AT_SITE('ps.location_id')}
@@ -37,15 +46,15 @@ const getStockStatusCounts = async (locationId) => {
 };
 
 /**
- * Total inventory value across all stocked locations.
+ * Total inventory value across all stocked locations; with `hide` without what is still to be counted today.
  */
-const getTotalInventoryValue = async (locationId) => {
+const getTotalInventoryValue = async (locationId, hide = false) => {
   const result = await query(`
     SELECT COALESCE(SUM(p.unit_price * ps.quantity), 0)::numeric AS total_value
     FROM invex.active_products p
     JOIN invex.product_stock ps ON p.id = ps.product_id
-    WHERE ${AT_SITE('ps.location_id')}
-  `, [locationId]);
+    WHERE ${AT_SITE('ps.location_id')} AND ${known('ps', '$2')}
+  `, [locationId, hide]);
   return parseFloat(result.rows[0].total_value);
 };
 
@@ -74,46 +83,49 @@ const getOrdersWeekComparison = async (locationId) => {
 };
 
 /**
- * Latest stock movements (orders + adjustments + transfers), most recent first.
+ * Latest stock movements (orders + adjustments + transfers), most recent first. With `hide`, here and below, a movement that took all there
+ * was has no number (countModel.tookAll).
  */
-const getRecentActivity = async (locationId, limit) => {
+const getRecentActivity = async (locationId, limit, hide = false, blind = false) => {
   const result = await query(
     `SELECT
        sm.movement_date,
        invex.fn_product_label(p.name, p.strength) AS product_name,
        p.sku,
-       sm.quantity_change,
+       CASE WHEN c.uncounted IS NULL AND NOT ${movedAll('sm', '$4')} THEN sm.quantity_change END AS quantity_change,
        sm.source_type,
+       c.uncounted,
        l.name AS location_name,
-       u.username AS performed_by
+       COALESCE(NULLIF(u.full_name, ''), u.username) AS performed_by
      FROM invex.stock_movements sm
+     CROSS JOIN LATERAL (SELECT CASE WHEN $3 THEN ${UNCOUNTED} END AS uncounted) c
      JOIN invex.products p ON sm.product_id = p.id
      JOIN invex.locations l ON sm.location_id = l.id
      LEFT JOIN invex.users u ON sm.user_id = u.id
      WHERE ${AT_SITE('sm.location_id')}
      ORDER BY sm.movement_date DESC
      LIMIT $2`,
-    [locationId, limit]
+    [locationId, limit, blind, hide]
   );
   return result.rows;
 };
 
 /**
- * Stock totals grouped by category — only categories with non-zero stock.
+ * Pieces that can be used, by category; with `hide` without what is still to be counted today.
  */
-const getStockByCategory = async (locationId) => {
+const getStockByCategory = async (locationId, hide = false) => {
   const result = await query(`
     SELECT
       c.name AS category_name,
       c.color AS category_color,
-      COALESCE(SUM(ps.quantity), 0)::bigint AS total_quantity
+      COALESCE(SUM(ps.usable), 0)::bigint AS total_quantity
     FROM invex.categories c
     LEFT JOIN invex.products p ON c.id = p.category_id AND p.is_deleted = FALSE
-    LEFT JOIN invex.product_stock ps ON p.id = ps.product_id AND ${AT_SITE('ps.location_id')}
+    LEFT JOIN invex.vw_usable_stock ps ON p.id = ps.product_id AND ${AT_SITE('ps.location_id')} AND ${known('ps', '$2')}
     WHERE c.is_deleted = FALSE
     GROUP BY c.id, c.name, c.color
     ORDER BY total_quantity DESC, c.name ASC
-  `, [locationId]);
+  `, [locationId, hide]);
   return result.rows;
 };
 
@@ -121,35 +133,36 @@ const getStockByCategory = async (locationId) => {
  * Daily in/out stock-movement series for the last `days` days. Uses
  * generate_series so zero-activity days still appear with zeros.
  */
-const getStockMovementSeries = async (locationId, days) => {
+const getStockMovementSeries = async (locationId, days, hide = false, blind = false) => {
   const result = await query(
     `
     WITH days AS (
       SELECT generate_series(
-        (CURRENT_DATE - ($2::int - 1) * INTERVAL '1 day')::date,
-        CURRENT_DATE,
+        ((now() AT TIME ZONE 'Asia/Manila')::date - ($2::int - 1) * INTERVAL '1 day')::date,
+        (now() AT TIME ZONE 'Asia/Manila')::date,
         INTERVAL '1 day'
       )::date AS day
     ),
     moves AS (
       SELECT
-        sm.movement_date::date AS day,
+        ${manilaDate('sm.movement_date')} AS day,
         SUM(GREATEST(sm.quantity_change, 0))::bigint  AS in_qty,
         SUM(GREATEST(-sm.quantity_change, 0))::bigint AS out_qty
       FROM invex.stock_movements sm
-      WHERE sm.movement_date >= CURRENT_DATE - ($2::int - 1) * INTERVAL '1 day'
+      WHERE ${manilaDate('sm.movement_date')} > (now() AT TIME ZONE 'Asia/Manila')::date - $2::int
         AND ${AT_SITE('sm.location_id')}
-      GROUP BY sm.movement_date::date
+        AND NOT ($3 AND ${UNCOUNTED} IS NOT NULL) AND NOT ${movedAll('sm', '$4')}
+      GROUP BY 1
     )
     SELECT
       d.day,
-      COALESCE(m.in_qty, 0)::int  AS in_qty,
-      COALESCE(m.out_qty, 0)::int AS out_qty
+      COALESCE(m.in_qty, 0)::float8  AS in_qty,
+      COALESCE(m.out_qty, 0)::float8 AS out_qty
     FROM days d
     LEFT JOIN moves m ON m.day = d.day
     ORDER BY d.day ASC
   `,
-    [locationId, days]
+    [locationId, days, blind, hide]
   );
   return result.rows;
 };
@@ -224,7 +237,7 @@ const getMovementLog = async ({ limit = 100, offset = 0, location_id } = {}) => 
       invex.fn_product_label(p.name, p.strength) as product_name,
       sm.quantity_change,
       l.name as location_name,
-      u.username as performed_by,
+      COALESCE(NULLIF(u.full_name, ''), u.username) as performed_by,
       sm.source_type,
       sm.notes
     FROM invex.stock_movements sm
@@ -240,7 +253,7 @@ const getMovementLog = async ({ limit = 100, offset = 0, location_id } = {}) => 
 
 /**
  * Wide product export: every product, or those with a stock row at one site. The levels are the site's; for all sites only
- * where they are the same everywhere, because an import gives every site the same ones (an empty cell changes nothing).
+ * where they are the same everywhere, so an import cannot give one site the levels of another (an empty cell changes nothing).
  */
 const exportProducts = async ({ location_id } = {}) => {
   const result = await query(`
@@ -287,14 +300,31 @@ const exportStockReport = async ({ location_id } = {}) => {
 };
 
 /**
+ * What was lost in the last `months` months, this one included: damaged and expired pieces in the month they left the stock, and pieces
+ * lost on the way in the month an admin said so, at the site that sent them (they left its stock then: nothing moves again).
+ */
+const getWriteOffs = async ({ location_id, months }) => (await query(`
+    SELECT to_char(x.month, 'YYYY-MM') AS month, x.location_id, l.name AS location_name, x.reason, sum(x.pieces)::int AS pieces, count(*)::int AS records
+      FROM (SELECT date_trunc('month', ${manilaDate('sa.adjustment_date')}) AS month, sa.location_id, lower(rc.code) AS reason, sa.quantity_change AS pieces
+              FROM invex.stock_adjustments sa JOIN invex.reason_codes rc ON rc.id = sa.reason_code_id
+             WHERE sa.is_deleted = FALSE AND sa.adjustment_type = 'DECREASE' AND rc.code IN ('DAMAGED', 'EXPIRED')
+            UNION ALL
+            SELECT date_trunc('month', (i.resolved_at AT TIME ZONE 'Asia/Manila')::date), t.from_location_id, 'lost', i.sent - i.received
+              FROM invex.transfer_items i JOIN invex.transfers t ON t.id = i.transfer_id WHERE i.missing_outcome = 'lost') x
+      JOIN invex.locations l ON l.id = x.location_id
+     WHERE ${AT_SITE('x.location_id')} AND x.month > date_trunc('month', (now() AT TIME ZONE 'Asia/Manila')::date) - make_interval(months => $2)
+     GROUP BY x.month, x.location_id, l.name, x.reason
+     ORDER BY x.month DESC, l.name, x.location_id, x.reason`, [location_id || null, months])).rows;
+
+/**
  * Full movement log for export (no pagination). Optionally scoped to a location.
  */
-const exportMovementLog = async ({ location_id } = {}) => {
-  const values = [];
+const exportMovementLog = async ({ location_id, hide = false } = {}) => {
+  const values = [hide];
   let whereClause = '';
 
   if (location_id) {
-    whereClause = 'WHERE sm.location_id = $1';
+    whereClause = 'WHERE sm.location_id = $2';
     values.push(location_id);
   }
 
@@ -304,9 +334,9 @@ const exportMovementLog = async ({ location_id } = {}) => {
       sm.movement_date,
       p.sku,
       invex.fn_product_label(p.name, p.strength) as product_name,
-      sm.quantity_change,
+      CASE WHEN NOT ${movedAll('sm', '$1')} THEN sm.quantity_change END AS quantity_change,
       l.name as location_name,
-      u.username as performed_by,
+      COALESCE(NULLIF(u.full_name, ''), u.username) as performed_by,
       sm.source_type,
       sm.notes
     FROM invex.stock_movements sm
@@ -347,6 +377,7 @@ module.exports = {
   getStockSummary,
   getMovementLog,
   getSiteComparison,
+  getWriteOffs,
   exportProducts,
   exportStockReport,
   exportMovementLog,

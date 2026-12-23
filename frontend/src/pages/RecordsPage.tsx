@@ -1,25 +1,27 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { fmtDateTime, fmtDay } from '@/lib/format';
-import { undoRecord, useSync } from '@/lib/offline/sync';
-import type { Pin } from '@/lib/pin';
-import { can, isShared } from '@/lib/session';
+import { itemText, type HeldItem, type SavedLater } from '@/lib/records';
+import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
-import { ErrorText, Modal } from '@/components/Modal';
+import { ErrorText } from '@/components/Modal';
 import Pager from '@/components/Pager';
-import WhoAreYou from '@/components/scan/WhoAreYou';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 import StatusBadge, { type Tone } from '@/components/StatusBadge';
-import { toast } from '@/components/Toast';
+import UndoDialog from '@/components/UndoDialog';
 
 // Field names follow GET /api/records.
 type Kind = 'stock_in' | 'stock_out' | 'correction' | 'transfer' | 'write_off';
 type Status = 'saved' | 'waiting' | 'approved' | 'refused' | 'undone';
 type RecordRow = {
   kind: Kind; id: string; at: string; made_at: string | null; location_name: string | null; to_location_name: string | null;
-  by: string | null; device: string | null; reference_no: string | null; reason: string | null; note: string | null;
-  items: { product_id: number; product_name: string; quantity: number; short: number; lot: string | null; expiry: string | null }[];
+  by: string | null; picked_by: string | null; sent_by: string | null; device: string | null; reference_no: string | null; reason: string | null; note: string | null;
+  /** Of a transfer: where its steps are, and what can still be done about it. */ transfer_id: number | null;
+  /** `quantity` of a transfer is what was sent; null while this person has to count it first. */
+  items: { product_id: number; product_name: string; quantity: number | null; received?: number | null; short: number | null; /** Only while the numbers are not told: more was taken than there was. */ too_many?: boolean; lot: string | null; expiry: string | null; label_code: string | null }[];
+  /** Of this record: what waits for an admin, and what one saved later as records of their own. */ not_saved: HeldItem[]; saved_later: SavedLater[];
   status: Status; undone_by: string | null; undone_at: string | null; undo_reason: string | null; can_undo: boolean;
 };
 type Option = { id: number; name: string };
@@ -47,7 +49,7 @@ export default function RecordsPage() {
   return (
     <>
       <header className="top-header">
-        <div className="header-title"><h1>Records</h1><p>Every stock in, stock out, write-off and correction</p></div>
+        <div className="header-title"><h1>Records</h1><p>Every stock in, stock out, transfer, write-off and correction</p></div>
       </header>
       <section className="page-shell page-pad">
         <div className="record-filters">
@@ -69,12 +71,13 @@ export default function RecordsPage() {
               {!data && <TableSkeletonRows rows={7} cols={[{ w: '70%', lines: 2 }, { w: 56, pill: 56 }, { w: '70%', lines: 2 }, { w: '60%' }]} />}
               {data?.data.map((r) => (
                 <tr key={`${r.kind} ${r.id}`}>
-                  <td><Items record={r} />{(r.reason || r.note) && <div className="sub why">{[r.reason, r.note].filter(Boolean).join(': ')}</div>}</td>
+                  <td><Items record={r} />{r.not_saved.length > 0 && <div className="sub why">Not saved, waits for an admin: {r.not_saved.map(itemText).join('; ')}</div>}{(r.reason || r.note) && <div className="sub why">{[r.reason, r.note].filter(Boolean).join(': ')}</div>}</td>
                   <td data-label="Kind"><span className={`pill ${KIND[r.kind][1]}`}>{KIND[r.kind][0]}</span></td>
                   <td data-label="Made">
                     <div>
-                      <div>{r.by ?? 'Person not confirmed'}{r.device && ` on ${r.device}`}</div>
+                      <div>{r.by ?? (r.picked_by ? `${r.picked_by} (not confirmed)` : 'Person not confirmed')}{r.device && ` on ${r.device}`}</div>
                       <div className="sub">{[[r.location_name, r.to_location_name].filter(Boolean).join(' → '), fmtDateTime(r.made_at ?? r.at)].filter(Boolean).join(' · ')}</div>
+                      {r.sent_by && <div className="sub">Handed over by {r.sent_by}</div>}
                       {r.reference_no && <div className="sub">{r.reference_no}</div>}
                     </div>
                   </td>
@@ -82,6 +85,7 @@ export default function RecordsPage() {
                     <div className="record-status">
                       <StatusBadge tone={STATUS[r.status][1]}>{STATUS[r.status][0]}</StatusBadge>
                       {r.undone_at && <div className="sub">{r.undone_by && `by ${r.undone_by}, `}{fmtDateTime(r.undone_at)}{r.undo_reason && `: ${r.undo_reason}`}</div>}
+                      {r.transfer_id && <Link to={`/transfers/${r.transfer_id}`} className="btn btn-sm btn-secondary" aria-label={`See the transfer of ${fmtDateTime(r.made_at ?? r.at)}`}>See the transfer</Link>}
                       {r.can_undo && <button type="button" className="btn btn-sm btn-secondary" aria-label={`Undo ${KIND[r.kind][0]} of ${fmtDateTime(r.made_at ?? r.at)}`} onClick={() => setUndoing(r)}>Undo</button>}
                     </div>
                   </td>
@@ -98,7 +102,11 @@ export default function RecordsPage() {
         )}
         <Pager page={page} total={data?.total ?? 0} size={PAGE} onPage={setPage} />
       </section>
-      {undoing && <UndoDialog record={undoing} onClose={() => setUndoing(null)} onDone={() => { setUndoing(null); toast('Undone. The stock is as it was before.'); reload(); }} />}
+      {undoing && (
+        <UndoDialog record={undoing} what={KIND[undoing.kind][0].toLowerCase()} onClose={() => setUndoing(null)} onDone={() => { setUndoing(null); reload(); }}>
+          <Items record={undoing} />
+        </UndoDialog>
+      )}
     </>
   );
 }
@@ -107,53 +115,11 @@ const Items = ({ record }: { record: RecordRow }) => (
   <ul className="lots">
     {record.items.map((i, n) => (
       <li key={n}>
-        <b>{record.kind === 'correction' && i.quantity > 0 && '+'}{i.quantity}</b> × {i.product_name}{i.lot && `, lot ${i.lot}`}{i.expiry && ` (${fmtDay(i.expiry)})`}
-        {i.short > 0 && <span className="warn"> · {i.short} more taken than Invex had</span>}
+        {i.quantity !== null && <><b>{record.kind === 'correction' && i.quantity > 0 && '+'}{i.quantity}</b> × </>}{i.product_name}{i.lot && `, lot ${i.lot}`}{i.expiry && ` (${fmtDay(i.expiry)})`}
+        {i.label_code && <span className="sub"> · label {i.label_code}</span>}
+        {typeof i.received === 'number' && i.received !== i.quantity && <span className="warn"> · {i.received} received</span>}
+        {(!!i.short || i.too_many) && <span className="warn"> · {i.short ? `${i.short} more` : 'more'} taken than Invex had</span>}
       </li>
     ))}
   </ul>
 );
-
-/** Whoever moves no stock must say why (the server asks for it); on a shared device the PIN says who undoes it. */
-function UndoDialog({ record, onClose, onDone }: { record: RecordRow; onClose: () => void; onDone: () => void }) {
-  const { snapshot } = useSync();
-  const own = !can('records.undo'); // only what they made just now: no reason needed
-  const required = !can('stock.move');
-  const [reason, setReason] = useState('');
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  /** Gives back what went wrong. */
-  async function undo(pin?: Pin): Promise<string | void> {
-    setBusy(true); setError('');
-    try {
-      await undoRecord(record, { reason: reason.trim() || undefined, pin });
-      onDone();
-    } catch (e: any) {
-      setBusy(false);
-      if (pin && /^(PIN_|WHO_)/.test(e.code ?? '')) return e.message as string;
-      setAsking(false); setError(e.message);
-    }
-  }
-  if (asking) return <WhoAreYou people={snapshot?.people ?? []} onPin={undo} onClose={() => setAsking(false)} />;
-  return (
-    <Modal title={`Undo this ${KIND[record.kind][0].toLowerCase()}?`} onClose={onClose} width={440}>
-      <form onSubmit={(e) => { e.preventDefault(); if (isShared()) setAsking(true); else void undo(); }}>
-        <ErrorText message={error} />
-        <Items record={record} />
-        <p style={{ margin: '12px 0' }}>The pieces go back to where they were. The record stays in this list as undone.</p>
-        {!own && (
-          <div className="form-group">
-            <label htmlFor="undo-reason">Reason{required ? '' : ' (optional)'}</label>
-            <textarea id="undo-reason" className="form-control" rows={2} maxLength={500} required={required} value={reason} onChange={(e) => setReason(e.target.value)} />
-          </div>
-        )}
-        <div className="modal-footer">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Undoing…' : 'Undo'}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-}

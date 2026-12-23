@@ -1,3 +1,4 @@
+const { isStuck, isAway } = require('../src/config/db');
 const eventModel = require('../models/eventModel');
 const { describeError, placesOf } = require('../src/utils/describeError');
 
@@ -36,14 +37,16 @@ const errorHandler = (err, req, res, next) => {
 
 /** What the client is told about an error nobody answered on purpose. The database's own words stay in the log. */
 function answerFor(err) {
+  if (isAway(err)) return [503, 'Invex cannot reach its database. Try again in a moment.'];
+  if (isStuck(err) || err.code === '57014') return [503, 'Invex took too long to answer. Try again.'];
   if (err.severity) { // PostgreSQL
     if (err.code === '23505') return [409, 'That already exists.'];
     if (err.code === '23503') return [409, 'That refers to something that does not exist, or is still in use.'];
     if (/^(22|23|P0)/.test(err.code)) return [400, 'Some of what was sent is not valid. Check it and try again.'];
   } else if (err.name === 'MulterError') {
     return [400, err.message];
-  } else if (err.statusCode >= 400) { // set by our own code or the body parser, with a message to show
-    return [err.statusCode, err.message];
+  } else if (err.statusCode >= 400) { // set by our own code, with a message to show; or by Express and its parsers, in their words
+    return [err.statusCode, 'expose' in err || err instanceof URIError ? 'The request could not be read.' : err.message];
   }
   return [500, 'Something went wrong. Try again.'];
 }

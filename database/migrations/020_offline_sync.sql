@@ -5,12 +5,13 @@
 --      order_items.short_quantity: pieces someone took that Invex did not have. A line may now hold only those.
 --   3. sessions: when a device last synced, and how many records it still held.
 --   4. invex.stock_reviews: one row per thing to look at. Kinds and states are in backend/models/reviewModel.js.
+--      trg_order_items_check_refs: a record that comes late may name a product that was deleted since.
 --   5. sp_process_stock_in and sp_process_stock_out go: stock in and out is saved from device records, by lot
 --      (backend/services/records). fn_calculate_order_total goes too: the list of records shows no money.
 --      Running 015 or 016 again brings them back, unused.
 -- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
 -- Run it together with deploying the code that uses it: the older code calls all three.
--- Tests: database/tests/migration020.test.js, sync.test.js, reviews.test.js (pnpm test).
+-- Tests: database/tests/migration020.test.js, sync.test.js, reviews.test.js, heldItems.test.js (pnpm test).
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -100,6 +101,18 @@ DROP TRIGGER IF EXISTS trg_audit_stock_reviews ON invex.stock_reviews;
 CREATE TRIGGER trg_audit_stock_reviews
 AFTER INSERT OR UPDATE OR DELETE ON invex.stock_reviews
 FOR EACH ROW EXECUTE FUNCTION invex.fn_audit_row();
+
+-- A record made offline may name a product that was deleted since: its lines are kept, so the books show what was really moved.
+-- The app decides when (syncService: only an admin). Every other new line for a deleted product is still refused.
+CREATE OR REPLACE FUNCTION invex.trg_order_items_check_refs()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM invex.orders WHERE id = NEW.order_id AND saved_offline) THEN
+        PERFORM invex.prevent_soft_deleted_reference('invex.products', NEW.product_id);
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
 
 REVOKE ALL ON invex.stock_reviews FROM PUBLIC;
 

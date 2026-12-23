@@ -14,13 +14,16 @@ const REFRESH_ON = ['notification:new', 'notification:read', 'notification:read-
 const TYPE_LABEL: Record<string, string> = {
   LOW_STOCK: 'Low stock',
   OUT_OF_STOCK: 'Out of stock',
-  EXPIRING_BATCH: 'Expiring batch',
-  EXPIRED_BATCH: 'Expired batch',
+  EXPIRING_BATCH: 'Expiring lot',
+  EXPIRED_BATCH: 'Expired lot',
+  RESTOCK: 'Restock',
+  WRONG_PINS: 'Wrong PINs',
+  TRANSFER: 'Transfer',
 };
 
 // Alerts from before the app's own routes still link to /reports.html#low-stock; the extension is dropped.
 // Staff can't open Reports or Sites, so they go to the matching stock list instead.
-const toRoute = (n: Notification) => can('analytics.view') ? n.link!.replace(/\.html(?=$|[?#])/, '') : n.type.endsWith('_BATCH') ? '/batches' : '/products';
+const toRoute = (n: Notification) => can('analytics.view') || n.type === 'TRANSFER' ? n.link!.replace(/\.html(?=$|[?#])/, '') : n.type === 'RESTOCK' ? '/restock' : n.type.endsWith('_BATCH') ? '/lots' : '/products';
 
 /** Header bell with low-stock and expiring-batch alerts, updated live over the /ws socket. */
 export default function NotificationsBell() {
@@ -61,7 +64,7 @@ export default function NotificationsBell() {
       const token = getToken();
       if (stopped || !token) return;
       try {
-        ws = new WebSocket(`${WS_BASE}?token=${encodeURIComponent(token)}`);
+        ws = new WebSocket(WS_BASE, ['invex', token]); // not in the address: those end up in logs
       } catch {
         reconnect();
         return;

@@ -1,7 +1,9 @@
 const deviceModel = require('../models/deviceModel');
 const sessionModel = require('../models/sessionModel');
+const userModel = require('../models/userModel');
 const realtimeService = require('../services/realtimeService');
 const { setSession, signedIn } = require('./authController');
+const { can } = require('../src/utils/capabilities');
 const { toId } = require('../src/utils/ids');
 const { logActivity } = require('../src/utils/logger');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
@@ -11,12 +13,19 @@ exports.create = async (req, res) => {
   const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
   if (!name || name.length > 60) throw new HttpError(400, 'Give this device a name of at most 60 characters.', { code: 'INVALID_NAME' });
   const { device, session, ended } = await withTransaction(async (client) => {
+    // Somebody who lost the right, or was signed out, a moment ago makes no device any more.
+    const admin = (await userModel.lockAccounts(client, [req.user.id])).get(req.user.id);
+    if (!admin || admin.disabled_at || !can(admin.role, 'devices.manage')) {
+      throw new HttpError(403, 'Your account cannot do this. Ask an admin.', { code: 'NOT_ALLOWED' });
+    }
+    const own = await sessionModel.end(req.user.id, { id: req.sessionId }, client);
+    if (!own.length) throw new HttpError(401, 'You are signed out. Please sign in again.', { code: 'AUTH_FAILED' });
     const made = await deviceModel.create(client, { name, location_id: toId(req.body.location_id), created_by: req.user.id });
     if (!made) throw new HttpError(400, 'Choose a valid site.', { code: 'INVALID_SITE' });
     return {
       device: made,
       session: await sessionModel.create({ deviceId: made.id }, req.get('user-agent'), client),
-      ended: await sessionModel.end(req.user.id, { id: req.sessionId }, client),
+      ended: own,
     };
   });
   realtimeService.closeSessions(ended);

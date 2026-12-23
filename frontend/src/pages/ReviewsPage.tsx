@@ -23,7 +23,7 @@ type Review = {
   decided_by_name: string | null; decided_at: string | null; decision_note: string | null; details: any;
   label_code: string | null; /** What one scan of the barcode counts for now; null when the barcode is gone. */ pack_size: number | null;
   user_id: number | null; device_id: number | null; /** Deleted products that applying this brings back. */ comes_back: string[] | null;
-  /** The transfer it is about. */ transfer_id: number | null;
+  /** The transfer it is about, and how that is now. */ transfer_id: number | null; transfer_status: string | null;
 };
 type LeftOut = { item: number; code: string; message: string };
 type Action = 'approve' | 'apply' | 'accept' | 'checked' | 'refuse';

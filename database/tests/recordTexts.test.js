@@ -62,6 +62,8 @@ test('after an undo it is said what stays, and which product came back', () => {
 
 test('a transfer is counted once: a second count, or what was left out of the first, cannot be applied', () => {
   const held = (kind, reason, more) => ({ reason, details: { kind, items: [{ name: 'Gloves', quantity: 2 }], ...more } });
+  // Held for another reason, and counted by somebody else meanwhile.
+  for (const [status, can] of [['in_transit', true], ['received', false], ['short', false], ['reversed', false]]) assert.equal(texts.canApply({ ...held('transfer_receive', 'same_person'), transfer_status: status }), can, status);
   for (const reason of ['already_received', 'already_reversed']) {
     assert.equal(texts.canApply(held('transfer_receive', reason)), false, reason);
     assert.equal(texts.canApply(held('transfer_send', reason)), true, reason); // then it goes without its request

@@ -40,7 +40,7 @@ async function apply(client, { user, record, mode, now }) {
   const { items } = record.data;
   const live = mode === 'live';
   const today = manilaToday(live ? now : record.made_at);
-  const stock = await openStock(client, record.location_id, items);
+  const stock = await openStock(client, record.location_id, items, mode);
   const reviews = [];
 
   for (const line of items) {
@@ -86,4 +86,4 @@ async function apply(client, { user, record, mode, now }) {
   };
 }
 
-module.exports = { capability: 'stock.move', validate, apply };
+module.exports = { capability: 'stock.move', validate, apply, isDate };

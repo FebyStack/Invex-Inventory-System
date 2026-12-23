@@ -17,6 +17,7 @@ type Review = {
   reason: string | null; note: string | null; made_by: string | null; made_at: string | null; created_at: string;
   decided_by_name: string | null; decided_at: string | null; decision_note: string | null; details: any;
 };
+type LeftOut = { item: number; code: string; message: string };
 type Action = 'approve' | 'apply' | 'checked' | 'refuse';
 
 const PAGE = 50;
@@ -42,21 +43,29 @@ function sentence(r: Review) {
       : r.reason === 'clock_off' ? `The clock on the device of ${who} was wrong: it said ${fmtDateTime(d.device_time)} at ${fmtDateTime(d.arrived_at)}. Set the clock of that device.`
       : `The date on this record of ${who} cannot be right: ${fmtDateTime(d.made_at)}. It arrived on ${fmtDateTime(d.arrived_at)}.`;
     case 'write_off': return `${who} wants to write off ${pieces(r.quantity)} as ${r.reason}${r.lot ? `, from lot ${r.lot}${r.expiry ? ` (expires ${fmtDay(r.expiry)})` : ''}` : ''}.`;
-    case 'held': return `A record of ${who} was not applied${d.sent_by_name ? `, sent by ${d.sent_by_name}` : ''}. ${d.message ?? ''}`;
+    case 'held': return `${d.partly ? `These items of a record of ${who} are not saved yet` : `A record of ${who} was not applied`}${d.sent_by_name ? `, sent by ${d.sent_by_name}` : ''}. ${d.partly ? 'The rest is saved.' : d.items?.some((i: any) => i.code) ? '' : d.message ?? ''}`;
     default: return `${who} made a record that needs a look.`;
   }
 }
+
+/** What an admin can do about an item that could not be saved. */
+const WHAT_NOW: Record<string, string> = {
+  PRODUCT_NOT_FOUND: 'This product was deleted. If the pieces were really moved, apply it: they are counted.',
+  EXPIRY_REQUIRED: 'The expiry date is missing. Read it on the box and enter it here.',
+};
 
 export default function ReviewsPage() {
   const [status, setStatus] = useState<string>('waiting');
   const [page, setPage] = useState(0);
   const [refusing, setRefusing] = useState<Review | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const [failed, setFailed] = useState<{ id: number; text: string } | null>(null);
+  const [failed, setFailed] = useState<{ id: number; text: string; left_out?: LeftOut[] } | null>(null);
+  const [dates, setDates] = useState<Record<string, string>>({}); // `review id-item`: expiry dates filled in
   const { data, error, reload } = useLoad(() => apiJson<{ total: number; data: Review[] }>(`/reviews?status=${status}&limit=${PAGE}&offset=${page * PAGE}`), [status, page]);
 
   async function decide(r: Review, action: Action, note?: string) {
-    const { result } = await apiJson<{ result?: { reviews: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, note }) });
+    const items = action !== 'apply' ? [] : (r.details?.items ?? []).map((_: unknown, item: number) => ({ item, expiry: dates[`${r.id}-${item}`] })).filter((i: { expiry?: string }) => i.expiry);
+    const { result } = await apiJson<{ result?: { reviews: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, note, ...(items.length && { items }) }) });
     toast(result?.reviews.length ? 'Applied, with something new to check' : DONE[action]);
     changed();
   }
@@ -64,7 +73,7 @@ export default function ReviewsPage() {
   async function press(r: Review, action: Action) {
     setBusy(r.id); setFailed(null);
     try { await decide(r, action); } catch (e: any) {
-      setFailed({ id: r.id, text: e.message });
+      setFailed({ id: r.id, text: e.message, left_out: e.data?.left_out });
       if (e.code === 'ALREADY_DECIDED') changed();
     }
     setBusy(null);
@@ -97,7 +106,20 @@ export default function ReviewsPage() {
               {r.note && <p>Note: {r.note}</p>}
               {r.kind === 'held' && r.details?.items?.length > 0 && (
                 <ul className="lots">
-                  {r.details.items.map((i: any, n: number) => <li key={n}><b>{i.quantity}</b> × {i.name ?? 'Unknown product'}{i.lot && `, lot ${i.lot}`}</li>)}
+                  {r.details.items.map((i: any, n: number) => {
+                    const { code, message } = (failed?.id === r.id && failed.left_out?.find((l) => l.item === n)) || i;
+                    const key = `${r.id}-${n}`;
+                    return (
+                      <li key={n}>
+                        <b>{i.quantity}</b> × {i.name ?? 'Unknown product'}{i.lot && `, lot ${i.lot}`}
+                        {code && <div className="sub" id={`why-${key}`}>{WHAT_NOW[code] ?? message}</div>}
+                        {code === 'EXPIRY_REQUIRED' && r.status === 'waiting' && can('reviews.decide') && (
+                          <label className="review-date">Expiry date <input type="date" className="form-control" aria-label={`Expiry date of ${i.name}`} aria-describedby={`why-${key}`}
+                            value={dates[key] ?? ''} onChange={(e) => setDates({ ...dates, [key]: e.target.value })} /></label>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               <p className="sub">{[r.location_name, r.sku, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>

@@ -75,13 +75,45 @@ async function writeOff(client, review, userId, note) {
 }
 
 /**
- * Saves a record with the reviews it needs. `user` made it; `who` has the rights: the same person, or the admin who
- * applies a held record. Returns { status, record, reviews }, and `after`: { order_id, log } for the caller only.
+ * Runs `work(raw)`. Unless `live`, an item that cannot be saved does not stop the others: it is taken off the list and
+ * `left_out` names it, [{ item, product_id, code, message }], with its place in the list as sent. When nothing is left to
+ * save, the first error stands, with `left_out`.
  */
-async function apply(client, { user, who, raw, key, live, now, made_at, clock }) {
-  const { handler, record } = await check(client, who, raw);
+async function leaveOut(client, raw, live, work) {
+  let items = Array.isArray(raw.data?.items) ? raw.data.items.map((value, item) => ({ value, item })) : [];
+  const left_out = [];
+  let first;
+  for (;;) {
+    await client.query('SAVEPOINT items');
+    try {
+      const done = await work(left_out.length ? { ...raw, data: { ...raw.data, items: items.map((i) => i.value) } } : raw);
+      return { ...done, left_out: left_out.sort((a, b) => a.item - b.item) };
+    } catch (err) {
+      const bad = !live && err instanceof HttpError && items[err.extra?.item];
+      if (!bad) throw err;
+      first ??= err;
+      left_out.push({ item: bad.item, product_id: toId(bad.value?.product_id), code: err.extra.code, message: err.message });
+      items = items.filter((i) => i !== bad);
+      if (!items.length) {
+        first.extra.left_out = left_out.sort((a, b) => a.item - b.item);
+        throw first;
+      }
+      await client.query('ROLLBACK TO SAVEPOINT items');
+    }
+  }
+}
+
+/**
+ * Saves a record with the reviews it needs. `user` made it; `who` has the rights: the same person, or the admin who
+ * applies a held record (`held`). Returns { status, record, reviews, left_out? }, and `after`: { order_id, log } for the caller only.
+ */
+async function apply(client, { user, who, raw, key, live, held, now, made_at, clock, sent_by }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
-  const done = await handler.apply(client, { user, record: { ...record, id: key, made_at }, mode: live ? 'live' : 'later', now, approver });
+  const mode = held ? 'held' : live ? 'live' : 'later';
+  const { record, done, left_out } = await leaveOut(client, raw, live, async (some) => {
+    const { handler, record: checked } = await check(client, who, some);
+    return { record: checked, done: await handler.apply(client, { user, record: { ...checked, id: key, made_at }, mode, now, approver }) };
+  });
   const waiting = new Set();
   for (const review of [...done.reviews, ...(clock ? [{ kind: 'clock', ...clock }] : [])]) {
     const row = await reviewModel.insert(client, {
@@ -90,8 +122,15 @@ async function apply(client, { user, who, raw, key, live, now, made_at, clock })
     if (approver && review.kind === 'write_off') await writeOff(client, row, approver);
     else waiting.add(review.kind);
   }
+  if (left_out.length) {
+    const rest = { ...raw, data: { ...raw.data, items: left_out.map(({ item }) => raw.data.items[item]) } };
+    await hold(client, { user, sent: rest, raw: rest, key, made_at },
+      { ...left_out[0], sent_by, order_id: done.order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
+    waiting.add('held');
+  }
   return {
     status: waiting.size ? 'review' : 'saved',
+    ...(left_out.length && { left_out }),
     record: { kind: record.kind, ...done.result },
     reviews: [...waiting],
     after: done.order && {
@@ -103,24 +142,26 @@ async function apply(client, { user, who, raw, key, live, now, made_at, clock })
 
 const word = (value) => (typeof value === 'string' && /^[a-z_]{1,30}$/.test(value) ? value : null);
 
-/** Keeps a record that is not saved, whole, for an admin to look at. */
-async function hold(client, { user, sent, raw, key, made_at, clock }, { code, message, sent_by }) {
+/** Keeps a record that is not saved, or the items of it that are not (`order_id`: what was saved), for an admin to look at. */
+async function hold(client, { user, sent, raw, key, made_at, clock }, { code, message, sent_by, order_id, partly, left_out = [] }) {
   const list = Array.isArray(raw.data?.items) ? raw.data.items.slice(0, 100) : [];
   const { rows } = await client.query('SELECT id, name FROM invex.products WHERE id = ANY($1::int[])',
     [list.map((item) => toId(item?.product_id)).filter(Boolean)]);
   const names = new Map(rows.map((p) => [p.id, p.name]));
-  const items = list.map((item) => {
+  const wrong = new Map(left_out.map((left) => [left.item, { code: left.code, message: left.message }]));
+  const items = list.map((item, i) => {
     const product_id = toId(item?.product_id);
     return {
       product_id, name: names.get(product_id) ?? null,
       quantity: Number.isSafeInteger(item?.quantity) ? item.quantity : null,
       lot: typeof item?.lot === 'string' ? clean(item.lot.slice(0, 50)) : null,
+      ...wrong.get(i),
     };
   });
   await reviewModel.insert(client, {
-    kind: 'held', location_id: toId(raw.location_id), submission_id: key, reason: code.toLowerCase(), user_id: user.id, made_at,
+    kind: 'held', location_id: toId(raw.location_id), submission_id: key, order_id, reason: code.toLowerCase(), user_id: user.id, made_at,
     details: {
-      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent,
+      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }),
       ...(clock && { clock: { reason: clock.reason, ...clock.details } }), ...(sent_by && { sent_by: sent_by.id, sent_by_name: sent_by.full_name || sent_by.username }),
     },
   });
@@ -210,8 +251,15 @@ const holdAll = async (user, values, device_time, why) =>
   (await each(values, user, device_time, (record) => once(record, (client) => hold(client, record, why))))
     .map(({ id, status, duplicate }) => ({ id, status, ...(duplicate && { duplicate }) }));
 
-/** An admin decides a review. Returns what an applied record did, or undefined. */
-async function decide(id, action, note, user) {
+/** A held record with the expiry dates an admin filled in, `dates` [{ item, expiry }]: only where none was sent. */
+const withDates = (raw, dates = []) => {
+  const found = new Map(dates.map(({ item, expiry }) => [item, expiry]));
+  if (!found.size || !Array.isArray(raw.data?.items)) return raw;
+  return { ...raw, data: { ...raw.data, items: raw.data.items.map((value, item) => (found.has(item) && value && !value.expiry ? { ...value, expiry: found.get(item) } : value)) } };
+};
+
+/** An admin decides a review; `dates` see withDates. Returns what an applied record did, or undefined. */
+async function decide(id, action, note, user, dates) {
   const result = await withTransaction(async (client) => {
     const review = await reviewModel.lock(client, id);
     if (!review) throw new HttpError(404, 'Review not found.');
@@ -226,22 +274,23 @@ async function decide(id, action, note, user) {
     if (action === 'apply') {
       const raw = review.details.record && typeof review.details.record === 'object' ? review.details.record : {};
       applied = await apply(client, {
-        user: { id: review.user_id }, who: user, raw, key: review.submission_id, live: false, now: new Date(), made_at: review.made_at,
+        user: { id: review.user_id }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, now: new Date(), made_at: review.made_at,
+        sent_by: review.details.sent_by && { id: review.details.sent_by, full_name: review.details.sent_by_name },
       });
       applied.sent_by = review.details.sent_by_name;
     }
     await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id });
     return applied;
   });
-  void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action });
+  void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, ...(dates?.length && { dates }) });
   if (['approve', 'apply'].includes(action)) notificationService.requestScan();
   if (!result) return undefined;
-  const { after, record, reviews } = result;
+  const { after, record, reviews, left_out } = result;
   if (after) {
     const [who, what, table, recordId, details] = after.log;
     void logActivity(who, what, table, recordId, { ...details, applied_by: user.id, ...(result.sent_by && { sent_by: result.sent_by }) });
   }
-  return { record, reviews };
+  return { record, reviews, ...(left_out && { left_out }) };
 }
 
 module.exports = { saveAll, holdAll, decide };

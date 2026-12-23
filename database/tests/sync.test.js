@@ -339,17 +339,18 @@ test('a request that is not a list of at most 50 records and 500 KB is refused w
   assert.equal((await send(null, [])).status, 401);
 });
 
-test('a deleted product: refused live with the item, held when it was made earlier', async () => {
+test('a deleted product: refused live with the item; made earlier, only that item is held', async () => {
   const [good, gone] = [await product([['L1', day(30), 5]]), await product([['L1', day(30), 5]])];
   await t.db.query('UPDATE invex.products SET is_deleted = TRUE WHERE id = $1', [gone]);
   const items = [{ product_id: good, quantity: 1 }, { product_id: gone, quantity: 1 }];
   const r = await refused(used(items), 'PRODUCT_NOT_FOUND');
   assert.deepEqual([r.item, r.product_id], [1, gone]);
-  const rec = used(items, later);
-  assert.equal((await save(rec)).status, 'held');
   assert.equal(await stock(good), 5); // all or nothing
+  const rec = used(items, later);
+  assert.deepEqual(await save(rec).then((x) => [x.status, x.reviews]), ['review', ['held']]);
+  assert.equal(await stock(good), 4);
   const [review] = await reviewsOf(rec.id);
-  assert.deepEqual(review.details.items.map((i) => [i.product_id, i.quantity, Boolean(i.name)]), [[good, 1, true], [gone, 1, true]]);
+  assert.deepEqual(review.details.items.map((i) => [i.product_id, i.quantity, Boolean(i.name)]), [[gone, 1, true]]);
   await refused(used([{ product_id: 999999, quantity: 1 }]), 'PRODUCT_NOT_FOUND');
 });
 

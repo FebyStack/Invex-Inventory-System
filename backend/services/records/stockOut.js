@@ -112,7 +112,7 @@ async function apply(client, { user, record, mode, now, approver }) {
   const stock = await openStock(client, record.location_id, items, mode);
   if (!moves) await leaveOutReported(client, record.location_id, stock);
   await openBoxes(client, record.location_id, items, { live, moves });
-  const reviews = await readCodes(client, items, stock, live);
+  const reviews = await readCodes(client, items, stock, live, user);
   const pick = (line) => {
     const product = stock.get(line.product_id);
     const chosen = product.lots.find((l) => l.id && l.id === line.batch_id) || (line.lot && lotsNamed(product, line.lot)[0]);

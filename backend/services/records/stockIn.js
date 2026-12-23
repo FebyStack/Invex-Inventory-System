@@ -66,7 +66,7 @@ async function apply(client, { user, record, mode, now, approver }) {
   const today = manilaToday(now); // when it arrives, whatever time the record gives
   const stock = await openStock(client, record.location_id, items, mode);
   await openLabels(client, items);
-  const reviews = await readCodes(client, items, stock, live);
+  const reviews = await readCodes(client, items, stock, live, user);
 
   let total = items.reduce((sum, line) => sum + line.quantity, 0);
   for (const line of items) {

@@ -186,10 +186,10 @@ async function movePieces(client, lines, locationId, sign) {
 }
 
 /**
- * Saves one IN or OUT order with its lines and moves the stock and the lots with it. The caller holds the stock rows
- * (openStock). `lines`: [{ product_id, batch_id, label_id, quantity, short }]. Returns { id, reference_no }.
+ * Saves one IN or OUT order with its lines. `lines`: [{ product_id, batch_id, label_id, quantity, short }].
+ * Returns { id, reference_no }.
  */
-async function saveOrder(client, type, { user, record, mode, stock, lines }) {
+async function insertOrder(client, type, { user, record, mode, stock, lines }) {
   const sites = type === 'IN' ? [null, record.location_id] : [record.location_id, null];
   const { rows: [{ id }] } = await client.query(`SELECT nextval('invex.orders_id_seq')::int AS id`);
   // e.g. OUT-P-00012+2-00031: the first product's code, how many more products, the order id.
@@ -208,8 +208,32 @@ async function saveOrder(client, type, { user, record, mode, stock, lines }) {
        FROM ROWS FROM (jsonb_to_recordset($2::jsonb) AS (product_id int, batch_id int, label_id int, quantity int, short int)) WITH ORDINALITY
             AS x(product_id, batch_id, label_id, quantity, short, n)
        JOIN invex.products p ON p.id = x.product_id ORDER BY x.n`, [id, JSON.stringify(lines)]);
-  await movePieces(client, lines, record.location_id, type === 'IN' ? 1 : -1);
   return { id, reference_no };
+}
+
+/** The same, and moves the stock and the lots with it. The caller holds the stock rows (openStock). */
+async function saveOrder(client, type, order) {
+  const saved = await insertOrder(client, type, order);
+  await movePieces(client, order.lines, order.record.location_id, type === 'IN' ? 1 : -1);
+  return saved;
+}
+
+/**
+ * Writes down pieces that came in just now without a record that somebody made of them (an import, a first stock): one delivery by `user`
+ * for each site, with this note. The caller holds the stock rows. `lines`: [{ location_id, product_id, batch_id,
+ * quantity }], `products`: a Map of id → { sku }. Returns [{ kind, id, reference_no, location_id, items }].
+ */
+async function deliver(client, user, note, lines, products) {
+  const made_at = new Date().toISOString();
+  const records = [];
+  for (const location_id of new Set(lines.map((line) => line.location_id))) {
+    const here = lines.filter((line) => line.location_id === location_id && line.quantity > 0)
+      .map(({ product_id, batch_id, quantity }) => ({ product_id, batch_id, label_id: null, quantity, short: 0 }));
+    if (!here.length) continue;
+    const { id, reference_no } = await insertOrder(client, 'IN', { user, record: { location_id, made_at, data: { note } }, mode: 'live', stock: products, lines: here });
+    records.push({ kind: 'stock_in', id: String(id), reference_no, location_id, items: here.length });
+  }
+  return records;
 }
 
 /** 2027-01-31 → 31 Jan 2027, for messages. A lot may have no date yet. */
@@ -219,6 +243,6 @@ const showDate = (ymd) => (ymd ? new Date(`${ymd}T00:00:00Z`)
 const shown = ({ lot, expiry, quantity }) => ({ lot, expiry, quantity });
 
 module.exports = {
-  MAX_QUANTITY, invalid, tooMany, readText, readItems, openStock, openLabels, labelError, onItsWay, packSizeReview, readCodes, pieces, lotsNamed, movePieces, saveOrder,
+  MAX_QUANTITY, invalid, tooMany, readText, readItems, openStock, openLabels, labelError, onItsWay, packSizeReview, readCodes, pieces, lotsNamed, movePieces, saveOrder, deliver,
   showDate, shown,
 };

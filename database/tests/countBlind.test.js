@@ -366,6 +366,23 @@ test('a record of more than there is does not say how many there were, whoever m
   assert.equal(await k.stock(mine[0], storeA), HAS);
   await walk(looked, FOUND, [...transfers, ...orders]);
   await ask();
+
+  // Written off by an admin, or all of it used at once: what was taken, and how much that is a day, is what there was.
+  const [gone, used] = [await make(), await make()];
+  const off = await k.move('stock_out', [[gone, ASKED]], { reason: 'damaged', note: 'why', by: 'a', live: false });
+  assert.equal((await k.decide((await k.reviews(off)).find((r) => r.kind === 'write_off').id, { action: 'approve' })).status, 200);
+  await k.move('stock_out', [[used, ASKED]], { reason: 'used', by: 'a', live: false });
+  assert.deepEqual([await k.stock(gone), await k.stock(used)], [0, 0]);
+  await k.rows(`UPDATE invex.orders SET order_date = order_date - INTERVAL '40 days' WHERE id IN (SELECT order_id FROM invex.order_items WHERE product_id = $1)`, [used]);
+  await walk([gone, used], FOUND);
+  const [{ id: correction }] = await k.rows('SELECT id FROM invex.stock_adjustments WHERE product_id = $1', [gone]);
+  quiet('the correction', await get('a', `/adjustments/${correction}`), FOUND);
+  assert.equal((await get('admin', `/adjustments/${correction}`)).data.quantity_change, HAS);
+  await ask();
+  const run_out = (who) => askService.ask({ user: who, question: `run out ${randomUUID()}`, choice: { tool: 'run_out', params: {} } });
+  const ofUsed = async (who) => (await run_out(who)).rows.filter((r) => r.product_name.startsWith('MOVE')).map((r) => r.avg_daily_usage);
+  assert.ok((await ofUsed(user)).every((n) => n === null));
+  assert.ok((await ofUsed({ id: k.people.admin, role: 'admin' })).some((n) => n > 0), 'admins see it');
   await runScan({ silent: true });
   await new Promise((resolve) => { setTimeout(resolve, 100); });
   quiet('live', socket.a.messages, FOUND);

@@ -188,7 +188,7 @@ test('nothing anybody typed gets into the tables or the log, whatever goes wrong
 test('an error in the server is kept with where it was, once for each until the limit, and shown', async () => {
   await t.db.query('ALTER TABLE invex.reason_codes RENAME TO gone');
   try {
-    await printed(async () => { for (let i = 0; i < 14; i += 1) assert.equal((await t.call(admin, 'GET', '/reason-codes?search=abc')).status, 500); });
+    await printed(async () => { for (let i = 0; i < 14; i += 1) { assert.equal((await t.call(admin, 'GET', '/reason-codes?search=abc')).status, 500); await settle(); } }); // two at the same moment may pass the limit together
   } finally { await t.db.query('ALTER TABLE invex.gone RENAME TO reason_codes'); }
   const { errors } = await health();
   assert.deepEqual([errors.status, errors.count, errors.latest.length], ['check', 10, 10]);

@@ -102,12 +102,12 @@ test('of several counts only the first one after the record changes', async () =
 });
 
 test('a count from before another count changes that one, not the stock', async () => {
-  const p = await old({ L1: [20, GOOD] });
-  assert.equal(k.short(await k.count([[p, 18]], later(ago(10)))), 'corrected 18 of 20');
-  const r = await k.count([[p, 19]], { by: 'a2', ...later(ago(20)) });
-  assert.equal(k.short(r), 'corrected 19 of 20');
-  await k.right(p, 18);
-  assert.deepEqual((await k.counts(p)).map((c) => [c.counted, c.difference]), [[19, -1], [18, -1]]);
+  const p = await old({ L1: [60, GOOD] });
+  assert.equal(k.short(await k.count([[p, 58]], later(ago(10)))), 'corrected 58 of 60');
+  const r = await k.count([[p, 59]], { by: 'a2', ...later(ago(20)) });
+  assert.equal(k.short(r), 'corrected 59 of 60');
+  await k.right(p, 58);
+  assert.deepEqual((await k.counts(p)).map((c) => [c.counted, c.difference]), [[59, -1], [58, -1]]);
 });
 
 test('a record that needs the pieces a count took off finds them', async () => {

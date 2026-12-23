@@ -225,8 +225,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   before 026 can be without one. `counts.test.js` tries every old address.
 - **A count** (`services/records/count.js`, `services/countService.js`) is a record like stock in. It is compared with the stock at the moment it was
   made: pieces that are reported damaged or expired and wait for an admin may be in it or not. Up to 5 pieces and up to 10% off is corrected at
-  once, together with what the counts of the 7 days before corrected there the same way since an admin last counted or approved (`addUp`,
-  `countModel.recent`; the review says it as `details.week`, for admins only); more waits (`count_difference`), and approving applies the difference, so what moved since stays. Missing pieces come off the lots that
+  once, together with what the other counts of 7 days corrected there the same way since an admin last counted or approved (`addUp`;
+  `countModel.recent` goes by when the server got them, as a device can give any date; the review says it as `details.week`, for admins only);
+  more waits (`count_difference`), and approving applies the difference, so what moved since stays. Missing pieces come off the lots that
   expire first; found ones go to the lot `No date`. "Record as used" makes it a stock out instead.
 - **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what

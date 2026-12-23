@@ -62,10 +62,14 @@ class Shelf {
     return stock + Math.max(0, -(next?.difference ?? 0));
   }
 
-  /** Is the difference of `e` small, with those of the counts before it that no admin made or approved? All of a random day is within 7 days. */
+  /**
+   * Is the difference of `e` small, with those of the other counts that Invex got (`got`) since an admin saw one (`seen`: made or approved it)?
+   * All of a random day is within 7 days.
+   */
   small(e) {
-    const before = this.events.filter((x) => x.type === 'count' && !x.waits && x.at < e.at);
-    const net = before.slice(before.findLastIndex((x) => x.by === 'admin' || x.approver) + 1).reduce((sum, x) => sum + x.difference, 0);
+    const others = this.events.filter((x) => x.type === 'count' && !x.waits && x !== e);
+    const since = Math.max(0, ...others.map((x) => x.seen ?? 0));
+    const net = others.filter((x) => !x.seen && x.got > since).reduce((sum, x) => sum + x.difference, 0);
     e.week = net * e.difference > 0 ? net + e.difference : e.difference;
     return isSmall({ ...e, difference: e.week });
   }
@@ -121,6 +125,7 @@ async function run(seed, steps) {
   const all = [...shelves.values()];
   let clock = 0;
   let live = 1e6;
+  let order = 0; // in which Invex gets the counts and the approvals
   let queue = []; // made, and still on the device
   const road = []; // sent, and not received
   const done = {};
@@ -143,11 +148,13 @@ async function run(seed, steps) {
       return seen('not enough');
     }
     if (kind === 'count') {
-      const e = { type: 'count', at, counted: item.counted, id: got.count_id, waits: true, gone: 0, by };
+      const e = { type: 'count', at, counted: item.counted, id: got.count_id, waits: true, gone: 0, by, got: (order += 1), ...(by === 'admin' && { seen: order }) };
       s.events.push(e);
       s.play();
-      e.waits &&= !(free + e.difference >= 0 && (s.small(e) || by === 'admin'));
+      const small = s.small(e);
+      e.waits &&= !(free + e.difference >= 0 && (small || by === 'admin'));
       assert.deepEqual([got.expected, got.difference, got.status], [e.expected, e.difference, e.waits ? 'waiting' : e.difference ? 'corrected' : 'matched'], what);
+      if (e.waits) assert.equal((await k.reviews(r)).find((review) => review.kind === 'count_difference').details.week ?? e.difference, e.week, what);
       return seen(got.status);
     }
     const pieces = item.quantity - (got.short ?? 0);
@@ -185,7 +192,7 @@ async function run(seed, steps) {
     }
     assert.equal(r.status, 200, `${approve ? 'approve' : 'refuse'} ${JSON.stringify(review)}, leaves ${left} → ${r.text}`);
     if (e.type === 'count') {
-      if (approve) Object.assign(e, { waits: false, approved: e.difference, approver: by }); else s.drop(e);
+      if (approve) Object.assign(e, { waits: false, approved: e.difference, approver: by, seen: (order += 1) }); else s.drop(e);
     } else if (approve) {
       e.decided = (live += 1);
       e.left = { type: 'move', at: e.decided, pieces: -e.pieces, kind: 'written off' };
@@ -253,8 +260,7 @@ async function run(seed, steps) {
       assert.deepEqual(inOrder(books.map((c) => [c.id, c.user_id])),
         inOrder(s.events.filter((e) => e.type === 'count' && !e.waits && e.difference).map((e) => [e.id, k.people[e.approved ? e.approver : e.by]])));
       const open = (await k.waiting(s.p, 'count_difference')).filter((r) => saved.some((c) => c.id === r.details.count_id));
-      assert.deepEqual(open.map((r) => [r.details.count_id, r.details.difference, r.details.week ?? r.details.difference]),
-        s.events.filter((e) => e.type === 'count' && e.waits).map((e) => { s.small(e); return [e.id, e.difference, e.week]; }));
+      assert.deepEqual(open.map((r) => [r.details.count_id, r.details.difference]), s.events.filter((e) => e.type === 'count' && e.waits).map((e) => [e.id, e.difference]));
     }
   };
 

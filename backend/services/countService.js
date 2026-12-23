@@ -17,8 +17,8 @@ const SMALL = { pieces: 5, part: 10 };
 const isSmall = ({ difference, expected }) => Math.abs(difference) <= SMALL.pieces && Math.abs(difference) * SMALL.part <= expected;
 
 /**
- * Small differences add up: is this one still small together with those of the last 7 days that no admin has seen and that go the same way?
- * { small, week }: `week` is all of them together, null when there is only this one.
+ * Small differences add up: is this one still small together with those of 7 days that no admin has seen (countModel.recent), when they go the same way?
+ * { small, week }: `week` is all of them together, null when there is only this one. The review keeps it as it was when the count was compared.
  */
 async function addUp(client, count) {
   const before = await countModel.recent(client, count);
@@ -201,7 +201,7 @@ async function around(client, { user, location_id, ids, made_at }, work) {
       await countModel.update(client, count.id, { returned: count.returned - reported }); // see settle
       reported = 0;
     }
-    if (!moved && !reported && !given.has(count) && count.status !== 'waiting') continue; // what waits also says what those before it add up to
+    if (!moved && !reported && !given.has(count)) continue;
     if (await compareAgain(client, count, { stock: count.stock + moved, reported: Math.max(0, count.reported + reported), given: given.has(count), user })) {
       changed = true;
       carried.set(count.product_id, (carried.get(count.product_id) ?? 0) + (await countModel.get(client, count.id)).difference - count.difference);

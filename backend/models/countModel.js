@@ -123,16 +123,18 @@ const known = (row, param) => `NOT (${param}::boolean AND EXISTS (SELECT 1 FROM 
 
 // ---------------------------------------------------------------- counts
 
+const approvalOf = (count) => `v.submission_id = ${count}.submission_id AND v.kind = 'count_difference'
+  AND v.status = 'approved' AND v.details ->> 'count_id' = ${count}.id::text`;
 /** In SQL: an admin approved this row of `counts` once, whoever has its correction in their name now. */
-const decided = (count) => `EXISTS (SELECT 1 FROM invex.stock_reviews v WHERE v.submission_id = ${count}.submission_id AND v.kind = 'count_difference'
-  AND v.status = 'approved' AND v.details ->> 'count_id' = ${count}.id::text)`;
+const decided = (count) => `EXISTS (SELECT 1 FROM invex.stock_reviews v WHERE ${approvalOf(count)})`;
 
 /** Which of these counts an admin approved once: a Set of ids. */
 const decidedOf = async (ids) => new Set((await query(`SELECT c.id FROM invex.counts c WHERE c.id = ANY($1::int[]) AND ${decided('c')}`, [ids])).rows.map((c) => c.id));
 
 const insert = async (client, count) => (await client.query(
-  `INSERT INTO invex.counts (location_id, product_id, made_at, counted, stock, reported, as_used, status, submission_id, counted_by, device_id)
-   VALUES ($1, $2, $3, $4, $5, $6, $7, 'matched', $8, $9, $10) RETURNING *`,
+  // created_at: the caller holds the stock, so these are in the order in which the counts were saved (recent).
+  `INSERT INTO invex.counts (location_id, product_id, made_at, counted, stock, reported, as_used, status, submission_id, counted_by, device_id, created_at)
+   VALUES ($1, $2, $3, $4, $5, $6, $7, 'matched', $8, $9, $10, clock_timestamp()) RETURNING *`,
   [count.location_id, count.product_id, count.made_at, count.counted, count.stock, count.reported, count.as_used, count.submission_id, count.counted_by, count.device_id])).rows[0];
 
 /** Changes some columns of a count and returns it, with what follows from them. */
@@ -200,16 +202,19 @@ const different = async (client, counts) => (await client.query(
   [JSON.stringify(counts.map(({ id, status, difference }) => ({ id, status, difference })))])).rows;
 
 /**
- * What the counts of the 7 days before this one changed, all together, since an admin last counted this product there or approved a count
- * of it. The caller holds the stock.
+ * What the other counts of 7 days changed there, all together, since an admin last counted this product or approved a count of it. A device
+ * says when a count was made, so that alone takes none out: those count that Invex got in the last 7 days, and those made within 7 days of
+ * this one. What an admin saw goes by when Invex got it too. The caller holds the stock.
  */
 const recent = async (client, { id, product_id, location_id, made_at }) => (await client.query(
-  `WITH earlier AS (
-     SELECT c.id, c.made_at, c.difference, COALESCE(u.role = ANY($5::text[]), FALSE) OR ${decided('c')} AS seen FROM invex.counts c LEFT JOIN invex.users u ON u.id = c.counted_by
-      WHERE c.product_id = $1 AND c.location_id = $2 AND c.id <> $3 AND c.status IN ('matched', 'corrected', 'approved')
-        AND c.made_at <= $4 AND c.made_at > $4::timestamptz - INTERVAL '7 days')
-   SELECT COALESCE(sum(e.difference), 0)::float8 AS n FROM earlier e
-    WHERE NOT e.seen AND NOT EXISTS (SELECT 1 FROM earlier s WHERE s.seen AND (s.made_at, s.id) > (e.made_at, e.id))`,
+  `WITH others AS (
+     SELECT c.difference, c.made_at, c.created_at, GREATEST(CASE WHEN u.role = ANY($5::text[]) THEN c.created_at END,
+              (SELECT max(v.decided_at) FROM invex.stock_reviews v WHERE ${approvalOf('c')})) AS seen_at
+       FROM invex.counts c LEFT JOIN invex.users u ON u.id = c.counted_by
+      WHERE c.product_id = $1 AND c.location_id = $2 AND c.id <> $3 AND c.status IN ('matched', 'corrected', 'approved'))
+   SELECT COALESCE(sum(difference), 0)::float8 AS n FROM others
+    WHERE seen_at IS NULL AND created_at > COALESCE((SELECT max(seen_at) FROM others), '-infinity')
+      AND (created_at > now() - INTERVAL '7 days' OR made_at BETWEEN $4::timestamptz - INTERVAL '7 days' AND $4::timestamptz + INTERVAL '7 days')`,
   [product_id, location_id, id, made_at, rolesWith('reviews.decide')])).rows[0].n;
 
 /** "Count this item" was asked for (a `short` review) and it was counted. */

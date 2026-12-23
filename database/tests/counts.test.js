@@ -84,15 +84,49 @@ test('small differences of 7 days add up: past the limit the next one waits, and
   await k.count([[small, 19]]);
   assert.equal(k.short(await k.count([[small, 17]])), 'waiting 17 of 19');
   const old = await k.product(500);
-  await k.count([[old, 495]], minutes(7 * 1440 + 30));
-  await k.count([[old, 490]], minutes(20));
-  assert.equal(k.short(await k.count([[old, 485]], minutes(10))), 'waiting 485 of 490');
+  await k.count([[old, 495]], minutes(8 * 1440));
+  await k.rows(`UPDATE invex.counts SET created_at = created_at - INTERVAL '8 days' WHERE product_id = $1`, [old]);
+  await k.count([[old, 490]]);
+  assert.equal(k.short(await k.count([[old, 485]])), 'waiting 485 of 490');
   assert.deepEqual(await said(old), [[-5, -10]]);
-  // One that arrives late says what a later one said already: that is one difference, not two.
+});
+
+test('no date on a device takes a count out of the 7 days', async () => {
+  const DAY = 1440;
+  const made = (days, more) => ({ live: false, made_at: ago(days * DAY + 1), ...more });
+  const week = async (p) => (await k.waiting(p, 'count_difference')).map((r) => r.details.week);
+  // Each made more than 7 days after the one before, by the device; Invex got them all today.
+  const p = await k.product(500);
+  assert.equal(k.short(await k.count([[p, 495]], made(200))), 'corrected 495 of 500');
+  for (const days of [190, 180, 0]) {
+    assert.equal(k.short(await k.count([[p, 490]], made(days))), 'waiting 490 of 495', `${days} days ago`);
+    assert.deepEqual(await week(p), [-10]);
+    assert.equal((await k.decide((await k.waiting(p, 'count_difference'))[0].id, { action: 'refuse' })).status, 200);
+  }
+  await k.right(p, 495);
+  // One from the future is from now, and one from before a count that Invex has already is added to it.
+  const q = await k.product(500);
+  assert.equal(k.short(await k.count([[q, 495]], { live: false, made_at: ago(-30 * DAY) })), 'corrected 495 of 500');
+  assert.equal(k.short(await k.count([[q, 490]])), 'waiting 490 of 495');
+  const z = await k.product(500);
+  await k.count([[z, 495]]);
+  assert.equal(k.short(await k.count([[z, 495]], made(30))), 'waiting 495 of 500');
+  assert.deepEqual(await week(z), [-10]);
+  // Received long ago, and made within 7 days of this one.
   const late = await k.product(500);
-  await k.count([[late, 496]]);
-  assert.equal(k.short(await k.count([[late, 496]], minutes(60))), 'corrected 496 of 500');
-  await k.right(late, 496);
+  await k.count([[late, 495]], made(30));
+  await k.rows(`UPDATE invex.counts SET created_at = created_at - INTERVAL '29 days' WHERE product_id = $1`, [late]);
+  assert.equal(k.short(await k.count([[late, 490]], made(25))), 'waiting 490 of 495');
+  // What an admin saw is what Invex had then, whatever the dates say.
+  const seen = await k.product(500);
+  await k.count([[seen, 495]], made(1));
+  await k.count([[seen, 495]], made(3, { by: 'admin' }));
+  assert.equal(k.short(await k.count([[seen, 490]])), 'corrected 490 of 495');
+  const after = await k.product(500);
+  await k.count([[after, 500]], { by: 'admin' });
+  await k.count([[after, 495]], made(3)); // older than the admin's, but Invex got it after that
+  assert.equal(k.short(await k.count([[after, 495]])), 'waiting 495 of 500');
+  assert.deepEqual(await week(after), [-10]);
 });
 
 test('several products in one record are each looked at by themselves', async () => {

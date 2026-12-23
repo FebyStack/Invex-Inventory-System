@@ -191,10 +191,10 @@ const bringBack = async (client, lines, locationId, userId, leaving = new Map())
   for (const p of back) {
     const no = (code, message) => new HttpError(409, message, { code, product_id: p.id, item: lines.find((line) => line.product_id === p.id).item });
     if (await findSame(client, p)) {
-      throw no('PRODUCT_NAME_TAKEN', `${p.label} was deleted, and another product has this name now. Change the name of that one first, or enter these pieces by hand under it.`);
+      throw no('PRODUCT_NAME_TAKEN', `${p.label} was deleted, and another product has this name now. Change the name of that one first, or count these pieces under it.`);
     }
     if (p.category_deleted) {
-      throw no('CATEGORY_DELETED', `${p.label} was deleted, and its category ${p.category} too. Add the product again and enter these pieces by hand.`);
+      throw no('CATEGORY_DELETED', `${p.label} was deleted, and its category ${p.category} too. Add the product again and count its pieces.`);
     }
     await client.query(
       `UPDATE invex.products p SET is_deleted = FALSE, deleted_at = NULL,

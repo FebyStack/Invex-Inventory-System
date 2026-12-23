@@ -189,56 +189,15 @@ const applyImportUpdate = async (client, id, { unit_price, unit_of_measure, trac
 
 /**
  * Insert a product_batches row for an initial expiry tracker. Used by
- * product creation/import when track_expiry is on.
+ * product creation/import when track_expiry is on. Returns { id }.
  */
 const insertInitialBatch = async (client, { product_id, location_id, sku, expiry_date, quantity = 0 }) => {
-  await client.query(
+  const { rows } = await client.query(
     `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-     VALUES ($1, $2, $3, $4, $5)`,
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
     [product_id, location_id, 'INIT-' + sku, quantity, expiry_date]
   );
-};
-
-/**
- * Return the id of an existing INIT-* batch for a product, if any.
- */
-const findInitBatchByProduct = async (client, product_id) => {
-  const result = await client.query(
-    `SELECT id FROM invex.product_batches
-     WHERE product_id = $1 AND batch_no LIKE 'INIT-%'
-     LIMIT 1`,
-    [product_id]
-  );
-  return result.rows[0] || null;
-};
-
-/**
- * Update the expiry_date on all INIT-* batches for a product.
- */
-const updateInitBatchExpiry = async (client, product_id, expiry_date) => {
-  await client.query(
-    `UPDATE invex.product_batches
-     SET expiry_date = $1
-     WHERE product_id = $2 AND batch_no LIKE 'INIT-%'`,
-    [expiry_date, product_id]
-  );
-};
-
-/**
- * Insert an INIT batch using a SKU pulled from the products row inline —
- * used by updateProduct when no INIT batch yet exists. It holds the stock there that no other batch covers.
- */
-const insertInitialBatchFromProductSku = async (client, product_id, location_id, expiry_date) => {
-  await client.query(
-    `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-     VALUES ($1, $2, 'INIT-' || (SELECT sku FROM invex.products WHERE id = $1),
-             GREATEST(0,
-               COALESCE((SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2), 0)
-               - COALESCE((SELECT SUM(quantity) FROM invex.product_batches
-                            WHERE product_id = $1 AND location_id = $2 AND is_deleted = FALSE), 0)),
-             $3)`,
-    [product_id, location_id, expiry_date]
-  );
+  return rows[0];
 };
 
 /**
@@ -279,8 +238,5 @@ module.exports = {
   findForImport,
   applyImportUpdate,
   insertInitialBatch,
-  findInitBatchByProduct,
-  updateInitBatchExpiry,
-  insertInitialBatchFromProductSku,
   getActiveImportReferenceIds,
 };

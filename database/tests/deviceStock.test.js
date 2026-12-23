@@ -20,6 +20,13 @@ test('chosen lot first', () => assert.deepEqual(run(P(), rec('stock_out', { reas
 test('staff write-off waits, admin write-off moves', () => { const r = rec('stock_out', { reason: 'expired', items: [{ product_id: 1, quantity: 2 }] }); assert.equal(run(P(), r)[0], 20); assert.equal(applyRecords(S(P()), [r], true).products[0].lots[0].quantity, 4); });
 test('damaged takes any lot; untracked takes old last', () => { assert.equal(pickLots(P(), 1, 'damaged')[0].lot.lot, 'OLD'); assert.equal(pickLots(P({ track_expiry: false }), 1, 'used')[0].lot.lot, 'A'); assert.equal(pickLots(P({ track_expiry: false }), 11, 'used')[2].lot.lot, 'OLD'); });
 test('stock in names', () => { assert.deepEqual(run(P({ lots: [], on_hand: 0 }), rec('stock_in', { items: [{ product_id: 1, quantity: 2, expiry: '2090-02-02' }, { product_id: 1, quantity: 3, expiry: '2090-02-02', lot: 'lx' }, { product_id: 1, quantity: 1, expiry: '2090-03-03', lot: 'LX' }] })), [6, 'EXP 2090-02-02:2 lx:3 LX (2090-03-03):1']); });
+test('a lot that is used up takes the date of what comes in', () => {
+  const [p] = applyRecords(S(P({ lots: [{ id: 2, lot: 'A', expiry: '2090-01-01', quantity: 5 }], on_hand: 5 })), [rec('stock_out', { reason: 'used', items: [{ product_id: 1, quantity: 5 }] }), rec('stock_in', { items: [{ product_id: 1, quantity: 2, lot: 'a', expiry: '2091-02-02' }] })], false).products;
+  assert.deepEqual(p.lots, [{ id: 2, lot: 'A', expiry: '2091-02-02', quantity: 2 }]);
+  // A lot that already has its date in its name is found by the name on the box.
+  const two = [{ id: 2, lot: 'A', expiry: '2090-01-01', quantity: 5 }, { id: 3, lot: 'A (2091-02-02)', expiry: '2091-02-02', quantity: 1 }];
+  assert.deepEqual(run(P({ lots: two, on_hand: 6 }), rec('stock_in', { items: [{ product_id: 1, quantity: 2, lot: 'A', expiry: '2091-02-02' }] })), [8, 'A:5 A (2091-02-02):3']);
+});
 test('unknown kind or shape changes nothing', () => { const p = S(P()); assert.equal(applyRecords(p, [rec('count', { odd: 1 }), rec('stock_out', null)], true), p); });
 
 // ---- Labels ----

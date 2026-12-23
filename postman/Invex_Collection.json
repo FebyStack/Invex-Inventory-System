@@ -2004,50 +2004,6 @@
       "name": "Batches",
       "item": [
         {
-          "name": "Create batch",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/batches",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{adminToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId}}\",\n  \"batch_no\": \"PMB-{{run}}\",\n  \"quantity\": 10,\n  \"expiry_date\": \"2027-01-31\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
-                  "if ([201].includes(pm.response.code)) pm.environment.set('batchId', String(pm.response.json().data.id));"
-                ]
-              }
-            }
-          ]
-        },
-        {
           "name": "Get all batches",
           "request": {
             "method": "GET",
@@ -2070,7 +2026,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) pm.environment.set('batchId', String(pm.response.json().data.find((b) => String(b.product_id) === pm.environment.get('productId')).id));"
                 ]
               }
             }
@@ -2135,7 +2092,7 @@
           ]
         },
         {
-          "name": "Update batch",
+          "name": "Change the date of a batch",
           "request": {
             "method": "PUT",
             "header": [
@@ -2144,7 +2101,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/batches/{{batchId}}",
+            "url": "{{baseUrl}}/batches/{{batchId}}/expiry",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2157,7 +2114,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"batch_no\": \"PMB-{{run}}\",\n  \"quantity\": 12,\n  \"expiry_date\": \"2027-02-28\"\n}",
+              "raw": "{\n  \"expiry_date\": \"2098-06-30\",\n  \"reason\": \"Read wrong\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2172,6 +2129,92 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change the date – no reason (400)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/batches/{{batchId}}/expiry",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expiry_date\": \"2098-07-31\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.expect(pm.response.code).to.be.oneOf([400]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change the date – staff token (403)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/batches/{{batchId}}/expiry",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expiry_date\": \"2098-07-31\",\n  \"reason\": \"Read wrong\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
                 ]
               }
             }
@@ -3036,7 +3079,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId}}\",\n  \"adjustment_type\": \"INCREASE\",\n  \"quantity_change\": 4,\n  \"reason_code_id\": \"{{reasonCodeId}}\",\n  \"notes\": \"Postman adjustment\"\n}",
+              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId}}\",\n  \"adjustment_type\": \"INCREASE\",\n  \"quantity_change\": 4,\n  \"reason_code_id\": \"{{reasonCodeId}}\",\n  \"notes\": \"Postman adjustment\",\n  \"lot\": \"PML-{{run}}\",\n  \"expiry_date\": \"2099-01-31\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3052,6 +3095,50 @@
                 "exec": [
                   "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
                   "if ([201].includes(pm.response.code)) pm.environment.set('adjustmentId', String(pm.response.json().data.id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create adjustment (increase) – no lot (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/adjustments",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId}}\",\n  \"adjustment_type\": \"INCREASE\",\n  \"quantity_change\": 1,\n  \"reason_code_id\": \"{{reasonCodeId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.expect(pm.response.code).to.be.oneOf([400]));",
+                  "pm.test('LOT_REQUIRED', () => pm.expect(pm.response.json().code).to.eql('LOT_REQUIRED'));"
                 ]
               }
             }
@@ -4724,35 +4811,6 @@
             "method": "DELETE",
             "header": [],
             "url": "{{baseUrl}}/transfers/{{transferId}}",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{adminToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Delete batch",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": "{{baseUrl}}/batches/{{batchId}}",
             "auth": {
               "type": "bearer",
               "bearer": [

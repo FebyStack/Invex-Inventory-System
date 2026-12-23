@@ -4,9 +4,12 @@ const reasonCodeModel = require('../models/reasonCodeModel');
 const stockModel = require('../src/models/stockModel');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
-const { requireId, optionalId, wholeNumber } = require('../src/utils/input');
+const { requireId, optionalId, wholeNumber, isDate, checkText } = require('../src/utils/input');
+const { HttpError } = require('../src/utils/transaction');
 const { logActivity } = require('../src/utils/logger');
 const { callProcedure } = require('../src/utils/callProcedure');
+const { openStock } = require('../services/records/stock');
+const { findLot, addLot, lotDiffers } = require('../services/records/stockIn');
 const notificationService = require('../services/notificationService');
 
 /**
@@ -41,6 +44,19 @@ exports.getAdjustmentById = async (req, res, next) => {
   } catch (error) {
     return next(error);
   }
+};
+
+/** The id of the lot that added pieces go to when none was chosen; null for a product that tracks none. */
+const lotToFill = async (client, product_id, location_id, lot, expiry) => {
+  const product = (await openStock(client, location_id, [{ product_id }])).get(product_id);
+  if (!expiry && !product.track_expiry) return null;
+  if (!expiry) {
+    throw new HttpError(400, 'Choose the lot these pieces go to, or enter the expiry date of a new one. If this page does not ask for a lot, reload it.', { code: 'LOT_REQUIRED' });
+  }
+  const name = lot || `EXP ${expiry}`;
+  const found = await findLot(client, product, name, expiry);
+  if (found && found.expiry !== expiry) throw lotDiffers(product, found, true);
+  return (found || await addLot(client, product, location_id, name, expiry)).id;
 };
 
 /**
@@ -90,6 +106,9 @@ exports.createAdjustment = async (req, res, next) => {
     const reason_code_id = requireId(rawReason, 'reason');
     const batch_id = optionalId(rawBatch, 'batch');
     const qty = wholeNumber(quantity_change, 'The quantity', 1);
+    checkText(req.body, { lot: 50 });
+    const expiry = req.body.expiry_date || null;
+    if (expiry && !isDate(expiry)) throw new HttpError(400, 'Enter a real expiry date.');
 
     // Validate reason code exists and is not soft-deleted
     const reasonCode = await reasonCodeModel.getById(reason_code_id);
@@ -111,13 +130,15 @@ exports.createAdjustment = async (req, res, next) => {
     // sp_adjust_stock saves the adjustment, moves the stock and keeps the batches in step, in one transaction.
     // The saved row and the product name (for the log) are read after.
     const toLocation = adjustment_type === 'TRANSFER' ? to_location_id : null;
+    const params = [product_id, location_id, adjustment_type, qty, reason_code_id, req.user.id, notes || null, batch_id, toLocation, null];
     const { adjustment, productName } = await callProcedure(
       'sp_adjust_stock',
-      [product_id, location_id, adjustment_type, qty, reason_code_id, req.user.id, notes || null, batch_id, toLocation, null],
+      params,
       {
         before: async (client) => {
           await stockModel.lockStock(client, [product_id], [location_id, toLocation].filter(Boolean));
           if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, location_id);
+          else if (adjustment_type === 'INCREASE') params[7] = await lotToFill(client, product_id, location_id, req.body.lot?.trim(), expiry);
         },
         after: async (client, { p_adjustment_id }) => ({
           adjustment: await adjustmentModel.getCreatedAdjustment(client, p_adjustment_id),

@@ -223,5 +223,5 @@ const recentQuestions = withoutMemory([], async (userId, limit = 5) => (await ro
 
 module.exports = {
   findLocations, listLocationNames, findProducts, stockOfProduct, expiringBatches, productMovements, orders,
-  topMovers, recentActivity, auditChanges, normalizeQuestion, getRemembered, remember, forget, recentQuestions, isShorthand, editDistance,
+  manilaDate, topMovers, recentActivity, auditChanges, normalizeQuestion, getRemembered, remember, forget, recentQuestions, isShorthand, editDistance,
 };

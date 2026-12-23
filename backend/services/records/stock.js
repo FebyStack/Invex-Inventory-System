@@ -150,9 +150,9 @@ async function saveOrder(client, type, { user, record, mode, stock, lines }) {
   return { id, reference_no };
 }
 
-/** 2027-01-31 → 31 Jan 2027, for messages. */
-const showDate = (ymd) => new Date(`${ymd}T00:00:00Z`)
-  .toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+/** 2027-01-31 → 31 Jan 2027, for messages. A lot may have no date yet. */
+const showDate = (ymd) => (ymd ? new Date(`${ymd}T00:00:00Z`)
+  .toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : 'no date');
 
 const shown = ({ lot, expiry, quantity }) => ({ lot, expiry, quantity });
 

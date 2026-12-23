@@ -1,8 +1,9 @@
 const batchModel = require('../models/batchModel');
-const productModel = require('../models/productModel');
+const activityLogModel = require('../models/activityLogModel');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
-const { logActivity } = require('../src/utils/logger');
-const { requireId, wholeNumber, checkText } = require('../src/utils/input');
+const { requireId, isDate, checkText } = require('../src/utils/input');
+const { withTransaction, HttpError } = require('../src/utils/transaction');
+const { openStock, showDate } = require('../services/records/stock');
 const notificationService = require('../services/notificationService');
 
 /**
@@ -50,90 +51,51 @@ exports.getBatchById = async (req, res, next) => {
   }
 };
 
-/**
- * POST /api/batches
- */
-exports.createBatch = async (req, res, next) => {
-  try {
-    const { product_id, batch_no, quantity, expiry_date } = req.body;
-    const scope = scopeLocation(req, res, req.body.location_id);
-    if (!scope) return;
-    const location_id = scope.locationId;
+/** A lot's name without the date that tells it apart from another of that name (stockIn.datedName). */
+const bareName = ({ lot, expiry }) => {
+  const date = ` (${expiry ?? 'no date'})`;
+  return lot.endsWith(date) ? lot.slice(0, -date.length) : lot;
+};
 
-    if (!product_id || !location_id || !batch_no || quantity === undefined || !expiry_date) {
-      return res.status(400).json({ success: false, message: 'Missing required batch fields.' });
-    }
-
-    checkText(req.body, { batch_no: 50 });
-    const productId = requireId(product_id, 'product');
-    const amount = wholeNumber(quantity, 'The quantity');
-
-    // Validation: Product must have track_expiry = TRUE
-    const product = await productModel.getProductById(productId);
-    if (!product) {
-      return res.status(404).json({ success: false, message: 'Product not found.' });
-    }
-    if (!product.track_expiry) {
-      return res.status(400).json({ success: false, message: 'Cannot create batch: Product does not track expiry.' });
-    }
-
-    const batch = await batchModel.createBatch({ product_id: productId, location_id, batch_no, quantity: amount, expiry_date });
-    void logActivity(req.user.id, 'CREATE_BATCH', 'product_batches', batch.id, { batch_no });
-
-    notificationService.requestScan();
-    return res.status(201).json({ success: true, data: batch });
-  } catch (error) {
-    // Unique constraint violation check
-    if (error.code === '23505') {
-      return res.status(400).json({ success: false, message: 'Batch already exists for this product and site.' });
-    }
-    return next(error);
-  }
+/** What a lot is called with another date: a name that is made of the date follows it. */
+const nameWith = (lot, expiry) => {
+  if (lot.lot === 'No date' || lot.lot === `EXP ${lot.expiry}`) return `EXP ${expiry}`;
+  return bareName(lot) === lot.lot ? lot.lot : `${bareName(lot)} (${expiry})`;
 };
 
 /**
- * PUT /api/batches/:id
+ * PUT /api/batches/:id/expiry
+ * { expiry_date, reason }: the only way a lot is changed by hand. What it was is kept in the activity log.
  */
-exports.updateBatch = async (req, res, next) => {
-  try {
-    const { batch_no, expiry_date } = req.body;
-    checkText(req.body, { batch_no: 50 });
-    const quantity = req.body.quantity === undefined ? undefined : wholeNumber(req.body.quantity, 'The quantity');
-    const updated = await batchModel.updateBatch(req.params.id, { batch_no, quantity, expiry_date });
-    
-    if (!updated) {
-      return res.status(404).json({ success: false, message: 'Batch not found.' });
-    }
+exports.changeExpiry = async (req, res) => {
+  const id = requireId(req.params.id, 'lot');
+  const { expiry_date: expiry } = req.body;
+  if (!isDate(expiry)) throw new HttpError(400, 'Enter a real expiry date.');
+  checkText(req.body, { reason: 500 });
+  const reason = req.body.reason?.trim();
+  if (!reason) throw new HttpError(400, 'Say why the date changes.');
+  const batch = await batchModel.getBatchById(id);
+  if (!batch || !seesSite(req.user, batch.location_id)) throw new HttpError(404, 'Lot not found.');
+  const { product_id, location_id, product_name } = batch;
 
-    void logActivity(req.user.id, 'UPDATE_BATCH', 'product_batches', updated.id, { batch_no });
-    notificationService.requestScan();
-    return res.json({ success: true, data: updated });
-  } catch (error) {
-    if (error.code === '23505') {
-      return res.status(400).json({ success: false, message: 'Another batch with this number already exists.' });
+  await withTransaction(async (client) => {
+    const lots = (await openStock(client, location_id, [{ product_id }])).get(product_id).lots.filter((l) => l.id);
+    const lot = lots.find((l) => l.id === id);
+    if (!lot) throw new HttpError(404, 'Lot not found.');
+    if (lot.expiry === expiry) throw new HttpError(409, `Lot ${lot.lot} has that date already.`);
+    const name = nameWith(lot, expiry);
+    const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+    const other = lots.find((l) => l !== lot && ((l.expiry === expiry && same(bareName(l), bareName({ lot: name, expiry }))) || (name !== lot.lot && same(l.lot, name))));
+    if (other) {
+      throw new HttpError(409, `Lot ${other.lot} is already here with ${showDate(other.expiry)}. To make them one lot, take these pieces out with Stock out, then add them to that lot on the Adjustments page.`,
+        { code: 'LOT_EXISTS' });
     }
-    return next(error);
-  }
-};
-
-/**
- * DELETE /api/batches/:id
- */
-exports.deleteBatch = async (req, res, next) => {
-  try {
-    const deleted = await batchModel.softDeleteBatch(req.params.id);
-    if (!deleted) {
-      return res.status(404).json({ success: false, message: 'Batch not found.' });
-    }
-    
-    void logActivity(req.user.id, 'DELETE_BATCH', 'product_batches', req.params.id);
-    notificationService.requestScan();
-    return res.json({ success: true, message: 'Batch deleted successfully.' });
-  } catch (error) {
-    // Prevent deletion if linked to order items or adjustments
-    if (error.code === '23503') {
-      return res.status(400).json({ success: false, message: 'Cannot delete batch: It is linked to existing orders or adjustments.' });
-    }
-    return next(error);
-  }
+    await batchModel.changeExpiry(client, { id, product_id, location_id, batch_no: name, expiry_date: expiry });
+    await activityLogModel.insertLog(client, {
+      user_id: req.user.id, action: 'CHANGE_LOT_DATE', entity_type: 'product_batches', entity_id: id, location_id,
+      details: { product_name, batch_no: lot.lot, old_date: lot.expiry, new_date: expiry, reason },
+    });
+  });
+  notificationService.requestScan();
+  return res.json({ success: true, data: await batchModel.getBatchById(id) });
 };

@@ -195,7 +195,7 @@ test('a correction by an admin: up, down, in a lot or not', async () => {
   const id = await product([['A', 10, 3], ['B', 20, 5]]);
   const batch = (await one(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND batch_no = 'B'`, [id])).id;
   for (const body of [{ adjustment_type: 'DECREASE', quantity_change: 6 }, { adjustment_type: 'DECREASE', quantity_change: 2, batch_id: batch },
-    { adjustment_type: 'INCREASE', quantity_change: 9 }, { adjustment_type: 'INCREASE', quantity_change: 9, batch_id: batch }]) {
+    { adjustment_type: 'INCREASE', quantity_change: 9, lot: 'C', expiry_date: '2037-01-31' }, { adjustment_type: 'INCREASE', quantity_change: 9, batch_id: batch }]) {
     const before = await state(id);
     const what = await adjust({ product_id: id, ...body });
     assert.notDeepEqual(await state(id), before);
@@ -223,7 +223,7 @@ test('older records did not note their lots: they are undone by the old rule', a
   await undone(await order('IN', 10), admin);
   assert.equal((await state(id)).stock[0].quantity, 2);
   await refused(await order('IN', 10), 409, 'ALREADY_USED', admin);
-  const what = await adjust({ product_id: id, adjustment_type: 'INCREASE', quantity_change: 5 });
+  const what = await adjust({ product_id: id, adjustment_type: 'INCREASE', quantity_change: 5, lot: 'C', expiry_date: '2037-01-31' });
   await t.db.query('UPDATE invex.stock_adjustments SET lots = NULL WHERE id = $1', [what.id]);
   await undone(what, admin);
   assert.equal((await state(id)).stock[0].quantity, 2);

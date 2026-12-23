@@ -29,8 +29,8 @@ const ROUTES = [
     GET /restock, GET /restock.pdf, GET /push/key, POST /push/subscribe, DELETE /push/subscribe, POST /push/test`],
   [['staff', 'admin'], 'PUT /auth/pin, POST /transfers, POST /scan/code, POST /scan/photo, PUT /products/:id/barcodes/:barcodeId/pack-size'],
   [['admin'], `POST /adjustments, POST /products, POST /products/read-photos, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
-    DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, POST /batches, PUT /batches/:id,
-    DELETE /batches/:id, POST /import/products, POST /import/products/commit, POST /reviews/:id/decide,
+    DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, PUT /batches/:id/expiry,
+    POST /import/products, POST /import/products/commit, POST /reviews/:id/decide,
     POST /restock/ordered, POST /restock/orders/:id/cancel, POST /restock/levels, GET /restock/suggestions,
     POST /labels, GET /labels, GET /labels.pdf, POST /labels/:id/void`],
   [['admin', 'super_admin'], `GET /devices, POST /devices, DELETE /devices/:id, PUT /users/:id/pin,
@@ -298,7 +298,6 @@ test('a site id that is not a plain whole number is refused everywhere, before a
   const staffId = (await db.query(`SELECT id FROM invex.users WHERE username = 'staff-a'`)).rows[0].id;
   for (const odd of oddIds(storeA).filter(Boolean)) {
     await refused('admin', 'POST', '/products', { ...product, location_id: odd });
-    await refused('admin', 'POST', '/batches', { product_id: widget, location_id: odd, batch_no: 'ODD', quantity: 1, expiry_date: '2027-01-01' });
     await refused('admin', 'POST', '/forecast/summary', { location_id: odd });
     for (const url of ['/scan/code', '/scan/photo', '/devices']) await refused('admin', 'POST', url, { name: 'Odd', code: 'X-1', location_id: odd });
     await refused('admin', 'POST', '/users', { ...person, location_id: odd });

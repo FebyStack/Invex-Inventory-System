@@ -52,14 +52,14 @@ did what.
 | Capability | staff | admin | super_admin |
 | --- | --- | --- | --- |
 | `stock.move`: stock in, stock out, transfers, scanning, their own PIN, saying how many are in a pack | own site | yes | no |
-| `stock.correct`: adjustments | no | yes | no |
+| `stock.correct`: adjustments, changing the date of a lot | no | yes | no |
 | `records.view` | own site | yes | yes |
 | `records.undo.own`: undo what they made themselves, for 5 minutes | yes | no | no |
 | `records.undo`: undo any record, at any time; delete a transfer log entry | no | yes | yes, with a reason |
 | `restock.order`: say that an item was ordered, or cancel that | no | yes | no |
 | `restock.alerts`: get the hourly restock message | own site | yes | no |
 | `reviews.decide`: write-offs, held records and the rest of the review list | no | yes | no |
-| `products.edit`: products with their photos, barcodes and levels, box labels, reading photos, categories, suppliers, batches, product import | no | yes | no |
+| `products.edit`: products with their photos, barcodes and levels, box labels, reading photos, categories, suppliers, product import | no | yes | no |
 | `users.staff`: staff accounts | no | yes | yes |
 | `users.admins`: admin accounts, changing a role | no | no | yes |
 | `settings.manage`: sites, reason codes, the alert scan | no | no | yes |
@@ -107,7 +107,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 | `restock_orders`, `restock_receipts` | what an admin marked as ordered, and which stock in brought how much of it |
 | `restock_sends` | one row per site and hour: the hourly message was sent, or there was nothing to say |
 | `box_labels` | one row per printed box label: `code`, `pieces`, `pieces_left`, `status` (printed, in_stock, empty, void) |
-| `product_batches` | batches with an expiry date, per product and site |
+| `product_batches` | batches (lots) per product and site. `expiry_date` is empty for pieces nobody has entered a date for yet |
 | `orders`, `order_items` | saved stock ins and stock outs, one line per lot (older rows can be transfers). `short_quantity`: pieces taken that Invex did not have |
 | `stock_reviews` | what an admin has to look at: write-offs, held records, and records that did not match the stock |
 | `stock_adjustments` | corrections, each with a reason code |
@@ -135,6 +135,11 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   other fits. When unsure it lets the person choose, or says it does not know. Controlled products need their barcode.
 - **Batches follow the stock.** Stock out takes the lot that expires first and never an expired one, unless the record was
   made offline: then it is saved and an admin looks at it. A product that does not track expiry is never blocked by a date.
+- **Another date is another lot**, called `<name> (<date>)` when the name is taken: in stock in and in `invex.fn_lot_for` (transfers).
+  An empty lot takes the new date. Expired lots do not travel. Every added piece of a product that tracks lots names its lot; when
+  tracking is switched on, what is in no lot goes to the lot `No date` (`invex.fn_undated_lots`).
+- **The date of a lot** is changed in one place: `PUT /api/batches/:id/expiry`, by an admin, with a reason, in the activity log.
+- **Today** is the date in Manila: `(now() AT TIME ZONE 'Asia/Manila')::date`, never `CURRENT_DATE`.
 - **Stock in and stock out** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,
   person and site from the session. `live` records can be refused; earlier ones are saved with a review, or held.
 - **Write-offs.** Pieces reported damaged or expired stay in stock until an admin approves; then a stock adjustment takes

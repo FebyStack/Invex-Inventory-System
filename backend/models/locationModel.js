@@ -213,7 +213,7 @@ const getLocationSummary = async (locationId) => {
  */
 const getInventoryMatrix = async (locationId) => {
   const result = await query(
-    `SELECT p.id, invex.fn_product_label(p.name, p.strength) AS name, p.sku, p.unit_price,
+    `SELECT p.id, invex.fn_product_label(p.name, p.strength) AS name, p.sku, p.unit_price, p.track_expiry,
             c.name AS category_name,
             COALESCE(json_object_agg(ps.location_id, ps.quantity)
                      FILTER (WHERE ps.location_id IS NOT NULL), '{}') AS by_location,
@@ -234,6 +234,7 @@ const getInventoryMatrix = async (locationId) => {
     sku: r.sku,
     category_name: r.category_name,
     unit_price: Number(r.unit_price),
+    track_expiry: r.track_expiry,
     total: Number(r.total),
     by_location: r.by_location,
     levels: r.levels,

@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const { manilaDate } = require('./askModel');
 
 // The dashboard numbers take a `locationId` that keeps them to one site; null means every site.
 const AT_SITE = (column) => `($1::int IS NULL OR ${column} = $1)`;
@@ -126,20 +127,20 @@ const getStockMovementSeries = async (locationId, days) => {
     `
     WITH days AS (
       SELECT generate_series(
-        (CURRENT_DATE - ($2::int - 1) * INTERVAL '1 day')::date,
-        CURRENT_DATE,
+        ((now() AT TIME ZONE 'Asia/Manila')::date - ($2::int - 1) * INTERVAL '1 day')::date,
+        (now() AT TIME ZONE 'Asia/Manila')::date,
         INTERVAL '1 day'
       )::date AS day
     ),
     moves AS (
       SELECT
-        sm.movement_date::date AS day,
+        ${manilaDate('sm.movement_date')} AS day,
         SUM(GREATEST(sm.quantity_change, 0))::bigint  AS in_qty,
         SUM(GREATEST(-sm.quantity_change, 0))::bigint AS out_qty
       FROM invex.stock_movements sm
-      WHERE sm.movement_date >= CURRENT_DATE - ($2::int - 1) * INTERVAL '1 day'
+      WHERE ${manilaDate('sm.movement_date')} > (now() AT TIME ZONE 'Asia/Manila')::date - $2::int
         AND ${AT_SITE('sm.location_id')}
-      GROUP BY sm.movement_date::date
+      GROUP BY 1
     )
     SELECT
       d.day,

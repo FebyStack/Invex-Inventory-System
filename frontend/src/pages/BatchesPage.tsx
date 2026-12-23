@@ -1,7 +1,12 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
-import { ErrorText } from '@/components/Modal';
+import { useOnline } from '@/lib/online';
+import { syncNow } from '@/lib/offline/sync';
+import { today } from '@/lib/offline/stock';
+import { can } from '@/lib/session';
+import { ErrorText, Modal } from '@/components/Modal';
+import { toast } from '@/components/Toast';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 import StatusBadge from '../components/StatusBadge';
 import { fmtDate } from '@/lib/format';
@@ -11,12 +16,11 @@ type Batch = {
   id: number; batch_no: string | null; product_name: string | null; sku: string | null; quantity: number | null;
   manufacture_date?: string | null; created_at?: string | null; expiry_date: string | null; location_name: string | null;
 };
-type Status = 'active' | 'expiring' | 'expired';
-const FILTERS = [['all', 'All'], ['active', 'Active'], ['expiring', 'Expiring'], ['expired', 'Expired']] as const;
-
+type Status = 'active' | 'expiring' | 'expired' | 'needs a date';
+const FILTERS = [['all', 'All'], ['active', 'Active'], ['expiring', 'Expiring'], ['expired', 'Expired'], ['needs a date', 'Needs a date']] as const;
 
 function statusOf(b: Batch): Status {
-  if (!b.expiry_date) return 'active';
+  if (!b.expiry_date) return b.quantity ? 'needs a date' : 'active';
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const exp = new Date(b.expiry_date); exp.setHours(0, 0, 0, 0);
   const days = Math.floor((exp.getTime() - today.getTime()) / 86400000);
@@ -29,6 +33,8 @@ const matches = (filter: string, status: Status) => filter === 'all' || (filter 
 export default function BatchesPage() {
   const [filter, setFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [changing, setChanging] = useState<Batch | null>(null);
+  const corrects = can('stock.correct');
   const { data, error, reload } = useLoad(() => apiJson<any>('/batches').then((r) => (r.data ?? []) as Batch[]), []);
 
   const batches = (data ?? []).map((b) => ({ ...b, status: statusOf(b) }));
@@ -91,7 +97,8 @@ export default function BatchesPage() {
                       <td data-label="Made" className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
                       <td data-label="Expires" className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
                       <td data-label="Site" className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{b.location_name || '—'}</td>
-                      <td data-label="Status"><StatusBadge tone={b.status === 'expired' ? 'danger' : b.status === 'expiring' ? 'warn' : 'ok'}>{b.status}</StatusBadge></td>
+                      <td data-label="Status"><div className="lot-status"><StatusBadge tone={b.status === 'expired' ? 'danger' : b.status === 'active' ? 'ok' : 'warn'}>{b.status}</StatusBadge>
+                        {corrects && <button type="button" className="btn btn-sm btn-ghost" aria-label={`Change the date of lot ${b.batch_no} of ${b.product_name}`} onClick={() => setChanging(b)}>Change the date</button>}</div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -106,6 +113,50 @@ export default function BatchesPage() {
           </>
         )}
       </section>
+      {changing && <DateDialog batch={changing} onClose={() => setChanging(null)} onSaved={() => { setChanging(null); reload(); void syncNow(); }} />}
     </>
+  );
+}
+
+function DateDialog({ batch, onClose, onSaved }: { batch: Batch; onClose: () => void; onSaved: () => void }) {
+  const online = useOnline();
+  const [date, setDate] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true); setError('');
+    try {
+      await apiJson(`/batches/${batch.id}/expiry`, { method: 'PUT', body: JSON.stringify({ expiry_date: date, reason }) });
+      toast('Date changed');
+      onSaved();
+    } catch (err: any) { setError(err.message); setSaving(false); }
+  }
+
+  return (
+    <Modal title="Change the date" onClose={onClose} width={480}>
+      <form onSubmit={save}>
+        <div className="modal-body">
+          <ErrorText message={error} />
+          <p style={{ marginBottom: 12 }}>{batch.product_name}, lot {batch.batch_no}, {batch.quantity} at {batch.location_name}. {batch.expiry_date ? `Now it expires ${fmtDate(batch.expiry_date)}.` : 'It has no date yet.'}</p>
+          <div className="form-group">
+            <label htmlFor="lot-date">Expiry date on the box</label>
+            <input id="lot-date" type="date" className="form-control" required autoFocus min="2000-01-01" max="2099-12-31" value={date} onChange={(e) => setDate(e.target.value)} />
+            {date && date < today() && <p className="field-hint warn" role="status">This date has passed. Stock out will only take these pieces as expired.</p>}
+          </div>
+          <div className="form-group">
+            <label htmlFor="lot-reason">Why does it change?</label>
+            <input id="lot-reason" type="text" className="form-control" required maxLength={500} placeholder="Day and month were swapped" value={reason} onChange={(e) => setReason(e.target.value)} />
+          </div>
+          {!online && <p className="field-hint warn" role="status">Changing a date needs the internet.</p>}
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={!online || saving}>{saving ? 'Saving…' : 'Change the date'}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }

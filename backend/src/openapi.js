@@ -160,10 +160,10 @@ const upTo = (maxLength, example) => ({ type: 'string', maxLength, nullable: tru
 const siteLevels = { low_level: count, fill_level: { ...count, description: 'Not below low_level. 0: this site never orders it.' } };
 const productDetails = {
   name: { ...text, maxLength: 100 }, strength: upTo(60, '250 mg'), category_id: id, supplier_id: { ...id, nullable: true }, unit_price: amount,
-  unit_of_measure: { ...text, example: 'pcs' }, expiry_date: date,
+  unit_of_measure: { ...text, example: 'pcs' },
 };
 const productCode = { ...text, maxLength: 50, example: 'P-00001' };
-const stockedProduct = { ...productDetails, location_id: id, initial_quantity: count };
+const stockedProduct = { ...productDetails, location_id: id, initial_quantity: count, expiry_date: { ...date, description: 'Of the first pieces.' } };
 const jpeg = (limits) => ({ ...text, description: `JPEG in base64, without the data: part. ${limits}` });
 const photo = object({ image: jpeg('At most 1280 px and 1.5 MB.'), thumb: jpeg('At most 320 px and 100 KB.') }, ['image', 'thumb']);
 const who = {
@@ -204,12 +204,14 @@ add('Products', '/products/{id}/barcodes/{barcodeId}/pack-size', 'put', 'Say how
 });
 add('Products', '/products/{id}/stock', 'get', 'Get stock for a product');
 add('Products', '/products/{id}/history', 'get', 'Get stock movement history for a product', { parameters: [location] });
-const batch = { batch_no: text, quantity: count, expiry_date: date };
-const batchCreate = { product_id: id, location_id: id, ...batch };
-resource('Batches', '/batches', 'batch', {
-  needs: 'products.edit', listParameters: [location], fields: batchCreate, required: Object.keys(batchCreate), updateFields: batch,
-});
+add('Batches', '/batches', 'get', 'List batches', { parameters: [location], description: 'expiry_date is null for pieces nobody has entered a date for yet.' });
 add('Batches', '/batches/expiring', 'get', 'List expiring batches', { parameters: [location, days] });
+add('Batches', '/batches/{id}', 'get', 'Get a batch', { failures: [404] });
+add('Batches', '/batches/{id}/expiry', 'put', 'Change the date of a batch', {
+  needs: 'stock.correct',
+  description: 'The only way a batch is changed by hand. 409 LOT_EXISTS when it would be the same lot and date as another one.',
+  requestBody: body(object({ expiry_date: date, reason: { ...text, maxLength: 500 } }, ['expiry_date', 'reason'])), failures: [400, 404, 409],
+});
 
 const dates = [query('date_from', date), query('date_to', date)];
 add('Orders', '/orders', 'get', 'List saved stock ins and stock outs, with their lines', {
@@ -304,6 +306,7 @@ add('Transfers', '/transfers', 'get', 'List between-site transfers', {
 add('Transfers', '/transfers/{id}', 'get', 'Get an between-site transfer', { failures: [404] });
 add('Transfers', '/transfers', 'post', 'Transfer stock between sites', {
   needs: 'stock.move',
+  description: 'Each piece keeps its lot and date. Expired pieces of a product that tracks expiry are refused.',
   status: 201, failures: [400, 404, 409],
   requestBody: body(object({
     product_id: id, from_location_id: id, to_location_id: id, batch_id: id, quantity: id, notes: text,
@@ -316,11 +319,12 @@ add('Adjustments', '/adjustments', 'get', 'List stock adjustments', {
 add('Adjustments', '/adjustments/{id}', 'get', 'Get a stock adjustment', { failures: [404] });
 add('Adjustments', '/adjustments', 'post', 'Increase, decrease or transfer stock', {
   needs: 'stock.correct',
-  description: 'TRANSFER requires to_location_id. Use a reason code valid for the adjustment type.',
+  description: 'TRANSFER requires to_location_id. Use a reason code valid for the adjustment type. INCREASE of a product that tracks expiry needs batch_id, or expiry_date '
+    + '(with lot, when the box has one) for a new batch: else 400 LOT_REQUIRED, and 409 LOT_DATE_DIFFERS when that lot is there with another date.',
   status: 201, failures: [400, 404, 409],
   requestBody: body(object({
     product_id: id, location_id: id, to_location_id: id, batch_id: id,
-    adjustment_type: adjustmentType, quantity_change: id, reason_code_id: id, notes: text,
+    adjustment_type: adjustmentType, quantity_change: id, reason_code_id: id, notes: text, lot: { ...text, maxLength: 50 }, expiry_date: date,
   }, ['product_id', 'location_id', 'adjustment_type', 'quantity_change', 'reason_code_id'])),
 });
 

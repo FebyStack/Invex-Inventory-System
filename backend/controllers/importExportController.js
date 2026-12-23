@@ -233,6 +233,7 @@ const commitImportedProducts = async (req, res, next) => {
             unit_of_measure: r.unit_of_measure,
             track_expiry: trackExpiry,
           });
+          if (trackExpiry) await stockModel.undatedLots(client, productId);
         } else {
           // NO MATCH: Create new product
           productSku = await productModel.getNextCode(client);
@@ -251,18 +252,16 @@ const commitImportedProducts = async (req, res, next) => {
           productId = inserted.id;
         }
 
-        if (trackExpiry) {
-          await productModel.insertInitialBatch(client, {
-            product_id: productId,
-            location_id: r.location_id,
-            sku: productSku,
-            expiry_date: r.expiry_date,
-          });
-        }
+        const first = trackExpiry && await productModel.insertInitialBatch(client, {
+          product_id: productId,
+          location_id: r.location_id,
+          sku: productSku,
+          expiry_date: r.expiry_date,
+        });
 
         // Also at 0: the product then shows at this site, as out of stock.
         await stockModel.incrementStock(client, productId, r.location_id, r.initial_quantity);
-        await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity);
+        await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity, first);
         if (r.low_level !== null) {
           const { low_level, fill_level } = r;
           await stockModel.setLevels(client, productId, locationIds.map((location_id) => ({ location_id, low_level, fill_level })));

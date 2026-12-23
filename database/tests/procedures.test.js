@@ -173,7 +173,8 @@ it('only the app\'s login may run the stock functions; the Ask login and Supabas
                                 CROSS JOIN pg_roles r
                                 WHERE n.nspname = 'invex'
                                   AND p.proname IN ('fn_batches_add', 'fn_batches_take', 'fn_sync_batches',
-                                                    'fn_move_batches', 'fn_validate_stock_out')
+                                                    'fn_move_batches', 'fn_validate_stock_out',
+                                                    'fn_lot_for', 'fn_undated_lots')
                                   AND r.rolname IN ('invex_ask_reader', 'anon', 'authenticated')
                                   AND has_function_privilege(r.oid, p.oid, 'EXECUTE')`);
   assert.deepEqual(callable, []);

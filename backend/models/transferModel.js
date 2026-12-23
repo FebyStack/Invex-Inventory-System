@@ -45,9 +45,10 @@ const waitingAt = async (locationId) => (await query(
 const waitingForAdmin = async (locationId) => (await query(
   `SELECT count(*)::int AS n FROM invex.transfers t WHERE status = 'short' AND ($1::int IS NULL OR $1 IN (from_location_id, to_location_id))`, [locationId])).rows[0].n;
 
-/** Locks a transfer until the transaction ends: its row, or undefined. With `sendId` the one that this record sent. */
+/** Locks a transfer until the transaction ends: its row with `from` and `to`, or undefined. With `sendId` the one that this record sent. */
 const lock = async (client, id, sendId = null) => (await client.query(
-  'SELECT * FROM invex.transfers WHERE id = $1 OR submission_id = $2 ORDER BY id LIMIT 1 FOR UPDATE', [id, sendId])).rows[0];
+  `SELECT t.*, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to"
+     FROM invex.transfers t WHERE t.id = $1 OR t.submission_id = $2 ORDER BY t.id LIMIT 1 FOR UPDATE`, [id, sendId])).rows[0];
 
 /** The transfer a record is about, when this site is part of it: for the review that keeps the record. */
 const idFor = async (client, { transfer_id, send_id, location_id }) => (await client.query(

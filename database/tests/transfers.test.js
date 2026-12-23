@@ -409,7 +409,7 @@ test('made without a connection: more sent than Invex has', async () => {
   const empty = await k.product(0);
   const none = await k.send([[empty, 2]], later);
   assert.equal(none.record.status, 'in_transit');
-  assert.deepEqual((await k.details('admin', none.record.id)).items.map((i) => i.sent), [0]);
+  assert.deepEqual((await k.details('a', none.record.id)).items.map((i) => i.sent), [0]);
   assert.deepEqual((await k.receive(none.record.id, [[empty, 2]], later)).reviews, ['transfer_difference']);
   await k.whole(empty);
 });

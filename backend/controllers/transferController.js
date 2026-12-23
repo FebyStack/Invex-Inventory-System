@@ -28,6 +28,9 @@ exports.count = async (req, res) => {
 /** GET /api/transfers/:id */
 exports.get = async (req, res) => res.json({ success: true, data: await transferService.get(req.user, requireId(req.params.id, 'transfer')) });
 
+/** GET /api/transfers/:id/sent: the same with the number sent, before the count. */
+exports.sent = async (req, res) => res.json({ success: true, data: await transferService.get(req.user, requireId(req.params.id, 'transfer'), true) });
+
 /** POST /api/transfers/request { from_location_id, to_location_id?, note?, items: [{ product_id, quantity }], who? } */
 exports.request = async (req, res) => {
   const scope = scopeLocation(req, res, req.body.to_location_id);

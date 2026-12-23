@@ -25,6 +25,10 @@ export type TimelineStep = {
 };
 export type TransferDetails = Transfer & { timeline: TimelineStep[] };
 
+/** The server says so when somebody else was faster: the transfer is not as it is on the screen any more. */
+const LATE = ['ALREADY_SENT', 'ALREADY_RECEIVED', 'ALREADY_RESOLVED', 'ALREADY_REVERSED', 'TRANSFER_DECLINED', 'TRANSFER_CANCELLED'];
+export const cameLate = (error: { code?: string }) => LATE.includes(error.code ?? '');
+
 /** Fired after a step: the page and the badge load again. */
 export const TRANSFERS_EVENT = 'invex:transfers';
 

@@ -202,7 +202,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **The number sent is a secret** for people of the receiving site until their count is saved, also the number asked for and what is said
   after a cancel. `show` in `transferService.js` hides it; whatever else reads `transfers` or `transfer_items` must do so too
   (`transferBlind.test.js` walks every route). The count screen shows only the names of the products, to admins too, and asks about each one
-  that was not counted (`frontend/src/lib/transfers.ts`, test `deviceTransfers.test.js`).
+  that was not counted (`frontend/src/lib/transfers.ts`, test `deviceTransfers.test.js`). Admins can count at every site, so `/transfers`
+  hides the number from them as well; `GET /transfers/:id/sent` gives it when they press the button. Records and Ask Invex still show it to them.
 - **Two people per transfer.** Who sent it does not receive it, nobody sends what they asked for, and somebody unknown (a shared device without
   a PIN that fits) counts as the same person. Only an admin passes, with a reason. Two constraints on `transfers` say the same.
 - **A transfer made offline** is saved as far as it can be; what no longer fits (received or cancelled meanwhile, the same person) is held for

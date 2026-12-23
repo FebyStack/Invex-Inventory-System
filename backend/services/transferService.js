@@ -10,6 +10,7 @@ const { seesSite } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('./notificationService');
+const transferReminder = require('./transferReminder');
 const { putBack, used } = require('./recordService');
 const { readItems, readText, invalid } = require('./records/stock');
 
@@ -71,12 +72,12 @@ function timelineOf(t) {
   ].filter(Boolean).sort((a, b) => a.at - b.at);
 }
 
-/** May this person know how much was sent? The receiving side only once it has counted. */
-const seesNumbers = (user, t) => everySite(user) || user.location_id === t.from.id || Boolean(t.received_at);
+/** May this person know how much was sent? Whoever can count it, so who works at every site too, only once it was counted. */
+const seesNumbers = (user, t) => (user.location_id === t.from.id && !everySite(user)) || Boolean(t.received_at);
 
-/** A transfer as the API shows it. */
-function show(user, t) {
-  const hidden = Boolean(t.sent_at) && !seesNumbers(user, t);
+/** A transfer as the API shows it. `asked`: somebody who works at every site wants the number before the count. */
+function show(user, t, asked = false) {
+  const hidden = Boolean(t.sent_at) && !asked && !seesNumbers(user, t);
   // Asked for but not sent: nothing to count, so it is not on the list of who receives (nor in the snapshot).
   const items = t.items.filter((i) => !hidden || i.sent !== null).map(({ resolved_by, resolved_at, ...i }) => ({
     ...i, requested: hidden ? null : i.requested, sent: hidden ? null : i.sent, missing: i.received === null ? null : i.sent - i.received,
@@ -99,10 +100,10 @@ const list = async (user, filter, page) => {
   return { total, data: data.map((t) => show(user, t)) };
 };
 
-async function get(user, id) {
+async function get(user, id, asked) {
   const t = await transferModel.get(id);
   if (!t || !seesSite(user, t.from.id, t.to.id)) throw notFound();
-  return { ...show(user, t), timeline: timelineOf(t) };
+  return { ...show(user, t, asked), timeline: timelineOf(t) };
 }
 
 /** How many wait for this person. Who works at every site has only the ones that nobody else can decide. */
@@ -159,7 +160,7 @@ const log = (client, user, action, id, locationId, details) => activityLogModel.
 
 /**
  * Runs one step on a transfer that this person can see, while nobody else can change it, and answers how it is then, with `back`:
- * the names of deleted products that are in Products again (bring). `work` returns { id?, details?, back? } or nothing.
+ * the names of deleted products that are in Products again (bring). `work` returns { id?, details?, back?, alert? } or nothing.
  */
 async function change(user, id, action, work) {
   const done = await withTransaction(async (client) => {
@@ -170,6 +171,7 @@ async function change(user, id, action, work) {
     return result;
   });
   notificationService.requestScan();
+  if (done?.alert) void transferReminder.tellStopped(id, done.alert, user);
   return { ...await get(user, done?.id ?? id), ...(done?.back?.length && { back: done.back }) };
 }
 
@@ -210,6 +212,7 @@ const decline = (user, id, body) => {
     requireSender(user, t);
     if (t.status !== 'requested') throw wrongState(t);
     await transferModel.update(client, t.id, { status: 'declined', ...stopped(user, reason) });
+    return { alert: await transferReminder.stopped(client, t, 'declined', reason) };
   });
 };
 
@@ -221,6 +224,7 @@ const withdraw = (user, id, body) => {
     }
     if (t.status !== 'requested') throw wrongState(t);
     await transferModel.update(client, t.id, { status: 'cancelled', ...stopped(user, reason) });
+    return user.id === t.requested_by ? undefined : { alert: await transferReminder.stopped(client, t, 'withdrawn', reason) };
   });
 };
 
@@ -229,7 +233,7 @@ const cancel = async (user, id, body) => {
   return change(user, id, 'CANCEL_TRANSFER', async (client, t) => {
     if (t.status !== 'in_transit') throw wrongState(t);
     await transferModel.update(client, t.id, { status: 'cancelling', ...stopped(user, reason) });
-    return { details: { reason } };
+    return { details: { reason }, alert: await transferReminder.stopped(client, t, 'cancelled', reason) };
   });
 };
 

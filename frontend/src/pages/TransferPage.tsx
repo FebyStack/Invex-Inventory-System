@@ -6,7 +6,7 @@ import { chooseSite, useSync } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
 import { backText } from '@/lib/records';
 import { can, isShared } from '@/lib/session';
-import { stateOf, TRANSFERS_EVENT, type Action, type Outcome, type StepBody, type TimelineStep, type TransferDetails, type TransferItem } from '@/lib/transfers';
+import { cameLate, stateOf, TRANSFERS_EVENT, type Action, type Outcome, type StepBody, type TimelineStep, type TransferDetails, type TransferItem } from '@/lib/transfers';
 import { useLoad } from '@/lib/useLoad';
 import { useTransferStep, type TransferAnswer } from '@/lib/useTransferStep';
 import { ErrorText, Modal } from '@/components/Modal';
@@ -20,9 +20,9 @@ import { toast } from '@/components/Toast';
 type Step = { path: string; button: string; title: string; text: string; reason?: 'optional' | 'required'; danger?: boolean; done: string };
 const steps = ({ from, to }: TransferDetails): Partial<Record<Action, Step>> => ({
   decline: { path: 'decline', button: 'Decline', title: 'Decline this request?', text: `${to.name} is told. Nothing is sent.`, reason: 'optional', done: 'Declined' },
-  withdraw: { path: 'withdraw', button: 'Withdraw', title: 'Withdraw this request?', text: `${from.name} does not see it any more.`, reason: 'optional', done: 'Withdrawn' },
+  withdraw: { path: 'withdraw', button: 'Withdraw', title: 'Withdraw this request?', text: `${from.name} sees it as cancelled and sends nothing.`, reason: 'optional', done: 'Withdrawn' },
   confirm_back: { path: 'confirm-back', button: 'It is back', title: 'Is everything back?', text: `All pieces go back into the stock of ${from.name}. If some are missing, tell an admin first.`, done: `Back in the stock of ${from.name}` },
-  cancel: { path: 'cancel', button: 'Cancel transfer', title: 'Cancel this transfer?', text: `${to.name} cannot receive it any more. The pieces are in the stock of ${from.name} again once somebody there says that they are back.`, reason: 'required', danger: true, done: `Cancelled. ${from.name} says when it is back.` },
+  cancel: { path: 'cancel', button: 'Cancel transfer', title: 'Cancel this transfer?', text: `${to.name} is told, and cannot receive it any more. The pieces are in the stock of ${from.name} again once somebody there says that they are back.`, reason: 'required', danger: true, done: `Cancelled. ${from.name} says when it is back.` },
   reverse: { path: 'reverse', button: 'Reverse', title: 'Reverse this transfer?', text: `What ${to.name} received goes back into the stock of ${from.name}. This is for a transfer that was recorded by mistake.`, reason: 'required', danger: true, done: `Reversed. The pieces are in the stock of ${from.name} again.` },
 });
 const WHAT: Record<TimelineStep['what'], string> = {
@@ -34,11 +34,13 @@ const isOpen = (i: TransferItem) => !!i.missing && !i.outcome;
 /** One transfer: what is in it, what this person can do now, and what happened to it. */
 export default function TransferPage() {
   const { id } = useParams();
-  const { data: t, error, reload } = useLoad(() => apiJson<{ data: TransferDetails }>(`/transfers/${id}`).then((r) => r.data), [id]);
+  const [asked, setAsked] = useState<string>(); // the transfer of which an admin wants the number before the count
+  const { data: t, error, loading, reload } = useLoad(() => apiJson<{ data: TransferDetails }>(`/transfers/${id}${asked === id ? '/sent' : ''}`).then((r) => r.data), [id, asked]);
   const { snapshot } = useSync();
   const navigate = useNavigate();
   const [step, setStep] = useState<Step | null>(null);
   const [going, setGoing] = useState('');
+  const [late, setLate] = useState<{ id?: string; message: string; /** What had happened as far as the page knew. */ seen: number } | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const acted = useRef(false);
   useEffect(() => { if (acted.current && document.activeElement === document.body) title.current?.focus(); }, [t]); // the button that was pressed is gone
@@ -52,8 +54,15 @@ export default function TransferPage() {
       navigate(to);
     } catch (e: any) { setGoing(e.message); }
   }
-  function done(text: string, answer?: TransferAnswer) {
+  /** Somebody else was faster: the page loads again (useTransferStep) and says what is saved. */
+  function onLate(message: string) {
     setStep(null);
+    setLate({ id, message, seen: t!.timeline.length });
+    acted.current = true;
+    title.current?.focus();
+  }
+  function done(text: string, answer?: TransferAnswer) {
+    setStep(null); setLate(null);
     toast([text, answer?.back && backText(answer.back)].filter(Boolean).join('. '));
     acted.current = true;
     title.current?.focus();
@@ -73,6 +82,12 @@ export default function TransferPage() {
         {!t && !error && <div role="status"><span className="sr-only">Loading the transfer…</span><Skeleton height={120} radius={10} style={{ marginBottom: 16 }} /><Skeleton height={220} radius={10} /></div>}
         {t && (
           <>
+            {late && late.id === id && (
+              <div className="transfer-late" role="alert">
+                <p>Not saved. {late.message}</p>
+                {t.timeline.length > late.seen && <><p>What is saved:</p><Timeline t={t} from={late.seen} /></>}
+              </div>
+            )}
             <div className="transfer-now">
               <StatusBadge tone={stateOf(t)[1]}>{stateOf(t)[0]}</StatusBadge>
               <p>{sentence(t)}</p>
@@ -88,28 +103,32 @@ export default function TransferPage() {
                 ))}
               </div>
             </div>
-            <Items t={t} />
-            {actions.includes('resolve') && <Resolve key={t.items.filter(isOpen).length} t={t} onDone={done} />}
+            <Items t={t} asking={asked === id && loading} onAsk={() => { setAsked(id); acted.current = true; reload(); }} />
+            {actions.includes('resolve') && <Resolve t={t} onDone={done} onLate={onLate} />}
             <section aria-labelledby="timeline-title">
               <h2 id="timeline-title">What happened</h2>
-              <ol className="timeline">
-                {t.timeline.map((s, i) => (
-                  <li key={i}>
-                    <b>{WHAT[s.what]}{s.product_name && `: ${s.product_name}`}</b>
-                    <span>{s.by ?? 'Person not confirmed'}{s.device && ` on ${s.device}`}</span>
-                    <time dateTime={s.at}>{fmtDateTime(s.at)}</time>
-                    {s.reason && <span className="why">{s.what === 'received' && !t.reversal_of ? `Allowed by an admin: ${s.reason}` : s.reason}</span>}
-                  </li>
-                ))}
-              </ol>
+              <Timeline t={t} />
             </section>
           </>
         )}
       </section>
-      {step && t && <StepDialog id={t.id} step={step} onClose={() => { setStep(null); reload(); }} onDone={(answer) => done(step.done, answer)} />}
+      {step && t && <StepDialog id={t.id} step={step} onClose={() => { setStep(null); reload(); }} onDone={(answer) => done(step.done, answer)} onLate={onLate} />}
     </>
   );
 }
+
+const Timeline = ({ t, from = 0 }: { t: TransferDetails; from?: number }) => (
+  <ol className="timeline">
+    {t.timeline.slice(from).map((s, i) => (
+      <li key={i}>
+        <b>{WHAT[s.what]}{s.product_name && `: ${s.product_name}`}</b>
+        <span>{s.by ?? 'Person not confirmed'}{s.device && ` on ${s.device}`}</span>
+        <time dateTime={s.at}>{fmtDateTime(s.at)}</time>
+        {s.reason && <span className="why">{s.what === 'received' && !t.reversal_of ? `Allowed by an admin: ${s.reason}` : s.reason}</span>}
+      </li>
+    ))}
+  </ol>
+);
 
 function sentence(t: TransferDetails) {
   const missing = t.items.filter(isOpen).reduce((sum, i) => sum + i.missing!, 0);
@@ -125,8 +144,8 @@ function sentence(t: TransferDetails) {
   }
 }
 
-/** Only the columns there is something in: nobody is told that a number is hidden from them, only that it is counted first. */
-function Items({ t }: { t: TransferDetails }) {
+/** Only the columns there is something in: staff are not told that a number is hidden from them, only that it is counted first. */
+function Items({ t, asking, onAsk }: { t: TransferDetails; asking: boolean; onAsk: () => void }) {
   const has = (key: 'requested' | 'sent' | 'received' | 'missing') => t.items.some((i) => (key === 'missing' ? i.missing : i[key] !== null));
   const [requested, sent, received, missing] = [has('requested'), has('sent'), has('received'), has('missing')];
   return (
@@ -146,12 +165,13 @@ function Items({ t }: { t: TransferDetails }) {
         </tbody>
       </table>
       {t.status === 'in_transit' && !sent && <p className="field-hint">How many were sent is shown after the count.</p>}
+      {t.sent_at && !sent && can('sites.all') && <button type="button" className="btn btn-secondary btn-lg" disabled={asking} onClick={onAsk}>{asking ? 'Loading…' : 'Show the number sent'}</button>}
     </section>
   );
 }
 
 /** On a shared device the PIN comes last: it is given for exactly what is on the screen. `run` gives back what went wrong with it. */
-function useSigned(run: (pin?: Pin) => Promise<void>) {
+function useSigned(run: (pin?: Pin) => Promise<void>, onLate: (message: string) => void) {
   const { snapshot } = useSync();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -161,7 +181,8 @@ function useSigned(run: (pin?: Pin) => Promise<void>) {
     try { await run(pin); setAsking(false); }
     catch (e: any) {
       if (pin && /^(PIN_|WHO_)/.test(e.code ?? '')) return e.message as string;
-      setAsking(false); setError(e.message);
+      setAsking(false);
+      if (cameLate(e)) onLate(e.message); else setError(e.message);
     } finally { setBusy(false); }
   }
   return {
@@ -170,13 +191,13 @@ function useSigned(run: (pin?: Pin) => Promise<void>) {
   };
 }
 
-function StepDialog({ id, step, onDone, onClose }: { id: number; step: Step; onDone: (answer?: TransferAnswer) => void; onClose: () => void }) {
+function StepDialog({ id, step, onDone, onLate, onClose }: { id: number; step: Step; onDone: (answer?: TransferAnswer) => void; onLate: (message: string) => void; onClose: () => void }) {
   const [reason, setReason] = useState('');
   const send = useTransferStep();
   const signed = useSigned(async (pin) => {
     const body: StepBody = reason.trim() ? { reason: reason.trim() } : {};
     onDone(await send.step(id, step.path, body, pin));
-  });
+  }, onLate);
   if (signed.pin) return signed.pin; // instead of the dialog: Escape closes one of them
   return (
     <Modal title={step.title} onClose={onClose} width={440}>
@@ -202,13 +223,13 @@ function StepDialog({ id, step, onDone, onClose }: { id: number; step: Step; onD
 }
 
 /** What became of the pieces that did not come, item by item; the rest can wait. */
-function Resolve({ t, onDone }: { t: TransferDetails; onDone: (text: string, answer?: TransferAnswer) => void }) {
+function Resolve({ t, onDone, onLate }: { t: TransferDetails; onDone: (text: string, answer?: TransferAnswer) => void; onLate: (message: string) => void }) {
   const [chosen, setChosen] = useState<Record<number, Outcome>>({});
+  const items = t.items.filter((i) => isOpen(i) && chosen[i.product_id]).map((i) => ({ product_id: i.product_id, outcome: chosen[i.product_id] }));
   const send = useTransferStep();
   const signed = useSigned(async (pin) => {
-    const items = t.items.filter((i) => isOpen(i) && chosen[i.product_id]).map((i) => ({ product_id: i.product_id, outcome: chosen[i.product_id] }));
     onDone('Saved', await send.step(t.id, 'resolve', { items }, pin));
-  });
+  }, onLate);
   const choices: [Outcome, string][] = [['found', `Found at ${t.to.name}`], ['returned', `Back at ${t.from.name}`], ['lost', 'Lost']];
   function submit(e: FormEvent) { e.preventDefault(); signed.start(); }
   return (
@@ -227,7 +248,7 @@ function Resolve({ t, onDone }: { t: TransferDetails; onDone: (text: string, ans
         </fieldset>
       ))}
       <p className="field-hint">Found and back go into the stock of that site. Lost pieces stay out of the stock.</p>
-      <button type="submit" className="btn btn-primary btn-lg" disabled={signed.busy || !Object.keys(chosen).length}>{signed.busy ? 'Saving…' : 'Save'}</button>
+      <button type="submit" className="btn btn-primary btn-lg" disabled={signed.busy || !items.length}>{signed.busy ? 'Saving…' : 'Save'}</button>
       {signed.pin}
     </form>
   );

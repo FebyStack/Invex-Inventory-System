@@ -336,12 +336,13 @@ const reason = { ...text, maxLength: 500 };
 const requestKey = { name: 'Idempotency-Key', in: 'header', schema: { ...text, minLength: 16, maxLength: 64 }, description: 'New for every request. A shared device needs it: the PIN is given for this key.' };
 add('Transfers', '/transfers', 'get', 'List transfers between sites, newest first', {
   needs: 'records.view',
-  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null for people of the receiving site until they counted. actions: what this person may do now.',
+  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null until the transfer was counted, except for staff of the sending site. actions: what this person may do now.',
   parameters: [location, query('status', { ...text, example: 'requested,in_transit', description: `One or more, with commas: ${transferStatus.join(', ')}.` }), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
   failures: [400],
 });
 add('Transfers', '/transfers/count', 'get', 'Count the transfers that wait for this person', { needs: 'records.view', parameters: [location] });
 add('Transfers', '/transfers/{id}', 'get', 'Get a transfer with what happened to it', { needs: 'records.view', failures: [400, 404] });
+add('Transfers', '/transfers/{id}/sent', 'get', 'Get a transfer with the number sent, before the count', { needs: 'sites.all', failures: [400, 404] });
 add('Transfers', '/transfers/request', 'post', 'Ask another site for stock', {
   needs: 'transfers.move', status: 201, failures: [400, 409], parameters: [requestKey],
   description: 'to_location_id: the own site, so only an admin has to say it. Somebody else sends it (OWN_REQUEST).',
@@ -349,9 +350,9 @@ add('Transfers', '/transfers/request', 'post', 'Ask another site for stock', {
 });
 const BACK = 'back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back.';
 for (const [step, needs, summary, description, properties = { reason }, required = []] of [
-  ['decline', 'transfers.move', 'Decline a request', 'Somebody at the site that was asked.'],
-  ['withdraw', 'transfers.move', 'Take a request back', 'Who asked, or an admin: else 403 NOT_YOURS.'],
-  ['cancel', 'transfers.manage', 'Cancel a transfer on its way', 'The pieces are back in stock only after confirm-back.', { reason }, ['reason']],
+  ['decline', 'transfers.move', 'Decline a request', 'Somebody at the site that was asked. The site that asked gets a notification with the reason.'],
+  ['withdraw', 'transfers.move', 'Take a request back', 'Who asked, or an admin: else 403 NOT_YOURS. When an admin does it, the site that asked gets a notification.'],
+  ['cancel', 'transfers.manage', 'Cancel a transfer on its way', 'The pieces are back in stock only after confirm-back. The receiving site gets a notification.', { reason }, ['reason']],
   ['confirm-back', 'transfers.move', 'Say that the stock of a cancelled transfer is back', `Somebody at the sending site. ${BACK}`, {}],
   ['resolve', 'transfers.manage', 'Say what became of missing pieces', 'Some products or all; the last one closes the transfer. found: at the receiving site. returned: at the sending site. ' + BACK,
     { items: list(object({ product_id: id, outcome: choice('found', 'returned', 'lost') }, ['product_id', 'outcome'])) }, ['items']],

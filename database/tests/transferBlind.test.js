@@ -47,10 +47,32 @@ before(async () => {
 });
 after(async () => { await box?.stop(); await k?.t.stop(); });
 
-test('the sending side and admins do see it', async () => {
-  for (const who of ['a', 'admin', 'boss']) assert.match(JSON.stringify(await k.details(who, transfer.id)), SECRET, who);
+const list = async (who) => (await k.t.call(k.token[who], 'GET', '/transfers?limit=200')).text;
+const asking = (who) => k.t.call(k.token[who], 'GET', `/transfers/${transfer.id}/sent`);
+
+test('the sending side sees it by itself', async () => {
+  for (const seen of [JSON.stringify(await k.details('a', transfer.id)), await list('a')]) assert.match(seen, SECRET);
   assert.match((await k.t.call(k.token.a, 'GET', '/records')).text, SECRET);
   assert.match((await k.t.call(k.token.a, 'GET', '/export/movement-log?format=csv')).text, SECRET);
+});
+
+test('who works at every site can count it too: they see it only when they ask for it', async () => {
+  const { storeA } = k.ids;
+  for (const site of [null, storeA]) { // an account that has a site as well is no different
+    await k.rows('UPDATE invex.users SET location_id = $1 WHERE id = $2', [site, k.people.admin]);
+    for (const who of ['admin', 'boss']) {
+      quiet(`${who} list`, await list(who));
+      const seen = await k.details(who, transfer.id);
+      quiet(`${who} details`, seen);
+      assert.deepEqual([seen.on_the_way, seen.items.map((i) => [i.requested, i.sent])], [null, [[null, null], [null, null]]]);
+      const { status, body: { data } } = await asking(who);
+      assert.deepEqual([status, data.on_the_way, data.items.map((i) => [i.requested, i.sent])], [200, LOOSE + BOX, [[ASKED, LOOSE], [null, BOX]]]);
+      assert.deepEqual([data.actions, data.timeline], [seen.actions, seen.timeline]);
+    }
+  }
+  await k.rows('UPDATE invex.users SET location_id = NULL WHERE id = $1', [k.people.admin]);
+  for (const who of ['a', 'b', 'device']) assert.equal((await asking(who)).status, 403, who);
+  assert.equal((await k.t.call(k.token.admin, 'GET', '/transfers/999999/sent')).status, 404);
 });
 
 /** What is written in a PDF, as far as numbers go. */
@@ -167,7 +189,14 @@ test('reminders and live updates do not', async () => {
 test('after the count everybody there sees the difference', async () => {
   const counted = await k.receive(transfer.id, [[p, 7900], [q, BOX]], { id: randomUUID() });
   assert.deepEqual(counted.record.items.map((i) => [i.sent, i.missing]), [[LOOSE, 19], [BOX, 0]]);
-  for (const who of ['b', 'device']) assert.match(JSON.stringify(await k.details(k.token[who], transfer.id)), new RegExp(LOOSE));
+  for (const who of ['b', 'device', 'admin']) assert.match(JSON.stringify(await k.details(k.token[who], transfer.id)), new RegExp(LOOSE));
+});
+
+test('one that was cancelled is not counted either: an admin has to ask', async () => {
+  const cancelled = k.saved(await k.send([[await k.product(LOOSE), LOOSE]]));
+  quiet('cancel', (await k.step('admin', cancelled.id, 'cancel', { reason: 'x' })).text);
+  assert.match((await k.step('a', cancelled.id, 'confirm-back')).text, SECRET);
+  quiet('cancelled', await k.details('admin', cancelled.id));
 });
 
 test('what was asked for but not sent is not among what there is to count', async () => {

@@ -60,6 +60,20 @@ test('after an undo it is said what stays, and which product came back', () => {
   assert.match(texts.undoneText({ saved_later: [], back: ['ITEM'] }), /ITEM was deleted\. It is back in Products/);
 });
 
+test('after a refusal or an undo it is said what becomes of a count made since', () => {
+  const waits = { name: 'Gauze', status: 'waiting', counted: 15, difference: -5 };
+  const corrected = { ...waits, status: 'corrected' };
+  assert.equal(texts.countsText([]), '');
+  assert.equal(texts.countsText([waits]), '15 of Gauze were counted since then, 5 fewer than Invex expects now. That count now waits in To review for an admin.');
+  assert.equal(texts.countsText([corrected]), '15 of Gauze were counted since then, 5 fewer than Invex expects now. The stock is corrected to that count.');
+  assert.match(texts.countsText([{ ...corrected, counted: 1, difference: 1 }]), /^1 of Gauze was counted .* 1 more than /);
+  assert.equal(texts.countsText([{ ...waits, status: 'matched', difference: 0 }]), '15 of Gauze were counted since then, as many as Invex expects now. The stock is corrected to that count.');
+  assert.equal(texts.countsText([waits, { ...corrected, name: 'Tape' }].map((c) => ({ ...c, counted: null, difference: null }))),
+    'Gauze was counted since then. That count now waits in To review for an admin. Tape was counted since then. The stock is corrected to that count.', 'no number before it is counted again');
+  assert.match(texts.undoneText({ saved_later: [], counts: [waits] }), /^The stock is as it was before\. 15 of Gauze/);
+  assert.match(texts.undoneText({ saved_later: [], counts: [corrected] }), /^15 of Gauze/, 'a corrected stock is not as it was');
+});
+
 test('a transfer is counted once: a second count, or what was left out of the first, cannot be applied', () => {
   const held = (kind, reason, more) => ({ reason, details: { kind, items: [{ name: 'Gloves', quantity: 2 }], ...more } });
   // Held for another reason, and counted by somebody else meanwhile.

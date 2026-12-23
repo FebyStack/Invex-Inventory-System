@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { humanize } from '@/lib/format';
-import { PICK, stillWrong } from '@/lib/importRows';
+import { PICK, stillWrong, whatHappens, type Known } from '@/lib/importRows';
 import { can } from '@/lib/session';
 import { ErrorText, DiscardBar } from '@/components/Modal';
 import Select from '@/components/Select';
@@ -18,6 +18,8 @@ type Row = {
   /** At the site of the row. Empty: a product that is there already keeps its own. */
   low_level: number | string | null; fill_level: number | string | null;
   unit_price: number | string; expiry_date: string | null; location_id: string; category_id: string; supplier_id: string;
+  /** The product with this name, when Invex has it. */
+  product: Known | null;
 };
 /** `unknown`: columns that are not read. `note`: how the file was read, when that can be wrong. `warnings` need a tick. `file` is its fingerprint, so Invex knows it when it comes again. */
 type Parsed = { data: (Row & { errors: string[] })[]; fields: string[]; unknown: string[]; note: string | null; warnings: string[]; file: string };
@@ -239,7 +241,7 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
     }
     setSaving(true);
     setError('');
-    const payload = rows.map((r) => ({
+    const payload = rows.map(({ product: _product, ...r }) => ({
       ...r,
       location_id: id(r.location_id), category_id: id(r.category_id), supplier_id: id(r.supplier_id),
     }));
@@ -263,6 +265,7 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
         aria-invalid={rowErrors[i]?.some((x) => x.startsWith(field)) || undefined} onChange={(e) => edit(i, field, e.target.value)} aria-label={`${humanize(field)}, row ${rows[i].row}`} />
     );
   };
+  const happens = whatHappens(rows, initial);
   const wrong = Object.keys(rowErrors).map((i) => rows[Number(i)].row);
 
   // On the body, above the sidebar and the + button. No close on a backdrop click: this dialog holds edited rows, and a stray
@@ -317,6 +320,7 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
                   <tr key={i} className={rowErrors[i] ? 'row-error' : ''}>
                     <td className="name-cell">
                       {input(i, 'name', { type: 'text' })}
+                      <div className="sub">{happens[i]}</div>
                       {rowErrors[i] && <div className="row-error-msg">Row {r.row}: {rowErrors[i].join('\n')}</div>}
                     </td>
                     <td className="strength-cell">{input(i, 'strength', { type: 'text' })}</td>

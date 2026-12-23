@@ -779,6 +779,20 @@ test('what was wrong in a row is no longer said once it is changed, one by one o
   assert.deepEqual(stillWrong({ 0: [PICK], 1: [PICK] }, [row, row], [row, row].map((r) => ({ ...r, location_id: '1', category_id: '2' }))), {});
 });
 
+test('the review of an import says for each row that the product exists and to how many the pieces are added', async () => {
+  const { whatHappens } = await import('../../frontend/src/lib/importRows.ts');
+  const gauze = { id: 7, stock: { 1: 100, 2: null } };
+  const row = (product, initial_quantity, location_id, more) => ({ name: 'Gauze', strength: null, initial_quantity, location_id, product, ...more });
+  const says = (...rows) => whatHappens(rows, rows);
+  assert.deepEqual(says(row(gauze, 5, '1'), row(gauze, '1', '1'), row(gauze, 5, '')),
+    ['In Products already: 5 pieces are added to 100.', 'In Products already: 1 piece is added to 105.', 'In Products already: 5 pieces are added to it.']);
+  assert.deepEqual(says(row(gauze, 5, '2'), row(gauze, 5, '3')), ['In Products already: 5 pieces are added to what is there.', 'In Products already: 5 pieces are added to 0.'], 'no number before it is counted');
+  assert.deepEqual(says(row(gauze, 0, '1'), row(gauze, 'five', '1'), row(null, 5, '1')), ['In Products already: no pieces are added.', 'In Products already: no pieces are added.', 'New product.']);
+  const changed = 'If Invex has a product with this name, the pieces are added to it.';
+  assert.deepEqual(whatHappens([row(null, 5, '1', { name: 'Gauze 2' }), row(gauze, 5, '1', { strength: '5 cm' }), row(gauze, 5, '1', { strength: '' })], [row(null, 5, ''), row(gauze, 5, ''), row(gauze, 5, '')]),
+    [changed, changed, 'In Products already: 5 pieces are added to 100.'], 'compared with Products again when it is imported');
+});
+
 test('a file that is downloaded can be opened, whatever characters a name has', async () => {
   const ExcelJS = require('exceljs');
   const odd = 'A\u000bB\uFFFEC\uFFFFD\u0001E\ud800F\nG';

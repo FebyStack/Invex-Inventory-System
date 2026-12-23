@@ -6,7 +6,7 @@ const { isDate, optional, optionalId } = require('../src/utils/input');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { HttpError } = require('../src/utils/transaction');
 
-const STATUSES = ['matched', 'corrected', 'waiting', 'approved', 'refused', 'undone'];
+const STATUSES = ['matched', 'corrected', 'waiting', 'approved', 'refused', 'closed', 'undone'];
 
 /** GET /api/counts/today?location_id= : which products, never how many there should be. */
 exports.today = async (req, res) => {

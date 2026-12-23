@@ -140,9 +140,15 @@ async function apply(client, sent) {
   if (sent.live) return save(client, sent);
   const { raw, user, held, who, made_at } = sent;
   const items = Array.isArray(raw.data?.items) ? raw.data.items : [];
-  const { done, changed } = await countService.around(client, {
-    user: held ? who : user, location_id: toId(raw.location_id), ids: [...new Set(items.map((item) => toId(item?.product_id)).filter(Boolean))], made_at,
-  }, () => save(client, sent));
+  const ids = [...new Set(items.map((item) => toId(item?.product_id)).filter(Boolean))];
+  const here = { user: held ? who : user, location_id: toId(raw.location_id), ids, made_at };
+  const work = () => countService.around(client, here, () => save(client, sent));
+  // The other site of a transfer may have counted its pieces already.
+  const data = raw.data ?? {};
+  const other = await transferModel.otherSite(client, { kind: raw.kind, data: {
+    to_location_id: toId(data.to_location_id), transfer_id: toId(data.transfer_id), send_id: typeof data.send_id === 'string' ? data.send_id : null } }, ids);
+  if (other) await stockModel.lockStock(client, [...new Set([...ids, ...other.ids])], [here.location_id, other.location_id]);
+  const { done, changed } = other ? (await countService.around(client, { ...here, ...other }, work)).done : await work();
   if (changed) Object.assign(done, { status: 'review', reviews: [...done.reviews, 'count_changed'] });
   return done;
 }
@@ -477,9 +483,10 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
     }
     if (review.details?.twice) await countModel.seen(client, review.product_id, review.location_id, review.details.twice.map((t) => t.count_id));
     let applied;
+    if (action === 'transfer' && !review.details.transfers?.length) throw new HttpError(400, 'This count found no pieces of a transfer.', { code: 'INVALID_ACTION' });
     if (review.kind === 'count_difference') {
       if (action === 'approve') return countService.approve(client, review, user, note);
-      applied = { counts: await countService.refuse(client, review, user) };
+      applied = { counts: await countService.refuse(client, review, user, action === 'transfer') };
     }
     if (action === 'approve') return void await writeOff(client, review, user.id, { note });
     // Pieces that stay after all, and counts since that left them out.

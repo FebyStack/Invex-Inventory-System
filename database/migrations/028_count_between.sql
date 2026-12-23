@@ -5,6 +5,7 @@
 --   Counts that were right by the old rule stay right: they get as many reported pieces as they left out.
 --   Also counts.taken_back_at: when somebody who may not decide counts took this one back, until an admin has seen it. Its product is
 --   to be counted (open_counts) until a later count stands, and an admin sees both numbers: the review kind counted_twice.
+--   Also the status closed of a count: the extra pieces that it found are those of a transfer, which puts them in the stock itself.
 --   Also an index for the write-offs of a product at a site, which every count reads.
 -- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
 -- Run it after 026 and before deploying the code that uses it; the older code works with it.
@@ -40,6 +41,10 @@ END $$;
 
 ALTER TABLE invex.counts ADD COLUMN IF NOT EXISTS taken_back_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_counts_taken_back ON invex.counts (location_id, product_id) WHERE taken_back_at IS NOT NULL;
+
+ALTER TABLE invex.counts
+    DROP CONSTRAINT IF EXISTS counts_status_check,
+    ADD CONSTRAINT counts_status_check CHECK (status IN ('matched', 'corrected', 'waiting', 'approved', 'refused', 'closed', 'undone'));
 
 ALTER TABLE invex.stock_reviews
     DROP CONSTRAINT IF EXISTS stock_reviews_kind_check,

@@ -116,6 +116,30 @@ const comingTo = async (client, locationId, productIds, at) => (await client.que
   [locationId, productIds, at])).rows;
 
 /**
+ * The transfers of a product that had pieces to come to a site, or back to it, at `made_at` ('infinity': that have some now), and were not
+ * settled then: on their way, cancelled and not back yet, or missing: [{ id, from, to, sent_at, pieces }]. Such pieces can stand on the shelf already.
+ */
+const openAt = async (client, { product_id, location_id, made_at }) => (await client.query(
+  `SELECT t.id, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to", t.sent_at, x.pieces
+     FROM invex.transfers t JOIN invex.transfer_items i ON i.transfer_id = t.id AND i.product_id = $1
+    CROSS JOIN LATERAL (VALUES
+      (t.to_location_id, i.sent, t.sent_at, COALESCE(t.received_at, t.back_at)),
+      (t.from_location_id, i.sent, t.stopped_at, COALESCE(t.received_at, t.back_at)),
+      (t.to_location_id, i.sent - i.received, t.received_at, i.resolved_at),
+      (t.from_location_id, i.sent - i.received, t.received_at, i.resolved_at)) x(site, pieces, since, until)
+    WHERE x.site = $2 AND x.pieces > 0 AND x.since <= $3::timestamptz AND (x.until IS NULL OR x.until > $3::timestamptz) ORDER BY t.id`,
+  [product_id, location_id, made_at])).rows;
+
+/** The other site of a sending or a receipt that a device sends, and what is in it: { location_id, ids }, or undefined. */
+const otherSite = async (client, { kind, data }, ids) => {
+  if (kind === 'transfer_send') return { location_id: data.to_location_id, ids };
+  if (kind !== 'transfer_receive') return undefined;
+  return (await client.query(
+    `SELECT t.from_location_id AS location_id, array_agg(i.product_id) AS ids FROM invex.transfers t JOIN invex.transfer_items i ON i.transfer_id = t.id
+      WHERE t.id = $1 OR t.submission_id = $2 GROUP BY t.id ORDER BY t.id LIMIT 1`, [data.transfer_id, data.send_id])).rows[0];
+};
+
+/**
  * Claims the transfers that were sent a day or more before `now` and are not received, and that nobody was reminded of for a
  * day: [{ id, from, to }]. Two servers never get the same one.
  */
@@ -126,5 +150,5 @@ const claimLate = async (client, now) => (await client.query(
 
 module.exports = {
   STATUSES, get, list, forExport, waitingAt, waitingForAdmin, lock, idFor, insert, update, saveItems, saveReceived, sentItems, lots, saveLots, noteArrived, resolveItem,
-  comingTo, claimLate,
+  comingTo, openAt, otherSite, claimLate,
 };

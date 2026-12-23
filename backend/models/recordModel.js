@@ -52,7 +52,7 @@ const RECORDS = `
   SELECT 'count', c.id::text, 'counts', c.id, c.made_at, r.created_at, c.location_id, NULL, c.counted_by, c.device_id, NULL, NULL, NULL,
          c.status, CASE c.status WHEN 'undone' THEN r.decided_by END, CASE c.status WHEN 'undone' THEN r.decided_at END, CASE c.status WHEN 'undone' THEN r.decision_note END
     FROM invex.counts c JOIN invex.stock_reviews r ON r.id = c.review_id
-   WHERE c.status IN ('waiting', 'refused', 'undone') AND c.order_id IS NULL AND c.adjustment_id IS NULL`;
+   WHERE c.status IN ('waiting', 'refused', 'closed', 'undone') AND c.order_id IS NULL AND c.adjustment_id IS NULL`;
 
 const SOURCE = `CASE r.source WHEN 'orders' THEN 'ORDER' WHEN 'transfers' THEN 'TRANSFER' WHEN 'stock_adjustments' THEN 'ADJUSTMENT' ELSE 'WRITE_OFF' END`;
 // `too_many`: see countModel.tookAll. Also of a count while its product is to be counted: both say how many there were.

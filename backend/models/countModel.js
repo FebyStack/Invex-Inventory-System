@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const stockModel = require('../src/models/stockModel');
 const { withTransaction } = require('../src/utils/transaction');
 const { everySite, rolesWith } = require('../src/utils/capabilities');
 const photoModel = require('./productPhotoModel');
@@ -184,6 +185,17 @@ const undatedLot = async (client, productId, locationId) => (await client.query(
 const waits = async (client, productId, locationId) => (await client.query(
   `SELECT 1 FROM invex.counts WHERE product_id = $1 AND location_id = $2 AND status = 'waiting'`, [productId, locationId])).rowCount > 0;
 
+/** Does a later count of the same product stand? That one says how many there are. */
+const isFollowed = async (client, { id, product_id, location_id, made_at }) => (await client.query(
+  `SELECT 1 FROM invex.counts WHERE product_id = $1 AND location_id = $2 AND (made_at, id) > ($3, $4) AND status NOT IN ('refused', 'closed', 'undone') LIMIT 1`,
+  [product_id, location_id, made_at, id])).rowCount > 0;
+
+/** An earlier count of the product that waits is not needed any more: this one waits now. */
+const closeOther = (client, { id, product_id, location_id }, userId) => client.query(
+  `WITH other AS (UPDATE invex.counts SET status = 'closed' WHERE product_id = $1 AND location_id = $2 AND status = 'waiting' AND id <> $3 RETURNING review_id)
+   UPDATE invex.stock_reviews SET status = 'checked', decided_by = $4, decided_at = now(), decision_note = 'A later count waits for a decision now.'
+    WHERE id IN (SELECT review_id FROM other)`, [product_id, location_id, id, userId]);
+
 /**
  * What a site had of a product at a moment, by what Invex knows now ('infinity': what it has now), and how many of those waited to be
  * written off then: { stock, reported }. Those that were refused or taken back since never left. Two records of one moment were made in the
@@ -198,13 +210,14 @@ const stockAt = async (client, { product_id, location_id }, at) => (await client
 
 /**
  * Holds the stock of these products at a site, and returns the counts of them that stand or wait and were made after `at`, oldest first.
- * `approved_by`: whose correction it is when an admin decided it, `approved`: the difference that they saw, `twice`: see takenBack.
+ * `approved_by`: whose correction it is when an admin decided it, `approved`: the difference that they saw, `twice`: see takenBack,
+ * `transfers`: those that the review names (transferModel.openAt).
  */
-const COUNT = `SELECT c.*, CASE c.status WHEN 'approved' THEN r.decided_by END AS approved_by, (r.details ->> 'difference')::int AS approved, r.details -> 'twice' AS twice FROM invex.counts c LEFT JOIN invex.stock_reviews r ON r.id = c.review_id`;
+const COUNT = `SELECT c.*, CASE c.status WHEN 'approved' THEN r.decided_by END AS approved_by, (r.details ->> 'difference')::int AS approved, r.details -> 'twice' AS twice, r.details -> 'transfers' AS transfers FROM invex.counts c LEFT JOIN invex.stock_reviews r ON r.id = c.review_id`;
 async function after(client, ids, locationId, at) {
-  await client.query('SELECT 1 FROM invex.product_stock WHERE product_id = ANY($1::int[]) AND location_id = $2 ORDER BY product_id FOR UPDATE', [ids, locationId]);
+  await stockModel.lockStock(client, ids, [locationId]); // also of a product that never was here: its first pieces can come at this moment
   return (await client.query(
-    `${COUNT} WHERE c.product_id = ANY($1::int[]) AND c.location_id = $2 AND c.made_at > $3 AND c.status NOT IN ('refused', 'undone')
+    `${COUNT} WHERE c.product_id = ANY($1::int[]) AND c.location_id = $2 AND c.made_at > $3 AND c.status NOT IN ('refused', 'closed', 'undone')
       ORDER BY c.made_at, c.id FOR UPDATE OF c`, [ids, locationId, at])).rows;
 }
 
@@ -214,7 +227,7 @@ async function after(client, ids, locationId, at) {
  */
 const unsettled = async (client, ids, locationId) => (await client.query(
   `SELECT x.*, u.role, s.quantity AS on_hand FROM (SELECT DISTINCT ON (c.product_id) c.* FROM (${COUNT}) c
-           WHERE c.product_id = ANY($1::int[]) AND c.location_id = $2 AND c.status NOT IN ('refused', 'undone') ORDER BY c.product_id, c.made_at DESC, c.id DESC) x
+           WHERE c.product_id = ANY($1::int[]) AND c.location_id = $2 AND c.status NOT IN ('refused', 'closed', 'undone') ORDER BY c.product_id, c.made_at DESC, c.id DESC) x
      JOIN invex.product_stock s ON s.product_id = x.product_id AND s.location_id = x.location_id LEFT JOIN invex.users u ON u.id = x.counted_by
     WHERE x.returned > 0 AND NOT EXISTS (SELECT 1 FROM invex.counts w WHERE w.product_id = x.product_id AND w.location_id = x.location_id AND w.status = 'waiting')`,
   [ids, locationId])).rows;
@@ -226,7 +239,7 @@ const different = async (client, counts) => (await client.query(
           CASE WHEN c.status = 'waiting' AND was.status <> 'waiting' THEN was.difference ELSE 0 END AS taken_back
      FROM jsonb_to_recordset($1::jsonb) AS was(id int, status text, difference int)
      JOIN invex.counts c ON c.id = was.id JOIN invex.products p ON p.id = c.product_id
-    WHERE (c.status, c.difference) IS DISTINCT FROM (was.status, was.difference) ORDER BY c.made_at, c.id`,
+    WHERE (c.status, c.difference) IS DISTINCT FROM (was.status, was.difference) AND c.status <> 'closed' ORDER BY c.made_at, c.id`,
   [JSON.stringify(counts.map(({ id, status, difference }) => ({ id, status, difference })))])).rows;
 
 /**
@@ -268,4 +281,4 @@ async function list({ locationId, productId, status, from, to }, { limit, offset
   return { total, data };
 }
 
-module.exports = { TASKS, choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, takenBack, seen, forgotten, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, recent, answerShort, list };
+module.exports = { TASKS, choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, takenBack, seen, forgotten, insert, update, get, insertCorrection, undatedLot, waits, isFollowed, closeOther, stockAt, after, unsettled, different, recent, answerShort, list };

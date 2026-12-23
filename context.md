@@ -251,6 +251,13 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   `null` for how many there are: no finished stock figure, and no number that gives it in one step (what a stock out was short of). `countModel.told`
   lists what an answer may keep; a new field is hidden until it is named there. A new route that shows stock uses `open_counts`, and one that
   shows what a record took uses `open_shorts` (`countBlind.test.js` walks every route). Movements can still be added up; that is accepted.
+- **A count that finds more than expected, while a transfer with that product to or back to the site was open** when it was made, may have found
+  its pieces: nobody pressed Receive, or It is back, yet, or missing ones turned up. It always waits, however small it is and whoever
+  counted; the review names the transfers (`transferModel.openAt`, `details.transfers`, admins only). `approve`: the pieces are really extra;
+  `transfer`: they are those of the transfer, which puts them in itself, before or after; the count is `closed` and changes nothing. An admin who counts
+  is asked before it is saved (409 `TRANSFER_ON_WAY`, answered by `of_transfer`). A sending or receipt that comes late makes the counts at the
+  other site ask too (`transferModel.otherSite`). Only the last count can wait: an earlier one that would is `closed`. When the pieces that
+  such a count added are used already it stays as it is, and `count_changed` names the transfer. While such a count waits, the transfer cannot be reversed.
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
   record, stock, lots. Refused when the pieces were used since, or are in another lot since (`LOT_MOVED`:
   they got a date). The record stays in the list as undone. A transfer is taken back with `reverse` instead.

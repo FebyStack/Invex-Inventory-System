@@ -165,7 +165,7 @@ test('approving applies the difference, so what moved since is kept', async () =
   const r = await k.count([[p, 30]]);
   const [review] = await k.waiting(p, 'count_difference');
   const [{ id }] = await k.counts(p);
-  assert.deepEqual([review.quantity, review.details, review.submission_id], [10, { count_id: id, counted: 30, expected: 40, difference: -10, reported: 0, as_used: false, week: null }, r.id]);
+  assert.deepEqual([review.quantity, review.details, review.submission_id], [10, { count_id: id, counted: 30, expected: 40, difference: -10, reported: 0, as_used: false, week: null, transfers: [] }, r.id]);
   k.saved(await k.move('stock_out', [[p, 4]], { reason: 'used' }));
   assert.equal((await k.decide(review.id, { action: 'approve' }, 'a')).status, 403);
   k.no(await k.decide(review.id, { action: 'checked' }), 400, 'INVALID_ACTION');

@@ -4,7 +4,8 @@ const { query } = require('../src/config/db');
 //   write_off  pieces reported damaged or expired, still in stock: approve takes them out, refuse leaves them
 //   held       a record that could not be saved: apply tries again, refuse drops it
 //   separate_delivery  a stock in of a product that was also on its way here: accept keeps it, refuse undoes it
-//   count_difference   a count that is far off: approve corrects the stock by the difference, refuse leaves it (countService)
+//   count_difference   a count that is far off: approve corrects the stock by the difference, refuse leaves it (countService);
+//              transfer: the extra pieces are those of a transfer that was open then, which puts them in the stock itself
 //   short, expired_lot, lot_changed, clock, person, no_barcode, other_product, label_used, transfer_difference, count_changed,
 //   counted_twice   already saved, with something odd: checked. counted_twice is for admins only (countService.countedTwice)
 //   pack_size  staff said how many are inside a barcode: checked, with another number when it was wrong
@@ -13,7 +14,7 @@ const ACTIONS = {
   write_off: { approve: 'approved', refuse: 'refused' },
   held: { apply: 'approved', refuse: 'refused' },
   separate_delivery: { accept: 'approved', refuse: 'refused' },
-  count_difference: { approve: 'approved', refuse: 'refused' },
+  count_difference: { approve: 'approved', refuse: 'refused', transfer: 'checked' },
 };
 /** The status `action` gives a review of this kind, or undefined when it does not fit. */
 const statusAfter = (kind, action) => new Map(Object.entries(ACTIONS[kind] || { checked: 'checked' })).get(action);
@@ -62,7 +63,7 @@ const countWaits = (client, countId, userId) => client.query(
 const DID = {
   write_off: { approved: 'approved this write-off', refused: 'refused this write-off' },
   held: { approved: 'applied this record', refused: 'refused this record' },
-  count_difference: { approved: 'approved this count', refused: 'refused this count' },
+  count_difference: { approved: 'approved this count', refused: 'refused this count', checked: 'said that these pieces are those of the transfer' },
   separate_delivery: { approved: 'accepted this delivery', refused: 'refused this delivery' },
 };
 /** Who decided a review and how, in words, for `userId`, who came second. */
@@ -88,7 +89,7 @@ const COMES_BACK = `SELECT jsonb_agg(invex.fn_product_label(p.name, p.strength) 
      ELSE ps.quantity > t.asked END`;
 // A write-off that waits: did a count since then leave these pieces out? If they stay after all, that count is compared again.
 const ASSUMED = `r.kind = 'write_off' AND r.status = 'waiting' AND EXISTS (SELECT 1 FROM invex.counts n WHERE n.product_id = r.product_id AND n.location_id = r.location_id
-     AND n.made_at >= r.made_at AND n.expected < n.stock AND n.status NOT IN ('refused', 'undone'))`;
+     AND n.made_at >= r.made_at AND n.expected < n.stock AND n.status NOT IN ('refused', 'closed', 'undone'))`;
 // `record` is what the device sent, unchecked: it never leaves the server. `pack_size` is the number the barcode has now.
 const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku,
          p.unit_of_measure, b.batch_no AS lot, b.expiry_date::text AS expiry, x.code AS label_code, r.quantity, r.reason, r.note, r.order_id,

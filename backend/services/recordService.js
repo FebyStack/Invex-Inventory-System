@@ -28,6 +28,7 @@ function check(user, record) {
     throw new HttpError(403, 'Only the person who made this, or an admin, can undo it.', { code: 'NOT_YOURS' });
   }
   if (!anyones && !recent(record)) throw new HttpError(403, 'You can undo for 5 minutes. Ask an admin.', { code: 'UNDO_TOO_LATE' });
+  if (record.status === 'closed') throw new HttpError(409, 'An admin already closed this count: it changed nothing.', { code: 'ALREADY_DECIDED' });
   if (record.status === 'refused') throw new HttpError(409, 'An admin refused this one: nothing left the stock.', { code: 'ALREADY_DECIDED' });
   if (!anyones && approved(record)) throw new HttpError(409, 'An admin already approved this one. Ask an admin to undo it.', { code: 'ALREADY_DECIDED' });
 }

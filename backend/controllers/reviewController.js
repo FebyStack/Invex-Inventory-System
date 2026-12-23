@@ -18,7 +18,7 @@ exports.list = async (req, res) => {
   const { total, data } = await reviewModel.list(filter, { limit: Math.min(toId(limit) || 50, 200), offset: toId(offset) || 0 });
   const closed = await countModel.hidden(req.user);
   // What the counts of others add up to, and that somebody counted twice, is for admins.
-  if (!everySite(req.user)) data.forEach(({ details }) => { delete details?.week; delete details?.twice; });
+  if (!everySite(req.user)) data.forEach(({ details }) => { delete details?.week; delete details?.twice; if (details?.count_id) delete details.transfers; });
   return res.json({ success: true, total, data: data.map((review) => (closed.has(review.product_id) ? countModel.told('review', review) : review)) });
 };
 

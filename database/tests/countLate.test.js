@@ -229,7 +229,7 @@ test('transfers that arrive late: sent before the count, received before it', as
   assert.deepEqual((await k.counts(p)).map((c) => c.status), ['matched']);
   // At the other site the box was opened and counted before the receipt reached Invex.
   await k.rows('INSERT INTO invex.product_stock (product_id, location_id, quantity) VALUES ($1, $2, 0) ON CONFLICT DO NOTHING', [p, storeB]);
-  assert.equal(k.short(await k.count([[p, 5]], { by: 'admin', site: storeB, ...later(ago(5)) })), 'corrected 5 of 0');
+  assert.equal(k.short(await k.count([[p, 5]], { by: 'admin', site: storeB, ...later(ago(5)) })), 'waiting 5 of 0');
   const got = await k.receive(sent.id, [[p, 5]], later(ago(8)));
   assert.ok(['saved', 'review'].includes(got.status), JSON.stringify(got));
   await k.right(p, 5, storeB);

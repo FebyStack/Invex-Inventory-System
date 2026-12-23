@@ -44,7 +44,7 @@ export default function ItemSearch({ products, onHand = true, onPick, onCode }: 
       <input id="item-search" type="text" className="form-control" placeholder="Name, Invex code or number under a barcode" autoComplete="off" autoCapitalize="none" spellCheck={false} enterKeyHint="done"
         role="combobox" aria-expanded={shown.length > 0} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={shown.length ? `${id}-${active}` : undefined}
         value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }} onKeyDown={onKeyDown} />
-      <div id={`${id}-list`} role="listbox" aria-label="Products" className="item-search-list" hidden={!shown.length} onMouseDown={(e) => e.preventDefault()}>
+      <div id={`${id}-list`} role="listbox" aria-label="Products" className="item-search-list" hidden={!shown.length} onMouseDown={phone ? (e) => e.preventDefault() : undefined}>
         {shown.map((p, i) => (
           <div key={p.id} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseEnter={() => setActive(i)} onClick={() => pick(p)}>
             <ProductPhoto product={p} />

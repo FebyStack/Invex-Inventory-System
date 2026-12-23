@@ -601,5 +601,12 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     (`/cabinet-links`, admins: the link to `/scan/out` for an NFC sticker or a QR code), readable names in Activity and Data changes
     (`lib/activity.ts`). A file in Invex on the Home Screen of an iPhone or iPad goes to the share menu (`lib/download.ts`, `FileReady.tsx`).
     Expiring soon in Reports leaves out empty lots; the movement log and the dashboard say Count and Write-off instead of Correction.
+- Clinic 9b (branch `clinic-9b-phone`, on top of 9, no migration): below 768 px Invex has its own layout; from 768 px nothing changed. The
+  switch is `usePhone()` in `lib/phone.ts` and the same width in `styles/phone.css`. `BottomBar.tsx` (Today, Stock, +, Inbox, Menu)
+  takes the place of the menu button, the bell and the round +; its links and badges come from `navGroups` in `AppLayout.tsx`. `/today`
+  shows one card for each task: `lib/today.ts` decides which, in what order and at most 10 of a kind, and leaves out every product that
+  is still to be counted, except for its Count card. The scan pages got another layout, not another way to save: `ListSheet.tsx`,
+  `Sheet.tsx` and `useSheet.ts` hold the card and the list, `ModeBar.tsx` the five modes (`lib/modes.ts`: + starts with Stock out, a list
+  with items asks before another mode). A swipe never changes stock. The super admin moves no stock, so no Today and no +.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

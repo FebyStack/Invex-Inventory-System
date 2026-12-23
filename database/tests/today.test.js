@@ -63,6 +63,8 @@ test('each transfer has the button for what this person can do with it', () => {
   assert.deepEqual(at('requested', 'send', { from: A, to: B }), ['/scan/send/7', 1]);
   assert.deepEqual(at('cancelling', 'confirm_back'), ['/transfers/7', undefined]);
   assert.deepEqual(at('short', 'resolve'), ['/transfers/7', undefined]);
+  const mixed = [T({ status: 'short', actions: ['resolve'] }), T({ id: 8, status: 'requested', actions: ['send'], from: A, to: B }), T({ id: 9 })];
+  assert.deepEqual(cards({ transfers: mixed, can: as('admin') }).map((c) => c.button), ['Receive', 'Send it', 'Open the transfer']);
   assert.deepEqual(cards({ transfers: [T({ actions: ['cancel'] })] }), []); // may, but does not have to
 });
 
@@ -111,7 +113,9 @@ test('counts come by name, so their order says nothing', () => {
 test('a number nobody knows is not in the card of a transfer either', () => {
   const [card] = cards({ transfers: [T({ sent_at: null })] });
   assert.doesNotMatch(`${card.title} ${card.text}`, /\d/);
-  assert.match(card.text, /Gauze/);
+  assert.deepEqual(card.items, ['Gauze']);
+  const many = Array.from({ length: 7 }, (_, i) => ({ product_id: i, product_name: `P${i}`, requested: null, sent: null }));
+  assert.deepEqual(cards({ transfers: [T({ items: many })] })[0].items, ['P0', 'P1', 'P2', 'P3', 'and 3 more']);
 });
 
 test('a shared phone: how many records wait but not whose, and only pages it may open', () => {

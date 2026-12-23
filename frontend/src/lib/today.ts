@@ -1,8 +1,8 @@
 import { fmtDay, fmtRecent, fullName } from './format.ts';
 import { tasksOf } from './counts.ts';
 import type { ExpiredLot } from './expired';
-import type { Entry, Snapshot, StockProduct } from './offline/db';
-import { isExpired, manilaDay, restockList } from './offline/stock.ts';
+import type { Entry, Snapshot } from './offline/db';
+import { isExpired, manilaDay, restockList, type RestockRow } from './offline/stock.ts';
 import type { Capability } from './session';
 import { amountOf, incomingOf, isSender, isToDo, requestsOf, type Transfer } from './transfers.ts';
 
@@ -10,7 +10,7 @@ import { amountOf, incomingOf, isSender, isToDo, requestsOf, type Transfer } fro
 
 export type Kind = 'records' | 'transfer' | 'count' | 'review' | 'low' | 'expired' | 'soon';
 export type Card = {
-  key: string; kind: Kind; title: string; text: string; /** The words on its one button. */ button: string; product?: StockProduct;
+  key: string; kind: Kind; title: string; text: string; /** What is in a transfer, one line each. */ items?: string[]; /** The words on its one button. */ button: string; product?: RestockRow['product'];
   /** Where the button leads. Without it, and without a `lot`, it shows what waits on this device. */ to?: string;
   /** That page needs the stock of this site on the device. */ site?: number;
   /** The button puts all of this lot on a stock out. */ lot?: ExpiredLot;
@@ -73,7 +73,7 @@ export function todayCards({ can, shared, me, stock, waiting, transfers, reviews
 
   return [
     ...records,
-    ...(can('transfers.move') ? limited(transfers ? transfers.filter(isToDo).map(fromServer) : fromDevice(stock, waiting, shared ? null : me, can('transfers.manage')),
+    ...(can('transfers.move') ? limited(transfers ? transfers.filter(isToDo).map(fromServer).sort((a, b) => STEPS.indexOf(a.button) - STEPS.indexOf(b.button)) : fromDevice(stock, waiting, shared ? null : me, can('transfers.manage')),
       (left) => ({ title: n(left, 'more transfer', 'more transfers'), text: 'They wait for you too.', button: 'See all transfers', to: '/transfers' })) : []),
     ...(can('stock.count') && stock ? limited((tasksOf(stock) ?? []).filter((t) => !t.done).map(({ product }) => (
       { key: `count ${product.id}`, kind: 'count', product, title: `Count ${fullName(product)}`, text: `Count every piece${at}.`, button: 'Count it', to: `/scan/count/${product.id}` })),
@@ -94,17 +94,20 @@ export function todayCards({ can, shared, me, stock, waiting, transfers, reviews
   ];
 }
 
-/** "12 × Gloves, Gauze and 2 more"; without a number that this person may not know. */
-const itemsOf = (names: string[]) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}.`;
-const sentLine = (at: string | null, by?: string | null) => (at ? `Sent ${fmtRecent(Date.parse(at))}${by ? ` by ${by}` : ''}. ` : '');
+/** "12 × Gloves", one line each; without a number that this person may not know. */
+const itemsOf = (lines: string[]) => (lines.length > 5 ? [...lines.slice(0, 4), `and ${lines.length - 4} more`] : lines);
+const sentLine = (at: string | null, by?: string | null) => `${at ? `Sent ${fmtRecent(Date.parse(at))}${by ? ` by ${by}` : ''}. ` : ''}Count what came.`;
+const askedLine = (note: string | null) => (note ? `They wrote: “${note}”` : 'Look if you can spare it.');
 
+/** The transfers in this order, as fromDevice() has them. */
+const STEPS = ['Receive', 'Send it', 'Open the transfer'];
 function fromServer(t: Transfer): Card {
-  const items = itemsOf(t.items.map(amountOf));
-  const card = { key: `transfer ${t.id}`, kind: 'transfer' as const };
-  if (t.actions.includes('receive') || t.actions.includes('override')) return { ...card, title: `Receive from ${t.from.name}`, text: `${sentLine(t.sent_at, t.sent_by)}${items} Count what came.`, button: 'Receive', to: `/scan/receive/${t.id}`, site: t.to.id };
-  if (t.actions.includes('send')) return { ...card, title: `${t.to.name} asks for stock`, text: `${items}${t.note ? ` “${t.note}”` : ''}`, button: 'Send it', to: `/scan/send/${t.id}`, site: t.from.id };
+  const card = { key: `transfer ${t.id}`, kind: 'transfer' as const, items: itemsOf(t.items.map(amountOf)) };
+  if (t.actions.includes('receive') || t.actions.includes('override')) return { ...card, title: `Receive from ${t.from.name}`, text: sentLine(t.sent_at, t.sent_by), button: 'Receive', to: `/scan/receive/${t.id}`, site: t.to.id };
+  if (t.actions.includes('send')) return { ...card, title: `${t.to.name} asks for stock`, text: askedLine(t.note), button: 'Send it', to: `/scan/send/${t.id}`, site: t.from.id };
   const back = t.status === 'cancelling';
-  return { ...card, title: back ? `Is it back at ${t.from.name}?` : 'Pieces are missing', text: `${t.from.name} to ${t.to.name}: ${items} ${back ? 'It was cancelled on its way.' : 'Say what became of them.'}`, button: 'Open the transfer', to: `/transfers/${t.id}` };
+  return { ...card, title: back ? `Is it back at ${t.from.name}?` : 'Pieces are missing', button: 'Open the transfer', to: `/transfers/${t.id}`,
+    text: back ? `The transfer to ${t.to.name} was cancelled on its way.` : `From ${t.from.name} to ${t.to.name}. Say what became of them.` };
 }
 
 /** Nobody sends what they asked for, and only an admin (`manages`) counts what they sent. `who`: null on a shared device, where it is known after the name. */
@@ -113,9 +116,9 @@ function fromDevice(stock: Snapshot | null, waiting: Entry[], who: number | null
   const names = (ids: number[]) => itemsOf(ids.map((id) => { const p = stock.products.find((x) => x.id === id); return p ? fullName(p) : 'A product'; }));
   return [
     ...incomingOf(stock, waiting).filter((t) => manages || who === null || !isSender(t, who)).map((t): Card => (
-      { key: `transfer ${t.key}`, kind: 'transfer', title: `Receive from ${t.from}`, text: `${sentLine(t.sent_at)}${names(t.product_ids)} Count what came.`, button: 'Receive', to: `/scan/receive/${t.key}` })),
+      { key: `transfer ${t.key}`, kind: 'transfer', title: `Receive from ${t.from}`, text: sentLine(t.sent_at), items: names(t.product_ids), button: 'Receive', to: `/scan/receive/${t.key}` })),
     ...requestsOf(stock.transfers).filter((t) => who === null || t.requested_by_id !== who).map((t): Card => (
-      { key: `transfer ${t.id}`, kind: 'transfer', title: `${t.to.name} asks for stock`, text: `${names(t.items.map((i) => i.product_id))}${t.note ? ` “${t.note}”` : ''}`, button: 'Send it', to: `/scan/send/${t.id}` })),
+      { key: `transfer ${t.id}`, kind: 'transfer', title: `${t.to.name} asks for stock`, text: askedLine(t.note), items: names(t.items.map((i) => i.product_id)), button: 'Send it', to: `/scan/send/${t.id}` })),
   ];
 }
 

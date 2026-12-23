@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { friendlyError } from '@/lib/api';
 import { count, tryAgain, useSync } from '@/lib/offline/sync';
 import { isOnline } from '@/lib/online';
+import { usePhone } from '@/lib/phone';
 import { can } from '@/lib/session';
 import { Toaster } from '@/components/Toast';
 import ProtectedRoute from '@/components/ProtectedRoute';
@@ -38,10 +39,12 @@ import ImportExportPage from '@/pages/ImportExportPage';
 import LogsPage from '@/pages/LogsPage';
 import ProfilePage from '@/pages/ProfilePage';
 import SystemPage from '@/pages/SystemPage';
+import TodayPage from '@/pages/TodayPage';
 import CabinetLinksPage from '@/pages/CabinetLinksPage';
 
 export default function App() {
   const { phase, waiting } = useSync(); // lib/offline/sync.ts opens the app: with the server, or from the device
+  const phone = usePhone();
   if (phase === 'opening') return <div className="boot-screen" role="status"><img src="/icons/icon-192.png" alt="" width="40" height="40" /><span className="sr-only">Loading Invex…</span></div>;
   if (phase !== 'ready') return (
     <div className="boot-screen" role="alert">
@@ -60,10 +63,11 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
-          <Route index element={<Navigate to={can('sites.all') && isOnline() ? '/dashboard' : '/stock'} replace />} />
+          <Route index element={<Navigate to={phone && can('stock.move') ? '/today' : can('sites.all') && isOnline() ? '/dashboard' : '/stock'} replace />} />
           <Route path="stock" element={<StockPage />} />
           <Route path="restock" element={<RestockPage />} />
           <Route element={<ProtectedRoute capability="stock.move" />}>
+            <Route path="today" element={<TodayPage />} />
             <Route path="scan/out" element={<ScanPage key="stock_out" kind="stock_out" />} />
             <Route path="scan/in" element={<ScanPage key="stock_in" kind="stock_in" />} />
           </Route>

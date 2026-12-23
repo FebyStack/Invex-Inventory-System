@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { fmtDay, fullName } from '@/lib/format';
@@ -46,6 +46,15 @@ export default function RestockPage() {
     lastRow.current.focus({ preventScroll: true });
     lastRow.current = null;
   }, [rows]);
+
+  // From Today: "Order it" opens the question for that product at the site of this device.
+  const [params, setParams] = useSearchParams();
+  const asked = Number(params.get('order'));
+  useEffect(() => {
+    if (!asked || !rows || !online) return;
+    setOrdering(rows.find((r) => r.product.id === asked && r.location_id === snapshot?.site.id && r.state !== 'ordered') ?? null);
+    setParams({}, { replace: true });
+  }, [asked, rows, online, snapshot, setParams]);
 
   const at = fromDevice ? '' : site; // the device keeps one site
   const shown = rows?.filter((r) => !at || r.location_id === Number(at));

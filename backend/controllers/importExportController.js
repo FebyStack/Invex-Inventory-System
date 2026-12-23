@@ -134,8 +134,9 @@ function readRows({ headers, rows }) {
 // POST /api/import/products
 // Step 1 of the import flow. Parses the uploaded file and returns its rows
 // for the review modal, each with its number in the file and what is wrong
-// in it; `unknown` columns are not read, `warnings` need a yes in step 2,
-// and `file` is its fingerprint. Nothing is written to the database yet.
+// in it; `unknown` columns are not read, `note` says when its letters are a
+// guess, `warnings` need a yes in step 2, and `file` is its fingerprint.
+// Nothing is written to the database yet.
 const importProducts = async (req, res, next) => {
   if (!req.file) {
     return res.status(400).json({ success: false, message: 'Please upload a CSV or Excel file' });
@@ -173,6 +174,7 @@ const importProducts = async (req, res, next) => {
     message: `Parsed ${data.length} row${data.length === 1 ? '' : 's'}.`,
     fields: TEMPLATE_FIELDS,
     unknown,
+    note: parsed.older ? 'This file was saved in an older format. Check names with accents.' : null,
     warnings: doubtsAbout(data.filter((r) => !r.errors.length), await activityLogModel.fileImportedOn(file)),
     file,
     data,

@@ -389,7 +389,7 @@ add('Import and export', '/import/products', 'post', 'Upload a CSV or Excel file
     content: { 'multipart/form-data': { schema: object({ file: binary }, ['file']) } },
   },
   failures: [400],
-  description: 'Saves nothing. data has the rows as read, each with its row in the file and its errors; unknown names the columns that are not read; warnings are to be looked at before saving; file is sent back with the commit. Dates are YYYY-MM-DD or date cells of Excel. At most 2000 rows, here and in the commit.',
+  description: 'Saves nothing. data has the rows as read, each with its row in the file and its errors; unknown names the columns that are not read; note says when a CSV file was not UTF-8 or UTF-16, so its letters are a guess; warnings are to be looked at before saving; file is sent back with the commit. Dates are YYYY-MM-DD or date cells of Excel. The first row holds the column names; of an Excel file only the first sheet is read. At most 2000 rows, here and in the commit.',
 });
 add('Import and export', '/import/products/commit', 'post', 'Commit the reviewed product import rows', {
   needs: 'products.edit', status: 201, failures: [400, 409],

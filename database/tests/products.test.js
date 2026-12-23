@@ -594,6 +594,20 @@ test('a wide file, one of long texts and one of many rows are refused without wo
   assert.ok(user + system < 3e6, `${user + system} µs of work`);
 });
 
+test('a file in an older Windows format or in UTF-16 is read with its accents; the older one is said', async () => {
+  const { id } = await made({ name: 'Señor', track_expiry: false });
+  const text = 'name,strength,initial_quantity,unit_price\nSeñor,,4,1\nCrème “Été”,5 µg,1,1\n';
+  const windows = Buffer.from(text.replace('“', '\x93').replace('”', '\x94'), 'latin1');
+  const wide = Buffer.from(`\ufeff${text.replaceAll(',', '\t')}`, 'utf16le'); // "Unicode text" of Excel
+  for (const [file, note] of [[windows, 'This file was saved in an older format. Check names with accents.'], [wide, null], [Buffer.from(wide).swap16(), null],
+    [Buffer.from(text), null], [Buffer.from(`\ufeff${text}`), null]]) {
+    const read = await upload(file);
+    assert.deepEqual([read.note, read.unknown, read.data?.map((r) => [r.name, r.strength, r.initial_quantity])], [note, [], [['Señor', null, 4], ['Crème “Été”', '5 µg', 1]]], read.message);
+  }
+  const { data } = await upload(windows);
+  assert.equal((await commit([data[0]])).body.data[0].id, id);
+});
+
 test('a long file asks the database no more often than a short one', async () => {
   const { query } = Client.prototype;
   const asked = async (rows) => {

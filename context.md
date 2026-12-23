@@ -230,6 +230,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what
   was counted, and an admin gets a `count_changed`. `countRandom.test.js` plays random days against a model of its own.
+- **While a write-off waits, two numbers can be right**: the stock with those pieces and without them. A count between the two is right only
+  within the small limit of one of them; else it is off by what lies between it and the nearer one (the lower one when both are as near).
+  `invex.fn_count_expected` (028) says so for `counts.expected`; the limit is also in `countService.js`, and a test compares the two.
 - **A count that left out pieces of a waiting write-off** believed that they go. When that write-off is refused or taken back, they are noted in
   `counts.returned`, and the last count that stands is compared again (`settle` in `countService.js`): a small difference, one that is
   no larger than an admin approved, or a count of the admin who ends the write-off, is corrected at once; any other waits

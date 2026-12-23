@@ -11,7 +11,8 @@ const { take, leaveOutReported } = require('./records/stockOut');
 const { can } = require('../src/utils/capabilities');
 const { HttpError } = require('../src/utils/transaction');
 
-// Up to this many pieces, and up to this part of what was expected, a difference is corrected at once.
+// Up to this many pieces, and up to this part of what was expected, a difference is corrected at once. The database has the same limit
+// for a count between the stock with the pieces that wait to be written off and without them (fn_count_expected, migration 028).
 const SMALL = { pieces: 5, part: 10 };
 const isSmall = ({ difference, expected }) => Math.abs(difference) <= SMALL.pieces && Math.abs(difference) * SMALL.part <= expected;
 

@@ -1,0 +1,54 @@
+-- 028: a count while a write-off waits.
+--   Pieces that wait to be written off may be on the shelf or gone, so 026 took every number between the two as right. Then a count far
+--   from both hid a difference. Now it is right only close to one of the two ends (up to 5 pieces and up to 10%, as SMALL in
+--   backend/services/countService.js); else counts.expected is the nearer end, or the lower one when both are as near.
+--   Counts that were right by the old rule stay right: they get as many reported pieces as they left out.
+--   Also an index for the write-offs of a product at a site, which every count reads.
+-- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
+-- Run it after 026 and before deploying the code that uses it; the older code works with it.
+-- Tests: database/tests/migration028.test.js, countWriteOff.test.js, countRandom.test.js (pnpm test).
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
+CREATE OR REPLACE FUNCTION invex.fn_count_expected(p_counted INTEGER, p_stock INTEGER, p_reported INTEGER)
+RETURNS INTEGER
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN p_counted >= p_stock THEN p_stock
+              WHEN p_counted <= low THEN low
+              WHEN p_counted - low <= 5 AND (p_counted - low) * 10::bigint <= low THEN p_counted
+              WHEN p_stock - p_counted <= 5 AND (p_stock - p_counted) * 10::bigint <= p_stock THEN p_counted
+              WHEN p_stock - p_counted < p_counted - low THEN p_stock
+              ELSE low END
+    FROM (SELECT LEAST(p_stock, GREATEST(0, p_stock - p_reported)) AS low) x
+$$;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attrdef WHERE adrelid = 'invex.counts'::regclass AND pg_get_expr(adbin, adrelid) LIKE '%fn_count_expected%') THEN
+    RETURN;
+  END IF;
+  UPDATE invex.counts SET reported = stock - counted WHERE counted < stock AND counted > stock - reported;
+  ALTER TABLE invex.counts
+    DROP COLUMN difference,
+    DROP COLUMN expected,
+    ADD COLUMN expected   INTEGER GENERATED ALWAYS AS (invex.fn_count_expected(counted, stock, reported)) STORED,
+    ADD COLUMN difference INTEGER GENERATED ALWAYS AS (counted - invex.fn_count_expected(counted, stock, reported)) STORED;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_stock_reviews_write_offs ON invex.stock_reviews (product_id, location_id) WHERE kind = 'write_off';
+
+REVOKE EXECUTE ON FUNCTION invex.fn_count_expected(INTEGER, INTEGER, INTEGER) FROM PUBLIC;
+
+-- Supabase's API roles too, by name (as 010 does).
+DO $$
+DECLARE
+  api_role text;
+BEGIN
+  FOR api_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')
+  LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION invex.fn_count_expected(integer, integer, integer) FROM %I', api_role);
+  END LOOP;
+END $$;
+
+COMMIT;

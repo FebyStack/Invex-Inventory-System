@@ -16,6 +16,16 @@ const dice = (seed) => {
   return { upTo, chance: (part) => next() < part, one: (list) => list[upTo(list.length)] };
 };
 const isSmall = ({ difference, expected }) => Math.abs(difference) <= 5 && Math.abs(difference) * 10 <= expected;
+const isNear = (counted, end) => isSmall({ difference: counted - end, expected: end });
+/** What a count should have found: the stock, or the stock without what waits to be written off; between the two only when it is close to one. */
+const expectedOf = (counted, stock, reported) => {
+  const low = Math.max(0, stock - reported);
+  if (counted >= stock) return stock;
+  if (counted <= low) return low;
+  if (isNear(counted, low) || isNear(counted, stock)) return counted;
+  return stock - counted < counted - low ? stock : low;
+};
+
 /** `difference` is not more than what was approved, nor the other way. */
 const within = (difference, approved = 0) => difference * approved > 0 && Math.abs(difference) <= Math.abs(approved);
 
@@ -30,7 +40,7 @@ class Shelf {
     for (const e of this.events) {
       if (e.type === 'move') stock += e.pieces;
       if (e.type !== 'count') continue;
-      e.expected = Math.max(stock - this.reported(e.at) - e.gone, Math.min(e.counted, stock));
+      e.expected = expectedOf(e.counted, stock, this.reported(e.at) + e.gone);
       e.difference = e.counted - e.expected;
       // An approval is for as many pieces as were approved: one that goes beyond that is not theirs.
       if (!within(e.difference, e.approved)) e.approved = 0;
@@ -251,8 +261,11 @@ async function run(seed, steps) {
     const rec = (data, item) => ({ kind, s, by: chance(0.15) ? 'admin' : staff[s.site], isLive, at: clock, data: { ...data, items: [{ product_id: s.p, ...item }] } });
     if (kind === 'stock_in') return rec({ separate_delivery: { reason: 'x' } }, { quantity: 1 + upTo(25), ...(s.lots && { lot: one(['NEW', 'NEWER']), expiry: GOOD }) });
     if (kind === 'transfer_send') return rec({ to_location_id: other[s.site] }, { quantity: 1 + upTo(12) });
-    // Mostly nearly right, sometimes far off.
-    if (kind === 'count') return rec({}, { counted: Math.max(0, s.play() + (chance(0.7) ? upTo(9) - 4 : upTo(41) - 20)), as_used: chance(0.3) });
+    // Mostly nearly right, sometimes far off; what waits to be written off is there, or gone, or partly.
+    if (kind === 'count') {
+      const gone = one([0, s.reported(), upTo(s.reported() + 1)]);
+      return rec({}, { counted: Math.max(0, s.play() - gone + (chance(0.7) ? upTo(9) - 4 : upTo(41) - 20)), as_used: chance(0.3) });
+    }
     return rec({ reason: chance(0.25) ? 'damaged' : 'used', note: 'x' }, { quantity: 1 + upTo(chance(0.1) ? 90 : 10) });
   };
 
@@ -272,18 +285,20 @@ async function run(seed, steps) {
     for (const { rec } of due) await save(rec);
     await same();
   }
-  // Then admins decide all that waits, and what was counted last, with what moved since, is what there is. Only pieces that waited to be
-  // written off then, and were, may have been left out of that count: nobody knows how many of those were on the shelf.
+  // Then admins decide all that waits, and what was counted last, with what moved since, is what there is. The pieces that waited to be
+  // written off then, and were, were all on the shelf when it was counted, or all gone; a few more or less is a small difference.
   for (const s of all) {
     for (let n = 0; await decide(s); n += 1) assert.ok(n < 500);
     await same();
-    const [last] = await k.rows(`SELECT counted, made_at::text FROM invex.counts WHERE product_id = $1 AND location_id = $2 AND status NOT IN ('refused', 'undone')
+    const [last] = await k.rows(`SELECT counted, stock, made_at::text FROM invex.counts WHERE product_id = $1 AND location_id = $2 AND status NOT IN ('refused', 'undone')
       ORDER BY made_at DESC, id DESC LIMIT 1`, [s.p, s.site]);
     if (!last) continue;
     const [{ n: written }] = await k.rows(`SELECT COALESCE(sum(r.quantity), 0)::int AS n FROM invex.stock_reviews r JOIN invex.stock_adjustments a ON a.id = r.adjustment_id
       WHERE r.product_id = $1 AND r.location_id = $2 AND r.status = 'approved' AND r.made_at <= $3 AND a.adjustment_date::timestamptz > $3`, [s.p, s.site, last.made_at]);
     const over = await k.stock(s.p, s.site) - last.counted - await moved(s, last.made_at);
-    assert.ok(over >= 0 && over <= written, `the last count and what moved since: ${over} too many, ${written} were written off since`);
+    assert.ok(over === 0 || over === written || (over > 0 && over < written && (isNear(last.counted, last.stock) || isNear(last.counted, last.stock - written))),
+      `the last count and what moved since: ${over} too many, ${written} were written off since`);
+    if (written) seen('written off after the last count');
   }
   return done;
 }

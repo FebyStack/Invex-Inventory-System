@@ -12,14 +12,14 @@ const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notAllowed = (message) => new HttpError(403, message, { code: 'NOT_ALLOWED' });
 
 /** May this person see and change that account? Their own too, when they look after every account. */
-const manages = (req, user) => canManage(req.user.role, user.role) || can(req.user.role, 'users.admins');
+const manages = (asker, user) => canManage(asker.role, user.role) || can(asker.role, 'users.admins');
 
 /** The account in the address, once the person asking may manage it. */
 async function managedUser(req) {
   const id = toId(req.params.id);
   const user = id && await userModel.getUserById(id);
   if (!user) throw new HttpError(404, 'Account not found.');
-  if (!manages(req, user)) throw notAllowed('You can only manage staff accounts.');
+  if (!manages(req.user, user)) throw notAllowed('You can only manage staff accounts.');
   return user;
 }
 
@@ -77,7 +77,7 @@ async function syncSignIn(user, password) {
 
 exports.getAllUsers = async (req, res) => {
   const users = await userModel.getAllUsers();
-  return res.json({ success: true, data: users.filter((user) => manages(req, user)) });
+  return res.json({ success: true, data: users.filter((user) => manages(req.user, user)) });
 };
 
 exports.getUserById = async (req, res) => res.json({ success: true, data: await managedUser(req) });
@@ -96,41 +96,55 @@ exports.createUser = async (req, res) => {
   return res.status(201).json({ success: true, data: await userModel.getUserById(id) });
 };
 
-/** PUT /api/users/:id: details, password, role, site, and `disabled`. Accounts are never deleted: records name them. */
+/**
+ * PUT /api/users/:id: details, password, role, site, and `disabled`. Changes only what was sent. Accounts are never
+ * deleted: records name them.
+ */
 exports.updateUser = async (req, res) => {
   const user = await managedUser(req);
   const own = user.id === req.user.id;
-  const { role = user.role, disabled } = req.body;
+  const { disabled } = req.body;
   const password = req.body.password || undefined;
 
   if (disabled !== undefined && typeof disabled !== 'boolean') throw new HttpError(400, 'disabled must be true or false.');
-  if (own && (role !== user.role || disabled)) {
-    throw new HttpError(400, 'You cannot change your own role or disable your own account.', { code: 'OWN_ACCOUNT' });
-  }
-  if (role !== user.role && !(can(req.user.role, 'users.admins') && canManage(req.user.role, role))) {
-    throw notAllowed('You cannot give this role.');
-  }
   if (password) checkPassword(password);
   const changes = {
     username: text(req.body.username, 'Username'),
     full_name: text(req.body.full_name, 'Full name'),
     email: await checkEmail(req.body.email, user.id),
-    password,
-    role,
-    location_id: siteFor(role, req.body.location_id === undefined ? user.location_id : req.body.location_id),
-    disabled_at: disabled === undefined ? undefined : (disabled ? user.disabled_at || new Date() : null),
   };
   // A new name is checked; new capitals on their own name are not (older data may hold such a pair).
   if (changes.username && changes.username.toLowerCase() !== user.username.toLowerCase()
       && await userModel.usernameTaken(changes.username, user.id)) throw usernameUsed();
+  changes.password = password && await userModel.hashPassword(password);
 
-  const ended = await withTransaction(async (client) => {
+  const { ended, moved } = await withTransaction(async (client) => {
+    // Role, site and who may change them are decided on both accounts as they are now, not as they were a moment ago.
+    const accounts = await userModel.lockAccounts(client, [req.user.id, user.id]);
+    const [asker, now] = [accounts.get(req.user.id), accounts.get(user.id)];
+    if (!now) throw new HttpError(404, 'Account not found.');
+    if (!asker || asker.disabled_at || !manages(asker, now)) throw notAllowed('You cannot change this account any more. Ask the super admin.');
+    const { role = now.role } = req.body;
+    if (own && (role !== now.role || disabled)) {
+      throw new HttpError(400, 'You cannot change your own role or disable your own account.', { code: 'OWN_ACCOUNT' });
+    }
+    if (role !== now.role) {
+      if (!(can(asker.role, 'users.admins') && canManage(asker.role, role))) throw notAllowed('You cannot give this role.');
+      changes.role = role;
+    }
+    if (role !== now.role || req.body.location_id !== undefined) {
+      changes.location_id = siteFor(role, req.body.location_id === undefined ? now.location_id : req.body.location_id);
+    }
+    if (disabled !== undefined) changes.disabled_at = disabled ? now.disabled_at || new Date() : null;
     await userModel.updateUser(client, user.id, changes);
-    // A disabled person, or one whose password was reset, is signed out everywhere at once.
-    return password || disabled ? sessionModel.end(user.id, { exceptId: own ? req.sessionId : null }, client) : [];
+    return {
+      moved: role !== now.role || (changes.location_id !== undefined && changes.location_id !== now.location_id),
+      // A disabled person, or one whose password was reset, is signed out everywhere at once.
+      ended: password || disabled ? await sessionModel.end(user.id, { exceptId: own ? req.sessionId : null }, client) : [],
+    };
   }).catch((err) => { throw friendly(err); });
   realtimeService.closeSessions(ended);
-  if (role !== user.role || changes.location_id !== user.location_id) realtimeService.closeUser(user.id);
+  if (moved) realtimeService.closeUser(user.id);
 
   const updated = await userModel.getUserById(user.id);
   void logActivity(req.user.id, 'UPDATE_USER', 'users', user.id, {

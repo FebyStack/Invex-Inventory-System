@@ -153,8 +153,9 @@ exports.changePassword = async (req, res) => {
   }
 
   // Kept in both modes, so switching modes never strands a user. The person's other devices are signed out.
+  const hashed = await userModel.hashPassword(new_password);
   const ended = await withTransaction(async (client) => {
-    await userModel.updateUser(client, user.id, { password: new_password });
+    await userModel.updateUser(client, user.id, { password: hashed });
     return sessionModel.end(user.id, { exceptId: req.sessionId }, client);
   });
   realtimeService.closeSessions(ended);

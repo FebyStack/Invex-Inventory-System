@@ -43,8 +43,8 @@ export function staysText(saved: SavedLater[]) {
 /** A count that says something else once a record from before it was refused or undone. The numbers are null for who still has to count. */
 export type CountAfter = { name: string; status: 'waiting' | 'corrected' | 'approved' | 'matched'; counted: number | null; difference: number | null };
 export const countsText = (counts: CountAfter[]) => counts.map(({ name, status, counted, difference }) => {
-  const found = counted === null || difference === null ? `${name} was counted since then`
-    : `${counted} of ${name} ${counted === 1 ? 'was' : 'were'} counted since then, ${difference ? `${Math.abs(difference)} ${difference < 0 ? 'fewer' : 'more'} than` : 'as many as'} Invex expects now`;
+  const found = counted === null || difference === null ? `A count of ${name} was compared again`
+    : `A count of ${name} found ${counted}, ${difference ? `${Math.abs(difference)} ${difference < 0 ? 'fewer' : 'more'} than` : 'as many as'} Invex expects now`;
   return `${found}. ${status === 'waiting' ? 'That count now waits in To review for an admin.' : 'The stock is corrected to that count.'}`;
 }).join(' ');
 /** After an undo. `record` is the answer, if there was one. */

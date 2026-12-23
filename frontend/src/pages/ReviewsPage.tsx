@@ -121,8 +121,9 @@ export default function ReviewsPage() {
     const items = action !== 'apply' ? [] : (r.details?.items ?? []).map((_: unknown, item: number) => ({ item, expiry: dates[`${r.id}-${item}`] })).filter((i: { expiry?: string }) => i.expiry);
     try {
       const { result } = await apiJson<{ result?: { reviews?: string[]; back?: string[]; counts?: CountAfter[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...more, ...(items.length && { items }) }) });
-      if (action === 'refuse' && r.kind === 'count_difference') setDecided({ title: 'Count refused', text: `The stock of ${r.product_name} stays as it is. Somebody has to count it again.`, again: r });
-      else if (result?.counts?.length) setDecided({ title: DONE[action], text: [countsText(result.counts), result.back && backText(result.back)].filter(Boolean).join(' ') });
+      const counts = countsText(result?.counts ?? []);
+      if (action === 'refuse' && r.kind === 'count_difference') setDecided({ title: 'Count refused', text: counts || `The stock of ${r.product_name} stays as it is. Somebody has to count it again.`, again: r });
+      else if (counts) setDecided({ title: DONE[action], text: [counts, result?.back && backText(result.back)].filter(Boolean).join(' ') });
       else toast(doneText(result?.reviews?.length ? 'Applied, with something new to check' : DONE[action], result?.back));
     } catch (e: any) {
       if (e.code !== 'ALREADY_DECIDED') throw e;

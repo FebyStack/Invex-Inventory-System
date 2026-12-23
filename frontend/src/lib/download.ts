@@ -24,3 +24,8 @@ export async function downloadFile(path: string, fallbackName = 'export') {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/** Labels in one PDF, at most. */
+export const PER_PDF = 100;
+/** Downloads the stickers of these labels, at most PER_PDF of them. */
+export const labelsPdf = (ids: number[]) => downloadFile(`/labels.pdf?ids=${ids.join(',')}`, 'labels.pdf');

@@ -8,7 +8,7 @@ const { query } = require('../src/config/db');
 const getAllBatches = async (locationId) => {
   const result = await query(
     `SELECT pb.id, pb.product_id, pb.location_id, pb.batch_no, pb.quantity, 
-            pb.expiry_date, pb.received_date, pb.created_at,
+            pb.expiry_date, pb.expiry_date::text AS expiry, pb.received_date, pb.created_at,
             invex.fn_product_label(p.name, p.strength) AS product_name,
             p.sku,
             l.name AS location_name
@@ -28,7 +28,7 @@ const getAllBatches = async (locationId) => {
 const getBatchById = async (id) => {
   const result = await query(
     `SELECT pb.id, pb.product_id, pb.location_id, pb.batch_no, pb.quantity, 
-            pb.expiry_date, pb.received_date, pb.created_at,
+            pb.expiry_date, pb.expiry_date::text AS expiry, pb.received_date, pb.created_at,
             invex.fn_product_label(p.name, p.strength) AS product_name,
             p.sku,
             l.name AS location_name
@@ -47,6 +47,20 @@ const changeExpiry = async (client, { id, product_id, location_id, batch_no, exp
     `UPDATE invex.product_batches SET batch_no = left(batch_no, 38) || ' #' || id
       WHERE product_id = $1 AND location_id = $2 AND batch_no = $3 AND is_deleted`, [product_id, location_id, batch_no]);
   await client.query('UPDATE invex.product_batches SET batch_no = $2, expiry_date = $3 WHERE id = $1', [id, batch_no, expiry_date]);
+};
+
+/**
+ * Moves pieces of a lot to the lot of that name and date at the same site (invex.fn_lot_for) and returns its id; with `all` also the
+ * labels of its boxes and the write-offs that wait. The caller holds the stock row.
+ */
+const movePieces = async (client, { id, product_id, location_id, batch_no, expiry_date, quantity, all }) => {
+  const { rows: [{ to }] } = await client.query('SELECT invex.fn_lot_for($1, $2, $3, $4) AS to', [product_id, location_id, batch_no, expiry_date]);
+  await client.query('UPDATE invex.product_batches SET quantity = quantity + CASE id WHEN $1 THEN -$3::int ELSE $3 END WHERE id IN ($1, $2)', [id, to, quantity]);
+  if (all) {
+    await client.query(`UPDATE invex.box_labels SET batch_id = $2 WHERE batch_id = $1 AND status = 'in_stock'`, [id, to]);
+    await client.query(`UPDATE invex.stock_reviews SET batch_id = $2 WHERE batch_id = $1 AND kind = 'write_off' AND status = 'waiting'`, [id, to]);
+  }
+  return to;
 };
 
 /**
@@ -109,6 +123,7 @@ module.exports = {
   getAllBatches,
   getBatchById,
   changeExpiry,
+  movePieces,
   getExpiringBatches,
   countExpiringWithStock,
   getMostUrgentBatches,

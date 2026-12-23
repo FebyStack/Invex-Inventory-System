@@ -62,7 +62,7 @@ const refused = (r, status, message) => { assert.equal(r.status, status, r.text)
 
 // ---- the date of a lot ----
 
-const change = (id, expiry_date, why = 'Read wrong', by = admin) => t.call(by, 'PUT', `/batches/${id}/expiry`, { expiry_date, reason: why });
+const change = (id, expiry_date, why = 'Read wrong', by = admin, more = {}) => t.call(by, 'PUT', `/batches/${id}/expiry`, { expiry_date, reason: why, ...more });
 
 test('an admin changes the date of a lot with pieces, and who, why and both dates are written down', async () => {
   const id = await product([['L1', 300, 5]]);
@@ -89,20 +89,86 @@ test('a lot that is named after its date is named after the new one', async () =
 });
 
 test('a date that makes it the same lot as another one is refused, and says what to do', async () => {
-  const id = await product([['L1', 300, 5], [`l1 (${day(100)})`, 100, 2], ['No date', null, 3], [`EXP ${day(100)}`, 100, 1]]);
+  const id = await product([['L1', 300, 5], [`l1 (${day(100)})`, 100, 2]]);
   const start = await lots(id);
-  for (const lot of ['L1', 'No date']) {
-    const r = await change(await lotId(id, lot), day(100));
-    refused(r, 409, /already here with/);
-    assert.match(r.body.message, /Stock out.*Adjustments/);
-    assert.equal(r.body.code, 'LOT_EXISTS');
-  }
+  const r = await change(await lotId(id, 'L1'), day(100));
+  refused(r, 409, /already here with/);
+  assert.match(r.body.message, /Stock out.*Adjustments/);
+  assert.equal(r.body.code, 'LOT_EXISTS');
   refused(await change(await lotId(id, 'L1'), day(300)), 409, /has that date already/);
   assert.deepEqual(await lots(id), start);
   // The same number at another site is another lot.
   await setStock(t.db, id, ids.storeB, 1);
   await addLot(id, ids.storeB, 'L1', 200, 1);
   ok(await change(await lotId(id, 'L1'), day(200)));
+});
+
+const some = (id, expiry_date, quantity) => change(id, expiry_date, 'Counted', admin, { quantity });
+const label = (id, pieces, lot) => t.call(admin, 'POST', '/labels', { product_id: id, count: 1, pieces, in_stock: { location_id: ids.storeA, batch_id: lot } });
+
+test('pieces without a date get their dates in parts, and the rest keeps waiting', async () => {
+  const id = await product([['No date', null, 30]]);
+  const lot = await lotId(id, 'No date');
+  const { data } = ok(await some(lot, day(100), 18));
+  assert.deepEqual([data.batch_no, data.quantity, data.expiry], [`EXP ${day(100)}`, 18, day(100)], 'the answer is the lot with the date');
+  assert.deepEqual(await lots(id), { 'No date': [null, 12], [`EXP ${day(100)}`]: [day(100), 18] });
+  const { details } = await one(`SELECT details FROM invex.activity_logs WHERE action = 'CHANGE_LOT_DATE' AND entity_id = $1`, [lot]);
+  assert.deepEqual([JSON.parse(details).quantity, JSON.parse(details).batch_no], [18, 'No date']);
+
+  for (const wrong of [0, -1, 1.5, 'some']) refused(await some(lot, day(50), wrong), 400, /whole number/);
+  refused(await some(lot, day(50), 13), 409, /Only 12 pieces/);
+  ok(await some(lot, day(50), 5));
+  // More with a date that is there already join it, the last ones too.
+  ok(await some(lot, day(100), 3));
+  ok(await change(lot, day(100)));
+  assert.deepEqual(await lots(id), { 'No date': [null, 0], [`EXP ${day(100)}`]: [day(100), 25], [`EXP ${day(50)}`]: [day(50), 5] });
+
+  // A lot with a name keeps it. All of a lot with a date change together.
+  const named = await product([['L7', null, 10], ['L8', 40, 6]]);
+  ok(await some(await lotId(named, 'L7'), day(60), 4));
+  assert.deepEqual(await lots(named), { L7: [null, 6], L8: [day(40), 6], [`L7 (${day(60)})`]: [day(60), 4] });
+  refused(await some(await lotId(named, 'L8'), day(60), 2), 400, /all its pieces/);
+  ok(await some(await lotId(named, 'L8'), day(60), 6));
+});
+
+test('a part of the pieces without a date: a box with a label stays in the lot its label is of', async () => {
+  const id = await product([['No date', null, 30]]);
+  const lot = await lotId(id, 'No date');
+  const { data: [box] } = ok(await label(id, 10, lot), 201);
+  refused(await some(lot, day(100), 21), 409, /Only 20 .*label.*void/i);
+  assert.deepEqual(ok(await some(lot, day(100), 20)).data.old_labels, [], 'none of them has a label');
+  // The box is all that is left: it goes to the lot with that date, and so does what waits to be written off.
+  await t.db.query(`INSERT INTO invex.stock_reviews (kind, location_id, user_id, product_id, batch_id, label_id, quantity, reason) VALUES ('write_off', $1, $2, $3, $4, $5, 2, 'damaged')`,
+    [ids.storeA, ids.admin, id, lot, box.id]);
+  const { data } = ok(await some(lot, day(100), 10));
+  assert.deepEqual([data.quantity, data.old_labels], [30, [box.id]]);
+  assert.deepEqual((await used(id, 1, { label_code: box.code })).record.items[0].lots, [{ lot: `EXP ${day(100)}`, expiry: day(100), quantity: 1 }]);
+  assert.equal((await one(`SELECT batch_id FROM invex.stock_reviews WHERE label_id = $1`, [box.id])).batch_id, data.id);
+});
+
+test('after another date, the answer names the labels that still show the old one', async () => {
+  const id = await product([['L1', 300, 30]]);
+  const lot = await lotId(id, 'L1');
+  const boxes = [];
+  for (let i = 0; i < 3; i += 1) boxes.push(ok(await label(id, 5, lot), 201).data[0].id);
+  ok(await t.call(admin, 'POST', `/labels/${boxes[0]}/void`, {}));
+  assert.deepEqual(ok(await change(lot, day(100))).data.old_labels, boxes.slice(1));
+});
+
+test('a date somebody else has changed meanwhile is not overwritten', async () => {
+  const id = await product([['L1', 300, 5], ['No date', null, 2]]);
+  const [lot, undated] = [await lotId(id, 'L1'), await lotId(id, 'No date')];
+  const saw = (which, old_expiry_date, date) => change(which, date, 'Read wrong', admin, { old_expiry_date });
+  ok(await saw(lot, day(300), day(100)));
+  const r = await saw(lot, day(300), day(200));
+  refused(r, 409, new RegExp(`${words(day(100))}.*Nothing was changed`));
+  assert.equal(r.body.code, 'DATE_CHANGED');
+  ok(await saw(undated, null, day(90)));
+  assert.equal((await saw(undated, null, day(80))).body.code, 'DATE_CHANGED');
+  assert.deepEqual(await lots(id), { L1: [day(100), 5], [`EXP ${day(90)}`]: [day(90), 2] });
+  refused(await saw(lot, 'yesterday', day(200)), 400);
+  ok(await saw(lot, day(100), day(200)));
+  ok(await change(lot, day(150)));
 });
 
 test('changing a date takes an admin, a real date and a reason', async () => {

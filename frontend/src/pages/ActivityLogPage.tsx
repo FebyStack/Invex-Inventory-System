@@ -63,7 +63,7 @@ function details(raw: unknown, action: string): ReactNode {
     case 'CREATE_BATCH': return <>Created new batch {b('batch_no')} for {b('product_name', 'product')}.</>;
     case 'UPDATE_BATCH': return <>Updated batch details for {b('batch_no')}.</>;
     case 'DELETE_BATCH': return 'Removed product batch from the system.';
-    case 'CHANGE_LOT_DATE': return <>Changed the date of lot {b('batch_no')} of {b('product_name')} from {p.old_date ? fmtDay(String(p.old_date)) : 'no date'} to {fmtDay(String(p.new_date))}: {v('reason')}.</>;
+    case 'CHANGE_LOT_DATE': return <>Changed the date of {p.quantity ? <>{p.quantity} pieces of </> : null}lot {b('batch_no')} of {b('product_name')} from {p.old_date ? fmtDay(String(p.old_date)) : 'no date'} to {fmtDay(String(p.new_date))}: {v('reason')}.</>;
     case 'CREATE_USER': return <>Created new user account: {b('username')} with role {b('role', 'staff')}.</>;
     case 'UPDATE_USER': return <>Updated account details for {b('username')}.</>;
     case 'DELETE_USER': return 'Deactivated user account.';

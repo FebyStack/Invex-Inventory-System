@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { apiJson } from '@/lib/api';
+import { apiJson, ApiError } from '@/lib/api';
+import { labelsPdf, PER_PDF } from '@/lib/download';
 import { useLoad } from '@/lib/useLoad';
 import { useOnline } from '@/lib/online';
 import { syncNow } from '@/lib/offline/sync';
@@ -11,10 +12,10 @@ import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
 import StatusBadge from '../components/StatusBadge';
 import { fmtDate } from '@/lib/format';
 
-// Field names follow GET /api/batches.
+// Field names follow GET /api/batches. `expiry` is the date as it is stored ("2028-03-31").
 type Batch = {
   id: number; batch_no: string | null; product_name: string | null; sku: string | null; quantity: number | null;
-  manufacture_date?: string | null; created_at?: string | null; expiry_date: string | null; location_name: string | null;
+  manufacture_date?: string | null; created_at?: string | null; expiry_date: string | null; expiry?: string | null; location_name: string | null;
 };
 type Status = 'active' | 'expiring' | 'expired' | 'needs a date';
 const FILTERS = [['all', 'All'], ['active', 'Active'], ['expiring', 'Expiring'], ['expired', 'Expired'], ['needs a date', 'Needs a date']] as const;
@@ -113,28 +114,64 @@ export default function BatchesPage() {
           </>
         )}
       </section>
-      {changing && <DateDialog batch={changing} onClose={() => setChanging(null)} onSaved={() => { setChanging(null); reload(); void syncNow(); }} />}
+      {changing && <DateDialog batch={batches.find((b) => b.id === changing.id) ?? changing} onClose={() => setChanging(null)} reload={() => { reload(); void syncNow(); }} />}
     </>
   );
 }
 
-function DateDialog({ batch, onClose, onSaved }: { batch: Batch; onClose: () => void; onSaved: () => void }) {
+function DateDialog({ batch, onClose, reload }: { batch: Batch; onClose: () => void; reload: () => void }) {
   const online = useOnline();
   const [date, setDate] = useState('');
+  const [some, setSome] = useState<string | null>(null); // how many have this date, once somebody typed it
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [labels, setLabels] = useState<number[]>([]); // saved: these stickers on the boxes do not show the new date
+  const all = batch.quantity ?? 0;
+  const parts = !batch.expiry_date && all > 0; // a lot nobody has given a date yet can hold boxes with different dates
+  const quantity = some ?? String(all);
 
   async function save(e: FormEvent) {
     e.preventDefault();
     setSaving(true); setError('');
     try {
-      await apiJson(`/batches/${batch.id}/expiry`, { method: 'PUT', body: JSON.stringify({ expiry_date: date, reason }) });
+      const { data } = await apiJson<{ data: { old_labels?: number[] } }>(`/batches/${batch.id}/expiry`, { method: 'PUT',
+        body: JSON.stringify({ expiry_date: date, reason, old_expiry_date: batch.expiry, ...(parts && { quantity: Number(quantity) }) }) });
       toast('Date changed');
-      onSaved();
-    } catch (err: any) { setError(err.message); setSaving(false); }
+      reload();
+      if (data.old_labels?.length) setLabels(data.old_labels);
+      else onClose();
+    } catch (err: any) {
+      setError(err.message);
+      if (err instanceof ApiError && err.status === 409) reload(); // the lot is not what was on the screen
+    }
+    setSaving(false);
   }
 
+  async function print() {
+    setSaving(true); setError('');
+    try {
+      await labelsPdf(labels.slice(0, PER_PDF));
+      if (labels.length > PER_PDF) setLabels(labels.slice(PER_PDF)); else onClose();
+    } catch (err: any) { setError(err.message); }
+    setSaving(false);
+  }
+
+  if (labels.length) {
+    const one = labels.length === 1;
+    return (
+      <Modal title="Print the labels again" onClose={onClose} width={480}>
+        <div className="modal-body">
+          <ErrorText message={error} />
+          <p role="status">The date is changed. {one ? '1 label on a box of this lot was printed before and does not show it' : `${labels.length} labels on the boxes of this lot were printed before and do not show it`}. Print {one ? 'it' : 'them'} again and stick the new {one ? 'one over the old one' : 'ones over the old ones'}. Until then a scan of the old {one ? 'one' : 'ones'} works too.</p>
+        </div>
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Not now</button>
+          <button type="button" className="btn btn-primary" autoFocus disabled={!online || saving} onClick={print}>{saving ? 'Making the PDF…' : `Print ${Math.min(labels.length, PER_PDF)} ${one ? 'label' : 'labels'}`}</button>
+        </div>
+      </Modal>
+    );
+  }
   return (
     <Modal title="Change the date" onClose={onClose} width={480}>
       <form onSubmit={save}>
@@ -146,9 +183,16 @@ function DateDialog({ batch, onClose, onSaved }: { batch: Batch; onClose: () => 
             <input id="lot-date" type="date" className="form-control" required autoFocus min="2000-01-01" max="2099-12-31" value={date} onChange={(e) => setDate(e.target.value)} />
             {date && date < today() && <p className="field-hint warn" role="status">This date has passed. Stock out will only take these pieces as expired.</p>}
           </div>
+          {parts && (
+            <div className="form-group">
+              <label htmlFor="lot-some">How many have this date?</label>
+              <input id="lot-some" type="number" inputMode="numeric" className="form-control" required min={1} max={all} step={1} aria-describedby="lot-some-hint" value={quantity} onChange={(e) => setSome(e.target.value)} />
+              <p id="lot-some-hint" className="field-hint">{Number(quantity) > 0 && Number(quantity) < all ? `The other ${all - Number(quantity)} stay without a date.` : 'Boxes with another date: enter how many have this one. The rest stays without a date.'}</p>
+            </div>
+          )}
           <div className="form-group">
             <label htmlFor="lot-reason">Why does it change?</label>
-            <input id="lot-reason" type="text" className="form-control" required maxLength={500} placeholder="Day and month were swapped" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <input id="lot-reason" type="text" className="form-control" required maxLength={500} placeholder={batch.expiry_date ? 'Day and month were swapped' : 'Read on the box'} value={reason} onChange={(e) => setReason(e.target.value)} />
           </div>
           {!online && <p className="field-hint warn" role="status">Changing a date needs the internet.</p>}
         </div>

@@ -53,6 +53,10 @@ const labelled = async (client, productId, locationId, batchId) => (await client
   `SELECT COALESCE(sum(pieces_left), 0)::int AS pieces FROM invex.box_labels
     WHERE product_id = $1 AND location_id = $2 AND batch_id IS NOT DISTINCT FROM $3 AND status = 'in_stock'`, [productId, locationId, batchId])).rows[0].pieces;
 
+/** The boxes with a label that are in stock in a lot. */
+const inLot = async (client, batchId) => (await client.query(
+  `SELECT id, pieces_left FROM invex.box_labels WHERE batch_id = $1 AND status = 'in_stock' ORDER BY id`, [batchId])).rows;
+
 /** Takes pieces out of a box. False when it has not that many. */
 const take = async (client, id, quantity) => (await client.query(
   `UPDATE invex.box_labels SET pieces_left = pieces_left - $2, status = CASE WHEN status = 'in_stock' AND pieces_left = $2 THEN 'empty' ELSE status END
@@ -91,4 +95,4 @@ async function cancel(client, id) {
   return (await client.query(`${LABEL} ${FROM} WHERE b.id = $1`, [id])).rows[0];
 }
 
-module.exports = { readCode, create, list, find, forPrint, lock, receive, labelled, take, left, reported, putBack, sendBack, cancel };
+module.exports = { readCode, create, list, find, forPrint, lock, receive, labelled, inLot, take, left, reported, putBack, sendBack, cancel };

@@ -18,6 +18,7 @@ type Review = {
   decided_by_name: string | null; decided_at: string | null; decision_note: string | null; details: any;
   label_code: string | null;
 };
+type LeftOut = { item: number; code: string; message: string };
 type Action = 'approve' | 'apply' | 'checked' | 'refuse';
 
 const PAGE = 50;
@@ -52,21 +53,29 @@ function sentence(r: Review) {
     case 'no_barcode': return `${who} recorded ${pieces(r.quantity)} of this controlled product without scanning its barcode. Check the shelf.`;
     case 'label_used': return d.status === 'void' ? `${who} received a box with a label that was cancelled. Nothing was added. Print a new label for the box, then record it as stock in.`
       : `${who} received a box that Invex already had${d.received_at ? `, since ${fmtDate(d.received_at)}` : ''}${d.location_name ? ` at ${d.location_name}` : ''}. Nothing was added. Check that the box was counted once.`;
-    case 'held': return `A record of ${who} was not applied${d.sent_by_name ? `, sent by ${d.sent_by_name}` : ''}. ${d.message ?? ''}`;
+    case 'held': return `${d.partly ? `These items of a record of ${who} are not saved yet` : `A record of ${who} was not applied`}${d.sent_by_name ? `, sent by ${d.sent_by_name}` : ''}. ${d.partly ? 'The rest is saved.' : d.items?.some((i: any) => i.code) ? '' : d.message ?? ''}`;
     default: return `${who} made a record that needs a look.`;
   }
 }
+
+/** What an admin can do about an item that could not be saved. */
+const WHAT_NOW: Record<string, string> = {
+  PRODUCT_NOT_FOUND: 'This product was deleted. If the pieces were really moved, apply it: they are counted.',
+  EXPIRY_REQUIRED: 'The expiry date is missing. Read it on the box and enter it here.',
+};
 
 export default function ReviewsPage() {
   const [status, setStatus] = useState<string>('waiting');
   const [page, setPage] = useState(0);
   const [refusing, setRefusing] = useState<Review | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const [failed, setFailed] = useState<{ id: number; text: string } | null>(null);
+  const [failed, setFailed] = useState<{ id: number; text: string; left_out?: LeftOut[] } | null>(null);
+  const [dates, setDates] = useState<Record<string, string>>({}); // `review id-item`: expiry dates filled in
   const { data, error, reload } = useLoad(() => apiJson<{ total: number; data: Review[] }>(`/reviews?status=${status}&limit=${PAGE}&offset=${page * PAGE}`), [status, page]);
 
   async function decide(r: Review, action: Action, note?: string) {
-    const { result } = await apiJson<{ result?: { reviews: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, note }) });
+    const items = action !== 'apply' ? [] : (r.details?.items ?? []).map((_: unknown, item: number) => ({ item, expiry: dates[`${r.id}-${item}`] })).filter((i: { expiry?: string }) => i.expiry);
+    const { result } = await apiJson<{ result?: { reviews: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, note, ...(items.length && { items }) }) });
     toast(result?.reviews.length ? 'Applied, with something new to check' : DONE[action]);
     changed();
   }
@@ -74,7 +83,7 @@ export default function ReviewsPage() {
   async function press(r: Review, action: Action) {
     setBusy(r.id); setFailed(null);
     try { await decide(r, action); } catch (e: any) {
-      setFailed({ id: r.id, text: e.message });
+      setFailed({ id: r.id, text: e.message, left_out: e.data?.left_out });
       if (e.code === 'ALREADY_DECIDED') changed();
     }
     setBusy(null);
@@ -107,7 +116,20 @@ export default function ReviewsPage() {
               {r.note && <p>Note: {r.note}</p>}
               {r.kind === 'held' && r.details?.items?.length > 0 && (
                 <ul className="lots">
-                  {r.details.items.map((i: any, n: number) => <li key={n}><b>{i.quantity}</b> × {i.name ?? 'Unknown product'}{i.lot && `, lot ${i.lot}`}{i.label_code && `, label ${i.label_code}`}</li>)}
+                  {r.details.items.map((i: any, n: number) => {
+                    const { code, message } = (failed?.id === r.id && failed.left_out?.find((l) => l.item === n)) || i;
+                    const key = `${r.id}-${n}`;
+                    return (
+                      <li key={n}>
+                        <b>{i.quantity}</b> × {i.name ?? 'Unknown product'}{i.lot && `, lot ${i.lot}`}{i.label_code && `, label ${i.label_code}`}
+                        {code && <div className="sub" id={`why-${key}`}>{WHAT_NOW[code] ?? message}</div>}
+                        {code === 'EXPIRY_REQUIRED' && r.status === 'waiting' && can('reviews.decide') && (
+                          <label className="review-date">Expiry date <input type="date" className="form-control" aria-label={`Expiry date of ${i.name}`} aria-describedby={`why-${key}`}
+                            value={dates[key] ?? ''} onChange={(e) => setDates({ ...dates, [key]: e.target.value })} /></label>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               <p className="sub">{[r.location_name, r.device, r.sku, r.label_code && `Label ${r.label_code}`, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>

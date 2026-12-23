@@ -6,6 +6,7 @@ import { Restock, useLoadRestock } from '@/lib/restock';
 import { useLoad } from '@/lib/useLoad';
 import { roleLabel } from '@/lib/format';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import HomeScreenNotice from '@/components/HomeScreenNotice';
 import NoLocationDialog from '@/components/NoLocationDialog';
 import NotificationsBell from '@/components/NotificationsBell';
 import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
@@ -165,7 +166,7 @@ export default function AppLayout() {
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<Restock value={restock}><Outlet /></Restock></>}</main>
+      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<Restock value={restock}><HomeScreenNotice /><Outlet /></Restock></>}</main>
     </div>
     <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
     {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}

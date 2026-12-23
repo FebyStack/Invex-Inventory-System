@@ -53,6 +53,21 @@ async function start() {
     ws.on('unexpected-response', (req, res) => { req.destroy(); reject(new Error(`/ws answered ${res.statusCode}`)); });
     ws.on('error', reject);
   });
+  /**
+   * The answer to `request()`, sent while somebody else's change (`sql`) is made but not saved yet. It is saved as soon as
+   * the request waits for it, or after half a second when it does not.
+   */
+  const during = async (sql, params, request) => {
+    await db.query('BEGIN');
+    await db.query(sql, params);
+    const answer = request();
+    for (let i = 0; i < 25; i += 1) {
+      await new Promise((done) => { setTimeout(done, 20); });
+      if ((await db.query('SELECT 1 FROM pg_locks WHERE NOT granted AND transactionid = pg_current_xact_id()::xid')).rowCount) break;
+    }
+    await db.query('COMMIT');
+    return answer;
+  };
   const stop = async () => {
     sockets.forEach((ws) => ws.terminate());
     server.closeAllConnections();
@@ -60,7 +75,7 @@ async function start() {
     await db.end();
     await pool.end();
   };
-  return { db, ids, call, raw, page, openSocket, stop };
+  return { db, ids, call, raw, page, openSocket, during, stop };
 }
 
 const mountOf = ({ regexp }) => (regexp.fast_slash ? '' : regexp.source.replace('\\/?(?=\\/|$)', '').slice(1).replaceAll('\\/', '/'));

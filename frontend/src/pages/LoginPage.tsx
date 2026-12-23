@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { apiJson } from "@/lib/api";
+import { needsHomeScreen } from "@/lib/homeScreen";
 import { signedIn, useSync } from "@/lib/offline/sync";
 import { getUser } from "@/lib/session";
 import ParticleWave from "@/components/ParticleWave";
@@ -81,6 +82,7 @@ export default function LoginPage() {
         </p>
 
         {notice && <p role="status" className="login-notice">{notice}</p>}
+        {needsHomeScreen() && <p className="login-notice">Use Invex from the Home Screen: press Share, then "Add to Home Screen", and sign in there.</p>}
         <form onSubmit={submit}>
           <div className={`auth-field${identifier ? " has-value" : ""}`}>
             <input

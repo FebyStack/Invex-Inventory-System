@@ -31,6 +31,8 @@ export const notSaved = (result: { status: string; left_out?: LeftOut[] }, lines
 
 /** Deleted products that are in Products again. */
 export const backText = (names: string[]) => `${names.join(' and ')} ${names.length === 1 ? 'was deleted. It is' : 'were deleted. They are'} back in Products, because there are pieces of ${names.length === 1 ? 'it' : 'them'}. Barcodes have to be added again.`;
+/** What was done, and the deleted products that this brought back, if any. */
+export const doneText = (text: string, back?: string[]) => (back ? `${text.replace(/\.$/, '')}. ${backText(back)}` : text);
 
 /** What an admin saved later of a record: it stays when the record is undone. Empty when they could not save any of it. */
 export type SavedLater = { reference_no: string | null; items: { name: string; quantity: number }[] };

@@ -177,7 +177,8 @@ const lockIfDeleted = async (client, ids) => {
 /**
  * A product that has pieces at a site is not deleted: those of `lines` ([{ product_id, item? }]) that were, and have pieces at
  * `locationId` now, are in Products again. Returns their names. `leaving`: a Map of product id → pieces that are still to go
- * in this transaction. 409 when one cannot come back. Its barcodes were free since it was deleted, and are not given back.
+ * in this transaction, or null when they are on their way to another site: then what is left here does not matter. 409 when one
+ * cannot come back. Its barcodes were free since it was deleted, and are not given back.
  */
 const bringBack = async (client, lines, locationId, userId, leaving = new Map()) => {
   const { rows } = await client.query(
@@ -187,7 +188,7 @@ const bringBack = async (client, lines, locationId, userId, leaving = new Map())
        JOIN invex.product_stock s ON s.product_id = p.id AND s.location_id = $2
        JOIN invex.categories c ON c.id = p.category_id
       WHERE p.id = ANY($1::int[]) AND p.is_deleted ORDER BY p.id FOR UPDATE OF p`, [lines.map((line) => line.product_id), locationId]);
-  const back = rows.filter((p) => p.quantity > (leaving.get(p.id) ?? 0));
+  const back = rows.filter((p) => !leaving || p.quantity > (leaving.get(p.id) ?? 0));
   for (const p of back) {
     const no = (code, message) => new HttpError(409, message, { code, product_id: p.id, item: lines.find((line) => line.product_id === p.id).item });
     if (await findSame(client, p)) {

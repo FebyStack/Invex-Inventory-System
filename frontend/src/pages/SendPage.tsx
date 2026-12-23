@@ -1,4 +1,4 @@
-import { useEffect, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { fmtDay, fmtRecent, fullName } from '@/lib/format';
 import { fieldError } from '@/lib/formErrors';
@@ -58,6 +58,8 @@ function SendForm({ stock }: { stock: Snapshot }) {
   const asked = wanted ? sent && answers?.id === wanted ? answers : requests.find((r) => r.id === wanted) : undefined;
   const to = asked?.to.id ?? chosen ?? (others.length === 1 ? others[0].id : null);
   const site = others.find((s) => s.id === to)?.name ?? 'another site';
+  const [sentTo, setSentTo] = useState(site); // still known when the list was saved and the form is empty
+  if (to && sentTo !== site) setSentTo(site);
   useEffect(() => { if (param) void syncNow(); }, [param]); // the page this came from can know more than the device
 
   const choose = (r: OpenTransfer) => change((f) => ({ ...f, request: r.id, to: r.to.id }));
@@ -148,7 +150,7 @@ function SendForm({ stock }: { stock: Snapshot }) {
         why={question && isPast(question.box) && <ExpiredDialog box={question.box} advice={`Do not send it. ${EXPIRED}`} onClose={list.answered} />} />
       {saved && (
         <SavedSheet saved={saved.result} lines={saved.lines}
-          note={`${site === 'another site' ? 'The other site' : site} counts it when it arrives.${can('transfers.manage') ? ' Until then you can cancel it in Transfers.' : ' Until then an admin can cancel it.'}`}
+          note={`${sentTo} counts it when it arrives.${can('transfers.manage') ? ' Until then you can cancel it in Transfers.' : ' Until then an admin can cancel it.'}`}
           onAnother={() => { list.closeSaved(); if (param) navigate('/scan/send', { replace: true }); document.querySelector('.scanner')?.scrollIntoView({ block: 'center' }); }}
           onClose={() => navigate('/stock')} />
       )}

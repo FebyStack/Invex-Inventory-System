@@ -2,6 +2,7 @@ const reportModel = require('../models/reportModel');
 const countModel = require('../models/countModel');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { empty, wholeNumber } = require('../src/utils/input');
+const { everySite } = require('../src/utils/capabilities');
 
 // GET /api/reports/dashboard?days=30&location_id=
 // Aggregates everything the dashboard needs in a single round-trip:
@@ -14,6 +15,7 @@ const getDashboardData = async (req, res, next) => {
     if (!scope) return;
     const { locationId } = scope;
     const hide = (await countModel.hidden(req.user)).size > 0;
+    const blind = everySite(req.user);
 
     const [
       totalProductsRow,
@@ -30,9 +32,9 @@ const getDashboardData = async (req, res, next) => {
       reportModel.getTotalInventoryValue(locationId, hide),
       reportModel.getActiveLocationsCount(locationId),
       reportModel.getOrdersWeekComparison(locationId),
-      reportModel.getRecentActivity(locationId, 8, hide),
+      reportModel.getRecentActivity(locationId, 8, hide, blind),
       reportModel.getStockByCategory(locationId, hide),
-      reportModel.getStockMovementSeries(locationId, days, hide),
+      reportModel.getStockMovementSeries(locationId, days, hide, blind),
     ]);
 
     const stockMovementSeries = seriesRows.map((r) => ({

@@ -334,7 +334,7 @@ add('Reviews', '/reviews/refuse-held', 'post', 'Refuse all held records of one p
 });
 add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
   needs: 'reviews.decide',
-  description: 'write_off: approve or refuse. count_difference: approve (corrects the stock by the difference; 409 NOT_ENOUGH when fewer are left) or refuse (changes nothing). held: apply or refuse (with a note). separate_delivery: accept or refuse (undoes the stock in). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved. result.back names deleted products that are back in Products, because there are pieces of them now; an item stays held with PRODUCT_NAME_TAKEN when another product has the name now, and with CATEGORY_DELETED when its category was deleted too.',
+  description: 'write_off: approve or refuse. count_difference: approve (corrects the stock by the difference; 409 NOT_ENOUGH when fewer are left) or refuse (changes nothing). held: apply or refuse (with a note). separate_delivery: accept or refuse (undoes the stock in). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. 409 ALREADY_DECIDED when somebody else was first: the message says who, and what they decided. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved. result.back names deleted products that are back in Products, because there are pieces of them now, here or on their way; an item stays held with PRODUCT_NAME_TAKEN when another product has the name now, and with CATEGORY_DELETED when its category was deleted too.',
   requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'accept', 'checked'), note: { ...text, maxLength: 500 }, items: { type: 'array', maxItems: 100, items: object({ item: count, expiry: date }, ['item', 'expiry']), description: 'apply: expiry dates that were missing. item is the place in details.items, from 0.' }, pack_size: { ...packSize, nullable: false, description: 'Only for the kind pack_size: how many are inside this barcode.' }, override_reason: { ...text, maxLength: 500, description: 'apply: needed for a transfer that the same person, or nobody known, sent and counted.' }, who }, ['action'])),
   failures: [400, 404, 409],
 });
@@ -344,12 +344,13 @@ const reason = { ...text, maxLength: 500 };
 const requestKey = { name: 'Idempotency-Key', in: 'header', schema: { ...text, minLength: 16, maxLength: 64 }, description: 'New for every request. A shared device needs it: the PIN is given for this key.' };
 add('Transfers', '/transfers', 'get', 'List transfers between sites, newest first', {
   needs: 'records.view',
-  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null for people of the receiving site until they counted. actions: what this person may do now.',
+  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null until the transfer was counted, except for staff of the sending site. actions: what this person may do now.',
   parameters: [location, query('status', { ...text, example: 'requested,in_transit', description: `One or more, with commas: ${transferStatus.join(', ')}.` }), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
   failures: [400],
 });
 add('Transfers', '/transfers/count', 'get', 'Count the transfers that wait for this person', { needs: 'records.view', parameters: [location] });
 add('Transfers', '/transfers/{id}', 'get', 'Get a transfer with what happened to it', { needs: 'records.view', failures: [400, 404] });
+add('Transfers', '/transfers/{id}/sent', 'get', 'Get a transfer with the number sent, before the count', { needs: 'sites.all', failures: [400, 404] });
 add('Transfers', '/transfers/request', 'post', 'Ask another site for stock', {
   needs: 'transfers.move', status: 201, failures: [400, 409], parameters: [requestKey],
   description: 'to_location_id: the own site, so only an admin has to say it. Somebody else sends it (OWN_REQUEST).',
@@ -357,9 +358,9 @@ add('Transfers', '/transfers/request', 'post', 'Ask another site for stock', {
 });
 const BACK = 'back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back.';
 for (const [step, needs, summary, description, properties = { reason }, required = []] of [
-  ['decline', 'transfers.move', 'Decline a request', 'Somebody at the site that was asked.'],
-  ['withdraw', 'transfers.move', 'Take a request back', 'Who asked, or an admin: else 403 NOT_YOURS.'],
-  ['cancel', 'transfers.manage', 'Cancel a transfer on its way', 'The pieces are back in stock only after confirm-back.', { reason }, ['reason']],
+  ['decline', 'transfers.move', 'Decline a request', 'Somebody at the site that was asked. The site that asked gets a notification with the reason.'],
+  ['withdraw', 'transfers.move', 'Take a request back', 'Who asked, or an admin: else 403 NOT_YOURS. When an admin does it, the site that asked gets a notification.'],
+  ['cancel', 'transfers.manage', 'Cancel a transfer on its way', 'The pieces are back in stock only after confirm-back. The receiving site gets a notification.', { reason }, ['reason']],
   ['confirm-back', 'transfers.move', 'Say that the stock of a cancelled transfer is back', `Somebody at the sending site. ${BACK}`, {}],
   ['resolve', 'transfers.manage', 'Say what became of missing pieces', 'Some products or all; the last one closes the transfer. found: at the receiving site. returned: at the sending site. ' + BACK,
     { items: list(object({ product_id: id, outcome: choice('found', 'returned', 'lost') }, ['product_id', 'outcome'])) }, ['items']],
@@ -398,7 +399,10 @@ add('Accounts', '/users/{id}/sessions', 'get', 'List the devices an account is s
 add('Accounts', '/users/{id}/sessions', 'delete', 'Sign an account out everywhere', { ...accounts, failures: [404] });
 add('Accounts', '/users/{id}/sessions/{sessionId}', 'delete', 'Sign an account out on one device', { ...accounts, failures: [404] });
 
-add('Reports', '/reports/dashboard', 'get', 'Get dashboard data', { parameters: [location, days] });
+add('Reports', '/reports/dashboard', 'get', 'Get dashboard data', {
+  description: 'For who works at every site, a transfer that nobody counted yet has no quantity_change in recentActivity but its status, in uncounted, and charts.stockMovementSeries leaves it out until the count.',
+  parameters: [location, days],
+});
 add('Reports', '/reports/low-stock', 'get', 'List low-stock products', { parameters: [location] });
 add('Reports', '/reports/expiring', 'get', 'Get the expiring batches report', { needs: 'analytics.view', parameters: [location, days] });
 add('Reports', '/reports/stock-summary', 'get', 'Get the stock summary', { needs: 'analytics.view' });

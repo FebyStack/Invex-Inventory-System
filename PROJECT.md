@@ -554,8 +554,10 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   sent before its count: whatever new code reads those tables has to hide it (`transferBlind.test.js` walks every route).
   One person cannot send and receive, or send what they asked for; unknown counts as the same person; an admin passes with a
   reason; the database refuses it too. Missing pieces wait for an admin (found, returned, lost). Cancel ends when the sending site
-  says the stock is back; `reverse` takes a received one back. After 24 hours both sites are reminded, once a day
-  (`transferReminder.js`). A labelled box travels whole and works nowhere meanwhile. The one-step transfer is gone
+  says the stock is back; `reverse` takes a received one back. After 24 hours both sites are reminded, once a day; the site that
+  waits is told when a request is declined, or an admin stops it (`transferReminder.js`). Admins see the number sent before the
+  count only where they look it up (a button, `GET /transfers/:id/sent`; Records, movement log, product history, audit log, Ask), not
+  on the dashboard. A labelled box travels whole and works nowhere meanwhile. The one-step transfer is gone
   (`POST /api/transfers`, `sp_transfer_stock`, adjustments of type TRANSFER); its rows stay readable. 025 is **not applied on
   Supabase** and goes live together with the code: older code calls the procedure it drops. When 024 runs again later, 025 has to
   run again after it.

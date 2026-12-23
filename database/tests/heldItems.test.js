@@ -243,6 +243,7 @@ test('stock that came in late brings its deleted product back, and that is said 
   assert.equal(done.status, 200, done.text);
   assert.deepEqual([done.body.result.back, done.body.data.details.back, done.body.data.comes_back], [[await name(gone)], [await name(gone)], null]);
   assert.deepEqual([await isGone(gone), await stock(gone)], [false, 4]);
+  assert.match((await decide(held.id, 'refuse')).body.message, / already applied this record\.$/);
   assert.equal((await t.call(staff, 'GET', `/products/${gone}`)).status, 200);
   const logged = await one(`SELECT user_id, entity_id, details::jsonb ->> 'name' AS name FROM invex.activity_logs WHERE action = 'RESTORE_PRODUCT' ORDER BY id DESC LIMIT 1`);
   assert.deepEqual(logged, { user_id: ids.admin, entity_id: gone, name: await name(gone) });

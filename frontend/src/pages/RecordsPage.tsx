@@ -139,6 +139,7 @@ function UndoDialog({ record, onClose, onDone }: { record: RecordRow; onClose: (
       setAsking(false); setError(e.message);
     }
   }
+  const stays = staysText(record.saved_later);
   if (asking) return <WhoAreYou people={snapshot?.people ?? []} onPin={undo} onClose={() => setAsking(false)} />;
   return (
     <Modal title={`Undo this ${KIND[record.kind][0].toLowerCase()}?`} onClose={onClose} width={440}>
@@ -146,7 +147,7 @@ function UndoDialog({ record, onClose, onDone }: { record: RecordRow; onClose: (
         <ErrorText message={error} />
         <Items record={record} />
         <p style={{ margin: '12px 0' }}>The pieces go back to where they were. The record stays in this list as undone.</p>
-        {record.saved_later.length > 0 && <p style={{ margin: '12px 0' }}>{staysText(record.saved_later)}</p>}
+        {stays && <p style={{ margin: '12px 0' }}>{stays}</p>}
         {record.not_saved.length > 0 && <p style={{ margin: '12px 0' }}>What was not saved of it is not looked at any more: {record.not_saved.map(itemText).join('; ')}.</p>}
         {!own && (
           <div className="form-group">

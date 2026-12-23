@@ -7,7 +7,8 @@ const labelModel = require('../../models/labelModel');
 const productModel = require('../../models/productModel');
 const transferService = require('../transferService');
 const { movePieces, pieces, shown } = require('./stock');
-const { readLines, pickPieces } = require('./stockOut');
+const { id } = require('./fields');
+const { lines, readLines, pickPieces } = require('./stockOut');
 
 function validate(data) {
   const request_id = toId(data?.request_id);
@@ -91,4 +92,6 @@ async function apply(client, { user, who, record, mode, now }) {
   };
 }
 
-module.exports = { capability: 'transfers.move', validate, apply };
+const fields = { to_location_id: id, request_id: id, items: lines };
+
+module.exports = { capability: 'transfers.move', fields, validate, apply };

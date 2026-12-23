@@ -34,7 +34,7 @@ after(() => k?.t.stop());
 test('a row per product and lot, the newest transfer first, with who and when in Manila', async () => {
   const rows = await csv('a');
   assert.deepEqual(Object.keys(rows[0]), ['Transfer', 'Status', 'From', 'To', 'Product', 'Code', 'Lot', 'Expiry', 'Requested', 'Sent', 'Received', 'Missing', 'Outcome',
-    'Note', 'Requested by', 'Requested on', 'Sent by', 'Sent on', 'Received by', 'Received on', 'Takes back']);
+    'Note', 'Requested by', 'Requested on', 'Sent by', 'Sending handed over by', 'Sent on', 'Received by', 'Receipt handed over by', 'Received on', 'Takes back']);
   assert.deepEqual(rows.map((r) => r.Transfer), [asked, away, done, done].map(String));
   // What was asked for is on the first row of a product only, so that a column can be added up.
   assert.deepEqual(numbers(of(rows, done)), [['MOVE001', 'L1', '12', '6', '6', '0', 'Lost'], ['MOVE001', "'=L2", '', '4', '3', '1', 'Lost']]);

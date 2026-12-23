@@ -156,7 +156,8 @@ test('a number that something else has already: refused live, held under a new n
     assert.equal(waiting.length, more);
     const review = waiting.at(-1);
     assert.notEqual(review.submission_id, rec.id);
-    assert.deepEqual([review.kind, review.user_id, review.details.record.data], ['held', token === admin ? ids.admin : staffId, other.data]);
+    assert.deepEqual([review.kind, review.user_id, review.details.record.data],
+      ['held', token === admin ? ids.admin : staffId, other.kind === 'stock_in' ? { items: other.data.items } : other.data]); // a delivery has no reason
   }
   assert.equal(await stock(id), 8);
   // It is a record like any other: an admin can apply it.
@@ -259,7 +260,7 @@ test('an error nobody expected holds a later record and never saves half of it; 
   const records = require('../../backend/services/records');
   const logged = ctx.mock.method(console, 'error', () => {});
   const id = await product([['L1', day(30), 9]]);
-  records.register('broken', { capability: 'stock.move', validate: (data) => data, apply: async (client) => {
+  records.register('broken', { capability: 'stock.move', fields: { note: (value) => value }, validate: (data) => data, apply: async (client) => {
     await client.query('UPDATE invex.product_stock SET quantity = 0 WHERE product_id = $1', [id]);
     throw new Error('SECRET contents');
   } });
@@ -386,7 +387,13 @@ test('contents that make no sense: refused live, held whole when made earlier', 
     const rec = record('stock_out', data, later);
     const held = await save(rec);
     assert.deepEqual([held.status, held.code], ['held', 'INVALID_RECORD']);
-    assert.deepEqual((await reviewsOf(rec.id))[0].details.record, JSON.parse(JSON.stringify(rec)));
+    const { data: sent, ...envelope } = JSON.parse(JSON.stringify(rec));
+    const { data: held_, ...around } = (await reviewsOf(rec.id))[0].details.record;
+    assert.deepEqual(around, envelope);
+    // Of the data what has the right type; what is too long stays too long.
+    for (const [key, value] of Object.entries(held_ ?? {})) if (key !== 'items') assert.ok(value === null || value === sent[key], key);
+    for (const [i, kept] of (held_?.items ?? []).entries()) assert.deepEqual(kept, Object.fromEntries(Object.entries(kept).map(([key]) => [key, sent.items[i][key]])));
+    if (Array.isArray(sent?.items)) assert.equal(held_.items.length, sent.items.length);
   }
   assert.equal(await stock(id), 500);
   const at = await save(used([item(), item({ quantity: 0 })]));

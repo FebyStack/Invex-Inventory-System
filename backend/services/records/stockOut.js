@@ -3,6 +3,7 @@ const { toId } = require('../../src/utils/ids');
 const labelModel = require('../../models/labelModel');
 const { manilaToday } = require('../askTime');
 const { invalid, readText, readItems, openStock, openLabels, labelError, onItsWay, readCodes, pieces, lotsNamed, saveOrder, showDate, shown } = require('./stock');
+const { text, id, itemList } = require('./fields');
 
 // Used and other leave the stock at once. Damaged and expired stay in it until an admin approves the write-off.
 const MOVES = ['used', 'other'];
@@ -175,4 +176,7 @@ async function apply(client, { user, record, mode, now, approver }) {
   };
 }
 
-module.exports = { capability: 'stock.move', validate, apply, readLines, take, leaveOutReported, pickPieces };
+const lines = itemList({ batch_id: id });
+const fields = { reason: text(30), note: text(500), items: lines };
+
+module.exports = { capability: 'stock.move', fields, lines, validate, apply, readLines, take, leaveOutReported, pickPieces };

@@ -8,7 +8,7 @@ import type { Pin } from '@/lib/pin';
 import { receiveTrouble } from '@/lib/scan';
 import { getUser, isShared } from '@/lib/session';
 import { wakeSound } from '@/lib/sound';
-import { incomingOf, isSender, notCounted, receiveData, type Incoming } from '@/lib/transfers';
+import { incomingOf, isSender, isUnknown, notCounted, receiveData, type Incoming } from '@/lib/transfers';
 import { ErrorText, Modal } from '@/components/Modal';
 import ListSheet from '@/components/scan/ListSheet';
 import Scanner from '@/components/scan/Scanner';
@@ -122,7 +122,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
     if (!isSender(t, person.id) || reason.trim()) return true;
     list.setAsking(false);
     setSharedNeeds(true);
-    list.setError(`${t.sent_by_id === null ? 'Invex does not know who sent this' : `${person.full_name} sent this`}. ${t.sent_by_id === null ? 'An' : 'Somebody else has to receive it, or an'} admin gives the reason below.`);
+    list.setError(`${isUnknown(t) ? 'Invex does not know who sent this' : `${person.full_name} had a part in sending this`}. ${isUnknown(t) ? 'An' : 'Somebody else has to receive it, or an'} admin gives the reason below.`);
     return false;
   }
 
@@ -146,7 +146,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
           <div className="form-group">
             <label htmlFor="receive-reason">Reason</label>
             <textarea id="receive-reason" className="form-control" rows={2} maxLength={500} required aria-describedby="receive-reason-hint" value={reason} onChange={(e) => setReason(e.target.value)} />
-            <p className="field-hint" id="receive-reason-hint">{t.sent_by_id === null ? 'Invex does not know who sent it. Say why you receive it.' : isShared() ? 'Only an admin can send and receive. Say why one person does both.' : 'You sent it yourself. Say why you also receive it.'} The reason stays with the transfer. Do not enter patient details.</p>
+            <p className="field-hint" id="receive-reason-hint">{isUnknown(t) ? 'Invex does not know who sent it. Say why you receive it.' : isShared() ? 'Only an admin can send and receive. Say why one person does both.' : 'You had a part in sending it. Say why you also receive it.'} The reason stays with the transfer. Do not enter patient details.</p>
           </div>
         )}
         <ItemList rows={rows} now={sheet.now} products={stock.products} onChange={list.setRow} onRemove={list.remove}

@@ -108,9 +108,10 @@ const TOOLS = [
     stock: ['on_hand', 'expired', 'avg_daily_usage', 'days_left', 'runs_out_on', 'suggested_reorder'],
     link: () => '/forecast',
     // One product: its every location. Otherwise only what runs out within the horizon (a reorder is suggested).
-    run: async ({ args, product, locationId }) => {
+    // What somebody still has to count (`closed`) is never in it: being there would say how much there is, about.
+    run: async ({ args, product, locationId, closed }) => {
       const rows = await forecastModel.list(locationId, args.horizon);
-      return product ? rows.filter((r) => r.product_id === product.id) : rows.filter((r) => r.suggested_reorder > 0);
+      return product ? rows.filter((r) => r.product_id === product.id) : rows.filter((r) => r.suggested_reorder > 0 && !closed?.has(r.product_id));
     },
   }),
   tool({

@@ -25,6 +25,7 @@ const { confirm } = require('./pinService');
 const { undoIn } = require('./recordService');
 const countService = require('./countService');
 const records = require('./records');
+const { kept } = require('./records/fields');
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -152,7 +153,7 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
   const mode = held ? 'held' : live ? 'live' : 'later';
   const { record, done, back, left_out } = await leaveOut(client, raw, live, async (some) => {
     const { handler, record: checked } = await check(client, who, some);
-    const saved = await handler.apply(client, { user, who, record: { ...checked, id: key, made_at }, mode, now, approver, override_reason });
+    const saved = await handler.apply(client, { user, who, record: { ...checked, id: key, made_at }, mode, now, approver, override_reason, sent_by });
     const back = saved.back ?? (held ? await productModel.bringBack(client, checked.data.items, checked.location_id, who.id, writtenOff(saved.reviews)) : []);
     return { record: checked, done: saved, back };
   });
@@ -173,7 +174,7 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
   }
   if (left_out.length) {
     const rest = { ...raw, data: { ...raw.data, items: left_out.map(({ item }) => raw.data.items[item]) } };
-    await hold(client, { user, sent: rest, raw: rest, key, made_at, unconfirmed: unconfirmed ?? picked },
+    await hold(client, { user, raw: rest, key, made_at, unconfirmed: unconfirmed ?? picked },
       { ...left_out[0], sent_by, order_id: order?.id, transfer_id: transfer?.id, rest_of: rest_of ?? order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
     waiting.add('held');
   }
@@ -199,7 +200,7 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
 const word = (value) => (typeof value === 'string' && /^[a-z_]{1,30}$/.test(value) ? value : null);
 
 /** Keeps a record that is not saved, or the items of it that are not (`partly`; `order_id` or `transfer_id`: what was saved, `rest_of`: the order that was saved first), for an admin to look at. */
-async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, transfer_id, rest_of, partly, left_out = [] }) {
+async function hold(client, { user, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, transfer_id, rest_of, partly, left_out = [] }) {
   const list = Array.isArray(raw.data?.items) ? raw.data.items.slice(0, 100) : [];
   const { rows } = await client.query('SELECT id, invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = ANY($1::int[])',
     [list.map((item) => toId(item?.product_id)).filter(Boolean)]);
@@ -224,7 +225,7 @@ async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed 
       transfer_id: toId(about.transfer_id ?? about.request_id), send_id: typeof about.send_id === 'string' ? about.send_id : null, location_id }), reason: code.toLowerCase(),
     user_id: user.id, device_id: user.device?.id, made_at,
     details: {
-      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }), ...(rest_of && { rest_of }), ...unconfirmed,
+      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: kept(raw, records.find(raw.kind)?.fields), ...(partly && { partly }), ...(rest_of && { rest_of }), ...unconfirmed,
       ...(clock && { clock: { reason: clock.reason, ...clock.details } }), ...(sent_by && { sent_by: sent_by.id, sent_by_name: sent_by.full_name || sent_by.username || sent_by.device?.name }),
     },
   });
@@ -305,7 +306,7 @@ function read(value, user, device_time, now) {
   const valid = isId(raw.id);
   const contents = JSON.stringify([raw.kind, raw.location_id, raw.made_at, raw.data]);
   return {
-    user, who, sent, raw, valid, now, contents: [value?.kind, value?.location_id, value?.made_at, value?.data], id: typeof raw.id === 'string' ? raw.id : null,
+    user, who, raw, valid, now, contents: [value?.kind, value?.location_id, value?.made_at, value?.data], id: typeof raw.id === 'string' ? raw.id : null,
     // Without a usable id the contents are the key, so sending it again still adds nothing.
     key: valid ? raw.id : sha256(`${user.device ? `device ${user.device.id}` : user.id}\n${JSON.stringify(sent)}`),
     hash: sha256(contents), live: raw.live === true,
@@ -496,7 +497,7 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
         user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, override_reason, now: review.created_at, made_at: review.made_at,
         picked: 'picked' in review.details && { picked: review.details.picked, picked_name: review.details.picked_name },
         rest_of: review.details.rest_of,
-        sent_by: review.details.sent_by && { id: review.details.sent_by, full_name: review.details.sent_by_name },
+        sent_by: 'sent_by_name' in review.details && { id: review.details.sent_by ?? null, full_name: review.details.sent_by_name },
       });
       applied.sent_by = review.details.sent_by_name;
       applied.maker = { user_id: review.user_id, device_id: review.device_id };

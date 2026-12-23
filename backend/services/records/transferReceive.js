@@ -6,6 +6,7 @@ const { can } = require('../../src/utils/capabilities');
 const transferModel = require('../../models/transferModel');
 const labelModel = require('../../models/labelModel');
 const transferService = require('../transferService');
+const { id, text, itemList } = require('./fields');
 const { readText, readItems, openStock, openLabels, readCodes, shown } = require('./stock');
 
 function validate(data) {
@@ -15,15 +16,21 @@ function validate(data) {
   return { transfer_id, send_id: transfer_id ? null : send_id, items: readItems(data, undefined, { none: true }), override_reason: readText(data.override_reason, 500, 'The reason') };
 }
 
-/** Who allows that one person sends and receives, or that nobody knows for sure: { override_by, override_reason }, or an error. Nothing when it is somebody else. */
-function requireTwoPeople(t, { user, who, record, mode, override_reason }) {
-  const unknown = user.id === null || t.sent_by === null;
-  if (!unknown && t.sent_by !== user.id) return {};
+/**
+ * Who allows that one person has a part in sending and in receiving, or that nobody knows for sure: { override_by, override_reason }, or
+ * an error. Nothing when all are different people. A part: made the record, handed it over (`sent_by`) or applied it as an admin.
+ */
+function requireTwoPeople(t, { user, who, record, mode, override_reason, sent_by }) {
+  const senders = [t.sent_by, ...t.also_sent];
+  const receivers = [user.id, ...(mode === 'held' ? [who.id] : []), ...(sent_by ? [sent_by.id] : [])];
+  const unknown = [...senders, ...receivers].includes(null);
+  if (!unknown && !receivers.some((id) => senders.includes(id))) return {};
   // On a held record the reason of the admin who decides counts, never the one that came with it.
   const reason = mode === 'held' ? override_reason : record.data.override_reason;
   if (reason && who.id !== null && can(who.role, 'transfers.manage')) return { override_by: who.id, override_reason: reason };
   throw new HttpError(403, unknown ? 'Invex does not know who sent or who received this, so it can be one person. An admin has to allow it and say why.'
-    : 'The person who sent a transfer cannot receive it too. Ask a colleague, or an admin.', { code: 'SAME_PERSON' });
+    : t.sent_by === user.id ? 'The person who sent a transfer cannot receive it too. Ask a colleague, or an admin.'
+      : 'Somebody who had a part in sending this also has a part in receiving it. An admin has to allow it and say why.', { code: 'SAME_PERSON' });
 }
 
 /**
@@ -47,14 +54,14 @@ function countIn(rows, lines) {
   return left.reduce((extra, { quantity }) => extra + fill(rows, quantity), 0);
 }
 
-async function apply(client, { user, who, record, mode, override_reason }) {
+async function apply(client, { user, who, record, mode, override_reason, sent_by }) {
   const { transfer_id, send_id, items } = record.data;
   const live = mode === 'live';
   const t = await transferModel.lock(client, transfer_id, send_id);
   if (!t || t.to_location_id !== record.location_id) throw transferService.notFound();
   // An admin can still take the count of a transfer that was cancelled while it was made.
   if (t.status !== 'in_transit' && !(mode === 'held' && t.status === 'cancelling')) throw transferService.wrongState(t);
-  const override = requireTwoPeople(t, { user, who, record, mode, override_reason });
+  const override = requireTwoPeople(t, { user, who, record, mode, override_reason, sent_by });
 
   const sent = await transferModel.sentItems(client, t.id);
   // A product may have been deleted since it was sent: its pieces are here all the same.
@@ -92,4 +99,6 @@ async function apply(client, { user, who, record, mode, override_reason }) {
   return { transfer: { id: t.id }, log: 'RECEIVE_TRANSFER', reviews, back, result: { id: t.id, status, items: results } };
 }
 
-module.exports = { capability: 'transfers.move', validate, apply };
+const fields = { transfer_id: id, send_id: text(64), items: itemList(), override_reason: text(500) };
+
+module.exports = { capability: 'transfers.move', fields, validate, apply };

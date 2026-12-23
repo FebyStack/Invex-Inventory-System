@@ -3,6 +3,7 @@ const { toId } = require('../../src/utils/ids');
 const { MAX_INT } = require('../../src/utils/input');
 const countModel = require('../../models/countModel');
 const countService = require('../countService');
+const { number, flag, itemList } = require('./fields');
 const { invalid, readItems, openStock, openLabels, readCodes } = require('./stock');
 
 /** Each product once, with how many there are: 0 is a number too. */
@@ -52,4 +53,6 @@ async function apply(client, { user, record, mode, approver }) {
   return { order: null, log: 'COUNT', reviews, result: { id: record.id, items: results, undo: undos.length === 1 ? undos[0] : null } };
 }
 
-module.exports = { capability: 'stock.count', validate, apply };
+const fields = { items: itemList({ counted: number, as_used: flag }) };
+
+module.exports = { capability: 'stock.count', fields, validate, apply };

@@ -123,9 +123,10 @@ const known = (row, param) => `NOT (${param}::boolean AND EXISTS (SELECT 1 FROM 
 
 // ---------------------------------------------------------------- counts
 
-/** In SQL: an admin approved this row of `counts` once, whoever has its correction in their name now. */
-const decided = (count) => `EXISTS (SELECT 1 FROM invex.stock_reviews v WHERE v.submission_id = ${count}.submission_id AND v.kind = 'count_difference'
-  AND v.status = 'approved' AND v.details ->> 'count_id' = ${count}.id::text)`;
+/** In SQL: an admin approved this row of `counts` once, or applied it when it was held, whoever has its correction in their name now. */
+const decided = (count) => `EXISTS (SELECT 1 FROM invex.stock_reviews v WHERE v.submission_id = ${count}.submission_id AND v.status = 'approved'
+  AND ((v.kind = 'count_difference' AND v.details ->> 'count_id' = ${count}.id::text)
+    OR (v.kind = 'held' AND v.details -> 'items' @> jsonb_build_array(jsonb_build_object('product_id', ${count}.product_id)))))`;
 
 /** Which of these counts an admin approved once: a Set of ids. */
 const decidedOf = async (ids) => new Set((await query(`SELECT c.id FROM invex.counts c WHERE c.id = ANY($1::int[]) AND ${decided('c')}`, [ids])).rows.map((c) => c.id));

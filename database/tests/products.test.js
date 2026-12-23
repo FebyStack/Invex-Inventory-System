@@ -377,7 +377,9 @@ test('where only a name is shown, two strengths can be told apart', async () => 
 
 test('an exported name never runs as a formula in a spreadsheet, and numbers stay numbers', async () => {
   const { toCSV } = require('../../backend/src/utils/csvHelper');
-  for (const name of ['=1+1', '+1', '-1+2', '@SUM(A1)', '\t=1']) assert.equal(toCSV([{ name }]).split('\r\n')[1], `"'${name}"`);
+  for (const name of ['=1+1', '+1', '-1+2', '@SUM(A1)', '\t=1', '＝1+1', '＋1', '－1+2', '＠SUM(A1)', '\n=1', '\r=1', '\t＝1']) {
+    assert.equal(toCSV([{ name }]), `name\r\n"'${name}"`);
+  }
   assert.equal(toCSV([{ name: '=1+\n1' }]), `name\r\n"'=1+\n1"`);
   assert.equal(toCSV([{ name: 'Gauze', change: -5 }]).split('\r\n')[1], 'Gauze,-5');
   await t.db.query("UPDATE invex.products SET name = '=HYPERLINK(1)' WHERE id = $1", [t.ids.widget]);
@@ -501,6 +503,8 @@ test('a row holds at most as many pieces as a record', async () => {
 
 test('what an export puts in front of a text is taken off again', async () => {
   const { toCSV } = require('../../backend/src/utils/csvHelper');
+  const wide = await upload(toCSV([{ name: '＝Wide', strength: '－5', unit_price: 1 }]));
+  assert.deepEqual(wide.data.map((r) => [r.name, r.strength]), [['＝Wide', '－5']]);
   const made = await commit([{ name: '=Alpha', strength: '-5', unit_price: 1 }]);
   assert.equal(made.status, 201, made.text);
   const { data } = await upload(toCSV([{ name: '=Alpha', strength: '-5', unit_price: 1 }, { name: "'Quoted'", strength: '', unit_price: 1 }]));

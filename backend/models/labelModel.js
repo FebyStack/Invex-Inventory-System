@@ -69,10 +69,14 @@ const reported = async (client, ids) => new Map((await client.query(
   `SELECT label_id, sum(quantity)::int AS quantity FROM invex.stock_reviews
     WHERE label_id = ANY($1::int[]) AND kind = 'write_off' AND status = 'waiting' GROUP BY 1`, [ids])).rows.map((r) => [r.label_id, r.quantity]));
 
-/** Undo of what was taken: `boxes` [{ id, quantity }], the pieces are in the box again. */
+/**
+ * Undo of what was taken: `boxes` [{ id, quantity }], the pieces are in the box again. The stock is put back before this: a box
+ * that was in no lot, of a product that keeps lots since, is where recordService put its pieces.
+ */
 const putBack = (client, boxes) => client.query(
   `WITH held AS (SELECT id FROM invex.box_labels WHERE id IN (SELECT id FROM jsonb_to_recordset($1::jsonb) AS x(id int)) ORDER BY id FOR UPDATE)
-   UPDATE invex.box_labels b SET pieces_left = b.pieces_left + x.quantity, status = CASE WHEN b.status = 'empty' AND x.quantity > 0 THEN 'in_stock' ELSE b.status END
+   UPDATE invex.box_labels b SET pieces_left = b.pieces_left + x.quantity, status = CASE WHEN b.status = 'empty' AND x.quantity > 0 THEN 'in_stock' ELSE b.status END,
+          batch_id = COALESCE(b.batch_id, (SELECT invex.fn_lot_for(p.id, b.location_id, 'No date', NULL) FROM invex.products p WHERE p.id = b.product_id AND p.track_expiry))
      FROM (SELECT id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS x(id int, quantity int) GROUP BY 1) x JOIN held USING (id)
     WHERE b.id = x.id`, [JSON.stringify(boxes)]);
 

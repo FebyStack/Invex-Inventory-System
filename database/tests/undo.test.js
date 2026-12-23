@@ -190,6 +190,25 @@ test('pieces in no lot come from and go back to no lot', async () => {
   await refused(more.record.undo, 409, 'ALREADY_USED');
 });
 
+test('taken before the product kept lots: what comes back waits for its date', async () => {
+  const track = async (id) => assert.equal((await t.call(admin, 'PUT', `/products/${id}`, { track_expiry: true })).status, 200);
+  const nodrift = async () => assert.deepEqual(await rows('SELECT * FROM invex.vw_batch_drift'), []);
+  const lots = async (id) => (await state(id)).lots.map((l) => [l.batch_no, l.expiry, l.quantity]);
+  const id = await product(null, { loose: 20 });
+  const used = await out([{ product_id: id, quantity: 4 }]);
+  const down = await adjust({ product_id: id, adjustment_type: 'DECREASE', quantity_change: 3 });
+  const damaged = await out([{ product_id: id, quantity: 2 }], {}, 'damaged');
+  await decide(await reviewId(damaged.id), 'approve');
+  const all = await out([{ product_id: id, quantity: 11 }]); // so that there is no lot yet when the first ones come back
+  await track(id);
+  await undone(used.record.undo, admin);
+  assert.deepEqual(await lots(id), [['No date', null, 4]]);
+  await nodrift();
+  for (const what of [down, damaged.record.undo, all.record.undo]) await undone(what, admin);
+  assert.deepEqual(await lots(id), [['No date', null, 20]]);
+  await nodrift();
+});
+
 test('what was short was never taken, so it does not come back', async () => {
   const id = await product([['A', 10, 3]]);
   const before = await state(id);

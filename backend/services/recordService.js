@@ -101,6 +101,8 @@ async function putBack(client, { location_id: locationId, at }, moves) {
   await client.query(
     `UPDATE invex.product_batches b SET quantity = CASE WHEN b.is_deleted THEN 0 ELSE b.quantity END + x.pieces, is_deleted = FALSE, deleted_at = NULL
        FROM jsonb_to_recordset($1::jsonb) AS x(id int, pieces int) WHERE b.id = x.id`, [of('lot')]);
+  // Pieces that were in no lot, of a product that keeps lots since: they wait for their date (nothing happens for any other product).
+  for (const { id, pieces } of JSON.parse(of('none'))) await stockModel.syncBatches(client, 'add', id, locationId, pieces);
 
   // Nobody noted the lots of these: the rule that moved them chooses again.
   for (const { type, product_id, quantity, batch_id } of moves.filter((move) => !move.lots)) {

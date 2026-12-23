@@ -209,6 +209,35 @@ test('undoing a box that came in is refused when other pieces of its lot fill th
   assert.deepEqual([await stock(id), await left(label)], [57, ['in_stock', 27]]);
 });
 
+test('undo when the lot of the box came, or got its date, after pieces were taken: box and pieces are in one lot again', async () => {
+  const id = await product({ tracked: false });
+  await setStock(db, id, ids.storeA, 60);
+  const [half, whole] = (await make(id, { count: 2, lot: undefined, expiry: undefined, in_stock: { location_id: ids.storeA } }));
+  const inLots = () => rows(`SELECT l.batch_no AS lot, l.quantity, COALESCE((SELECT sum(pieces_left)::int FROM invex.box_labels WHERE batch_id = l.id AND status = 'in_stock'), 0) AS boxes
+    FROM invex.product_batches l WHERE l.product_id = $1 AND l.quantity > 0 AND NOT l.is_deleted ORDER BY l.expiry_date NULLS LAST`, [id]);
+  const date = async () => {
+    const [lot] = await rows(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND expiry_date IS NULL AND NOT is_deleted`, [id]);
+    const r = await t.call(token.admin, 'PUT', `/batches/${lot.id}/expiry`, { expiry_date: GOOD, reason: 'Read on the box' });
+    assert.equal(r.status, 200, r.text);
+  };
+  const back = async (r) => { const done = await undo(r); assert.equal(done.status, 200, done.text); };
+  const some = saved(await take(half, 10));
+  const all = saved(await take(whole, 30));
+  assert.equal((await t.call(token.admin, 'PUT', `/products/${id}`, { track_expiry: true })).status, 200);
+  await date();
+  await back(some);
+  assert.deepEqual(await inLots(), [{ lot: `EXP ${GOOD}`, quantity: 30, boxes: 30 }]);
+  await back(all);
+  assert.deepEqual(await inLots(), [{ lot: `EXP ${GOOD}`, quantity: 30, boxes: 30 }, { lot: 'No date', quantity: 30, boxes: 30 }]);
+  // The rest of the lot without a date joined the one that has this date.
+  const later = saved(await take(whole, 5));
+  await date();
+  await back(later);
+  assert.deepEqual(await inLots(), [{ lot: `EXP ${GOOD}`, quantity: 60, boxes: 60 }]);
+  assert.deepEqual([await left(half), await left(whole)], [['in_stock', 30], ['in_stock', 30]]);
+  assert.deepEqual(await rows('SELECT * FROM invex.vw_batch_drift'), []);
+});
+
 test('damaged pieces of a box: the box goes down when an admin approves, and back up with an undo', async () => {
   const [label] = await make(await product());
   const inside = saved(await receive(label));

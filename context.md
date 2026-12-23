@@ -163,8 +163,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   the record and stays when the record is undone. Deciding it with another `pack_size` corrects the barcode, not the stock. The first
   answer stays; another number goes into the review that waits (`details.others`) with who said it, or into a new one.
 - **Expiry dates at stock in.** A code without a date never takes the date of the line on the list by itself: the app asks once for each
-  date. After that the count names the date, and `Another date` puts the last box on a line of its own (with the number somebody typed, when that is less than the box). A date read from a photo says so
-  on the line until somebody changes it.
+  date. After that the count names the date, and `Another date` puts the last box on a line of its own (with the number somebody typed,
+  when that is less than the box). A date read from a photo says so on the line until somebody changes it.
 - **What the AI reads is a suggestion.** `readBox` (`backend/services/photoReadService.js`) checks every field, saves nothing
   but the count, and answers within 8 seconds or says why not. It never stops anyone.
 - **What a photo matches** is decided by `matchService`: one product only when name and strength are certainly the same and no

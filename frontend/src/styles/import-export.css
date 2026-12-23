@@ -179,6 +179,7 @@
 .review-notes p + p { margin-top: 8px; }
 .review-notes b { color: var(--fg-1); font-weight: 600; }
 .review-notes ul { max-height: 30vh; overflow-y: auto; margin: 6px 0 0; padding-left: 18px; }
+.review-notes li { white-space: pre-wrap; } /* two spaces in a name can be all that differs */
 
 .review-table-wrap {
   max-height: 60vh;
@@ -232,7 +233,7 @@
   border-bottom-color: var(--danger);
 }
 .review-table tr.row-error .row-error-msg {
-  white-space: pre-line;
+  white-space: pre-wrap;
   color: var(--danger);
   font-size: 12px;
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;

@@ -26,6 +26,7 @@ const icons = {
   stock: <><path d="M3 9l9-6 9 6v12H3z"/><path d="M7 21v-8h10v8M7 17h10"/></>,
   stockOut: <path d="M12 15V3M7 8l5-5 5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>,
   stockIn: <path d="M12 3v12M7 10l5 5 5-5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>,
+  counts: <><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 14l2 2 4-4"/></>,
   transfers: <path d="M17 3l4 4-4 4M21 7H7M7 21l-4-4 4-4M3 17h14"/>,
   restock: <><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20.5 8H6"/></>,
   reviews: <path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>,
@@ -33,7 +34,6 @@ const icons = {
   categories: <><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1"/></>,
   batches: <><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M22 17.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></>,
   records: <><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/></>,
-  adjustments: <path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>,
   suppliers: <><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2M15 18H9M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></>,
   locations: <><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></>,
   reports: <path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3"/>,
@@ -42,7 +42,6 @@ const icons = {
   install: <path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>,
   devices: <><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M12 18h.01"/></>,
   users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></>,
-  reasonCodes: <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>,
   logs: <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"/>,
   profile: <><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></>,
   moon: <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>,
@@ -54,15 +53,15 @@ const icons = {
 type NavItem = [label: string, to: string, icon: keyof typeof icons, needs?: Capability];
 /** `needs` mirrors the route guards in App.tsx: nobody sees a link they cannot open. */
 const navGroups = (): { label?: string; items: NavItem[] }[] => [
-  { items: [['Dashboard', '/dashboard', 'dashboard'], ['Stock', '/stock', 'stock'], ['Restock', '/restock', 'restock'], ['Stock out', '/scan/out', 'stockOut', 'stock.move'], ['Stock in', '/scan/in', 'stockIn', 'stock.move'], ['Transfers', '/transfers', 'transfers'], ['To review', '/reviews', 'reviews', 'sites.all']] },
-  { label: 'Catalog', items: [['Products', '/products', 'products'], ['Categories', '/categories', 'categories'], ['Batches', '/batches', 'batches']] },
-  { label: 'Operations', items: [['Records', '/records', 'records'], ['Adjustments', '/adjustments', 'adjustments'], ['Suppliers', '/suppliers', 'suppliers'], ['Sites', '/locations', 'locations', 'sites.all']] },
+  { items: [['Dashboard', '/dashboard', 'dashboard'], ['Stock', '/stock', 'stock'], ['Restock', '/restock', 'restock'], ['Stock out', '/scan/out', 'stockOut', 'stock.move'], ['Stock in', '/scan/in', 'stockIn', 'stock.move'], ['Counts', '/counts', 'counts'], ['Transfers', '/transfers', 'transfers'], ['To review', '/reviews', 'reviews', 'sites.all']] },
+  { label: 'Catalog', items: [['Products', '/products', 'products'], ['Categories', '/categories', 'categories'], ['Lots', '/lots', 'batches']] },
+  { label: 'Operations', items: [['Records', '/records', 'records'], ['Suppliers', '/suppliers', 'suppliers'], ['Sites', '/locations', 'locations', 'sites.all']] },
   { label: 'Insights', items: [['Reports', '/reports', 'reports', 'analytics.view'], ['Forecast', '/forecast', 'forecast', 'analytics.view']] },
   { label: 'Data', items: [[can('products.edit') ? 'Import/Export' : 'Export', '/import-export', 'importExport']] },
-  { label: 'Admin', items: [[can('users.admins') ? 'Accounts' : 'Staff', '/users', 'users', 'users.staff'], ['Shared iPads', '/devices', 'devices', 'devices.manage'], ['Reason codes', '/reason-codes', 'reasonCodes', 'settings.manage'], ['Logs', '/logs', 'logs', 'logs.view']] },
+  { label: 'Admin', items: [[can('users.admins') ? 'Accounts' : 'Staff', '/users', 'users', 'users.staff'], ['Shared iPads', '/devices', 'devices', 'devices.manage'], ['Logs', '/logs', 'logs', 'logs.view']] },
 ];
 /** All there is on a shared device; the server refuses the rest there. */
-const SHARED_LINKS = ['/stock', '/restock', '/scan/out', '/scan/in', '/transfers', '/records'];
+const SHARED_LINKS = ['/stock', '/restock', '/scan/out', '/scan/in', '/counts', '/transfers', '/records'];
 
 export default function AppLayout() {
   const user = getUser();

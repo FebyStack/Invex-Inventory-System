@@ -31,7 +31,7 @@ export default function ReceivedSheet({ saved, lines, onClose }: { saved: Saved;
             <li key={item.product_id}>
               <span><b>{item.quantity}</b> × {item.name}</span>
               {difference(item) && <span className="difference">{difference(item)}</span>}
-              <span className="sub">{item.on_hand} on hand now</span>
+              {item.on_hand !== null && <span className="sub">{item.on_hand} on hand now</span>}
             </li>
           )) : lines.map((line) => <li key={line}>{line}</li>)}
         </ul>

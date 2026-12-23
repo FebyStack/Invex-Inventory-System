@@ -10,12 +10,12 @@ import { notSaved, undoneText, type SavedLater } from '@/lib/records';
 import { can, canAtSite, getToken, getUser, isShared, LEAVING_EVENT, needsLocation, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
 import {
   addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, lockDevice, readDevice, readMark, removeUnsent, settle, StorageError, takeBatch,
-  type Entry, type Kept, type OfflineRecord, type OpenTransfer, type Snapshot,
+  type Entry, type Kept, type OfflineRecord, type OpenTransfer, type Pieces, type Snapshot,
 } from './db';
 import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
 import { openDrafts } from './drafts';
-import { forget, isKept, keepList, maybeSame, outcomeNote, unansweredOf, type Sent, type SentList } from './unanswered';
+import { aboutOf, forget, isKept, keepList, maybeSame, outcomeNote, unansweredOf, wordsOf, type Sent, type SentList } from './unanswered';
 import { addNote, compareWaiting, isResting, notesOf, restUntil, type Note } from './waiting';
 
 // Every daily action is a record: kept on the device first (db.ts), then sent from here, online or not. A record leaves
@@ -103,7 +103,7 @@ const inTurn = <T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> => 
 type Lots = { lot: string | null; expiry: string | null; quantity: number }[];
 /** What the server saved, in the order it was sent. `short` is the part Invex did not have. */
 export type SavedItem = {
-  product_id: number; name: string; quantity: number; short: number; on_hand: number; lots: Lots;
+  product_id: number; name: string; quantity: number; short: number; /** Null: to be counted first. */ on_hand: Pieces; lots: Lots;
   /** Only of a received transfer, and only now that it was counted. `extra` is not in the stock. */
   sent?: number; received?: number; missing?: number; extra?: number;
 };
@@ -286,8 +286,8 @@ async function fetchStock(siteId: number, etag: string | null): Promise<Snapshot
   if (res.status === 304) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.site) throw new ApiError(data?.message || friendlyError(res.status), res.status, data?.code, data);
-  const { site, products, restock_orders, labels, transfers, sites, people, pin_key } = data;
-  return { site, products, restock_orders, labels, transfers, sites, people, pin_key, etag: res.headers.get('ETag') };
+  const { site, products, restock_orders, labels, transfers, counts, sites, people, pin_key } = data;
+  return { site, products, restock_orders, labels, transfers, counts, sites, people, pin_key, etag: res.headers.get('ETag') };
 }
 
 async function keepStock(snapshot: Snapshot) {
@@ -355,13 +355,13 @@ export async function syncAll() {
 
 /** The id of the list that is on its way to Invex. */
 let sending = '';
-const retry = () => (isShared() ? 'enter your PIN again' : 'press Done again');
+const retry = (kind: string) => (isShared() ? 'enter your PIN again' : `press ${wordsOf(kind).button} again`);
 
 /** It was not saved under its first number. Another tab may have said so already, and somebody entered it there. */
-const unlessAgain = () => `If you did not enter it again since, ${retry()}.`;
+const unlessAgain = (kind: string) => `If you did not enter it again since, ${retry(kind)}.`;
 /** Nobody knows whether Invex has `list`, the one on the screen. */
 const noAnswer = (list: SentList) => Object.assign(new Error(
-  `Invex did not answer, so this list may be saved already. Keep this page open and ${retry()} when there is a connection: it is never counted twice.`), { list });
+  `Invex did not answer, so this ${wordsOf(list.kind).list} may be saved already. Keep this page open and ${retry(list.kind)} when there is a connection: it is never counted twice.`), { list });
 
 /** A message with what became of `list`, which is not on the screen any more as it was sent. */
 export function tell(list: SentList, result: Result) {
@@ -390,26 +390,23 @@ async function settleLists(onScreen?: SentList) {
  * without an answer. 'known': then Invex has it. A message: a list of this person is saved, and may be the same one.
  * Throws when Invex cannot be asked: nothing may be saved then.
  */
-export async function beforeSaving(kind: string, site: number, who?: number, sent?: SentList, transfer_id?: number): Promise<'known' | Note | null> {
+export async function beforeSaving(kind: string, site: number, who?: number, sent?: SentList, about?: number): Promise<'known' | Note | null> {
   const elsewhere = sent && !state.sent[sent.id] && !isKept(sent.id); // another tab asked, and said it there
   await settleLists(sent).catch(() => {
     if (sent) throw noAnswer(sent);
-    throw new Error(`Not saved. Invex did not answer for the list before this one, and has to say first whether it is saved. Keep this page open and ${retry()} when there is a connection.`);
+    throw new Error(`Not saved. Invex did not answer the last time, and has to say first whether that was saved. Keep this page open and ${retry(kind)} when there is a connection.`);
   });
   if (sent && state.sent[sent.id]?.status !== 'refused') return 'known';
-  if (elsewhere) throw new Error(`This list was not saved. ${unlessAgain()}`);
-  return maybeSame(notesOf(ownerId()), kind, site, who, transfer_id);
+  if (elsewhere) throw new Error(`This ${wordsOf(kind).list} was not saved. ${unlessAgain(kind)}`);
+  return maybeSame(notesOf(ownerId()), kind, site, who, about);
 }
-
-/** Which transfer was counted, when it is a count. */
-export const transferOf = (data: { transfer_id?: number }) => data.transfer_id;
 
 /** In Invex now, or an error that says what to do. `beforeSaving` comes first. */
 async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | 'data'>, label: Entry['label'], left: AbortSignal, pin?: Pin): Promise<Saved> {
   const id = newSubmitKey();
   const made_at = new Date().toISOString();
   const name = state.snapshot?.people?.find((p) => p.id === pin?.user_id)?.full_name ?? '';
-  const list: SentList = { id, owner: ownerId(), kind: record.kind, site: record.location_id, who: pin ? { id: pin.user_id, name } : null, made_at, ...label, transfer_id: transferOf(record.data) };
+  const list: SentList = { id, owner: ownerId(), kind: record.kind, site: record.location_id, who: pin ? { id: pin.user_id, name } : null, made_at, ...label, about: aboutOf(record.kind, record.data) };
   /** It is known what became of it: the page says it, or a message when they left the page. */
   const known = (result: Result) => {
     if (left.aborted && isKept(id)) tell(list, result);
@@ -421,7 +418,7 @@ async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | '
     let who: OfflineRecord['who'];
     try {
       await apiJson('/health', { signal: AbortSignal.timeout(LIVE_MS) }).catch(() => {
-        throw new Error(`Not saved: in this browser Invex saves only with a connection, and there is none. Open Invex from the Home Screen and enter it there, or ${retry()} when the connection is back.`);
+        throw new Error(`Not saved: in this browser Invex saves only with a connection, and there is none. Open Invex from the Home Screen and enter it there, or ${retry(record.kind)} when the connection is back.`);
       });
       who = pin && await sealPin(state.snapshot?.pin_key, pin, id, [record.kind, record.location_id, made_at, record.data]);
     } catch (e) {
@@ -436,7 +433,7 @@ async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | '
       });
     const result = results.find((r) => r.id === id);
     if (!result) throw noAnswer(list);
-    if (result.status === 'refused' && result.code === 'ID_TAKEN') result.message = `Another tab of Invex asked about this list before it arrived. ${unlessAgain()}`;
+    if (result.status === 'refused' && result.code === 'ID_TAKEN') result.message = `Another tab of Invex asked about this ${wordsOf(record.kind).list} before it arrived. ${unlessAgain(record.kind)}`;
     known(result);
     return result;
   } finally {
@@ -625,21 +622,23 @@ export async function signOut(deleting: Entry[] = []) {
   });
 }
 
-const LISTS: Record<string, string> = { stock_in: 'stock in list', stock_out: 'stock out list', transfer_send: 'list to send', transfer_receive: 'count of a transfer', transfer_request: 'request for stock' };
+const LISTS: Record<string, string> = { stock_in: 'stock in list', stock_out: 'stock out list', transfer_send: 'list to send', transfer_receive: 'count of a transfer', transfer_request: 'request for stock', count: 'count' };
 /** The lists on the screen are gone when the app starts again. `moved`: they are for the site this person belonged to until now. */
 function tellListsGone(moved: boolean) {
   const { site, products } = state.snapshot ?? {};
   for (const [key, draft] of openDrafts()) {
     const { rows = [], expired = [], sent } = draft as { rows?: { product_id: number; quantity: string }[]; expired?: { product_id: number; quantity: string }[]; sent?: Sent };
-    const list = LISTS[key.split(' ')[0]];
-    const lost = [...(sent ? [] : rows), ...expired]; // one that was sent: Invex says what became of it (settleLists)
+    const [kind] = key.split(' ');
+    const list = LISTS[kind];
+    const lost = [...(sent ? [] : kind === 'count' ? rows.filter((r) => r.quantity) : rows), ...expired]; // one that was sent: Invex says what became of it (settleLists)
     if (!list || !site || !lost.length) continue;
-    const asks = key.startsWith('transfer_request');
+    const asks = kind === 'transfer_request';
     addNote({
       owner: ownerId(),
       title: `Your ${list} was not ${asks ? 'sent' : 'saved'}`,
       lines: lost.map((r) => `${products!.find((p) => p.id === r.product_id)?.name ?? 'A product'}: ${r.quantity || 'no amount'}`),
       text: asks ? `It was for ${site.name}. If that site still needs it, ${moved ? 'someone there has to ask' : 'ask again'}.`
+        : kind === 'count' ? (moved ? `You belong to another site now, and this count was for ${site.name}. Somebody there has to count it.` : `You were signed out before this count for ${site.name} was saved. Count it again.`)
         : moved ? `You belong to another site now, and this list was for ${site.name}. If these pieces really moved there, ask an admin to record it.`
         : `You were signed out before this list for ${site.name} was saved. Enter it again, or ask an admin to record it.`,
     });

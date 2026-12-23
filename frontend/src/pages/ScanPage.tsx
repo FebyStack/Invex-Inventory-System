@@ -5,7 +5,7 @@ import { fieldError } from '@/lib/formErrors';
 import type { Lot, Person, Snapshot, StockLabel, StockProduct } from '@/lib/offline/db';
 import { useDraft } from '@/lib/offline/drafts';
 import { finishedList, isLeft, touchList, useLeftList } from '@/lib/offline/leftList';
-import { isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
+import { expiredOf, isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
 import { getSync, syncNow } from '@/lib/offline/sync';
 import type { Sent } from '@/lib/offline/unanswered';
 import { leaveText, useSaveList } from '@/lib/offline/useSaveList';
@@ -38,7 +38,8 @@ type Question = { box: Box; again: boolean; pack?: number; asked?: boolean; line
 /** The last box, when it got the date of the line it went to (`key`). `box`: as it was read, without that date. */
 type Taken = { key: number; box: Box; pack: number; asked: boolean };
 
-const EMPTY: Form = { rows: [], reason: 'used', note: '', expired: [], same: {}, started: 0 };
+/** Also for a page that fills in a list (ExpiredLots). */
+export const emptyList: Form = { rows: [], reason: 'used', note: '', expired: [], same: {}, started: 0 };
 const startOf = (f: Form) => (f.rows.length + f.expired.length ? f.started : Date.now());
 const REASONS: [Reason, string][] = [['used', 'Used'], ['damaged', 'Damaged'], ['expired', 'Expired'], ['other', 'Other']];
 const MAX_ITEMS = 100;
@@ -69,7 +70,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   const out = kind === 'stock_out';
   const navigate = useNavigate();
   const listKey = `${kind} ${stock.site.id}`;
-  const [{ rows, reason, note, expired, same, started, sent }, change] = useDraft<Form>(listKey, EMPTY);
+  const [{ rows, reason, note, expired, same, started, sent }, change] = useDraft<Form>(listKey, emptyList);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -124,7 +125,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
       if (after.length > MAX_ITEMS) { setError(`One record holds up to ${MAX_ITEMS} items. Press Done, then add the rest.`); return f; }
       last.current = { before, after, product: box.product.id, apart: alone, pieces };
       const row = after.find((r) => !before.includes(r))!;
-      const now = box.label ? `${out ? `the box with ${box.label.pieces_left} left` : `a box of ${box.label.pieces}`} is on the list` : countText(row);
+      const now = box.label ? `${!out ? `a box of ${box.label.pieces}` : box.label.pieces_left === null ? 'the box' : `the box with ${box.label.pieces_left} left`} is on the list` : countText(row);
       setStatus(`${fullName(box.product)}: ${now}.${!out && !box.label && box.product.track_expiry && !row.expiry ? ' Enter the expiry date.' : ''}`);
       setTaken(own ? { key: row.key, box: own, pack, asked } : null);
       return { ...f, rows: after, started: startOf(f) };
@@ -187,7 +188,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   /** This list is in Invex. Expired boxes found among the others come next. */
   function takeOffScreen() {
     finishedList(listKey);
-    change((f) => (f.expired.length ? { ...EMPTY, reason: 'expired', rows: f.expired, started: f.started } : EMPTY));
+    change((f) => (f.expired.length ? { ...emptyList, reason: 'expired', rows: f.expired, started: f.started } : emptyList));
     last.current = null; chosen.current = null; setSeparate('');
     setAsking(false); setStatus(''); setError('');
   }
@@ -281,7 +282,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
         )}
         <ErrorText message={error} />
         <ItemList rows={rows} products={stock.products} onChange={setRow} onRemove={onRemove}
-          pieces={({ label }) => (label ? out ? { max: (stock.labels.find((l) => l.code === label.code) ?? label).pieces_left } : { fixed: true } : {})}
+          pieces={({ label }) => (label ? out ? { max: (stock.labels.find((l) => l.code === label.code) ?? label).pieces_left ?? undefined } : { fixed: true } : {})}
           detail={(row, product) => (row.label
             ? <LabelledBox row={row} label={stock.labels.find((l) => l.code === row.label!.code) ?? row.label} product={product} reason={out ? reason : null} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />
             : out
@@ -316,7 +317,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
       {found && <FoundList started={started} rows={[...rows, ...expired]} products={stock.products} onDecide={decide} />}
       {blocker.state === 'blocked' && (
         <ConfirmDialog title="Leave without saving?" danger confirmLabel="Leave"
-          text={leaveText(sent)}
+          text={leaveText(kind, sent)}
           onConfirm={() => { left.current = true; change(null); blocker.proceed(); }} onClose={() => { if (!left.current) blocker.reset(); }} />
       )}
     </form>
@@ -324,16 +325,16 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
 }
 
 /** On a shared device: a list somebody started and left. Only one of the two buttons answers, so neither has the focus. */
-export function FoundList({ started, rows, products, onDecide }: { started: number; rows: Row[]; products: StockProduct[]; onDecide: (keep: boolean) => void }) {
+export function FoundList({ what = 'list', started, rows, products, onDecide }: { what?: string; started: number; rows: Row[]; products: StockProduct[]; onDecide: (keep: boolean) => void }) {
   const items = rows.map((r) => {
     const product = products.find((p) => p.id === r.product_id);
     return `${r.quantity || 0} ${product ? fullName(product) : 'Unknown product'}`;
   });
   const more = items.length - 5;
   return (
-    <Modal title="Is this your list?" onClose={() => {}} width={420}>
+    <Modal title={`Is this your ${what}?`} onClose={() => {}} width={420}>
       <div className="modal-body">
-        <p>This list was started at {fmtRecent(started)}: <b>{items.slice(0, 5).join(', ')}{more > 0 && ` and ${more} more`}</b>. Go on, or start again?</p>
+        <p>This {what} was started at {fmtRecent(started)}: <b>{items.slice(0, 5).join(', ')}{more > 0 && ` and ${more} more`}</b>. Go on, or start again?</p>
       </div>
       <div className="modal-footer">
         <button type="button" className="btn btn-secondary btn-lg" onClick={() => onDecide(false)}>Start again</button>
@@ -384,7 +385,7 @@ function SameDateDialog({ box, expiry, onYes, onOther, onClose }: { box: Box; ex
 /** `onRecord`: only where expired pieces can go out. `onWrongDate`: only for a date that was read from a photo. `advice`: what to do instead. */
 export function ExpiredDialog({ box, advice = 'It cannot go into the stock. Put it aside for the supplier.', onRecord, onWrongDate, onClose }: { box: Box; advice?: string; onRecord?: () => void; onWrongDate?: () => void; onClose: () => void }) {
   const expiry = box.expiry ?? lotOf(box)?.expiry;
-  const known = box.product.lots.some((l) => isExpired(l) && l.quantity > 0);
+  const known = box.product.lots.some((l) => isExpired(l) && l.quantity !== 0);
   return (
     <Modal title="This box has expired" onClose={onClose} width={440}>
       <div className="modal-body">
@@ -408,11 +409,12 @@ export function LotChoice({ row, product, reason, advice = THROW_AWAY, onChange 
   const quantity = Number(row.quantity) || 0;
   const first = pickLots(product, Math.max(1, quantity), reason);
   const chosen = row.lot && (product.lots.find((l) => lotKey(l) === lotKey(row.lot!)) ?? { ...row.lot, quantity: 0 });
-  const expired = product.lots.filter(isExpired).reduce((sum, l) => sum + l.quantity, 0);
+  const expired = expiredOf(product);
   const mustBeGood = product.track_expiry && (reason === 'used' || reason === 'other');
-  const here = chosen ? chosen.quantity : reason === 'expired' ? expired : mustBeGood ? product.on_hand - expired : product.on_hand;
+  // Null: nobody may know, so nothing is said about it.
+  const here = chosen ? chosen.quantity : product.on_hand === null ? null : reason === 'expired' ? expired : mustBeGood ? product.on_hand - expired : product.on_hand;
   const lots = chosen && !product.lots.some((l) => lotKey(l) === lotKey(chosen)) ? [chosen, ...product.lots] : product.lots;
-  const warning = quantity > here
+  const warning = here !== null && quantity > here
     ? here <= 0 && !chosen && expired > 0 && mustBeGood ? `What is left here has expired. ${advice}`
       : `Invex has ${Math.max(0, here)} ${chosen ? 'in this lot' : reason === 'expired' ? 'expired here' : 'here'}.`
     : chosen && isExpired(chosen) && mustBeGood ? 'This lot has expired.' : '';
@@ -425,8 +427,8 @@ export function LotChoice({ row, product, reason, advice = THROW_AWAY, onChange 
           <label htmlFor={`lot-${row.key}`}>Take</label>
           <Select id={`lot-${row.key}`} value={chosen ? lotKey(chosen) : ''} onChange={(key) => onChange(lots.find((l) => lotKey(l) === key) ?? null)}
             options={[
-              { value: '', label: first.length > 1 ? first.map((f) => `${f.quantity} from lot ${f.lot.lot}`).join(', ') : first.length ? `Take ${lotText(first[0].lot)}` : 'The one that expires first' },
-              ...lots.map((l) => ({ value: lotKey(l), label: `Take ${lotText(l)} (${l.quantity} here)` })),
+              { value: '', label: first.length > 1 ? first.map((f) => `${f.quantity} from lot ${f.lot.lot}`).join(', ') : first.length ? `${first[0].lot.quantity === null ? 'First' : 'Take'} ${lotText(first[0].lot)}` : 'The one that expires first' },
+              ...lots.map((l) => ({ value: lotKey(l), label: `Take ${lotText(l)}${l.quantity === null ? '' : ` (${l.quantity} here)`}` })),
             ]} />
         </div>
       )}
@@ -449,7 +451,7 @@ export function LabelledBox({ row, label, product, reason, advice = THROW_AWAY, 
     : !past && reason === 'expired' && label.expiry ? 'This box has not expired yet.' : '';
   return (
     <>
-      <p className="box-left"><b>{reason ? `Box: ${label.pieces_left} of ${label.pieces} left` : `Box of ${label.pieces}`}</b>{' '}<span className="sub">{lotText(label)}</span></p>
+      <p className="box-left"><b>{label.pieces_left === null ? 'Box with an Invex label' : reason ? `Box: ${label.pieces_left} of ${label.pieces} left` : `Box of ${label.pieces}`}</b>{' '}<span className="sub">{lotText(label)}</span></p>
       {!reason && product.track_expiry && !label.expiry && <LotEntry row={row} lotOnLabel={!!label.lot} onChange={onChange} />}
       {warning && !row.error && <p className="field-hint warn" role="status">{warning}</p>}
     </>

@@ -129,7 +129,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
         {!here && !saved && !sent && <p className="field-hint warn" role="status">This transfer is not on its way here any more. Somebody may have received it already.</p>}
       </div>
       <fieldset disabled={list.saving} className="scan-find">
-        <Scanner stock={stock} counting={products} onBox={list.onBox} refuse={receiveTrouble} status={list.status} removed={list.removed} paused={list.paused || !!nothing} />
+        <Scanner stock={stock} counting="receive" only={products} onBox={list.onBox} refuse={receiveTrouble} status={list.status} removed={list.removed} paused={list.paused || !!nothing} />
       </fieldset>
       <fieldset disabled={list.saving} className="scan-list">
         <Checklist title="In this transfer" lines={t.product_ids.map((id) => {

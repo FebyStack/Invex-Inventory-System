@@ -2,18 +2,15 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { fmtDateTime, fmtDay } from '@/lib/format';
-import { undoRecord, useSync } from '@/lib/offline/sync';
-import type { Pin } from '@/lib/pin';
-import { itemText, staysText, undoneText, type HeldItem, type SavedLater } from '@/lib/records';
-import { can, isShared } from '@/lib/session';
+import { itemText, type HeldItem, type SavedLater } from '@/lib/records';
+import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
-import { ErrorText, Modal } from '@/components/Modal';
+import { ErrorText } from '@/components/Modal';
 import Pager from '@/components/Pager';
-import WhoAreYou from '@/components/scan/WhoAreYou';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 import StatusBadge, { type Tone } from '@/components/StatusBadge';
-import { toast } from '@/components/Toast';
+import UndoDialog from '@/components/UndoDialog';
 
 // Field names follow GET /api/records.
 type Kind = 'stock_in' | 'stock_out' | 'correction' | 'transfer' | 'write_off';
@@ -105,7 +102,11 @@ export default function RecordsPage() {
         )}
         <Pager page={page} total={data?.total ?? 0} size={PAGE} onPage={setPage} />
       </section>
-      {undoing && <UndoDialog record={undoing} onClose={() => setUndoing(null)} onDone={(text) => { setUndoing(null); toast(`Undone. ${text}`); reload(); }} />}
+      {undoing && (
+        <UndoDialog record={undoing} what={KIND[undoing.kind][0].toLowerCase()} onClose={() => setUndoing(null)} onDone={() => { setUndoing(null); reload(); }}>
+          <Items record={undoing} />
+        </UndoDialog>
+      )}
     </>
   );
 }
@@ -122,49 +123,3 @@ const Items = ({ record }: { record: RecordRow }) => (
     ))}
   </ul>
 );
-
-/** Whoever moves no stock must say why (the server asks for it); on a shared device the PIN says who undoes it. */
-function UndoDialog({ record, onClose, onDone }: { record: RecordRow; onClose: () => void; onDone: (text: string) => void }) {
-  const { snapshot } = useSync();
-  const own = !can('records.undo'); // only what they made just now: no reason needed
-  const required = !can('stock.move');
-  const [reason, setReason] = useState('');
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  /** Gives back what went wrong. */
-  async function undo(pin?: Pin): Promise<string | void> {
-    setBusy(true); setError('');
-    try {
-      onDone(undoneText(await undoRecord(record, { reason: reason.trim() || undefined, pin })));
-    } catch (e: any) {
-      setBusy(false);
-      if (pin && /^(PIN_|WHO_)/.test(e.code ?? '')) return e.message as string;
-      setAsking(false); setError(e.message);
-    }
-  }
-  const stays = staysText(record.saved_later);
-  if (asking) return <WhoAreYou people={snapshot?.people ?? []} onPin={undo} onClose={() => setAsking(false)} />;
-  return (
-    <Modal title={`Undo this ${KIND[record.kind][0].toLowerCase()}?`} onClose={onClose} width={440}>
-      <form onSubmit={(e) => { e.preventDefault(); if (isShared()) setAsking(true); else void undo(); }}>
-        <ErrorText message={error} />
-        <Items record={record} />
-        <p style={{ margin: '12px 0' }}>The pieces go back to where they were. The record stays in this list as undone.</p>
-        {stays && <p style={{ margin: '12px 0' }}>{stays}</p>}
-        {record.not_saved.length > 0 && <p style={{ margin: '12px 0' }}>What was not saved of it is not looked at any more: {record.not_saved.map(itemText).join('; ')}.</p>}
-        {!own && (
-          <div className="form-group">
-            <label htmlFor="undo-reason">Reason{required ? '' : ' (optional)'}</label>
-            <textarea id="undo-reason" className="form-control" rows={2} maxLength={500} required={required} value={reason} onChange={(e) => setReason(e.target.value)} />
-          </div>
-        )}
-        <div className="modal-footer">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Undoing…' : 'Undo'}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-}

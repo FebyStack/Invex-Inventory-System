@@ -11,13 +11,15 @@ import LoginPage from '@/pages/LoginPage';
 import StockPage from '@/pages/StockPage';
 import RestockPage from '@/pages/RestockPage';
 import ScanPage from '@/pages/ScanPage';
+import CountPage from '@/pages/CountPage';
+import CountsPage from '@/pages/CountsPage';
 import ReviewsPage from '@/pages/ReviewsPage';
 import DashboardPage from '@/pages/DashboardPage';
 import UsersPage from '@/pages/UsersPage';
 import ProductsPage from '@/pages/ProductsPage';
 import ProductPage from '@/pages/ProductPage';
 import ProductFormPage from '@/pages/ProductFormPage';
-import BatchesPage from '@/pages/BatchesPage';
+import LotsPage from '@/pages/LotsPage';
 import StockHistoryPage from '@/pages/StockHistoryPage';
 import RecordsPage from '@/pages/RecordsPage';
 import TransfersPage from '@/pages/TransfersPage';
@@ -26,8 +28,6 @@ import TransferRequestPage from '@/pages/TransferRequestPage';
 import SendPage from '@/pages/SendPage';
 import ReceivePage from '@/pages/ReceivePage';
 import DevicesPage from '@/pages/DevicesPage';
-import AdjustmentsPage from '@/pages/AdjustmentsPage';
-import ReasonCodesPage from '@/pages/ReasonCodesPage';
 import LocationsPage from '@/pages/LocationsPage';
 import CategoriesPage from '@/pages/CategoriesPage';
 import SuppliersPage from '@/pages/SuppliersPage';
@@ -67,8 +67,12 @@ export default function App() {
             <Route path="scan/send/:request?" element={<SendPage />} />
             <Route path="scan/receive/:id?" element={<ReceivePage />} />
           </Route>
+          <Route path="counts" element={<CountsPage />} />
+          <Route element={<ProtectedRoute capability="stock.count" />}><Route path="scan/count/:product?" element={<CountPage />} /></Route>
           <Route path="stock/out" element={<Navigate to="/scan/out" replace />} />
           <Route path="stock/in" element={<Navigate to="/scan/in" replace />} />
+          <Route path="adjustments" element={<Navigate to="/counts" replace />} />
+          <Route path="batches" element={<Navigate to="/lots" replace />} />
           <Route path="orders" element={<Navigate to="/records" replace />} />
           <Route path="products/:id" element={<ProductPage />} />
           <Route element={<OnlinePage />}>
@@ -85,8 +89,7 @@ export default function App() {
               </Route>
               <Route path="categories" element={<CategoriesPage />} />
               <Route path="suppliers" element={<SuppliersPage />} />
-              <Route path="batches" element={<BatchesPage />} />
-              <Route path="adjustments" element={<AdjustmentsPage />} />
+              <Route path="lots" element={<LotsPage />} />
               <Route path="import-export" element={<ImportExportPage />} />
               <Route path="profile" element={<ProfilePage />} />
               <Route path="stock-history" element={<StockHistoryPage />} />
@@ -108,9 +111,6 @@ export default function App() {
                 <Route path="logs" element={<LogsPage />} />
                 <Route path="activity-log" element={<Navigate to="/logs" replace />} />
                 <Route path="audit-logs" element={<Navigate to="/logs?tab=audit" replace />} />
-              </Route>
-              <Route element={<ProtectedRoute capability="settings.manage" />}>
-                <Route path="reason-codes" element={<ReasonCodesPage />} />
               </Route>
             </Route>
           </Route>

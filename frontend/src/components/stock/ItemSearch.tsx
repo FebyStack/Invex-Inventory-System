@@ -43,7 +43,7 @@ export default function ItemSearch({ products, onHand = true, onPick, onCode }: 
           <div key={p.id} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseEnter={() => setActive(i)} onClick={() => pick(p)}>
             <ProductPhoto product={p} />
             <span className="item-found"><span className="name">{fullName(p)}</span><span className="sub">{p.sku}</span></span>
-            {onHand && <span className="on-hand">{p.on_hand} here</span>}
+            {onHand && p.on_hand !== null && <span className="on-hand">{p.on_hand} here</span>}
           </div>
         ))}
       </div>

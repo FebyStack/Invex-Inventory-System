@@ -7,7 +7,7 @@ import { isOnline } from '@/lib/online';
 import { sealPin, type Pin } from '@/lib/pin';
 import { dropPush, renewPush } from '@/lib/push';
 import { notSaved, undoneText, type SavedLater } from '@/lib/records';
-import { can, canAtSite, getToken, getUser, isShared, LEAVING_EVENT, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
+import { can, canAtSite, getToken, getUser, isShared, LEAVING_EVENT, needsLocation, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
 import {
   addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, lockDevice, readDevice, readMark, removeUnsent, settle, StorageError, takeBatch,
   type Entry, type Kept, type OfflineRecord, type Snapshot,
@@ -606,7 +606,8 @@ export async function signOut(deleting: Entry[] = []) {
     if (left && maybeSent.some((e) => !e.undo)) throw new Error(`${count(left)} may already be in Invex, and that could not be sorted out now. Press again to sign out: ${left === 1 ? 'it stays' : 'they stay'} on this device until the next person signs in here.`);
   }
   await settleLists().catch(() => {}); // else the next time this person signs in here
-  if (notesOf(ownerId()).length) throw new Error('There is a message for you at the top of the page. Read it and press OK, then log out.');
+  // Without a site no page is open, so the message waits for the next time as well.
+  if (notesOf(ownerId()).length && !needsLocation(getUser())) throw new Error('There is a message for you at the top of the page. Read it and press OK, then log out.');
   await inTurn(async () => {
     await apiJson('/auth/logout', { method: 'POST' });
     await clearDevice(chosen().map((e) => e.seq)).catch(() => {}); // opening the sign-in page tries it again

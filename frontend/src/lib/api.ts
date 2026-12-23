@@ -105,7 +105,7 @@ export async function apiFetch(path: string, init: RequestInit = {}, retried = f
       if (outcome === 'ok') return apiFetch(path, init, true);
       if (outcome !== 'unavailable') endSession();
     }
-    if (code === 'NO_LOCATION_ASSIGNMENT') window.dispatchEvent(new Event(NO_LOCATION_EVENT));
+    if (code === 'NO_LOCATION_ASSIGNMENT') { startsAgain(true); window.dispatchEvent(new Event(NO_LOCATION_EVENT)); } // it closes every page
   }
   return res;
 }

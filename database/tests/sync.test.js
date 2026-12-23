@@ -876,6 +876,10 @@ test('somebody signed in hands over at most 1,000 records of others that no admi
   const token = await signIn(t.db, id);
   const many = (records = Array.from({ length: 200 }, () => ({ id: randomUUID(), kind: 'stock_out', live: false }))) => handover({}, records, { from_user_id: staffId }, token);
   const first = Array.from({ length: 200 }, () => ({ id: randomUUID(), kind: 'stock_out', live: false }));
+  // One of them has the number under which Invex would hold `late`, should that one's own number be taken. It is not.
+  const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+  const late = { id: randomUUID(), kind: 'stock_out', live: false };
+  first[0].id = sha256(JSON.stringify([{ user_id: staffId, device_id: null }, late.id, sha256(JSON.stringify(['stock_out', null, null, null]))]));
   assert.equal((await many(first)).status, 200);
   for (let i = 1; i < 5; i += 1) assert.equal((await many()).status, 200);
   const r = await many();
@@ -888,9 +892,10 @@ test('somebody signed in hands over at most 1,000 records of others that no admi
   const waiting = async () => (await t.db.query("SELECT count(*)::int AS n FROM invex.stock_reviews WHERE status = 'waiting' AND details->>'sent_by' = $1", [String(id)])).rows[0].n;
   const changed = await many(first.map((x) => ({ ...x, data: { note: 'other contents' } })));
   assert.deepEqual([changed.status, await waiting()], [429, 1000]);
+  assert.deepEqual([(await many([late])).status, await waiting()], [429, 1000]);
   // Also one that is held under another number, because its own belongs to something else.
   await t.db.query("UPDATE invex.stock_reviews SET status = 'refused', decided_at = now(), decided_by = $2 WHERE id = (SELECT max(id) FROM invex.stock_reviews WHERE details->>'sent_by' = $1)", [String(id), ids.admin]);
-  const other = [{ ...first[0], data: { note: 'other contents' } }];
+  const other = [{ ...first[1], data: { note: 'other contents' } }];
   assert.deepEqual([(await many(other)).status, await waiting()], [200, 1000]);
   assert.deepEqual([(await many(other)).status, await waiting()], [200, 1000]);
   assert.equal((await t.call(token, 'GET', '/auth/me')).status, 200); // still signed in, and their own records go on

@@ -3,11 +3,11 @@ import { toast } from '@/components/Toast';
 /**
  * App-wide form feedback. When Save/Submit is pressed with a field missing or invalid, the browser's own check fires
  * `invalid` on each field; we replace its tooltip with a message under the field, a red outline, focus on the first
- * one and an error toast naming them. `fieldError()` does the same for checks the browser can't express.
+ * one. `fieldError()` does the same for checks the browser can't express.
  */
 type Flag = { el: HTMLElement; anchor: HTMLElement; msg: HTMLElement; custom: boolean; at: number };
 const flags = new Map<HTMLElement, Flag>();
-let batch: { label: string; text: string; missing: boolean; anchor: HTMLElement }[] = [];
+let first: HTMLElement | null = null;
 
 // Select's hidden validation input sits right before its visible trigger; outline and focus the trigger instead.
 const anchorOf = (el: HTMLElement) =>
@@ -58,28 +58,22 @@ function clear(el: HTMLElement) {
   flags.delete(el);
 }
 
-function report(label: string, text: string, missing: boolean, anchor: HTMLElement) {
-  // The browser fires `invalid` per field as separate tasks; collect them all before one toast.
-  if (!batch.length) setTimeout(flush);
-  batch.push({ label, text, missing, anchor });
-}
-
-function flush() {
-  const b = batch; batch = [];
-  if (!b.length) return;
-  b[0].anchor.focus({ preventScroll: true });
-  b[0].anchor.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  const names = b.map((x) => x.label);
-  toast(b.length === 1 ? (names[0] ? `${names[0]}: ${b[0].text}` : b[0].text)
-    : `${b.every((x) => x.missing) ? 'Fill in' : 'Check'} ${b.length} fields: ${names.map((n) => n || 'unnamed').slice(0, 3).join(', ')}${b.length > 3 ? '…' : ''}`, 'error');
+/** Goes to the first field with a message. No pop-up says it again: on a phone it covers the page, or Save. */
+function goTo(anchor: HTMLElement) {
+  if (first) return; // the browser fires `invalid` for each field
+  first = anchor;
+  setTimeout(() => {
+    first = null;
+    anchor.focus({ preventScroll: true });
+    anchor.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
 }
 
 /** Flag one field for a check the browser can't do (e.g. "pick a unit from the list"). Accepts the field or its id. */
 export function fieldError(field: string | HTMLElement, text: string) {
   const el = typeof field === 'string' ? document.getElementById(field) : field;
   if (!el) return toast(text, 'error');
-  const anchor = show(el, text, true);
-  report(labelOf(anchor), text, false, anchor);
+  goTo(show(el, text, true));
 }
 
 /** Clear every message inside a form (call before re-checking on submit). */
@@ -95,10 +89,8 @@ export function installFormErrors() {
     const el = e.target as HTMLInputElement;
     e.preventDefault(); // no browser tooltip; ours is under the field
     const anchor = anchorOf(el);
-    const label = labelOf(anchor);
-    const text = messageFor(el, anchor, label);
-    show(el, text, false);
-    report(label, text, el.validity.valueMissing, anchor);
+    show(el, messageFor(el, anchor, labelOf(anchor)), false);
+    goTo(anchor);
   }, true);
 
   // Drop a message as soon as its field is fixed. Select updates its hidden input without events, so re-check after

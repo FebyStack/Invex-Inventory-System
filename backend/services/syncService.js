@@ -15,6 +15,7 @@ const stockModel = require('../src/models/stockModel');
 const labelModel = require('../models/labelModel');
 const barcodeModel = require('../models/productBarcodeModel');
 const reviewModel = require('../models/reviewModel');
+const userModel = require('../models/userModel');
 const notificationService = require('./notificationService');
 const { confirm } = require('./pinService');
 const records = require('./records');
@@ -85,13 +86,45 @@ async function writeOff(client, review, userId, note) {
 }
 
 /**
- * Saves a record with the reviews it needs. `user` made it; `who` has the rights: the same person, or the admin who
- * applies a held record. Returns { status, record, reviews }, and `after`: { order_id, log } for the caller only.
+ * Runs `work(raw)`. Unless `live`, an item that cannot be saved does not stop the others: it is taken off the list and
+ * `left_out` names it, [{ item, product_id, code, message }], with its place in the list as sent. When nothing is left to
+ * save, the first error stands, with `left_out`.
  */
-async function apply(client, { user, who, raw, key, live, now, made_at, clock, unconfirmed }) {
-  const { handler, record } = await check(client, who, raw);
+async function leaveOut(client, raw, live, work) {
+  let items = Array.isArray(raw.data?.items) ? raw.data.items.map((value, item) => ({ value, item })) : [];
+  const left_out = [];
+  let first;
+  for (;;) {
+    await client.query('SAVEPOINT items');
+    try {
+      const done = await work(left_out.length ? { ...raw, data: { ...raw.data, items: items.map((i) => i.value) } } : raw);
+      return { ...done, left_out: left_out.sort((a, b) => a.item - b.item) };
+    } catch (err) {
+      const bad = !live && err instanceof HttpError && items[err.extra?.item];
+      if (!bad) throw err;
+      first ??= err;
+      left_out.push({ item: bad.item, product_id: toId(bad.value?.product_id), code: err.extra.code, message: err.message });
+      items = items.filter((i) => i !== bad);
+      if (!items.length) {
+        first.extra.left_out = left_out.sort((a, b) => a.item - b.item);
+        throw first;
+      }
+      await client.query('ROLLBACK TO SAVEPOINT items');
+    }
+  }
+}
+
+/**
+ * Saves a record with the reviews it needs. `user` made it; `who` has the rights: the same person, or the admin who
+ * applies a held record (`held`; `picked`: who was chosen for it, not confirmed). Returns { status, record, reviews, left_out? }, and `after`: { order_id, log } for the caller only.
+ */
+async function apply(client, { user, who, raw, key, live, held, now, made_at, clock, unconfirmed, sent_by, picked }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
-  const done = await handler.apply(client, { user, record: { ...record, id: key, made_at }, mode: live ? 'live' : 'later', now, approver });
+  const mode = held ? 'held' : live ? 'live' : 'later';
+  const { record, done, left_out } = await leaveOut(client, raw, live, async (some) => {
+    const { handler, record: checked } = await check(client, who, some);
+    return { record: checked, done: await handler.apply(client, { user, record: { ...checked, id: key, made_at }, mode, now, approver }) };
+  });
   const waiting = new Set();
   const odd = [...(unconfirmed ? [{ kind: 'person', details: unconfirmed }] : []), ...(clock ? [{ kind: 'clock', ...clock }] : [])];
   for (const review of [...done.reviews, ...odd]) {
@@ -104,8 +137,15 @@ async function apply(client, { user, who, raw, key, live, now, made_at, clock, u
     if (approver && review.kind === 'write_off') await writeOff(client, row, approver);
     else if (!aboutBarcode) waiting.add(review.kind);
   }
+  if (left_out.length) {
+    const rest = { ...raw, data: { ...raw.data, items: left_out.map(({ item }) => raw.data.items[item]) } };
+    await hold(client, { user, sent: rest, raw: rest, key, made_at, unconfirmed: unconfirmed ?? picked },
+      { ...left_out[0], sent_by, order_id: done.order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
+    waiting.add('held');
+  }
   return {
     status: waiting.size ? 'review' : 'saved',
+    ...(left_out.length && { left_out }),
     record: {
       kind: record.kind, ...done.result,
       // What POST /api/records/:kind/:id/undo wants to know.
@@ -122,26 +162,28 @@ async function apply(client, { user, who, raw, key, live, now, made_at, clock, u
 
 const word = (value) => (typeof value === 'string' && /^[a-z_]{1,30}$/.test(value) ? value : null);
 
-/** Keeps a record that is not saved, whole, for an admin to look at. */
-async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by }) {
+/** Keeps a record that is not saved, or the items of it that are not (`partly`; `order_id`: what was saved), for an admin to look at. */
+async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, partly, left_out = [] }) {
   const list = Array.isArray(raw.data?.items) ? raw.data.items.slice(0, 100) : [];
   const { rows } = await client.query('SELECT id, invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = ANY($1::int[])',
     [list.map((item) => toId(item?.product_id)).filter(Boolean)]);
   const names = new Map(rows.map((p) => [p.id, p.name]));
-  const items = list.map((item) => {
+  const wrong = new Map(left_out.map((left) => [left.item, { code: left.code, message: left.message }]));
+  const items = list.map((item, i) => {
     const product_id = toId(item?.product_id);
     return {
       product_id, name: names.get(product_id) ?? null,
       quantity: Number.isSafeInteger(item?.quantity) ? item.quantity : null,
       lot: typeof item?.lot === 'string' ? clean(item.lot.slice(0, 50)) : null,
       ...(typeof item?.label_code === 'string' && { label_code: clean(item.label_code.slice(0, 50)) }),
+      ...wrong.get(i),
     };
   });
   await reviewModel.insert(client, {
-    kind: 'held', location_id: toId(raw.location_id), submission_id: key, reason: code.toLowerCase(),
+    kind: 'held', location_id: toId(raw.location_id), submission_id: key, order_id, reason: code.toLowerCase(),
     user_id: user.id, device_id: user.device?.id, made_at,
     details: {
-      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...unconfirmed,
+      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }), ...unconfirmed,
       ...(clock && { clock: { reason: clock.reason, ...clock.details } }), ...(sent_by && { sent_by: sent_by.id, sent_by_name: sent_by.full_name || sent_by.username || sent_by.device?.name }),
     },
   });
@@ -151,7 +193,7 @@ async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed 
 /** A sent record belongs to the shared device it came from, else to the person. */
 const ownerOf = (user) => (user.device ? { user_id: null, device_id: user.device.id } : { user_id: user.id, device_id: null });
 
-/** Runs `work` for a record that was not saved before, and keeps its answer; else gives the first answer again. */
+/** Runs `work` for a record that was not saved before, and keeps its answer; else gives the first answer again. ID_TAKEN when its number belongs to something else. */
 async function once({ user, id, key, hash }, work) {
   const owner = ownerOf(user);
   return withTransaction(async (client) => {
@@ -160,8 +202,9 @@ async function once({ user, id, key, hash }, work) {
       `INSERT INTO invex.submissions (user_id, device_id, key, request_hash, result) VALUES ($1, $2, $3, $4, '{}') ON CONFLICT DO NOTHING`,
       [owner.user_id, owner.device_id, key, hash]);
     if (!rowCount) {
-      const first = await sentBefore(client, owner, key);
-      if (first.result && first.own && first.request_hash === hash) return { id, ...first.result, duplicate: true };
+      const first = await sentBefore(client, owner, key, hash);
+      if (first.request_hash !== hash) throw new HttpError(409, 'Something else was saved under the number of this record. Save it again.', { code: 'ID_TAKEN' });
+      if (first.result && first.own) return { id, ...first.result, duplicate: true };
       return { id, status: 'refused', code: 'ALREADY_SAVED', message: 'This was already saved before. Check the records.' };
     }
     const { after, ...result } = await work(client);
@@ -171,9 +214,24 @@ async function once({ user, id, key, hash }, work) {
   });
 }
 
-const sentBefore = async (db, { user_id, device_id }, key) => (await db.query(
+/** What was sent under `key` before; the same contents (`hash`) if there are two. */
+const sentBefore = async (db, { user_id, device_id }, key, hash) => (await db.query(
   `SELECT request_hash, result, user_id IS NOT DISTINCT FROM $2 AND device_id IS NOT DISTINCT FROM $3 AS own FROM invex.submissions
-    WHERE key = $1 AND (user_id = $2 OR device_id = $3 OR result IS NOT NULL)`, [key, user_id, device_id])).rows[0];
+    WHERE key = $1 AND (user_id = $2 OR device_id = $3 OR result IS NOT NULL) ORDER BY request_hash = $4 DESC LIMIT 1`, [key, user_id, device_id, hash])).rows[0];
+
+/** The number under which a record is held when its own belongs to something else: the same each time it is sent. */
+const otherKey = ({ user, key, hash }) => sha256(JSON.stringify([ownerOf(user), key, hash]));
+
+/** Holds a record that is not saved, once, under its own number or another one. */
+async function keep(record, problem) {
+  const held = (one) => once(one, (client) => hold(client, one, problem));
+  try {
+    return await held(record);
+  } catch (err) {
+    if (err.extra?.code !== 'ID_TAKEN') throw err;
+    return held({ ...record, key: otherKey(record) });
+  }
+}
 
 /** What the service needs to know about one record as it was sent. The PIN (`who`) is taken off: it is never kept. */
 function read(value, user, device_time, now) {
@@ -184,7 +242,7 @@ function read(value, user, device_time, now) {
   const valid = typeof raw.id === 'string' && /^[\w-]{16,64}$/.test(raw.id);
   const contents = JSON.stringify([raw.kind, raw.location_id, raw.made_at, raw.data]);
   return {
-    user, who, sent, raw, valid, now, id: typeof raw.id === 'string' ? raw.id : null,
+    user, who, sent, raw, valid, now, contents: [value?.kind, value?.location_id, value?.made_at, value?.data], id: typeof raw.id === 'string' ? raw.id : null,
     // Without a usable id the contents are the key, so sending it again still adds nothing.
     key: valid ? raw.id : sha256(`${user.device ? `device ${user.device.id}` : user.id}\n${JSON.stringify(sent)}`),
     hash: sha256(contents), live: raw.live === true,
@@ -193,8 +251,11 @@ function read(value, user, device_time, now) {
   };
 }
 
-// The database is busy, restarting or out of reach, or the query took too long: that says nothing about the record.
-const isPassing = (err) => /^(08|40|53|55)...$|^57(014|P..)$|^E[A-Z]+$/.test(err.code || '') || (!err.code && /timeout|terminated|connection/i.test(err.message));
+// Neither says anything about the record, so the device sends it again. The database is restarting, full or out of reach:
+const isGone = (err) => /^(FATAL|PANIC)$/.test(err.severity || '') || /^(08|53|58)...$|^57P..$|^25006$|^E[A-Z]+$/.test(err.code || '')
+  || (!err.code && /timeout|terminated|connection/i.test(err.message));
+// or it was busy, or stopped this query:
+const isPassing = (err) => isGone(err) || /^(40|55)...$|^57014$/.test(err.code || '');
 
 const noId = () => new HttpError(400, 'This record has no valid id.', { code: 'INVALID_RECORD' });
 const refusal = (record, err) => ({ id: record.id, status: 'refused', code: 'INVALID_RECORD', message: err.message, ...err.extra });
@@ -202,22 +263,23 @@ const refusal = (record, err) => ({ id: record.id, status: 'refused', code: 'INV
 /** Who was picked on a shared device when that is not certain: { picked, picked_name }, or nothing on someone's own device. */
 async function pickedBy({ user, who }) {
   if (!user.device) return undefined;
-  const { rows: [person] } = await query(
-    `SELECT id AS picked, COALESCE(NULLIF(full_name, ''), username) AS picked_name FROM invex.users WHERE id = $1`, [toId(who?.user_id)]);
-  return person ?? { picked: null, picked_name: null };
+  const person = await userModel.ofDevice(toId(who?.user_id), user.device.id);
+  return { picked: person?.id ?? null, picked_name: person?.full_name ?? null };
 }
-const WHY = { WHO_REQUIRED: 'missing', WHO_UNKNOWN: 'unknown', PIN_WRONG: 'wrong', PIN_LOCKED: 'locked' };
+const WHY = { WHO_REQUIRED: 'missing', WHO_UNKNOWN: 'unknown', PIN_WRONG: 'wrong', PIN_LOCKED: 'locked', PIN_OLD_APP: 'old_app', PIN_CHANGED: 'changed' };
 
 /**
  * A record from a shared device: the PIN is checked first and by itself, so a wrong one counts whatever becomes of the
  * record. One sent before is only answered again. Made earlier, it is kept without the person too.
  */
 async function saveShared(record) {
-  if (await sentBefore({ query }, ownerOf(record.user), record.key)) return saveAs(record);
+  const before = (key) => sentBefore({ query }, ownerOf(record.user), key, record.hash);
+  const first = await before(record.key);
+  if (first && (first.request_hash === record.hash || await before(otherKey(record)))) return saveAs(record);
   let user;
   try {
     if (!record.valid) throw noId();
-    user = await confirm(record.user, record.who, record.id);
+    user = await confirm(record.user, record.who, record.id, record.contents, { old: true, made_at: record.live ? undefined : record.made_at });
   } catch (err) {
     const expected = err instanceof HttpError;
     if (expected && record.live) return refusal(record, err);
@@ -246,19 +308,32 @@ const saveAs = (record) => actor.run({ user_id: record.user.id, device_id: recor
     // The device keeps it and sends it again: at once a later record, which is then held if it still fails.
     if (!expected && (record.live || isPassing(err))) throw err;
     if (!expected) logError(err);
-    return once(record, (client) => hold(client, record, problem));
+    if (problem.code === 'ID_TAKEN') problem.message = 'Something else was saved under the number of this record. Check that it is not the same one before you apply it.';
+    return keep(record, problem);
   }
 });
 
 /** The kind of error and where it was thrown; never its message, which can quote what someone typed. */
 const logError = (err) => console.error('❌ [sync]', err.code || err.name, /\n\s*(at .*)/.exec(err.stack)?.[1] ?? '');
 
-/** Runs `one` for every record in the order sent. Anything else than an answer for each of them is a 503. */
+/**
+ * Runs `one` for every record in the order sent. A 503 when the database is not there or a live record cannot be answered;
+ * one made earlier that goes wrong gets TRY_LATER, so that it does not stop the ones after it.
+ */
 async function each(values, user, device_time, one) {
   const now = new Date();
   const results = [];
   try {
-    for (const value of values) results.push(await one(read(value, user, device_time, now)));
+    for (const value of values) {
+      const record = read(value, user, device_time, now);
+      try {
+        results.push(await one(record));
+      } catch (err) {
+        if (record.live || isGone(err)) throw err;
+        logError(err);
+        results.push({ id: record.id, status: 'refused', code: 'TRY_LATER', message: 'Invex could not save this now. It will be sent again.' });
+      }
+    }
   } catch (err) {
     logError(err);
     throw new HttpError(503, 'Invex could not save this now. It will be sent again.', { code: 'TRY_AGAIN' });
@@ -273,16 +348,23 @@ async function each(values, user, device_time, one) {
 /** Saves the records of the signed-in person. Returns one result for each, in order. */
 const saveAll = (user, values, device_time) => each(values, user, device_time, save);
 
-/** Keeps records for an admin without saving any: `why` is { code, message, sent_by? }. Answers id and status only. */
+/** Keeps records for an admin without saving any: `why` is { code, message, sent_by? }. Answers id and status only, and the code of a refused one. */
 const holdAll = async (user, values, device_time, why) =>
   (await each(values, user, device_time, async (record) => {
     const unconfirmed = await pickedBy(record);
-    return once(record, (client) => hold(client, { ...record, unconfirmed }, why));
+    return keep({ ...record, unconfirmed }, why);
   }))
-    .map(({ id, status, duplicate }) => ({ id, status, ...(duplicate && { duplicate }) }));
+    .map(({ id, status, code, duplicate }) => ({ id, status, ...(status === 'refused' && { code }), ...(duplicate && { duplicate }) }));
 
-/** An admin decides a review; `pack_size` corrects the number of a `pack_size` review. Returns what an applied record did, or undefined. */
-async function decide(id, { action, note, pack_size }, user) {
+/** A held record with the expiry dates an admin filled in, `dates` [{ item, expiry }]: only where none was sent. */
+const withDates = (raw, dates = []) => {
+  const found = new Map(dates.map(({ item, expiry }) => [item, expiry]));
+  if (!found.size || !Array.isArray(raw.data?.items)) return raw;
+  return { ...raw, data: { ...raw.data, items: raw.data.items.map((value, item) => (found.has(item) && value && !value.expiry ? { ...value, expiry: found.get(item) } : value)) } };
+};
+
+/** An admin decides a review; `pack_size` corrects the number of a `pack_size` review, `dates` see withDates. Returns what an applied record did, or undefined. */
+async function decide(id, { action, note, pack_size, dates }, user) {
   const result = await withTransaction(async (client) => {
     const review = await reviewModel.lock(client, id);
     if (!review || !seesSite(user, review.location_id)) throw new HttpError(404, 'Review not found.');
@@ -303,7 +385,9 @@ async function decide(id, { action, note, pack_size }, user) {
     if (action === 'apply') {
       const raw = review.details.record && typeof review.details.record === 'object' ? review.details.record : {};
       applied = await apply(client, {
-        user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw, key: review.submission_id, live: false, now: new Date(), made_at: review.made_at,
+        user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, now: review.created_at, made_at: review.made_at,
+        picked: 'picked' in review.details && { picked: review.details.picked, picked_name: review.details.picked_name },
+        sent_by: review.details.sent_by && { id: review.details.sent_by, full_name: review.details.sent_by_name },
       });
       applied.sent_by = review.details.sent_by_name;
       applied.maker = { user_id: review.user_id, device_id: review.device_id };
@@ -311,16 +395,23 @@ async function decide(id, { action, note, pack_size }, user) {
     await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id });
     return applied;
   });
-  void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size });
+  void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size, ...(dates?.length && { dates }) });
   if (['approve', 'apply'].includes(action)) notificationService.requestScan();
   if (!result) return undefined;
-  const { after, record, reviews, maker } = result;
+  const { after, record, reviews, left_out, maker } = result;
   if (after) {
     const [who, what, table, recordId, details] = after.log;
     void actor.run(maker, () => logActivity(who, what, table, recordId,
       { ...details, applied_by: user.id, ...(result.sent_by && { sent_by: result.sent_by }) }));
   }
-  return { record, reviews };
+  return { record, reviews, ...(left_out && { left_out }) };
 }
 
-module.exports = { saveAll, holdAll, decide };
+/** An admin refuses many held records at once; see reviewModel.refuseHeld. Returns how many. */
+async function refuseHeld(filter, upTo, note, user) {
+  const refused = await withTransaction((client) => reviewModel.refuseHeld(client, filter, { upTo, user_id: user.id, note }));
+  if (refused) void logActivity(user.id, 'REFUSE_HELD', 'stock_reviews', null, { refused, from_user_id: filter.userId, from_device_id: filter.deviceId, note });
+  return refused;
+}
+
+module.exports = { saveAll, holdAll, decide, refuseHeld };

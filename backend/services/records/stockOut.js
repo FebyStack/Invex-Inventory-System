@@ -105,9 +105,11 @@ async function apply(client, { user, record, mode, now, approver }) {
   const { reason, items } = record.data;
   const live = mode === 'live';
   const moves = MOVES.includes(reason);
-  const today = manilaToday(live ? now : record.made_at);
-  const expired = (lot) => Boolean(lot.expiry) && lot.expiry < today;
-  const stock = await openStock(client, record.location_id, items);
+  // The lots are chosen as they were when it was made. One that is expired when the record arrives is always looked at.
+  const expiredOn = (today) => (lot) => Boolean(lot.expiry) && lot.expiry < today;
+  const expired = expiredOn(manilaToday(record.made_at));
+  const overdue = expiredOn(manilaToday(now));
+  const stock = await openStock(client, record.location_id, items, mode);
   if (!moves) await leaveOutReported(client, record.location_id, stock);
   await openBoxes(client, record.location_id, items, { live, moves });
   const reviews = await readCodes(client, items, stock, live);
@@ -131,7 +133,7 @@ async function apply(client, { user, record, mode, now, approver }) {
     const asked = chosen?.lot ?? line.lot;
     if (moves) {
       if (others.length) ask('lot_changed', others, { details: { asked_lot: asked, lots: others.map(shown) } });
-      const old = product.track_expiry ? line.taken.filter(expired) : [];
+      const old = product.track_expiry ? line.taken.filter(overdue) : [];
       if (old.length) ask('expired_lot', old, { details: { lots: old.map(shown) } });
     } else {
       line.taken.forEach((lot) => ask('write_off', [lot], { reason, details: others.includes(lot) ? { asked_lot: asked } : {} }));

@@ -170,7 +170,7 @@ const jpeg = (limits) => ({ ...text, description: `JPEG in base64, without the d
 const photo = object({ image: jpeg('At most 1280 px and 1.5 MB.'), thumb: jpeg('At most 320 px and 100 KB.') }, ['image', 'thumb']);
 const who = {
   ...object({ user_id: id, epk: text, iv: text, ct: text }, ['user_id', 'epk', 'iv', 'ct']),
-  description: 'On a shared device only: who did it, with their PIN encrypted for this request alone (backend/src/utils/pinBox.js).',
+  description: 'On a shared device only: who did it, with their PIN encrypted for this request and what it contains (backend/src/utils/pinBox.js). Codes: WHO_REQUIRED, WHO_UNKNOWN, PIN_WRONG (with tries_left), PIN_LOCKED (with until), PIN_UNREADABLE, PIN_OLD_APP (close the app, open it again).',
 };
 const packSize = { ...id, maximum: 100000, nullable: true, description: 'How many are inside; null: not asked yet.' };
 const productOptions = {
@@ -206,7 +206,7 @@ add('Products', '/products/{id}/photos/{side}', 'get', 'Get a photo of a product
 add('Products', '/products/{id}/barcodes/{barcodeId}/pack-size', 'put', 'Say how many are inside a pack', {
   needs: 'stock.move',
   description: 'Without products.edit only while nobody has said it yet, and an admin gets a review (pack_size): after that 409 PACK_SIZE_SET.',
-  requestBody: body(object({ pack_size: { ...packSize, nullable: false }, who }, ['pack_size'])), failures: [400, 404, 409],
+  requestBody: body(object({ pack_size: { ...packSize, nullable: false }, once: { ...text, pattern: '^[\\w-]{16,64}$', description: 'With who: a new value for each request.' }, who }, ['pack_size'])), failures: [400, 404, 409],
 });
 add('Products', '/products/{id}/stock', 'get', 'Get stock for a product');
 add('Products', '/products/{id}/history', 'get', 'Get stock movement history for a product', { parameters: [location] });
@@ -238,7 +238,7 @@ const stockItem = object({
 }, ['product_id']);
 const deviceRecord = object({
   id: recordId, kind: choice('stock_in', 'stock_out'), location_id: id, made_at: time,
-  live: { ...boolean, description: 'true: the person waits for the answer, so a rule that is broken refuses the record. false: made earlier, so it is saved as far as possible and an admin gets a review.' },
+  live: { ...boolean, description: 'true: the person waits for the answer, so a rule that is broken refuses the record. false: made earlier, so what can be saved is saved, and an admin gets a review of the rest.' },
   who, data: object({ reason: choice('used', 'damaged', 'expired', 'other'), note: { ...text, maxLength: 500 }, items: { ...list(stockItem), maxItems: 100 } }, ['items']),
 }, ['id', 'kind', 'location_id', 'made_at', 'live', 'data']);
 const deviceRecords = (max) => ({
@@ -246,7 +246,7 @@ const deviceRecords = (max) => ({
 });
 add('Records from devices', '/sync', 'post', 'Save stock in and stock out records made on this device', {
   needs: 'stock.move',
-  description: 'Each record is saved once, however often it is sent. Results come in the order of the records: saved, review, held or refused.',
+  description: 'Each record is saved once, however often it is sent, and has at most 100,000 pieces. Results come in the order of the records: saved, review, held or refused. left_out names the items of a saved record that wait for an admin: [{ item, product_id, code, message }]. Refused with TRY_LATER: keep the record, send it again and go on with the next. ID_TAKEN: another record has this id; save it under a new one. 503 TRY_AGAIN: keep them all.',
   requestBody: body(object({ ...deviceRecords(50), waiting: count }, ['device_time', 'records']), { examples: {
     stockIn: { summary: 'Stock in', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0001', kind: 'stock_in', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { items: [{ product_id: 1, quantity: 5, lot: 'LX1', expiry: '2027-12-31' }] } }] } },
     stockOut: { summary: 'Stock out', value: { device_time: '2026-12-23T01:00:00Z', waiting: 0, records: [{ id: 'example-record-0002', kind: 'stock_out', location_id: 1, made_at: '2026-12-23T01:00:00Z', live: true, data: { reason: 'used', items: [{ product_id: 1, quantity: 2 }] } }] } },
@@ -258,7 +258,7 @@ add('Records from devices', '/sync/snapshot', 'get', 'Get the stock of one site,
   parameters: [location, query('waiting', count)], failures: [400, 404],
 });
 add('Records from devices', '/sync/handover', 'post', 'Hand over records that can no longer be sent by their maker', {
-  description: 'Without from_user_id: with the cookie of a session that was ended. With it: signed in, for another person who used this device. Nothing is applied; an admin decides.',
+  description: 'Without from_user_id: with the cookie of a session that was ended. With it: signed in, for another person who used this device. Nothing is applied; an admin decides. An ended session can hand over at most 1,000 records, until 14 days after it ended and until a request without more; then 401 SESSION_EXPIRED. Results: id, status, and the code of a refused one.',
   requestBody: body(object({ ...deviceRecords(200), from_user_id: id, from_device_id: { ...id, description: 'Instead of from_user_id: records of a removed shared device.' }, more: { ...boolean, description: 'More requests follow: keep the cookie.' } }, ['device_time', 'records'])),
   failures: [400, 409, 413, 503],
 });
@@ -275,6 +275,7 @@ add('Scan', '/scan/photo', 'post', 'Find the product on a photo', {
 
 add('Records', '/records', 'get', 'List every record that moved stock, newest first', {
   needs: 'records.view',
+  description: 'by is null when nobody confirmed the record with a PIN: picked_by is then who was chosen. sent_by handed it over for them.',
   parameters: [location, query('kind', recordKind), query('user_id', id), query('from', date), query('to', date), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
   failures: [400],
 });
@@ -296,14 +297,18 @@ add('Shared devices', '/devices/{id}', 'delete', 'Remove a shared device', { ...
 
 add('Reviews', '/reviews', 'get', 'List things an admin has to look at', {
   description: 'Staff get only those of their own records.',
-  parameters: [location, query('status', choice('waiting', 'approved', 'refused', 'checked', 'undone')),
+  parameters: [location, query('user_id', id), query('device_id', id), query('status', choice('waiting', 'approved', 'refused', 'checked', 'undone')),
     query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'other_product', 'pack_size', 'label_used', 'write_off', 'held')), ...pagination],
 });
 add('Reviews', '/reviews/count', 'get', 'Count what waits');
+add('Reviews', '/reviews/refuse-held', 'post', 'Refuse all held records of one person or one device', {
+  needs: 'reviews.decide', description: 'Give user_id or device_id. Newer ones than review up_to stay. Answers how many: { refused }.',
+  requestBody: body(object({ user_id: id, device_id: id, up_to: id, note: { ...text, maxLength: 500 } }, ['up_to', 'note'])), failures: [400],
+});
 add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
   needs: 'reviews.decide',
-  description: 'write_off: approve or refuse. held: apply or refuse (with a note). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product.',
-  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'checked'), note: { ...text, maxLength: 500 }, pack_size: { ...packSize, nullable: false, description: 'Only for the kind pack_size: how many are inside this barcode.' }, who }, ['action'])),
+  description: 'write_off: approve or refuse. held: apply or refuse (with a note). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved.',
+  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'checked'), note: { ...text, maxLength: 500 }, items: { type: 'array', maxItems: 100, items: object({ item: count, expiry: date }, ['item', 'expiry']), description: 'apply: expiry dates that were missing. item is the place in details.items, from 0.' }, pack_size: { ...packSize, nullable: false, description: 'Only for the kind pack_size: how many are inside this barcode.' }, who }, ['action'])),
   failures: [400, 404, 409],
 });
 

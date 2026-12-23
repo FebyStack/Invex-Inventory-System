@@ -232,6 +232,7 @@ req('Reviews', 'List what staff said about how many are inside', 'GET', '/review
 req('Reviews', 'Correct how many are inside', 'POST', '/reviews/{{packReviewId}}/decide', 200, {'action': 'checked', 'pack_size': 12})
 req('Reviews', 'Decide – staff token (403)', 'POST', '/reviews/{{reviewId}}/decide', 403, {'action': 'approve'}, token='staffToken')
 req('Reviews', 'Approve the write-off', 'POST', '/reviews/{{reviewId}}/decide', 200, {'action': 'approve'})
+req('Reviews', 'Refuse all held records of one person', 'POST', '/reviews/refuse-held', 200, {'user_id': 1, 'up_to': 1, 'note': 'Entered twice'})
 req('Reviews', 'Approve again (409)', 'POST', '/reviews/{{reviewId}}/decide', 409, {'action': 'approve'})
 
 # ── Orders: the saved stock ins and stock outs ──

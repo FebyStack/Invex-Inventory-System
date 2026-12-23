@@ -75,8 +75,8 @@ const updateUser = async (client, id, data) => {
 };
 
 // Who may be picked on a shared device of site $1: people who move stock there and have a PIN.
-const PICKABLE = `u.is_deleted = FALSE AND u.disabled_at IS NULL AND u.pin_hash IS NOT NULL AND u.role = ANY($2::text[])
-  AND (u.location_id = $1 OR u.role = ANY($3::text[]))`;
+const WORKS_THERE = 'u.role = ANY($2::text[]) AND (u.location_id = $1 OR u.role = ANY($3::text[]))';
+const PICKABLE = `u.is_deleted = FALSE AND u.disabled_at IS NULL AND u.pin_hash IS NOT NULL AND ${WORKS_THERE}`;
 const pickable = (locationId) => [locationId, rolesWith('stock.move'), rolesWith('sites.all')];
 
 /** { id, full_name }, and `username` for those whose names look the same. */
@@ -86,14 +86,19 @@ const peopleAt = async (locationId) => (await query(
     ORDER BY full_name, id`,
   pickable(locationId))).rows.map(({ id, full_name, username, twice }) => ({ id, full_name, ...(twice && { username }) }));
 
-/** Locks one of them, for checking a PIN: with pin_hash, pin_failed, pin_locked_until and `locked`. */
+/** Locks one of them, for checking a PIN: with pin_hash, pin_failed, pin_locked_until, pin_changed_at and `locked`. */
 const lockPersonAt = async (client, id, locationId) => (await client.query(
-  `SELECT u.id, u.username, u.full_name, u.role, u.pin_hash, u.pin_failed, u.pin_locked_until, u.pin_locked_until > now() AS locked
+  `SELECT u.id, u.username, u.full_name, u.role, u.pin_hash, u.pin_failed, u.pin_locked_until, u.pin_locked_until > now() AS locked, u.pin_changed_at
      FROM invex.users u WHERE ${PICKABLE} AND u.id = $4 FOR NO KEY UPDATE`, [...pickable(locationId), id])).rows[0];
+
+/** The name of someone of the site of a shared device, also without a PIN or gone since: { id, full_name }. Nobody else is named. */
+const ofDevice = async (id, deviceId) => (await query(
+  `SELECT u.id, COALESCE(NULLIF(u.full_name, ''), u.username) AS full_name FROM invex.users u
+    WHERE u.id = $4 AND ${WORKS_THERE.replace('$1', '(SELECT location_id FROM invex.devices WHERE id = $1)')}`, [...pickable(deviceId), id])).rows[0];
 
 /** Sets or removes (null) someone's PIN and ends its lock. */
 const setPin = async (client, id, pin) => client.query(
-  'UPDATE invex.users SET pin_hash = $2, pin_failed = 0, pin_locked_until = NULL WHERE id = $1',
+  'UPDATE invex.users SET pin_hash = $2, pin_failed = 0, pin_locked_until = NULL, pin_changed_at = now() WHERE id = $1',
   [id, pin && await bcrypt.hash(pin, SALT_ROUNDS)]);
 
 /** Removes a row created moments ago whose sign-in account could not be made (nothing refers to it yet). */
@@ -101,4 +106,4 @@ const deleteNewUser = async (id) => {
   await query('DELETE FROM invex.users WHERE id = $1', [id]);
 };
 
-module.exports = { getAllUsers, getUserById, findForSignIn, usernameTaken, emailTaken, hashPassword, createUser, lockAccounts, updateUser, deleteNewUser, peopleAt, lockPersonAt, setPin };
+module.exports = { getAllUsers, getUserById, findForSignIn, usernameTaken, emailTaken, hashPassword, createUser, lockAccounts, updateUser, deleteNewUser, peopleAt, lockPersonAt, ofDevice, setPin };

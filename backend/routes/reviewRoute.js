@@ -15,7 +15,10 @@ router.get('/', asyncHandler(reviewController.list));
 // GET    /api/reviews/count
 router.get('/count', asyncHandler(reviewController.count));
 
+// POST   /api/reviews/refuse-held
+router.post('/refuse-held', requireCan('reviews.decide'), asyncHandler(reviewController.refuseHeld));
+
 // POST   /api/reviews/:id/decide
-router.post('/:id/decide', asPerson((req) => `decide:${req.params.id}`), requireCan('reviews.decide'), asyncHandler(reviewController.decide));
+router.post('/:id/decide', asPerson((req) => `decide:${req.params.id}`, ({ body }) => [body?.action, body?.note, body?.items]), requireCan('reviews.decide'), asyncHandler(reviewController.decide));
 
 module.exports = router;

@@ -115,7 +115,7 @@ after it, in name order.
 | 021 | Products: strength, form, maker, photos (`product_photos`), barcodes (`product_barcodes`), the count of photo readings (`photo_reads`). `fn_product_label`: name and strength together. New products track expiry unless told otherwise |
 | 022 | Undo (who, when, why), shared devices (`devices`), PINs (`users.pin_hash`), which device made a record, the reviews `person` and `no_barcode` |
 | 023 | Stock levels per site (`low_level`, `fill_level`) instead of `products.reorder_level`; the restock list (`fn_restock`, `restock_orders`), opening hours, `restock_sends`, notifications read per person, `push_subscriptions`, `box_labels` |
-| 024 | What can be used (`vw_usable_stock`) behind the restock list, forecast and Ask Invex; orders stay open until all of it came (`open_restock_orders`); a product in use cannot be deleted; another date is another lot (`fn_lot_for`), also in a transfer; lots without a date yet (`fn_undated_lots`); "today" is the date in Manila; barcodes on more than one product; more kinds of review; a deleted site stays empty (`trg_site_open`) |
+| 024 | What can be used (`vw_usable_stock`) behind the restock list, forecast and Ask Invex; orders stay open until all of it came (`open_restock_orders`); a product in use cannot be deleted; another date is another lot (`fn_lot_for`), also in a transfer; lots without a date yet (`fn_undated_lots`); "today" is the date in Manila; barcodes on more than one product; more kinds of review; a deleted site stays empty (`trg_site_open`); records that come late may name a deleted product; when a PIN was changed (`users.pin_changed_at`), `devices.pin_contents_since`, `sessions.handed_over`, the alert `WRONG_PINS` |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
@@ -168,8 +168,8 @@ Stock in and stock out are saved on the device first and sent with `POST /api/sy
 - **Once.** Every record has an id made by the device. The server keeps the first answer in `submissions` and gives it
   again when the record comes back, so sending again is always safe.
 - **Never lost.** A record the person can still change (`live`) is refused with a reason. One made earlier is saved as far
-  as the stock goes, and an admin gets a review (`stock_reviews`) of what did not match. What cannot be saved at all is
-  held, whole, in a review too.
+  as it can be, and an admin gets a review (`stock_reviews`) of what did not match. Items that cannot be saved are held in a
+  review that names them: the admin applies them later, fills in a missing expiry date, or refuses them.
 - **The server decides** who made it and at which site, from the session, and corrects the time with the device's clock.
 - **Damaged and expired** pieces stay in stock until an admin approves the write-off.
 
@@ -188,9 +188,9 @@ of record is a file in `backend/services/records` with `capability`, `validate` 
   undone: count it instead. Transfers cannot be undone.
 - **Shared iPads.** An admin turns a browser into a device of one site with `POST /api/devices`. It stays signed in until
   an admin removes it, and may call only the routes listed in `backend/middleware/authMiddleware.js`.
-- **PIN.** On a shared iPad each record names a person, with their 4-digit PIN encrypted for that record only
+- **PIN.** On a shared iPad each record names a person, with their 4-digit PIN encrypted for exactly that record
   (`backend/src/utils/pinBox.js`; the key comes from `JWT_SECRET`, so a new secret makes waiting PINs unreadable). Five
-  wrong ones lock the person for 15 minutes. A record made without a connection is saved even when its PIN is wrong; an
+  wrong ones lock the person for 15 minutes; ten within a day tell the admins in the bell. A record made without a connection is saved even when its PIN is wrong; an
   admin then sees "person not confirmed". People with the same name are shown with their username.
 - **A list somebody left.** When nobody touched a list on a shared iPad for 10 minutes, or somebody finished a record there since,
   Invex asks whether to go on or start again.

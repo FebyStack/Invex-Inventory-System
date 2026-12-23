@@ -42,6 +42,18 @@ test('another record, another person, another server or one changed letter: it d
   }
 });
 
+test('made for certain contents it opens only for those, and not the other way round', async () => {
+  const contents = ['stock_out', 1, { b: [1, { d: 'é', c: null }], a: 'x' }];
+  const who = await seal(pinKey, { userId: 12, about, pin: '4821', contents });
+  assert.equal(openPin(who, { userId: 12, about, contents: ['stock_out', 1, { a: 'x', b: [1, { c: null, d: 'é' }] }] }), '4821');
+  let deep = 1;
+  for (let i = 0; i < 200_000; i += 1) deep = [deep];
+  for (const other of [undefined, null, [], ['stock_out', 1, { a: 'x', b: [1, { c: null, d: 'e' }] }], ['stock_out', '1', contents[2]], deep]) {
+    assert.equal(openPin(who, { userId: 12, about, contents: other }), null);
+  }
+  assert.equal(openPin(await seal(pinKey, { userId: 12, about, pin: '4821' }), { userId: 12, about, contents }), null);
+});
+
 test('anything else than an envelope with four digits inside is null, never an error', async () => {
   for (const who of [undefined, null, 'x', 5, [], {}, { epk: 1, iv: 2, ct: 3 }, { epk: 'AAAA', iv: 'AAAA', ct: 'AAAA' }, { ...VECTOR.who, epk: 'A'.repeat(100_000) }]) {
     assert.equal(openPin(who, { userId: 7, about }), null);

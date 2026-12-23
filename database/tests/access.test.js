@@ -31,7 +31,7 @@ const ROUTES = [
   [['staff', 'admin'], 'PUT /auth/pin, POST /transfers, POST /scan/code, POST /scan/photo, PUT /products/:id/barcodes/:barcodeId/pack-size'],
   [['admin'], `POST /adjustments, POST /products, POST /products/read-photos, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
     DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, PUT /batches/:id/expiry,
-    POST /import/products, POST /import/products/commit, POST /reviews/:id/decide,
+    POST /import/products, POST /import/products/commit, POST /reviews/:id/decide, POST /reviews/refuse-held,
     POST /restock/ordered, POST /restock/orders/:id/cancel, POST /restock/levels, GET /restock/suggestions,
     POST /labels, GET /labels, GET /labels.pdf, POST /labels/:id/void`],
   [['admin', 'super_admin'], `GET /devices, POST /devices, DELETE /devices/:id, PUT /users/:id/pin,

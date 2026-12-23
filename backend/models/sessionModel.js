@@ -78,16 +78,30 @@ async function use(token) {
 }
 const seen = async (deviceId) => deviceId && pool.query('UPDATE invex.devices SET last_seen_at = now() WHERE id = $1', [deviceId]);
 
-/** Why the session behind a cookie token is not open: { code, userId?, deviceId? }. `code` is null when it is open after all. */
+// What was still on a device when its session was ended can be handed over for this long, and this many records of it.
+const HANDOVER = { days: 14, records: 1000 };
+
+/** Why the session behind a cookie token is not open: { code, id?, userId?, deviceId? }. `code` is null when it is open after all. */
 async function whyClosed(token) {
   const { rows: [row] } = token ? await pool.query(
-    `SELECT s.user_id, s.device_id, s.expires_at <= now() AS expired,
+    `SELECT s.id, s.user_id, s.device_id,
+            s.expires_at <= now() OR COALESCE(s.ended_at, u.disabled_at, d.revoked_at) < now() - make_interval(days => $2) AS expired,
             s.ended_at IS NOT NULL OR COALESCE(u.is_deleted OR u.disabled_at IS NOT NULL, d.revoked_at IS NOT NULL) AS ended
        FROM invex.sessions s LEFT JOIN invex.users u ON u.id = s.user_id LEFT JOIN invex.devices d ON d.id = s.device_id
-      WHERE s.token_hash = $1`, [hash(token)]) : { rows: [] };
+      WHERE s.token_hash = $1`, [hash(token), HANDOVER.days]) : { rows: [] };
   if (!row) return { code: 'NO_SESSION' };
   if (row.expired) return { code: 'SESSION_EXPIRED' };
-  return row.ended ? { code: 'SESSION_ENDED', userId: row.user_id, deviceId: row.device_id } : { code: null };
+  return row.ended ? { code: 'SESSION_ENDED', id: row.id, userId: row.user_id, deviceId: row.device_id } : { code: null };
+}
+
+/** An ended session is over for handing over too: its cookie is worth nothing any more. */
+const finish = (id) => pool.query('UPDATE invex.sessions SET expires_at = now(), ended_at = COALESCE(ended_at, now()) WHERE id = $1', [id]);
+
+/** Counts `n` more records that an ended session hands over; a negative `n` takes some back. False when it may not: then it is over. */
+async function handsOver(id, n) {
+  const { rowCount } = await pool.query('UPDATE invex.sessions SET handed_over = handed_over + $2 WHERE id = $1 AND handed_over + $2 <= $3', [id, n, HANDOVER.records]);
+  if (!rowCount) await finish(id);
+  return rowCount > 0;
 }
 
 /** Notes that a browser synced now and how many records it still holds, when it says so. */
@@ -131,4 +145,4 @@ async function endByToken(token) {
   return rows[0];
 }
 
-module.exports = { FROM, create, signIn, stillValid, findUser, findByToken, use, whyClosed, synced, list, end, endDevice, endByToken };
+module.exports = { FROM, create, signIn, stillValid, findUser, findByToken, use, whyClosed, finish, handsOver, synced, list, end, endDevice, endByToken };

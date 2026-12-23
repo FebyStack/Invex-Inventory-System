@@ -44,13 +44,13 @@ const retitle = (key, title) => query('UPDATE invex.notifications SET title = $2
 /**
  * Close every alert whose problem is gone (`activeKeys` = the dedup keys the scan just found): it leaves the bell, the
  * row stays as history, and its dedup_key is freed so the same problem coming back is a new alert. Returns their ids and sites.
- * A restock alert is not found by the scan: it stays as long as its site has something to order.
+ * A restock alert is not found by the scan: it stays as long as its site has something to order. Wrong PINs stay until read.
  */
 async function resolveMissing(activeKeys) {
   const result = await query(
     `UPDATE invex.notifications SET dedup_key = 'resolved:' || id, updated_at = CURRENT_TIMESTAMP
       WHERE dedup_key <> ALL($1::text[]) AND dedup_key NOT LIKE 'resolved:%'
-        AND (type <> 'RESTOCK' OR NOT EXISTS (SELECT 1 FROM invex.fn_restock(location_id) r WHERE r.state <> 'ordered'))
+        AND type <> 'WRONG_PINS' AND (type <> 'RESTOCK' OR NOT EXISTS (SELECT 1 FROM invex.fn_restock(location_id) r WHERE r.state <> 'ordered'))
       RETURNING id, location_id`,
     [activeKeys]
   );
@@ -58,10 +58,10 @@ async function resolveMissing(activeKeys) {
 }
 
 // What `$1` (a person's id) has not read yet. `$2` keeps to one site's alerts, null means every site; the restock ones are
-// only for who gets them ($3).
-const UNREAD = `n.dedup_key NOT LIKE 'resolved:%' AND ($2::int IS NULL OR n.location_id = $2) AND (n.type <> 'RESTOCK' OR $3)
+// only for who gets them ($3), wrong PINs for who can set a new one ($4).
+const UNREAD = `n.dedup_key NOT LIKE 'resolved:%' AND ($2::int IS NULL OR n.location_id = $2) AND (n.type <> 'RESTOCK' OR $3) AND (n.type <> 'WRONG_PINS' OR $4)
      AND NOT EXISTS (SELECT 1 FROM invex.notification_reads r WHERE r.notification_id = n.id AND r.user_id = $1)`;
-const reader = (user, locationId) => [user.id, locationId, can(user.role, 'restock.alerts')];
+const reader = (user, locationId) => [user.id, locationId, can(user.role, 'restock.alerts'), can(user.role, 'users.staff')];
 
 async function listActive(user, locationId, limit = 50) {
   const result = await query(
@@ -72,7 +72,7 @@ async function listActive(user, locationId, limit = 50) {
      ORDER BY
        CASE n.severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,
        n.created_at DESC
-     LIMIT $4`,
+     LIMIT $5`,
     [...reader(user, locationId), limit]
   );
   return result.rows;

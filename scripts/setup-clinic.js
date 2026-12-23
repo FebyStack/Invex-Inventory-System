@@ -122,7 +122,7 @@ async function main() {
   if (!args.includes('--yes')) return console.log(ASK_YES);
 
   if (!(await query("SELECT to_regclass('invex.restock_sends') AS found")).rows[0].found) {
-    throw new Error('This database is missing migrations. Apply database/migrations up to 023 first.');
+    throw new Error('This database is missing migrations. Apply database/migrations up to 024 first.');
   }
   const { rows: [existing] } = await query(
     "SELECT id, username FROM invex.users WHERE role = 'super_admin' AND is_deleted = FALSE ORDER BY username = $1 DESC, id LIMIT 1",

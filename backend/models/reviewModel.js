@@ -34,7 +34,7 @@ const decide = (client, id, { status, user_id, note = null, adjustment_id = null
 // `record` is what the device sent, unchecked: it never leaves the server. `pack_size` is the number the barcode has now.
 const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_name, r.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku,
          p.unit_of_measure, b.batch_no AS lot, b.expiry_date::text AS expiry, x.code AS label_code, r.quantity, r.reason, r.note, r.order_id,
-         o.reference_no, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, v.name AS device,
+         o.reference_no, r.adjustment_id, r.submission_id, r.user_id, COALESCE(NULLIF(u.full_name, ''), u.username) AS made_by, r.device_id, v.name AS device,
          r.made_at, r.created_at, r.decided_by, COALESCE(NULLIF(d.full_name, ''), d.username) AS decided_by_name, r.decided_at,
          r.decision_note, c.pack_size, r.details - 'record' AS details
     FROM invex.stock_reviews r
@@ -49,19 +49,25 @@ const ROWS = `SELECT r.id, r.kind, r.status, r.location_id, l.name AS location_n
     LEFT JOIN invex.product_barcodes c ON r.kind = 'pack_size' AND c.id = (r.details->>'barcode_id')::int AND c.product_id = r.product_id`;
 // `userId`: only what this person made. A filter that is empty is left out.
 const FILTER = `($1::int IS NULL OR r.user_id = $1) AND ($2::int IS NULL OR r.location_id = $2)
-     AND ($3::text IS NULL OR r.status = $3) AND ($4::text IS NULL OR r.kind = $4)`;
+     AND ($3::text IS NULL OR r.status = $3) AND ($4::text IS NULL OR r.kind = $4) AND ($5::int IS NULL OR r.device_id = $5)`;
+const filled = ({ userId, locationId, status, kind, deviceId }) => [userId, locationId, status, kind, deviceId];
 
 const get = async (id) => (await query(`${ROWS} WHERE r.id = $1`, [id])).rows[0];
 
-const count = async ({ userId, locationId, status, kind }) => (await query(
-  `SELECT count(*)::int AS n FROM invex.stock_reviews r WHERE ${FILTER}`, [userId, locationId, status, kind])).rows[0].n;
+const count = async (filter) => (await query(
+  `SELECT count(*)::int AS n FROM invex.stock_reviews r WHERE ${FILTER}`, filled(filter))).rows[0].n;
 
 /** Newest first: { total, data }. */
 const list = async (filter, { limit, offset }) => {
-  const { userId, locationId, status, kind } = filter;
   const { rows: data } = await query(
-    `${ROWS} WHERE ${FILTER} ORDER BY r.id DESC LIMIT $5 OFFSET $6`, [userId, locationId, status, kind, limit, offset]);
+    `${ROWS} WHERE ${FILTER} ORDER BY r.id DESC LIMIT $6 OFFSET $7`, [...filled(filter), limit, offset]);
   return { total: await count(filter), data };
 };
 
-module.exports = { statusAfter, insert, lock, decide, get, count, list };
+/** Refuses the held records that wait and fit `filter`, up to review `upTo`: newer ones were not on the screen. Returns how many. */
+const refuseHeld = async (client, filter, { upTo, user_id, note }) => (await client.query(
+  `UPDATE invex.stock_reviews SET status = 'refused', decided_by = $7, decided_at = now(), decision_note = $8
+    WHERE id IN (SELECT r.id FROM invex.stock_reviews r WHERE ${FILTER} AND r.id <= $6 ORDER BY r.id FOR UPDATE)`,
+  [...filled({ ...filter, status: 'waiting', kind: 'held' }), upTo, user_id, note])).rowCount;
+
+module.exports = { statusAfter, insert, lock, decide, get, count, list, refuseHeld };

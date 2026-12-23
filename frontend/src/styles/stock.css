@@ -284,3 +284,6 @@ body:has(.done-bar):has(.plus-button) .toast-region { bottom: 168px; }
 .review-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .pack-size-form { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 8px 12px; }
 .pack-size-form .form-group { margin: 0; }
+.review-date { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; color: var(--fg-3); }
+.review-date input { width: 170px; }
+.refuse-all { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }

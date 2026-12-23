@@ -86,7 +86,8 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 - `POST /api/auth/login` (username or email) answers a 15-minute access token and sets the cookie `invex_session`
   (HttpOnly, SameSite=Strict, 30 days, sent to `/api`). `POST /api/auth/refresh` trades the cookie for a new token, or says
   why not: `SESSION_ENDED`, `SESSION_EXPIRED`, `NO_SESSION`. The cookie of an ended session still works for one thing:
-  `POST /api/sync/handover` keeps what the device had not sent, for an admin to decide.
+  `POST /api/sync/handover` keeps what the device had not sent, for an admin to decide. That ends when the device says it is
+  done, after 1,000 records or after 14 days (`sessionModel.HANDOVER`).
 - A session ends at sign-out, when the account is disabled, when an admin sets a new password, or from the list of
   signed-in devices. Changing your own password ends your other sessions. Open sockets close with code 4401.
 - A session is opened by `sessionModel.signIn`, on the locked account: only while the password that was checked is still the
@@ -105,9 +106,13 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 - **Shared devices.** `POST /api/devices` ends the admin's session in that browser and starts one of the device (`sessions.device_id`,
   no person). `req.user` then has `id: null`, `device`, one site and what staff may do, and only the routes listed in
   `authMiddleware.js` answer; no live alerts and no push. Ask `everySite(user)`, never `can(role, 'sites.all')`: a device never sees another site.
-- **Who did it** comes as `who`: a person and their PIN in an envelope that fits one request (`pinBox.js`). `pinService.check`
+- **Who did it** comes as `who`: a person and their PIN in an envelope that fits one request and exactly its contents, once
+  (`pinBox.js`; the same list of contents in `frontend/src/lib/pin.ts`). `pinService.check`
   opens it, counts wrong tries on `users` outside the transaction of the save (a refused save keeps the count) and gives back the
   person; `asPerson` does this for the routes, `syncService` for records. A PIN is never returned, logged or saved in clear.
+  Every wrong one is in the activity log (`PIN_WRONG`); 10 for one person in 24 hours are an alert for the admins, once a day.
+  A record from before the last change of the PIN is not compared with it. Records sealed as before 024 count until that
+  device sends a new seal (`devices.pin_contents_since`).
 - On a shared device a list that nobody touched for 10 minutes asks before it goes on (`frontend/src/lib/offline/leftList.ts`),
   and people with the same name are shown with their username.
 - Passwords need 12 characters or more, with upper case, lower case and a number.
@@ -117,7 +122,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 | Table | Holds |
 | --- | --- |
 | `users`, `sessions`, `sign_in_tries` | accounts, signed-in devices, wrong passwords |
-| `devices` | shared devices, each of one site. A person's PIN is on `users`: `pin_hash` (bcrypt), `pin_failed`, `pin_locked_until` |
+| `devices` | shared devices, each of one site. A person's PIN is on `users`: `pin_hash` (bcrypt), `pin_failed`, `pin_locked_until`, `pin_changed_at` |
 | `locations` | the sites: `name`, `code` (unique), `open_time`, `close_time` |
 | `categories`, `suppliers`, `reason_codes` | lists that products, orders and adjustments point at |
 | `products` | `name`, `strength`, `form`, `maker` (together unique), `sku` (unique; the app calls it Code), `unit_price`, `track_expiry`, `is_controlled` (scan the barcode to take it out), `front_text` and `back_text` (what was read from the photos) |
@@ -136,7 +141,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 | `submissions` | one row per saved form or device record, so sending it twice moves the stock once. `result`: the first answer to a device record |
 | `activity_logs` | what people did, written by the API |
 | `audit_logs` | old and new row as JSON, written only by triggers |
-| `notifications`, `notification_reads` | low-stock, expiry and restock alerts, each for one site; who read which |
+| `notifications`, `notification_reads` | low-stock, expiry, restock and wrong-PIN alerts, each for one site; who read which |
 | `push_subscriptions` | browsers that want push messages, each tied to a session: it is deleted when the session ends |
 | `ask_history`, `forecast_summaries` | Ask Invex questions, saved summaries |
 
@@ -171,6 +176,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Today** is the date in Manila: `(now() AT TIME ZONE 'Asia/Manila')::date`, never `CURRENT_DATE`.
 - **Stock in and stock out** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,
   person and site from the session. `live` records can be refused; earlier ones are saved with a review, or held.
+  One item that cannot be saved never holds up the others: only those items are held, in one review, and an admin applies them
+  later (also of a deleted product), fills in a missing expiry date, or refuses them. At most 100,000 pieces in one record.
+  When the database is busy the device gets `TRY_LATER` for that record, or 503 when it is gone, and sends it again.
 - **Write-offs.** Pieces reported damaged or expired stay in stock until an admin approves; then a stock adjustment takes
   them out. An admin's own are approved at once.
 - **Transfers** happen two ways: `POST /api/transfers` and an adjustment of type TRANSFER.

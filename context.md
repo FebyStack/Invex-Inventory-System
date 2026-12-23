@@ -202,7 +202,10 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **The number sent is a secret** for people of the receiving site until their count is saved, also the number asked for and what is said
   after a cancel. `show` in `transferService.js` hides it; whatever else reads `transfers` or `transfer_items` must do so too
   (`transferBlind.test.js` walks every route). The count screen shows only the names of the products, to admins too, and asks about each one
-  that was not counted (`frontend/src/lib/transfers.ts`, test `deviceTransfers.test.js`).
+  that was not counted (`frontend/src/lib/transfers.ts`, test `deviceTransfers.test.js`). Admins can count at every site, so they see the
+  number only where they look it up: `GET /transfers/:id/sent` when they press the button, Records and its export, the movement log, the history
+  of a product, the audit log and Ask Invex. No other page may have it; the dashboard leaves it out of Activity (`uncounted`) and of the
+  chart until the count. The same test walks every route as an admin.
 - **Two people per transfer.** Who sent it does not receive it, nobody sends what they asked for, and somebody unknown (a shared device without
   a PIN that fits) counts as the same person. Only an admin passes, with a reason. Two constraints on `transfers` say the same.
 - **A transfer made offline** is saved as far as it can be; what no longer fits (received or cancelled meanwhile, the same person) is held for
@@ -214,7 +217,7 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   they got a date). The record stays in the list as undone. A transfer is taken back with `reverse` instead.
 - **Soft delete.** `DELETE` sets `is_deleted`. A product is not deleted while a site has pieces of it, an order for it or a transfer with it
   is open, or a review of it waits. The other way round too: when an admin applies a late record, a record is undone, or pieces of a transfer
-  arrive or come back, and a deleted product has pieces then, it is back in Products (`productModel.bringBack`, `RESTORE_PRODUCT` in
+  arrive or come back, and a deleted product has pieces then (or, after a late sending, on their way), it is back in Products (`productModel.bringBack`, `RESTORE_PRODUCT` in
   the activity log, `back` in the answer), or that is refused because another product has its name or its category is deleted.
 - **Low** means one thing: `fill_level` above 0, and stock minus expired lots at or below `low_level`. `invex.fn_restock` is the only
   place that says so; the restock list, the alerts, the reports and Ask Invex all read it.

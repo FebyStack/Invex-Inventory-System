@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { apiJson, REVIEWS_EVENT } from '@/lib/api';
 import { codeText } from '@/lib/barcode';
 import { fmtDate, fmtDateTime, fmtDay, humanize } from '@/lib/format';
-import { amountOf, backText, canApply, maker } from '@/lib/records';
+import { amountOf, backText, canApply, doneText, maker } from '@/lib/records';
 import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
@@ -90,6 +90,8 @@ function transferHint(r: Review, applies: boolean) {
   return applies ? '' : 'The transfer was counted already. Compare the two counts, then refuse this one.';
 }
 
+const titleOf = (r: Review) => r.product_name ?? (r.kind === 'separate_delivery' ? 'Stock in' : RECORD[r.details?.kind] ?? humanize(r.details?.kind ?? 'record'));
+
 /** What an admin can do about an item that could not be saved. */
 const WHAT_NOW: Record<string, string> = {
   COUNT_WAITING: 'An earlier count of this product waits here too. Decide that one first.',
@@ -107,23 +109,29 @@ export default function ReviewsPage() {
   const [status, setStatus] = useState<string>('waiting');
   const [page, setPage] = useState(0);
   const [refusing, setRefusing] = useState<Review | null>(null);
-  const [refused, setRefused] = useState<Review | null>(null); // a count: to count again
   const [overriding, setOverriding] = useState<Review | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [failed, setFailed] = useState<{ id: number; text: string; code?: string; left_out?: LeftOut[] } | null>(null);
+  const [decided, setDecided] = useState<{ title: string; text: string; /** A refused count: offer to count again. */ again?: Review } | null>(null); // here, or by somebody else meanwhile
   const [dates, setDates] = useState<Record<string, string>>({}); // `review id-item`: expiry dates filled in
   const { data, error, reload } = useLoad(() => apiJson<{ total: number; data: Review[] }>(`/reviews?status=${status}&limit=${PAGE}&offset=${page * PAGE}`), [status, page]);
 
   async function decide(r: Review, action: Action, more?: { note?: string; pack_size?: number; override_reason?: string }) {
     const items = action !== 'apply' ? [] : (r.details?.items ?? []).map((_: unknown, item: number) => ({ item, expiry: dates[`${r.id}-${item}`] })).filter((i: { expiry?: string }) => i.expiry);
-    const { result } = await apiJson<{ result?: { reviews?: string[]; back?: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...more, ...(items.length && { items }) }) });
-    if (action === 'refuse' && r.kind === 'count_difference') setRefused(r);
-    else toast([result?.reviews?.length ? 'Applied, with something new to check' : DONE[action], result?.back && backText(result.back)].filter(Boolean).join('. '));
+    try {
+      const { result } = await apiJson<{ result?: { reviews?: string[]; back?: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...more, ...(items.length && { items }) }) });
+      if (action === 'refuse' && r.kind === 'count_difference') setDecided({ title: 'Count refused', text: `The stock of ${r.product_name} stays as it is. Somebody has to count it again.`, again: r });
+      else toast(doneText(result?.reviews?.length ? 'Applied, with something new to check' : DONE[action], result?.back));
+    } catch (e: any) {
+      if (e.code !== 'ALREADY_DECIDED') throw e;
+      setDecided({ title: titleOf(r), text: `${e.message}${/[.!?]$/.test(e.message) ? '' : '.'} Your choice changed nothing.` });
+    }
     changed();
   }
-  async function refuseAll(r: Review, upTo: number, note: string) {
-    const { data: done } = await apiJson<{ data: { refused: number } }>('/reviews/refuse-held', { method: 'POST', body: JSON.stringify({ ...from(r), up_to: upTo, note }) });
-    toast(`Refused ${done.refused} records`);
+  async function refuseAll(r: Review, { upTo, total }: Several, note: string) {
+    const { data: { refused } } = await apiJson<{ data: { refused: number } }>('/reviews/refuse-held', { method: 'POST', body: JSON.stringify({ ...from(r), up_to: upTo, note }) });
+    if (refused < total) setDecided({ title: `Refused ${refused} of ${total} records`, text: `Somebody already decided the other${total - refused === 1 ? ' one' : 's'}. Open All to see who, and what.` });
+    else toast(`Refused ${refused} records`);
     changed();
   }
   const changed = () => { reload(); window.dispatchEvent(new Event(REVIEWS_EVENT)); };
@@ -131,7 +139,7 @@ export default function ReviewsPage() {
     setBusy(r.id); setFailed(null);
     try { await decide(r, action, more); } catch (e: any) {
       setFailed({ id: r.id, text: e.message, code: e.code, left_out: e.data?.left_out });
-      if (e.code === 'ALREADY_DECIDED') changed();
+      if (e.code === 'BARCODE_GONE') reload(); // then it can be marked as checked
     }
     setBusy(null);
   }
@@ -161,7 +169,7 @@ export default function ReviewsPage() {
             return (
             <li key={r.id}>
               <div className="review-head">
-                <span className="name">{r.product_name ?? (r.kind === 'separate_delivery' ? 'Stock in' : RECORD[r.details?.kind] ?? humanize(r.details?.kind ?? 'record'))}</span>
+                <span className="name">{titleOf(r)}</span>
                 <StatusBadge tone={TONE[r.status]}>{r.status === 'waiting' ? KIND[r.kind] ?? humanize(r.kind) : r.status}</StatusBadge>
               </div>
               <p>{sentence(r)}</p>
@@ -213,13 +221,16 @@ export default function ReviewsPage() {
         <Pager page={page} total={data?.total ?? 0} size={PAGE} onPage={setPage} />
       </section>
       {overriding && <OverrideDialog onApply={(override_reason) => decide(overriding, 'apply', { override_reason })} onClose={() => setOverriding(null)} />}
-      {refused && (
-        <Modal title="Count refused" onClose={() => setRefused(null)} width={440}>
-          <div className="modal-body"><p>The stock of {refused.product_name} stays as it is. Somebody has to count it again.</p></div>
-          <div className="modal-footer"><button type="button" className="btn btn-secondary" onClick={() => setRefused(null)}>Close</button>{countAgain(refused, 'Count again')}</div>
+      {refusing && <RefuseDialog review={refusing} onRefuse={(note, all) => (all ? refuseAll(refusing, all, note) : decide(refusing, 'refuse', { note }))} onClose={() => setRefusing(null)} />}
+      {decided && (
+        <Modal title={decided.title} onClose={() => setDecided(null)} width={440}>
+          <div className="modal-body"><p>{decided.text}</p></div>
+          <div className="modal-footer">
+            {decided.again && countAgain(decided.again, 'Count again')}
+            <button type="button" className="btn btn-primary" autoFocus onClick={() => setDecided(null)}>Close</button>
+          </div>
         </Modal>
       )}
-      {refusing && <RefuseDialog review={refusing} onRefuse={(note, upTo) => (upTo ? refuseAll(refusing, upTo, note) : decide(refusing, 'refuse', { note }))} onClose={() => setRefusing(null)} />}
     </>
   );
 }
@@ -271,8 +282,9 @@ function PackSizeForm({ review, busy, onSave }: { review: Review; busy: boolean;
 /** Whose held records go together: the person's, or the device's when nobody is known. */
 const from = (r: Review) => (r.user_id ? { user_id: r.user_id } : { device_id: r.device_id });
 
-/** `onRefuse` gets `upTo` when all waiting records of the same person or device are refused: the newest one counted here. */
-function RefuseDialog({ review, onRefuse, onClose }: { review: Review; onRefuse: (note: string, upTo?: number) => Promise<void>; onClose: () => void }) {
+/** All waiting records of the same person or device: how many, and the newest one counted here. */
+type Several = { upTo: number; total: number };
+function RefuseDialog({ review, onRefuse, onClose }: { review: Review; onRefuse: (note: string, all?: Several) => Promise<void>; onClose: () => void }) {
   const held = review.kind === 'held';
   const delivery = review.kind === 'separate_delivery';
   const count = review.kind === 'count_difference';
@@ -287,7 +299,7 @@ function RefuseDialog({ review, onRefuse, onClose }: { review: Review; onRefuse:
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true); setError('');
-    try { await onRefuse(note.trim(), all ? same.data?.data[0].id : undefined); onClose(); } catch (err: any) { setError(err.message); setBusy(false); }
+    try { await onRefuse(note.trim(), all && same.data ? { upTo: same.data.data[0].id, total } : undefined); onClose(); } catch (err: any) { setError(err.message); setBusy(false); }
   }
   return (
     <Modal title={all ? `Refuse ${total} records` : held ? 'Refuse this record' : delivery ? 'Refuse this delivery' : count ? 'Refuse this count' : 'Refuse this write-off'} onClose={onClose} width={440}>

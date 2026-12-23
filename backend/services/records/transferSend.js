@@ -4,6 +4,7 @@ const { HttpError } = require('../../src/utils/transaction');
 const { toId } = require('../../src/utils/ids');
 const transferModel = require('../../models/transferModel');
 const labelModel = require('../../models/labelModel');
+const productModel = require('../../models/productModel');
 const transferService = require('../transferService');
 const { movePieces, pieces, shown } = require('./stock');
 const { readLines, pickPieces } = require('./stockOut');
@@ -79,6 +80,8 @@ async function apply(client, { user, who, record, mode, now }) {
   await movePieces(client, rows.map((row) => ({ ...row, quantity: row.sent })), record.location_id, -1);
   return {
     transfer: { id },
+    // A product that was deleted since: the other site has to find it to count it.
+    back: mode === 'held' ? await productModel.bringBack(client, items, record.location_id, who.id, null) : [],
     log: 'SEND_TRANSFER',
     reviews,
     result: { id, status: 'in_transit', items: items.map(({ product_id, quantity, short, taken }) => {

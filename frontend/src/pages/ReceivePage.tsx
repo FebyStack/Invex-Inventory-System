@@ -126,7 +126,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
     <form onSubmit={done} className="scan-form with-about">
       <div className="scan-about">
         <p>From <b>{t.from}</b>, sent {fmtRecent(Date.parse(t.sent_at!))}. Count every piece that came.</p>
-        {!here && !saved && !sent && <p className="field-hint warn" role="status">This transfer is not on its way here any more. Somebody may have received it already.</p>}
+        {!here && !saved && !sent && !error && <p className="field-hint warn" role="status">This transfer is not on its way here any more. Somebody may have received it already.</p>}
       </div>
       <fieldset disabled={list.saving} className="scan-find">
         <Scanner stock={stock} counting="receive" only={products} onBox={list.onBox} refuse={receiveTrouble} status={list.status} removed={list.removed} paused={list.paused || !!nothing} />

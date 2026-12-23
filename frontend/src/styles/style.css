@@ -1030,14 +1030,13 @@ img, svg, video, canvas { max-width: 100%; height: auto; }
   .stack-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .table-container:has(> .stack-table) { border: 0; overflow: visible; }
   .stack-table tr { display: block; border: 1px solid var(--border); border-radius: 8px; padding: 6px 14px; margin-bottom: 10px; background: var(--surface); }
-  .stack-table td { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 7px 0 !important; border: 0 !important; text-align: right !important; min-height: 32px; }
+  .stack-table td { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 7px 0 !important; border: 0 !important; text-align: right !important; min-height: 32px; overflow-wrap: anywhere; }
   .stack-table td + td { border-top: 1px solid var(--border) !important; }
   .stack-table td[data-label]::before { content: attr(data-label); font-size: 11px; font-family: 'IBM Plex Mono', ui-monospace, monospace; letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-3); text-align: left; flex-shrink: 0; margin-right: auto; padding-right: 8px; font-weight: 400; }
   .stack-table .action-btn { width: 40px; height: 40px; }
   /* The first cell is the card's title: full width, no label. */
   .stack-table td:first-child { justify-content: flex-start; text-align: left !important; }
   .stack-table td:first-child::before { content: none; }
-  .stack-table td > .name + .sub { white-space: nowrap; }
   .stack-table .col-wide { display: none; }
 }
 

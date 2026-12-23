@@ -159,6 +159,12 @@ test('a sending names the lot somebody chose, and the request it answers', () =>
   assert.equal('request_id' in JSON.parse(JSON.stringify(app.sendData(2, null, []))), false);
 });
 
+test('an answer that somebody was faster is told apart from one that this person can do something about', () => {
+  const late = ['ALREADY_SENT', 'ALREADY_RECEIVED', 'ALREADY_RESOLVED', 'ALREADY_REVERSED', 'TRANSFER_DECLINED', 'TRANSFER_CANCELLED'];
+  assert.deepEqual(late.filter((code) => !app.cameLate({ code })), []);
+  assert.deepEqual(['REASON_REQUIRED', 'NOT_CANCELLING', 'SAME_PERSON', undefined].filter((code) => app.cameLate({ code })), []);
+});
+
 // ---- What a PIN is given for ----
 
 test('the PIN of a request or a step opens on the server for exactly what was on the screen', async () => {

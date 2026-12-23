@@ -14,6 +14,7 @@ router.use(requireCan('records.view'));
 router.get('/', asyncHandler(transferController.list));
 router.get('/count', asyncHandler(transferController.count));
 router.get('/:id', asyncHandler(transferController.get));
+router.get('/:id/sent', requireCan('sites.all'), asyncHandler(transferController.sent));
 // On a shared device a PIN counts for one request only: it is given for the key of that request (submitOnce).
 const oneRequest = (req) => {
   const key = req.get('Idempotency-Key');

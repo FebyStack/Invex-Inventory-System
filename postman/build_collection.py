@@ -275,6 +275,8 @@ req('Transfers', 'Send again (admin)', 'POST', '/sync', 200,
     record('transfer_send', {'to_location_id': '{{locationId2}}', 'items': pieces(1)}), save={'transferId': SENT}, script=result('saved'))
 req('Transfers', 'Receive what I sent myself, refused', 'POST', '/sync', 200,
     record('transfer_receive', {'transfer_id': '{{transferId}}', 'items': pieces(1)}, site='{{locationId2}}'), script=result('refused'))
+req('Transfers', 'The number sent, before the count', 'GET', '/transfers/{{transferId}}/sent', 200)
+req('Transfers', 'The number sent – staff token (403)', 'GET', '/transfers/{{transferId}}/sent', 403, token='staffToken')
 req('Transfers', 'Cancel it', 'POST', '/transfers/{{transferId}}/cancel', 200, {'reason': 'Postman'}, script=state('cancelling'))
 req('Transfers', 'It is back (staff)', 'POST', '/transfers/{{transferId}}/confirm-back', 200, {}, token='staffToken', script=state('cancelled'))
 req('Transfers', 'Ask and take it back', 'POST', '/transfers/request', 201,

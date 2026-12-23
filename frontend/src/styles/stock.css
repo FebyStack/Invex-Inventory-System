@@ -286,10 +286,10 @@ body:has(.done-bar):has(.plus-button) .toast-region { bottom: 168px; }
   .record-list td:first-child { grid-row: 1 / span 3; }
 }
 @media (max-width: 767px) {
-  .record-filters { display: grid; grid-template-columns: 1fr 1fr; align-items: end; }
+  .record-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
   .record-filters > :not(label):not(.btn) { width: 100%; }
   .record-filters label { flex-direction: column; align-items: flex-start; gap: 4px; }
-  .record-filters input { width: 100%; }
+  .record-filters input { width: 100%; padding-inline: 10px; }
   .record-status { align-items: flex-end; text-align: right; }
   .record-list td:first-child { display: block; }
 }

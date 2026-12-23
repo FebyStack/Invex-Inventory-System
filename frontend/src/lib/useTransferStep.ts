@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { apiJson, newSubmitKey } from './api';
 import { getSync, syncNow } from './offline/sync';
 import { sealPin, type Pin } from './pin';
-import { requestPin, stepPin, TRANSFERS_EVENT, type Request, type StepBody, type TransferDetails } from './transfers';
+import { cameLate, requestPin, stepPin, TRANSFERS_EVENT, type Request, type StepBody, type TransferDetails } from './transfers';
 import { getUser } from './session';
 
 type Answer = TransferDetails & { /** Deleted products that are in Products again. */ back?: string[] };
@@ -18,10 +18,15 @@ export function useTransferStep() {
     const key = sent.current.text === text ? sent.current.key : newSubmitKey();
     sent.current = { text, key };
     const who = pin && await sealPin(getSync().snapshot?.pin_key, pin, ...about(key));
-    const { data } = await apiJson<{ data?: Answer }>(path, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ ...body, who }) });
-    window.dispatchEvent(new Event(TRANSFERS_EVENT));
-    void syncNow(); // this device keeps the stock and the open transfers too
-    return data;
+    const changed = () => { window.dispatchEvent(new Event(TRANSFERS_EVENT)); void syncNow(); }; // this device keeps the stock and the open transfers too
+    try {
+      const { data } = await apiJson<{ data?: Answer }>(path, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ ...body, who }) });
+      changed();
+      return data;
+    } catch (e: any) {
+      if (cameLate(e)) changed();
+      throw e;
+    }
   }
   return {
     request: (body: Request, pin?: Pin) => post('/transfers/request', body, pin, (key) => requestPin(key, getUser()!.device!.id, body)),

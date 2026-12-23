@@ -101,12 +101,39 @@ test('only an admin decides, once, and with an action that fits', async () => {
 
   const all = await Promise.all([1, 2, 3].map(() => decide(review, 'checked', ' Counted: 0 ')));
   assert.deepEqual(all.map((r) => r.status).sort(), [200, 409, 409]);
-  assert.equal(all.find((r) => r.status === 409).body.code, 'ALREADY_DECIDED');
+  assert.deepEqual(all.filter((r) => r.status === 409).map(({ body }) => [body.code, body.message]), Array(2).fill(['ALREADY_DECIDED', 'You already marked this as checked. Note: Counted: 0']));
   const { data } = all.find((r) => r.status === 200).body;
   assert.deepEqual([data.status, data.decided_by, data.decided_by_name, data.decision_note], ['checked', ids.admin, 'manager', 'Counted: 0']);
   assert.ok(Date.parse(data.decided_at));
   const { changed_by } = await one(`SELECT changed_by FROM invex.audit_logs WHERE table_name = 'stock_reviews' AND record_id = $1 AND action = 'UPDATE'`, [review]);
   assert.equal(changed_by, ids.admin);
+});
+
+test('who comes second hears who decided and what, whatever kind it is and whatever they pressed', async () => {
+  const second = await signIn(t.db, await addUser(t.db, 'Second Admin', 'admin'));
+  const late = async (review, action, note) => {
+    const { status, body } = await decide(review, action, note, second);
+    assert.deepEqual([status, body.code], [409, 'ALREADY_DECIDED']);
+    return body.message;
+  };
+  const id = await product([['L1', day(30), 20]]);
+  const writeOff = async () => reviewOf(await sync(out('damaged', id, 1, { lot: 'L1' })));
+  const refused = await writeOff();
+  await decide(refused, 'refuse', 'They are fine');
+  assert.equal(await late(refused, 'approve'), 'manager already refused this write-off. Reason: They are fine');
+  assert.equal(await stock(id), 20);
+  const approved = await writeOff();
+  await decide(approved, 'approve');
+  assert.equal(await late(approved, 'refuse', 'x'), 'manager already approved this write-off.');
+  const short = await reviewOf(await sync(out('used', await product([['L1', day(30), 2]]), 5)));
+  await decide(short, 'checked');
+  assert.equal(await late(short, 'checked'), 'manager already marked this as checked.');
+
+  // Taken back in Records meanwhile.
+  const sent = await sync(out('damaged', id, 1, { lot: 'L1' }));
+  const gone = await reviewOf(sent);
+  assert.equal((await t.call(admin, 'POST', `/records/write_off/${sent.id}/undo`, { reason: 'Typed wrong' })).status, 200);
+  assert.equal(await late(gone, 'approve'), 'manager already undid this record. Reason: Typed wrong');
 });
 
 test('approving a write-off takes the pieces from that lot, once; refusing leaves them', async () => {

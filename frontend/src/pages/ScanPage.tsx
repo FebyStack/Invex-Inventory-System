@@ -5,24 +5,27 @@ import { fieldError } from '@/lib/formErrors';
 import type { Lot, Snapshot, StockProduct } from '@/lib/offline/db';
 import { useDraft } from '@/lib/offline/drafts';
 import { isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
-import { getSync, saveRecord, syncNow, type Saved } from '@/lib/offline/sync';
+import { getSync, syncNow } from '@/lib/offline/sync';
+import type { Sent } from '@/lib/offline/unanswered';
+import { leaveText, useSaveList } from '@/lib/offline/useSaveList';
 import type { Pin } from '@/lib/pin';
 import { addBox, isPast, lotOf, packOf, type Box, type Row } from '@/lib/scan';
-import { can, isShared } from '@/lib/session';
-import { playSaved, wakeSound } from '@/lib/sound';
+import { can, isLeaving, isShared } from '@/lib/session';
+import { wakeSound } from '@/lib/sound';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import Scanner from '@/components/scan/Scanner';
 import WhoAreYou from '@/components/scan/WhoAreYou';
 import Select from '@/components/Select';
 import DoneBar from '@/components/stock/DoneBar';
 import ItemList from '@/components/stock/ItemList';
+import SameList from '@/components/stock/SameList';
 import SavedSheet from '@/components/stock/SavedSheet';
 import SiteStock from '@/components/stock/SiteStock';
 import Stepper from '@/components/stock/Stepper';
 
 type Kind = 'stock_out' | 'stock_in';
 /** `expired`: found among the boxes of another reason. They become the next record, because one record has one reason. */
-type Form = { rows: Row[]; reason: Reason; note: string; expired: Row[] };
+type Form = { rows: Row[]; reason: Reason; note: string; expired: Row[]; sent?: Sent };
 
 const EMPTY: Form = { rows: [], reason: 'used', note: '', expired: [] };
 const REASONS: [Reason, string][] = [['used', 'Used'], ['damaged', 'Damaged'], ['expired', 'Expired'], ['other', 'Other']];
@@ -51,24 +54,24 @@ export default function ScanPage({ kind }: { kind: Kind }) {
 function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   const out = kind === 'stock_out';
   const navigate = useNavigate();
-  const [{ rows, reason, note, expired }, change] = useDraft<Form>(`${kind} ${stock.site.id}`, EMPTY);
-  const [saving, setSaving] = useState(false);
+  const [{ rows, reason, note, expired, sent }, change] = useDraft<Form>(`${kind} ${stock.site.id}`, EMPTY);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [questions, setQuestions] = useState<{ box: Box; again: boolean }[]>([]);
   const [asking, setAsking] = useState(false);
-  const [saved, setSaved] = useState<{ result: Saved; lines: string[] } | null>(null);
   const last = useRef<{ before: Row[]; after: Row[] }>(null); // so that a box read better a moment later is not counted twice
-  const busy = useRef(false); // a double tap comes before React has disabled the button
-  const leaving = useRef<AbortController | null>(null);
-  useEffect(() => () => leaving.current?.abort(), []);
   const unsaved = rows.length + expired.length > 0;
   useEffect(() => {
     if (!unsaved) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    const warn = (e: BeforeUnloadEvent) => { if (!isLeaving()) e.preventDefault(); }; // then there is a message with the items
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [unsaved]);
+  const person = useRef<number>(undefined); // on a shared device: who entered their PIN last
+  const { send, saving, saved, closeSaved, twin, answerTwin } = useSaveList<Form>({
+    kind, siteId: stock.site.id, sent, change, takeOff: takeOffScreen,
+    now: () => ({ data: dataOf(), who: person.current }), say: (text) => { setAsking(false); setError(text); },
+  });
   const left = useRef(false);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !left.current && currentLocation.pathname !== nextLocation.pathname);
 
@@ -109,14 +112,23 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     setStatus(rows.length ? `${fullName(box.product)}: comes next, as expired. Press Done for this list first.` : `${fullName(box.product)}: on the list as expired.`);
   }
 
-  async function save(pin?: Pin) {
-    if (busy.current) return;
-    busy.current = true;
-    setSaving(true); setError('');
+  /** What Invex gets. */
+  function dataOf() {
     const items = rows.map((r) => ({
       product_id: r.product_id, quantity: Number(r.quantity), code: r.raw ?? undefined, pack_size: r.pack_size ?? undefined,
       ...(out ? r.lot && { batch_id: r.lot.id ?? undefined, lot: r.lot.lot } : r.expiry && { lot: r.lotNo.trim() || undefined, expiry: r.expiry }),
     }));
+    return out ? { reason, ...(reason === 'other' && { note: note.trim() }), items } : { items };
+  }
+  /** This list is in Invex. Expired boxes found among the others come next. */
+  function takeOffScreen() {
+    change((f) => (f.expired.length ? { ...EMPTY, reason: 'expired', rows: f.expired } : EMPTY));
+    last.current = null;
+    setAsking(false); setStatus(''); setError('');
+  }
+  async function save(pin?: Pin) {
+    setError('');
+    person.current = pin?.user_id;
     const lines = rows.map((r) => {
       const product = stock.products.find((p) => p.id === r.product_id);
       const lot = out ? r.lot : r.expiry ? { lot: r.lotNo.trim(), expiry: r.expiry } : null;
@@ -124,28 +136,17 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     });
     const title = !out ? 'Stock in' : reason === 'used' ? 'Stock out' : `Stock out, ${reason}`;
     try {
-      leaving.current = new AbortController();
-      const result = await saveRecord(kind, stock.site.id, out ? { reason, ...(reason === 'other' && { note: note.trim() }), items } : { items }, { title, lines }, leaving.current.signal, pin);
-      if (result.status !== 'refused') {
-        change((f) => (f.expired.length ? { ...EMPTY, reason: 'expired', rows: f.expired } : EMPTY));
-        last.current = null;
-        setAsking(false); setStatus('');
-        setSaved({ result, lines });
-        playSaved();
-        return;
-      }
+      const refused = await send(dataOf(), { title, lines }, pin);
+      if (!refused) return;
       void syncNow(); // the numbers on this screen, or the names, were old
-      if (pin && ABOUT_PIN.test(result.code)) return result.message;
-      const row = result.item === undefined ? undefined : rows[result.item];
-      if (row) { setRow(row.key, { error: result.message }); document.getElementById(`quantity-${row.key}`)?.scrollIntoView({ block: 'center' }); }
-      setError(row ? 'Not saved. Check the item marked below.' : `Not saved. ${result.message}`);
+      if (pin && ABOUT_PIN.test(refused.code)) return refused.message;
+      const row = refused.item === undefined ? undefined : rows[refused.item];
+      if (row) { setRow(row.key, { error: refused.message }); document.getElementById(`quantity-${row.key}`)?.scrollIntoView({ block: 'center' }); }
+      setError(row ? 'Not saved. Check the item marked below.' : `Not saved. ${refused.message}`);
       setAsking(false);
     } catch (err: any) {
       if (pin) return err.message as string;
       setError(err.message);
-    } finally {
-      busy.current = false;
-      setSaving(false);
     }
   }
   function done(e: FormEvent) {
@@ -156,11 +157,16 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     else void save();
   }
 
+  const onRemove = (key: number) => change((f) => {
+    const kept = f.rows.filter((r) => r.key !== key);
+    return { ...f, rows: kept, sent: kept.length ? f.sent : undefined }; // emptied: what comes next is another list
+  });
+
   const [question] = questions;
   return (
     <form onSubmit={done} className="scan-form">
       <fieldset disabled={saving} className="scan-find">
-        <Scanner products={stock.products} siteId={stock.site.id} onBox={onBox} status={status} paused={saving || asking || !!question || !!saved || blocker.state === 'blocked'} />
+        <Scanner products={stock.products} siteId={stock.site.id} onBox={onBox} status={status} paused={saving || asking || !!question || !!saved || !!twin || blocker.state === 'blocked'} />
       </fieldset>
       <fieldset disabled={saving} className="scan-list">
         {out && (
@@ -183,7 +189,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
           </div>
         )}
         <ErrorText message={error} />
-        <ItemList rows={rows} products={stock.products} onChange={setRow} onRemove={(key) => change((f) => ({ ...f, rows: f.rows.filter((r) => r.key !== key) }))}
+        <ItemList rows={rows} products={stock.products} onChange={setRow} onRemove={onRemove}
           detail={(row, product) => (out
             ? <LotChoice row={row} product={product} reason={reason} onChange={(lot) => setRow(row.key, { lot, error: undefined })} />
             : product.track_expiry && <LotEntry row={row} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />)} />
@@ -196,9 +202,10 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
           onWrongDate={question.box.raw ? undefined : () => answered(() => put({ ...question.box, lot: null, expiry: null }, false, 1))} />
       ) : <PackSizeDialog box={question.box} onClose={() => answered()} onSave={(pack) => answered(() => put(question.box, question.again, pack, true))} />)}
       {asking && <WhoAreYou people={stock.people ?? []} onPin={save} onClose={() => setAsking(false)} />}
-      {saved && <SavedSheet saved={saved.result} lines={saved.lines} onAnother={() => { setSaved(null); document.querySelector('.scanner')?.scrollIntoView({ block: 'center' }); }} onClose={() => { if (unsaved) setSaved(null); else navigate('/stock'); }} />}
+      {saved && <SavedSheet saved={saved.result} lines={saved.lines} onAnother={() => { closeSaved(); document.querySelector('.scanner')?.scrollIntoView({ block: 'center' }); }} onClose={() => { if (unsaved) closeSaved(); else navigate('/stock'); }} />}
+      {twin && <SameList note={twin} onSame={() => answerTwin(true)} onOther={() => { answerTwin(false); if (isShared()) setAsking(true); else void save(); }} />}
       {blocker.state === 'blocked' && (
-        <ConfirmDialog title="Leave without saving?" danger confirmLabel="Leave" text="The items on this list are not saved. Nothing leaves or enters the stock."
+        <ConfirmDialog title="Leave without saving?" danger confirmLabel="Leave" text={leaveText(sent)}
           onConfirm={() => { left.current = true; change(null); blocker.proceed(); }} onClose={() => { if (!left.current) blocker.reset(); }} />
       )}
     </form>

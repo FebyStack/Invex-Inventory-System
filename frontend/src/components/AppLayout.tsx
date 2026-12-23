@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import HomeScreenNotice from '@/components/HomeScreenNotice';
 import NoLocationDialog from '@/components/NoLocationDialog';
 import NotificationsBell from '@/components/NotificationsBell';
+import PageNotes from '@/components/PageNotes';
 import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
 import PlusButton from '@/components/scan/PlusButton';
 import SignOutDialog from '@/components/SignOutDialog';
@@ -162,7 +163,7 @@ export default function AppLayout() {
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<HomeScreenNotice /><Outlet /></>}</main>
+      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<PageNotes /><HomeScreenNotice /><Outlet /></>}</main>
     </div>
     <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
     {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}

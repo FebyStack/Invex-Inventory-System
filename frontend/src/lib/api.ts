@@ -1,7 +1,7 @@
 import { API_BASE } from './env';
 import { keepUser } from './offline/db';
 import { setOnline } from './online';
-import { getToken, getUser, ownerId, setSession } from './session';
+import { getToken, getUser, ownerId, setSession, startsAgain } from './session';
 
 /** Fired when the server says the signed-in user has no site yet; AppLayout shows the blocking pop-up. */
 export const NO_LOCATION_EVENT = 'invex:no-location';
@@ -32,6 +32,7 @@ const apiUrl = (path: string) => (path.startsWith('http') ? path : `${API_BASE}$
 
 /** Starts the app again: opening it hands over or keeps the waiting records and says why (openDevice in lib/offline). */
 function endSession(): never {
+  startsAgain(false);
   window.location.replace('/login');
   throw new ApiError('Your session ended. Please sign in again.', 401);
 }
@@ -65,7 +66,11 @@ async function doRefresh(): Promise<RefreshOutcome> {
     const current = getUser();
     // Someone else signed in from another tab, or this person's role or site changed: start over, so nothing is saved
     // under the wrong name or site.
-    if (current && (ownerId(current) !== ownerId(data.user) || current.role !== data.user.role || current.location_id !== data.user.location_id)) { window.location.reload(); return 'unavailable'; }
+    if (current && (ownerId(current) !== ownerId(data.user) || current.role !== data.user.role || current.location_id !== data.user.location_id)) {
+      startsAgain(ownerId(current) === ownerId(data.user) && current.location_id !== data.user.location_id);
+      window.location.reload();
+      return 'unavailable';
+    }
     setSession(data.token, data.user);
     await keepUser(data.user).catch(() => {}); // without storage the app still works online
     return 'ok';
@@ -97,7 +102,7 @@ export async function apiFetch(path: string, init: RequestInit = {}, retried = f
       if (outcome === 'ok') return apiFetch(path, init, true);
       if (outcome !== 'unavailable') endSession();
     }
-    if (code === 'NO_LOCATION_ASSIGNMENT') window.dispatchEvent(new Event(NO_LOCATION_EVENT));
+    if (code === 'NO_LOCATION_ASSIGNMENT') { startsAgain(true); window.dispatchEvent(new Event(NO_LOCATION_EVENT)); } // it closes every page
   }
   return res;
 }

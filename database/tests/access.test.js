@@ -25,7 +25,7 @@ const ROUTES = [
     GET /locations/:id, GET /reports/dashboard, GET /reports/low-stock, GET /dashboard/urgent-batches,
     GET /export/products, GET /export/stock-report, GET /export/movement-log, GET /reason-codes, GET /reason-codes/:id,
     GET /notifications, POST /notifications/read-all, POST /notifications/:id/read, GET /ask, POST /ask,
-    POST /sync, GET /sync/snapshot, GET /reviews, GET /reviews/count, GET /records, POST /records/:kind/:id/undo`],
+    POST /sync, POST /sync/settle, GET /sync/snapshot, GET /reviews, GET /reviews/count, GET /records, POST /records/:kind/:id/undo`],
   [['staff', 'admin'], 'PUT /auth/pin, POST /transfers, POST /scan/code, POST /scan/photo, PUT /products/:id/barcodes/:barcodeId/pack-size'],
   [['admin'], `POST /adjustments, POST /products, POST /products/read-photos, PUT /products/:id, DELETE /products/:id, POST /categories, PUT /categories/:id,
     DELETE /categories/:id, POST /suppliers, PUT /suppliers/:id, DELETE /suppliers/:id, POST /batches, PUT /batches/:id,
@@ -40,7 +40,7 @@ const ROUTES = [
 ].flatMap(([roles, list]) => list.split(',').map((route) => [route.trim(), roles]));
 
 // The whole list for a shared device, whoever holds it. The second ones also need somebody's PIN.
-const SHARED = ['GET /auth/me', 'POST /sync', 'GET /sync/snapshot', 'POST /scan/code', 'POST /scan/photo', 'GET /products/:id/photos/:side',
+const SHARED = ['GET /auth/me', 'POST /sync', 'POST /sync/settle', 'GET /sync/snapshot', 'POST /scan/code', 'POST /scan/photo', 'GET /products/:id/photos/:side',
   'GET /records', 'GET /reviews', 'GET /reviews/count'];
 const SHARED_WITH_PIN = ['PUT /products/:id/barcodes/:barcodeId/pack-size', 'POST /records/:kind/:id/undo', 'POST /reviews/:id/decide'];
 
@@ -140,7 +140,7 @@ test('a shared device: every route answers or refuses as the list says, whoever 
 test('staff without a site can see their own account and send what their device holds, nothing else', async () => {
   for (const [route, roles] of ROUTES) {
     const r = await send(lost, route);
-    if (route.includes(' /auth/') || route === 'POST /sync') assert.notEqual(r.status, 403, route);
+    if (route.includes(' /auth/') || /^POST \/sync(\/settle)?$/.test(route)) assert.notEqual(r.status, 403, route);
     else assert.equal(r.status, 403, route);
     if (roles.includes('staff') && r.status === 403) assert.equal(r.body.code, 'NO_LOCATION_ASSIGNMENT', route);
   }

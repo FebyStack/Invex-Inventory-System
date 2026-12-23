@@ -18,7 +18,17 @@ export const isShared = () => !!user?.device;
 /** Whose records are made here: a person's id, or a shared device's with a minus. 0 is nobody. */
 export const ownerId = (u: InvexUser | null = user) => (u?.device ? -u.device.id : u?.id ?? 0);
 /** Without a token the app was opened offline: the person is known from the device and the server has not confirmed it yet. */
-export const setSession = (newToken: string | null, newUser: InvexUser) => { token = newToken; user = newUser; };
+export const setSession = (newToken: string | null, newUser: InvexUser) => { token = newToken; user = newUser; leaving = false; };
+
+/** Fired once before the app starts again: this person belongs to another site now (`detail`), or is signed out. */
+export const LEAVING_EVENT = 'invex:leaving';
+let leaving = false;
+export const isLeaving = () => leaving;
+export function startsAgain(moved: boolean) {
+  if (!leaving) window.dispatchEvent(new CustomEvent(LEAVING_EVENT, { detail: moved }));
+  leaving = true;
+}
+
 export const clearSession = () => {
   token = null;
   user = null;
@@ -29,6 +39,7 @@ export const clearSession = () => {
 const tabs = new BroadcastChannel('invex_session');
 tabs.onmessage = () => {
   if (!user) return;
+  startsAgain(false);
   clearSession();
   window.location.replace('/login');
 };

@@ -153,6 +153,63 @@ test('one record sent ten times at the same moment is saved once', async () => {
   assert.equal(await stock(id), 47);
 });
 
+test('a record without an answer: the device asks what became of it, and one that was not saved never is', async () => {
+  const id = await product([['L1', day(30), 100]]);
+  const ask = async (key, token = staff) => { const r = await t.call(token, 'POST', '/sync/settle', { id: key }); assert.equal(r.status, 200, r.text); return r.body; };
+  const take = (quantity, extra, data) => used([{ product_id: id, quantity }], extra, data);
+
+  const saved = take(2);
+  const first = await save(saved);
+  for (let i = 0; i < 2; i += 1) assert.deepEqual(await ask(saved.id), { success: true, saved: true, record: first });
+  const review = take(3, {}, { reason: 'damaged' });
+  assert.deepEqual([(await save(review)).status, (await ask(review.id)).record.status], ['review', 'review']);
+  const held = take(1, { ...later, kind: 'nonsense' });
+  assert.deepEqual([(await save(held)).status, (await ask(held.id)).saved, (await ask(held.id)).record.status], ['held', true, 'held']);
+
+  // The request comes only now: too late, whatever it says.
+  const lost = take(5);
+  for (let i = 0; i < 2; i += 1) assert.deepEqual(await ask(lost.id), { success: true, saved: false, record: null });
+  await refused(lost, 'ID_TAKEN');
+  assert.deepEqual(await ask(lost.id), { success: true, saved: false, record: null });
+  assert.equal(await stock(id), 98);
+
+  // Somebody else hears nothing about it, and cannot stop it either.
+  const mine = take(4);
+  assert.equal((await ask(mine.id, admin)).saved, false);
+  assert.equal((await save(mine)).status, 'saved');
+  assert.deepEqual(await ask(mine.id, admin), { success: true, saved: false, record: null });
+  assert.equal(await stock(id), 94);
+
+  for (const key of [undefined, null, 7, {}, 'short', 'x'.repeat(65), "' OR 1=1 -- and more"]) {
+    const r = await t.call(staff, 'POST', '/sync/settle', { id: key });
+    assert.deepEqual([r.status, r.body.code], [400, 'INVALID_RECORD'], String(key));
+  }
+});
+
+test('asked at the moment the record is being saved: the answer is what happened to it', async () => {
+  const id = await product([['L1', day(30), 100]]);
+  let taken = 0;
+  for (let i = 0; i < 12; i += 1) {
+    const rec = used([{ product_id: id, quantity: 1 }]);
+    const [result, { body }] = await Promise.all([save(rec), t.call(staff, 'POST', '/sync/settle', { id: rec.id })]);
+    taken += result.status === 'saved' ? 1 : 0;
+    assert.equal(body.saved, result.status === 'saved');
+    if (!body.saved) assert.equal(result.code, 'ID_TAKEN');
+  }
+  assert.equal(await stock(id), 100 - taken);
+});
+
+test('asking what became of a record: up to 120 times a minute, for each person', async () => {
+  const token = await signIn(t.db, await addUser(t.db, 'eager', 'staff', ids.storeA));
+  const ask = (as) => t.call(as, 'POST', '/sync/settle', { id: randomUUID() });
+  for (let i = 0; i < 12; i += 1) assert.deepEqual(new Set((await Promise.all(Array.from({ length: 10 }, () => ask(token)))).map((r) => r.status)), new Set([200]));
+  const answers = await Promise.all(Array.from({ length: 20 }, () => ask(token)));
+  const refused = answers.find((r) => r.status === 429);
+  assert.ok(refused && refused.body.retry_after_seconds >= 1 && refused.headers.get('retry-after'), JSON.stringify(answers[0].body));
+  assert.equal(refused.body.code, 'TOO_MANY_REQUESTS');
+  assert.equal((await ask(staff)).status, 200, 'somebody else');
+});
+
 test('different records at the same moment never take more than there is, live or later', async () => {
   const [a, b] = [await product([['L1', day(30), 5], ['L2', day(40), 5]]), await product([['M1', day(30), 10]])];
   const take = (live) => Array.from({ length: 8 }, (_, i) => used(

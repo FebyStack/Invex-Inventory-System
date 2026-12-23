@@ -101,7 +101,7 @@ async function undo(user, kind, id, reason) {
   if (reason !== undefined && reason !== null && (typeof reason !== 'string' || reason.length > 500)) {
     throw new HttpError(400, 'The reason can have at most 500 characters.', { code: 'INVALID_REASON' });
   }
-  const { record, back, counts } = await withTransaction((client) => undoIn(client, user, kind, id, reason?.trim() || null));
+  const { record, back, counts } = await withTransaction((client) => undoIn(client, user, kind, id, reason?.trim() || null), { again: true });
   notificationService.requestScan();
   return { ...show(user, record), ...(back.length && { back }), counts: await countModel.hide(user, counts, ['counted', 'expected', 'difference', 'taken_back']) };
 }

@@ -269,6 +269,78 @@ test('taking back a count that waits lets the one before it be looked at, and a 
   }
 });
 
+test('the undo of a count waits for the stock first, as everything else about that product does', async () => {
+  const { Client } = require('pg');
+  for (const [table, extra] of [['stock_adjustments', {}], ['orders', { as_used: true }]]) {
+    const p = await k.product(100);
+    const { record } = await k.count([[p, 97, extra]]);
+    const other = new Client(require('./setup').DB);
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query('SELECT 1 FROM invex.product_stock WHERE product_id = $1 FOR UPDATE', [p]);
+      const undoing = k.undo('a', record.undo);
+      const blocked = () => k.rows(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))`, [other.processID]);
+      while (!(await blocked()).length) await new Promise((resolve) => setTimeout(resolve, 20));
+      // The other one changes the correction too, as a comparison of the count does.
+      await other.query('SET LOCAL lock_timeout = 500');
+      await other.query(`UPDATE invex.${table} SET id = id WHERE id = $1`, [record.undo.id]);
+      await other.query('COMMIT');
+      const undone = await undoing;
+      assert.equal(undone.status, 200, undone.text);
+    } finally {
+      await other.end();
+    }
+    await k.right(p, 100);
+  }
+});
+
+test('an undo or a decision that the database stopped, because two waited for each other, is tried once more', async (ctx) => {
+  const reviewModel = require('../../backend/models/reviewModel');
+  const recordModel = require('../../backend/models/recordModel');
+  ctx.mock.method(console, 'error', () => {});
+  const stopped = (model, name, times) => {
+    const real = model[name];
+    let left = times;
+    return ctx.mock.method(model, name, (...args) => { if ((left -= 1) >= 0) throw Object.assign(new Error('deadlock detected'), { code: '40P01' }); return real(...args); });
+  };
+  const p = await k.product(100);
+  const { record } = await k.count([[p, 97]]);
+  await k.count([[p, 50]]);
+  const [{ id }] = await k.waiting(p, 'count_difference');
+  const deciding = stopped(reviewModel, 'decide', 1);
+  assert.equal((await k.decide(id, { action: 'refuse' })).status, 200);
+  deciding.mock.restore();
+  const undoing = stopped(recordModel, 'markUndone', 1);
+  assert.equal((await k.undo('a', record.undo)).status, 200);
+  undoing.mock.restore();
+  await k.right(p, 100);
+  const again = await k.count([[p, 97]]);
+  const always = stopped(recordModel, 'markUndone', 2); // once more, not for ever
+  assert.equal((await k.undo('a', again.record.undo)).status, 500);
+  always.mock.restore();
+  await k.right(p, 97);
+});
+
+test('more pieces than a stock can say are refused for good, in words, and nothing else of the record is lost', async () => {
+  const [p, q] = [await k.product(0), await k.product(10)];
+  assert.equal(k.short(await k.count([[p, 2147483640]], { by: 'admin' })), 'corrected 2147483640 of 0');
+  const line = [p, 100, { lot: 'L1', expiry: GOOD }];
+  const live = await k.move('stock_in', [line]);
+  assert.deepEqual([live.status, live.code], ['refused', 'TOO_MANY_IN_STOCK'], JSON.stringify(live));
+  assert.match(live.message, /2,147,483,647/);
+  // Twice in one record, and from a device that was offline: the rest is saved, and this waits for an admin.
+  const late = await k.move('stock_in', [[p, 5, { lot: 'L1', expiry: GOOD }], [q, 5, { lot: 'L1', expiry: GOOD }], [p, 5, { lot: 'L2', expiry: GOOD }]], { live: false, made_at: ago(1) });
+  assert.deepEqual([late.status, late.left_out.map((l) => [l.item, l.code])], ['review', [[2, 'TOO_MANY_IN_STOCK']]], JSON.stringify(late));
+  await k.right(p, 2147483640); // the count was made after it
+  await k.right(q, 15);
+  // Pieces that come back.
+  const out = await k.move('stock_out', [[p, 100]], { reason: 'used' });
+  assert.equal(k.short(await k.count([[p, 2147483640]], { by: 'admin' })), 'corrected 2147483640 of 2147483540');
+  await k.rows(`UPDATE invex.counts SET made_at = made_at - INTERVAL '1 hour' WHERE product_id = $1`, [p]); // so that no count is compared again
+  k.no(await k.undo('a', out.record.undo), 409, 'TOO_MANY_IN_STOCK');
+});
+
 test('refusing changes nothing, and the product can be counted again', async () => {
   const p = await k.product(40);
   await k.count([[p, 30]]);

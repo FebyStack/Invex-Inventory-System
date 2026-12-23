@@ -233,6 +233,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what
   was counted, and an admin gets a `count_changed`. `countRandom.test.js` plays random days against a model of its own.
+- **Locks**: what is about a count holds the `product_stock` row first, then the review or the record (`recordModel.lock`, `reviewModel.lock`).
+  An undo and a decision that the database stops all the same (`40P01`) run once more: `withTransaction(work, { again: true })`, only for work
+  that changes nothing but the database. More than 2,147,483,647 pieces are refused in words (`TOO_MANY_IN_STOCK`), never sent again.
 - **While a write-off waits, two numbers can be right**: the stock with those pieces and without them. A count between the two is right only
   within the small limit of one of them; else it is off by what lies between it and the nearer one (the lower one when both are as near).
   `invex.fn_count_expected` (028) says so for `counts.expected`; the limit is also in `countService.js`, and a test compares the two.

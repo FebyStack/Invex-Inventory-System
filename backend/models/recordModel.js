@@ -160,10 +160,16 @@ const forExport = async (wanted, limit) => (await query(rowsOf(FILTER, 'LIMIT $6
 
 const get = async (kind, id, client = { query }) => (await client.query(rowsOf('r.kind = $1 AND r.id = $2'), [kind, id])).rows[0];
 
-/** Holds a record until the transaction ends, so that it is undone or decided once. The stock first when it is a count, as reviewModel.lock does. */
+// The count that a record is, or whose correction it is.
+const COUNT_OF = { orders: 'order_id', stock_adjustments: 'adjustment_id', counts: 'id' };
+
+/**
+ * Holds a record until the transaction ends, so that it is undone or decided once. The stock first when it is about a count: who has the
+ * stock may change that one (countService.around, reviewModel.lock).
+ */
 async function lock(client, { source, row_id, id }) {
-  if (source === 'counts') {
-    await client.query('SELECT 1 FROM invex.product_stock WHERE (product_id, location_id) = (SELECT product_id, location_id FROM invex.counts WHERE id = $1) FOR UPDATE', [row_id]);
+  if (COUNT_OF[source]) {
+    await client.query(`SELECT 1 FROM invex.product_stock WHERE (product_id, location_id) IN (SELECT product_id, location_id FROM invex.counts WHERE ${COUNT_OF[source]} = $1) FOR UPDATE`, [row_id]);
   }
   await (source === 'stock_reviews'
     ? client.query('SELECT 1 FROM invex.stock_reviews WHERE submission_id = $1 ORDER BY id FOR UPDATE', [id])

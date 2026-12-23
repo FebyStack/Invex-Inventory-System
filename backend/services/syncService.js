@@ -503,7 +503,7 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
     }
     await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id, transfer_id: applied?.after?.transfer_id, back: applied?.back });
     return applied;
-  });
+  }, { again: true });
   void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size, ...(dates?.length && { dates }) });
   if (action !== 'checked') notificationService.requestScan();
   if (!result?.record) return result;

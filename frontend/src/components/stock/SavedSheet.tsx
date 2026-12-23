@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { fmtDay, fmtTime } from '@/lib/format';
 import { takeBack, undoRecord, useSync, type Saved } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
+import { undoneText } from '@/lib/records';
 import { can, isShared } from '@/lib/session';
 import { ErrorText, Modal } from '@/components/Modal';
 import WhoAreYou from '@/components/scan/WhoAreYou';
@@ -14,10 +15,12 @@ export default function SavedSheet({ saved, lines, onAnother, onClose }: { saved
   const { sent, snapshot } = useSync();
   const later = sent[saved.id]; // sent while this sheet is open
   const status = later?.status ?? saved.status;
+  const leftOut = later && 'left_out' in later ? later.left_out : undefined;
   const [until] = useState(() => Date.now() + UNDO_MS);
   const [undoing, setUndoing] = useState(false);
   const [asking, setAsking] = useState(false);
   const [undone, setUndone] = useState<'' | 'now' | 'later'>('');
+  const [undoneSays, setUndoneSays] = useState('');
   const [error, setError] = useState('');
 
   /** Gives back what went wrong. */
@@ -27,7 +30,7 @@ export default function SavedSheet({ saved, lines, onAnother, onClose }: { saved
       const inInvex = 'record' in saved ? saved.record.undo : await takeBack(saved.id);
       if (inInvex === 'later') return setUndone('later');
       if (inInvex && isShared() && !pin) return setAsking(true);
-      if (inInvex) await undoRecord(inInvex, { pin });
+      setUndoneSays(undoneText(inInvex ? await undoRecord(inInvex, { pin }) : undefined));
       setAsking(false); setUndone('now');
     } catch (e: any) {
       if (pin && /^(PIN_|WHO_)/.test(e.code ?? '')) return e.message as string;
@@ -41,7 +44,7 @@ export default function SavedSheet({ saved, lines, onAnother, onClose }: { saved
     <Modal title={title} onClose={onClose} width={440}>
       <div className="modal-body saved-sheet">
         <p role="status">
-          {undone === 'now' ? 'The stock is as it was before.'
+          {undone === 'now' ? undoneSays
             : undone ? 'This may already be in Invex. It is sorted out at the next connection, and a message here says how.'
             : status === 'waiting' ? 'It will sync by itself.'
             : status === 'held' ? 'Invex could not use this record as it is. An admin will look at it.'
@@ -58,7 +61,9 @@ export default function SavedSheet({ saved, lines, onAnother, onClose }: { saved
                   {item.lots.filter((l) => l.lot).map((l) => <span className="sub" key={l.lot}>{l.quantity} from lot {l.lot}{l.expiry && `, expires ${fmtDay(l.expiry)}`}</span>)}
                   <span className="sub">{item.on_hand} on hand now</span>
                 </li>
-              )) : lines.map((line, i) => <li key={i}>{line}</li>)}
+              )) : lines.map((line, i) => (
+                <li key={i}>{line}{leftOut?.some((l) => l.item === i) && <span className="sub">Not saved yet. An admin looks at it first.</span>}</li>
+              ))}
             </ul>
             {status !== 'held' && !('record' in saved && !saved.record.undo) && (
               <div className="saved-undo">

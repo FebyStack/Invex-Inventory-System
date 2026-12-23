@@ -137,7 +137,7 @@ const boxesOf = async (client, { source, row_id, id }) => (await client.query(so
   : `SELECT label_id AS id, quantity FROM invex.order_items WHERE $1 = 'orders' AND order_id = $2 AND label_id IS NOT NULL`,
 source === 'stock_reviews' ? [id] : [source, row_id])).rows;
 
-/** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more. */
+/** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more, those of its rest too. */
 const markUndone = async (client, { source, row_id, id }, userId, reason) => {
   const table = source === 'orders' ? 'orders' : 'stock_adjustments';
   await client.query(
@@ -146,7 +146,7 @@ const markUndone = async (client, { source, row_id, id }, userId, reason) => {
   if (source === 'stock_adjustments') return;
   await client.query(
     `UPDATE invex.stock_reviews SET status = 'undone', decided_by = $2, decided_at = now(), decision_note = $3
-      WHERE ${source === 'orders' ? 'order_id' : 'submission_id'} = $1 AND ((status = 'waiting' AND kind <> 'pack_size') OR (kind = 'write_off' AND status = 'approved'))`,
+      WHERE ${source === 'orders' ? "(order_id = $1 OR details ->> 'rest_of' = $1::text)" : 'submission_id = $1'} AND ((status = 'waiting' AND kind <> 'pack_size') OR (kind = 'write_off' AND status = 'approved'))`,
     [source === 'orders' ? row_id : id, userId, reason]);
 };
 

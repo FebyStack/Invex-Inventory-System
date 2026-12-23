@@ -352,6 +352,7 @@ test('undoing a record says what an admin saved of it later: that stays, and has
 
   const done = await undo('stock_in', first.id, staff);
   assert.deepEqual([done.status, done.body.data.saved_later, await stock(a), await stock(b)], [200, rest, 0, 7], done.text);
+  assert.deepEqual((await reviewsOf(rec.id)).map((r) => r.status), ['approved', 'undone']); // what still waited of it
   assert.equal((await undo('stock_in', second.record.id)).status, 200);
   assert.deepEqual([(await line('stock_in', first.id)).saved_later, await stock(b)], [[], 0]);
 });

@@ -581,7 +581,7 @@ test('a small Excel file that grows without end is refused, and the server goes 
 test('a wide file, one of long texts and one of many rows are refused without work', async () => {
   const wide = Array.from({ length: 60 }, (_, i) => `c${i}`).join(',');
   assert.match((await upload(`name,${wide}\nGauze,1\n`)).error, /more than 50 columns/);
-  const started = Date.now();
+  const started = process.cpuUsage(); // the work, not the time: another program may keep the computer busy
   assert.match((await upload(`name${',c'.repeat(2_000_000)}\nGauze,1\n`)).error, /more than 50 columns/);
   const long = await upload(`name,unit_price,${'z'.repeat(200_000)}\n${'Gauze,1,1\n'.repeat(2000)}`);
   assert.deepEqual([long.data.length, long.unknown[0].length], [2000, 200]);
@@ -589,7 +589,8 @@ test('a wide file, one of long texts and one of many rows are refused without wo
   const { data, warnings } = await upload(`name,strength,unit_price\nLong,${'0'.repeat(200_000)}1,1\n${'x'.repeat(200_000)},,1\n`);
   assert.deepEqual([data.map((r) => r.errors.length), warnings, data[1].name.length], [[1, 1], [], 200]);
   assert.match((await upload(`name,unit_price\n${'a,1\n'.repeat(60_000)}`)).message, /The file has 60000 rows/);
-  assert.ok(Date.now() - started < 3000);
+  const { user, system } = process.cpuUsage(started);
+  assert.ok(user + system < 3e6, `${user + system} µs of work`);
 });
 
 test('a file that is downloaded can be opened, whatever characters a name has', async () => {

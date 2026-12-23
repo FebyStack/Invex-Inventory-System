@@ -1,7 +1,7 @@
 // Counts and records that arrive late: the stock stays what was counted, whatever order they come in. Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { countKit, GOOD, LATER, ago } = require('./countKit');
+const { countKit, GOOD, LATER, SOON, ago } = require('./countKit');
 
 let k;
 before(async () => { k = await countKit(); });
@@ -249,4 +249,37 @@ test('a count of a product that was deleted since is kept, and an admin can stil
   assert.equal((await k.decide(waits.id, { action: 'approve' })).status, 200);
   await k.right(p, 4);
   assert.deepEqual(await k.rows('SELECT is_deleted FROM invex.products WHERE id = $1', [p]), [{ is_deleted: false }]);
+});
+
+test('a correction over several lots becomes smaller by just as much, and one that turned round can still be taken back', async () => {
+  const p = await k.product({ L1: [3, SOON], L2: [4, GOOD], L3: [20, LATER] });
+  await k.count([[p, 15]], { by: 'admin', ...later(ago(10)) }); // 12 off: L1, L2 and a part of L3
+  k.saved(await k.move('stock_out', [[p, 2]], { reason: 'other', note: 'x', by: 'admin' }));
+  assert.deepEqual((await k.move('stock_out', [[p, 7]], { reason: 'used', ...later(ago(20)) })).reviews, ['count_changed']);
+  await k.right(p, 13);
+  assert.deepEqual((await k.counts(p)).map((c) => c.difference), [-5]);
+
+  // Found pieces first, of which some were used; then a late delivery says that pieces are missing.
+  const q = await k.product({ L1: [0, GOOD] });
+  await k.count([[q, 4]], { by: 'admin', ...later(ago(10)) });
+  await k.move('stock_out', [[q, 3]], { reason: 'used' });
+  await k.move('stock_in', [[q, 7, { lot: 'L1', expiry: GOOD }]], later(ago(20)));
+  await k.right(q, 1);
+  assert.deepEqual((await k.counts(q)).map((c) => c.difference), [-3]);
+  assert.equal((await k.count([[q, 6]], { by: 'admin', ...later(ago(15)) })).status, 'review');
+  await k.right(q, 1);
+  assert.deepEqual((await k.counts(q)).map((c) => c.difference), [-1, -2]);
+});
+
+test('what an admin wrote off before a count, sent after it, was gone when it was counted', async () => {
+  const p = await k.product(8);
+  await k.count([[p, 2]], { by: 'admin', ...later(ago(10)) });
+  await k.count([[p, 4]], { by: 'admin', ...later(ago(5)) });
+  k.saved(await k.move('stock_out', [[p, 2]], { reason: 'used' }));
+  const r = await k.move('stock_out', [[p, 8]], { reason: 'damaged', note: 'x', by: 'admin', ...later(ago(20)) });
+  assert.deepEqual(r.reviews, ['count_changed']);
+  await k.right(p, 2);
+  assert.deepEqual((await k.counts(p)).map((c) => [c.expected, c.reported, c.difference]), [[0, 0, 2], [2, 0, 2]]);
+  // Nothing of it is left to write off for a count since.
+  assert.equal(k.short(await k.count([[p, 2]])), 'matched 2 of 2');
 });

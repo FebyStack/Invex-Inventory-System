@@ -74,8 +74,11 @@ async function check(client, who, raw) {
 const writtenOff = (reviews) => reviews.filter((review) => review.kind === 'write_off')
   .reduce((sums, { product_id, quantity }) => sums.set(product_id, (sums.get(product_id) ?? 0) + quantity), new Map());
 
-/** Takes the pieces of a write-off review out of the stock, as a stock adjustment by `userId`. 409 when they are gone. */
-async function writeOff(client, review, userId, note) {
+/**
+ * Takes the pieces of a write-off review out of the stock, as a stock adjustment by `userId`. 409 when they are gone. `at`: when they left,
+ * if not now.
+ */
+async function writeOff(client, review, userId, { note, at } = {}) {
   const { product_id, location_id, batch_id, label_id, quantity } = review;
   const [{ quantity: stock }] = await stockModel.lockStock(client, [product_id], [location_id]);
   const { rows: [lots] } = await client.query(
@@ -91,6 +94,7 @@ async function writeOff(client, review, userId, note) {
     'SELECT id FROM invex.reason_codes WHERE code = $1 ORDER BY is_deleted, id LIMIT 1', [review.reason.toUpperCase()]);
   const { p_adjustment_id } = await call(client, 'sp_adjust_stock',
     [product_id, location_id, 'DECREASE', quantity, reason.id, userId, review.note, batch_id, null]);
+  if (at) await client.query('UPDATE invex.stock_adjustments SET adjustment_date = $2::timestamptz::timestamp WHERE id = $1', [p_adjustment_id, at]);
   await reviewModel.decide(client, review.id, { status: 'approved', user_id: userId, note, adjustment_id: p_adjustment_id });
 }
 
@@ -162,7 +166,8 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
       user_id: user.id, device_id: user.device?.id, made_at,
     });
     if (review.kind === 'count_difference') await countModel.update(client, review.details.count_id, { review_id: row.id });
-    if (approver && review.kind === 'write_off') await writeOff(client, row, approver);
+    // Of an admin themselves they left when it was made, also when that arrives late: a count since then did not see them.
+    if (approver && review.kind === 'write_off') await writeOff(client, row, approver, { at: user.id === approver ? made_at : null });
     else if (!aboutBarcode) waiting.add(review.kind);
   }
   if (left_out.length) {
@@ -459,7 +464,7 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
       if (action === 'approve') return { correction: await countService.approve(client, review, user, note) };
       await countModel.drop(client, review.details.count_id, 'refused');
     }
-    if (action === 'approve') return void await writeOff(client, review, user.id, note);
+    if (action === 'approve') return void await writeOff(client, review, user.id, { note });
     if (review.kind === 'separate_delivery' && action === 'refuse') await undoIn(client, user, 'stock_in', String(review.order_id), note);
     let applied;
     if (action === 'apply') {

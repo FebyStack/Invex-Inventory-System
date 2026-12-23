@@ -94,7 +94,7 @@ const TOLD = {
   // of an item in the answer to a record: `quantity` is what was asked for
   item: keys('product_id name quantity too_many sent received missing extra count_id as_used status undo', { lots: LOTS }),
   refusal: keys('id status code message item product_id lot expiry label_code location_name transfers left_out duplicate'),
-  review: keys(`id kind status location_id location_name product_id product_name sku unit_of_measure lot expiry label_code reason note order_id reference_no transfer_id
+  review: keys(`id kind status location_id location_name product_id product_name sku unit_of_measure lot expiry label_code reason note order_id reference_no transfer_id transfer_status
     adjustment_id submission_id user_id made_by device_id device made_at created_at decided_by decided_by_name decided_at decision_note pack_size comes_back`.replace(/\s+/g, ' '), {
     details: keys(`asked asked_lot saved_lot expiry saved_expiry products barcode_id code pack_size saved others count_id as_used product_name label_code received_at location_name
       device_time made_at arrived_at picked picked_name why back`.replace(/\s+/g, ' '), { lots: LOTS }),
@@ -154,8 +154,8 @@ const waits = async (client, productId, locationId) => (await client.query(
 const stockAt = async (client, { product_id, location_id }, at) => (await client.query(
   `SELECT (s.quantity - COALESCE((SELECT sum(m.quantity_change) FROM invex.stock_movements m
              WHERE m.product_id = $1 AND m.location_id = $2 AND m.movement_date::timestamptz > $3::timestamptz), 0))::int AS stock,
-          (SELECT COALESCE(sum(r.quantity), 0)::int FROM invex.stock_reviews r WHERE r.kind = 'write_off' AND r.product_id = $1 AND r.location_id = $2
-             AND r.made_at <= $3::timestamptz AND (r.status = 'waiting' OR r.decided_at > $3::timestamptz)) AS reported
+          (SELECT COALESCE(sum(r.quantity), 0)::int FROM invex.stock_reviews r LEFT JOIN invex.stock_adjustments a ON a.id = r.adjustment_id WHERE r.kind = 'write_off' AND r.product_id = $1 AND r.location_id = $2
+             AND r.made_at <= $3::timestamptz AND (r.status = 'waiting' OR COALESCE(a.adjustment_date::timestamptz, r.decided_at) > $3::timestamptz)) AS reported
      FROM invex.product_stock s WHERE s.product_id = $1 AND s.location_id = $2`, [product_id, location_id, at])).rows[0];
 
 /**

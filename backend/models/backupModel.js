@@ -17,7 +17,11 @@ async function hold() {
   const lost = new AbortController();
   client.on('error', () => lost.abort());
   let look;
-  const release = async () => { clearInterval(look); await client.end().catch(() => {}); };
+  const release = async () => { // unlocked by name: a pooler may keep the connection when we leave it
+    clearInterval(look);
+    await client.query('SELECT pg_advisory_unlock($1)', [LOCK]).catch(() => {});
+    await client.end().catch(() => {});
+  };
   try {
     await client.connect();
     // A computer that lost its power says nothing: the database asks after a minute of silence.

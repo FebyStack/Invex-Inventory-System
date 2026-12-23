@@ -57,6 +57,14 @@
   display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; white-space: nowrap; font-size: 13px;
   background: var(--surface-elev); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-md);
 }
+/* Left of the buttons that are pinned to the top of a page. */
+.main-content > .home-screen-notice { width: auto; margin: 12px 68px 0 var(--content-pad); padding: 12px 14px; border: 1px solid var(--warning); border-radius: 10px; background: var(--surface); color: var(--fg-2); font-size: 14px; line-height: 1.5; }
+.home-screen-notice b { color: var(--fg-1); }
+.home-screen-notice summary { display: flex; align-items: center; min-height: 44px; color: var(--fg-1); cursor: pointer; text-decoration: underline; }
+.home-screen-notice ol { padding-left: 20px; list-style: decimal; }
+.home-screen-notice li + li { margin-top: 4px; }
+.home-screen-notice svg { display: inline; vertical-align: -2px; }
+@media (min-width: 769px) { .main-content > .home-screen-notice { margin-right: 300px; } }
 .login-notice { margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); font-size: 13px; line-height: 1.5; }
 
 .main-content > .needs-internet { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 20vh; text-align: center; }

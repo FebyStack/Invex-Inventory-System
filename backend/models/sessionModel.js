@@ -57,6 +57,13 @@ const signIn = (user, userAgent) => withTransaction(async (client) => {
   return { ...session, user: (await find('s.id = $1', session.id, client)).user };
 });
 
+/** Locks the account, and says whether its password is still the one `user` was read with and its session still open. */
+async function stillValid(client, user, sessionId) {
+  const { rowCount } = await client.query(
+    'SELECT 1 FROM invex.users WHERE id = $1 AND password = $2 FOR NO KEY UPDATE', [user.id, user.password]);
+  return rowCount > 0 && (await find('s.id = $1', sessionId, client))?.user.id === user.id;
+}
+
 /** The person or shared device behind session `id`, or null when it ended, expired, or they may not use it any more. */
 const findUser = async (id) => (await find('s.id = $1', id))?.user ?? null;
 
@@ -125,4 +132,4 @@ async function endByToken(token) {
   return rows[0];
 }
 
-module.exports = { FROM, create, signIn, findUser, findByToken, use, whyClosed, synced, list, end, endDevice, endByToken };
+module.exports = { FROM, create, signIn, stillValid, findUser, findByToken, use, whyClosed, synced, list, end, endDevice, endByToken };

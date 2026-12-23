@@ -210,7 +210,7 @@ function UserDialog({ user, sites, onClose, onSaved }: { user: User | null; site
           {canSetRole && (
             <div className="form-group"><label htmlFor="u-role">Role</label>
               <Select id="u-role" value={f.role} onChange={set('role')} options={['staff', 'admin'].map((r) => ({ value: r, label: roleLabel(r) }))} />
-              {user?.has_pin && worksAtOneSite(user.role) && !oneSite && <p className="field-hint" role="status">Their PIN is removed, because somebody else may know it. They set a new one on their Profile page.</p>}
+              {user && worksAtOneSite(user.role) && !oneSite && <p className="field-hint" role="status">They are signed out everywhere.{user.has_pin && ' Their PIN is removed, and they set a new one on their Profile page.'} If another admin chose their password, give them a new one here too.</p>}
             </div>
           )}
           {oneSite && (

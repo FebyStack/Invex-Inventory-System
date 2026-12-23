@@ -56,6 +56,15 @@ async function checkEmail(raw, exceptId) {
   return email;
 }
 
+/** Both accounts as they are now, locked, when the person asking may still manage the other one: { asker, now }. */
+async function stillManages(client, req, id) {
+  const accounts = await userModel.lockAccounts(client, [req.user.id, id]);
+  const [asker, now] = [accounts.get(req.user.id), accounts.get(id)];
+  if (!now) throw new HttpError(404, 'Account not found.');
+  if (!asker || asker.disabled_at || !manages(asker, now)) throw notAllowed('You cannot change this account any more. Ask the super admin.');
+  return { asker, now };
+}
+
 function checkPassword(password) {
   const { ok, message } = validatePassword(password);
   if (!ok) throw new HttpError(400, message, { code: 'WEAK_PASSWORD' });
@@ -106,10 +115,7 @@ exports.updateUser = async (req, res) => {
 
   const { ended, moved } = await withTransaction(async (client) => {
     // Role, site and who may change them are decided on both accounts as they are now, not as they were a moment ago.
-    const accounts = await userModel.lockAccounts(client, [req.user.id, user.id]);
-    const [asker, now] = [accounts.get(req.user.id), accounts.get(user.id)];
-    if (!now) throw new HttpError(404, 'Account not found.');
-    if (!asker || asker.disabled_at || !manages(asker, now)) throw notAllowed('You cannot change this account any more. Ask the super admin.');
+    const { asker, now } = await stillManages(client, req, user.id);
     const { role = now.role } = req.body;
     if (own && (role !== now.role || disabled)) {
       throw new HttpError(400, 'You cannot change your own role or disable your own account.', { code: 'OWN_ACCOUNT' });
@@ -126,13 +132,15 @@ exports.updateUser = async (req, res) => {
     if (changes.username && !sameUsername(changes.username, now.username)
         && await userModel.usernameTaken(client, changes.username, user.id)) throw usernameUsed();
     if (password) await signInTryModel.forget(client, user.id);
-    // Up from staff: whoever looked after this account may know the PIN, so the person sets a new one.
-    if (can(role, 'users.staff') && !can(now.role, 'users.staff')) Object.assign(changes, { pin_hash: null, pin_failed: 0, pin_locked_until: null });
+    // Up from staff: whoever looked after this account may know the PIN, or be signed in with a password they chose. The person
+    // sets a new PIN and signs in again.
+    const promoted = can(role, 'users.staff') && !can(now.role, 'users.staff');
+    if (promoted) Object.assign(changes, { pin_hash: null, pin_failed: 0, pin_locked_until: null });
     await userModel.updateUser(client, user.id, changes);
     return {
       moved: role !== now.role || (changes.location_id !== undefined && changes.location_id !== now.location_id),
       // A disabled person, or one whose password was reset, is signed out everywhere at once.
-      ended: password || disabled ? await sessionModel.end(user.id, { exceptId: own ? req.sessionId : null }, client) : [],
+      ended: password || disabled || promoted ? await sessionModel.end(user.id, { exceptId: own ? req.sessionId : null }, client) : [],
     };
   }).catch((err) => { throw friendly(err); });
   realtimeService.closeSessions(ended);
@@ -161,12 +169,7 @@ exports.updateUser = async (req, res) => {
 /** PUT /api/users/:id/pin { pin }: sets it, removes it (null), and ends a lock. */
 exports.setPin = async (req, res) => {
   const user = await managedUser(req);
-  await pinService.setPin(user, req.body.pin);
-  // The person became an admin meanwhile: a PIN chosen by somebody else does not stay.
-  if (!manages(req.user, await userModel.getUserById(user.id))) {
-    await withTransaction((client) => userModel.setPin(client, user.id, null));
-    throw notAllowed('This person is an admin now. They set their own PIN on the Profile page.');
-  }
+  await pinService.setPin(user, req.body.pin, (client) => stillManages(client, req, user.id));
   void logActivity(req.user.id, 'SET_PIN', 'users', user.id, { username: user.username, ...(req.body.pin === null && { removed: true }) });
   return res.json({ success: true, data: await userModel.getUserById(user.id) });
 };

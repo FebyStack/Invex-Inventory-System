@@ -17,11 +17,14 @@ function readPin(pin) {
   return pin;
 }
 
-/** Sets someone's PIN, or removes it (null). Either way a lock ends. */
-async function setPin(user, value) {
+/** Sets someone's PIN, or removes it (null). Either way a lock ends. `allow(client)` may refuse it, in the same transaction. */
+async function setPin(user, value, allow) {
   if (!can(user.role, 'stock.move')) throw new HttpError(400, 'This account does not use a PIN.', { code: 'PIN_NOT_USED' });
   const pin = value === null ? null : readPin(value);
-  await withTransaction((client) => userModel.setPin(client, user.id, pin));
+  await withTransaction(async (client) => {
+    await allow?.(client);
+    await userModel.setPin(client, user.id, pin);
+  });
 }
 
 /**

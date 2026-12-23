@@ -85,7 +85,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
   last one wins.
 - A username has no `@`, one spelling (NFC) and no spaces around it (`backend/src/utils/username.js`). Older ones keep working;
   the Accounts page asks to change them.
-- When staff become admin their PIN is removed: whoever set it may know it.
+- When staff become admin their PIN is removed and they are signed out: whoever set it, or their password, may know it.
 - Wrong passwords are counted in `invex.sign_in_tries`: 5 in 15 minutes for one account from one address, 30 for all
   accounts from one address. Then 429 `TOO_MANY_TRIES` for 15 minutes. A new password ends the wait of that account, not that of
   the address. The address is right only when `TRUST_PROXY`

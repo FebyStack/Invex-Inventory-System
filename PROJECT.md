@@ -582,9 +582,11 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     again later, 026 has to run again after it.
   - **The app half** (branch `clinic-8-app`): Count in the + sheet (`/scan/count/:product?`), the Counts page (today's list from the
     snapshot, history from the server), Lots instead of Batches with the expired ones and the write-off totals, both kinds of count reviews,
-    the dashboard card, "Products to count each day" on Sites. The Adjustments and Reason codes pages are gone; `/adjustments` and
-    `/batches` lead to Counts and Lots. The rules are in `frontend/src/lib/counts.ts`. A product to be counted has no number for who may count
+    the dashboard card, "Products to count each day" on Sites. The Adjustments and Reason codes pages are gone; `/adjustments`, `/reason-codes`
+    and `/batches` lead to Counts and Lots. The rules are in `frontend/src/lib/counts.ts`. A product to be counted has no number for who may count
     it: the server sends `null`, the device stores `null` (`isCounted`), pages show "Count it first" (`CountFirst.tsx`); never turn that
-    `null` into 0. A count is saved through `useSaveList.ts` like every list. Device database version 5.
+    `null` into 0. A count is saved through `useSaveList.ts` like every list. Device database version 5. What becomes of a
+    count after a refusal or an undo (`counts` in the answers) is said by `countsText` in `lib/records.ts`; what an import does with
+    each row by `whatHappens` in `lib/importRows.ts`. No + button on pages with a camera or a Save bar (`OWN_BUTTONS` in `AppLayout.tsx`).
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

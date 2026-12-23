@@ -260,10 +260,6 @@ body:has(.plus-button) .toast-region, body:has(.done-bar) .toast-region { bottom
   .plus-button svg { width: 30px; height: 30px; }
 }
 @media (max-width: 768px) { .plus-button { left: 50%; } }
-body:has(.done-bar) .plus-button { bottom: calc(80px + max(12px, env(safe-area-inset-bottom))); } /* above the bar of a form, and the last field above both */
-body:has(.done-bar):has(.plus-button) .main-content { padding-bottom: 0; }
-body:has(.plus-button) fieldset:has(+ .done-bar) { padding-bottom: 96px; }
-body:has(.done-bar):has(.plus-button) .toast-region { bottom: 168px; }
 .action-sheet { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .action-sheet a { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 24px 12px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); text-align: center; }
 .action-sheet a:hover { border-color: var(--fg-3); }

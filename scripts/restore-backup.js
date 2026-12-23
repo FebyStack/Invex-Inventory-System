@@ -17,6 +17,7 @@ const config = require('../backend/src/config/env');
 const { pool } = require('../backend/src/config/db');
 const { connection, version, misfit, restore } = require('../backend/services/pgTools');
 const { readKey } = require('../backend/src/utils/backupBox');
+const { getNextCode } = require('../backend/models/productModel');
 
 /** A connection to `database` on the server the app uses. */
 async function open(database) {
@@ -49,6 +50,35 @@ async function addRoles(db, sql) {
     await db.query(make).catch((err) => { throw new Error(`The role ${name} is missing and could not be made (${err.message}). Ask whoever runs the database server for it.`); });
     console.log(`Made the role ${name}, which cannot sign in.`);
   }
+}
+
+/**
+ * What makes the copy safe to use, all of it or nothing. A device can hold records made after the backup, and a browser a sign-in:
+ * the numbers in them must never mean something new. So everything that counts up goes on far ahead, further with every minute
+ * that passes (the same file may be put back twice), and people sign in again. Shared devices stay set up.
+ * Returns when the backup was made, as text, when the file says so.
+ */
+async function makeSafe(db, database, file) {
+  await db.query('BEGIN');
+  // Product codes (P-00012) are counted from the highest there is (productModel.getNextCodes), so they need a number of their own.
+  await db.query('CREATE SEQUENCE IF NOT EXISTS invex.product_codes_seq');
+  await db.query(`SELECT setval('invex.product_codes_seq', $1)`, [(await getNextCode(db)).slice(2)]);
+  await db.query(
+    `SELECT setval(format('%I.%I', schemaname, sequencename)::regclass, COALESCE(last_value, 0) + 1000000 + 100 * GREATEST(0,
+              floor(extract(epoch FROM now() - COALESCE((SELECT max(started_at) FROM invex.backup_runs WHERE finished_at IS NULL), '2026-12-01')) / 60))::bigint)
+       FROM pg_sequences WHERE schemaname = 'invex'`);
+  await db.query('DELETE FROM invex.sessions WHERE device_id IS NULL');
+
+  // The run that made this file was still open in it: the backup is as old as its start, not as this copy. It also knows which
+  // time zone the older columns were written in. Without a folder the next backup looks for the older files first (backupModel.wroteTo).
+  const { rows: [run] } = await db.query(
+    `UPDATE invex.backup_runs SET finished_at = started_at, ok = TRUE, file = $1, bytes = $2 WHERE finished_at IS NULL
+     RETURNING time_zone, to_char(started_at AT TIME ZONE 'Asia/Manila', 'YYYY-MM-DD "at" HH24:MI') AS made`,
+    [path.basename(file).slice(0, 60), fs.statSync(file).size]);
+  await db.query('UPDATE invex.backup_runs SET folder = NULL');
+  if (run) await db.query(`ALTER DATABASE ${db.escapeIdentifier(database)} SET timezone TO ${db.escapeLiteral(run.time_zone)}`);
+  await db.query('COMMIT');
+  return run?.made;
 }
 
 async function report(db) {
@@ -96,17 +126,23 @@ async function main() {
     await addRoles(db, sql);
     console.log('Restoring…');
     await restore(file, config.backup.key, ['--no-owner', '--single-transaction', '--exit-on-error', '--no-password', `--dbname=${database}`], { database });
-
-    // The run that made this file was still open in it: the backup is as old as its start, not as this copy. It also knows which
-    // time zone the older columns were written in. The folder of the backups may be another one from now on.
-    const { rows: [run] } = await db.query(
-      `UPDATE invex.backup_runs SET finished_at = started_at, ok = TRUE, file = $1, bytes = $2 WHERE finished_at IS NULL RETURNING time_zone`,
-      [path.basename(file).slice(0, 60), fs.statSync(file).size]);
-    await db.query('UPDATE invex.backup_runs SET folder = NULL');
-    if (run) await db.query(`ALTER DATABASE ${db.escapeIdentifier(database)} SET timezone TO ${db.escapeLiteral(run.time_zone)}`);
+    const made = await makeSafe(db, database, file).catch((err) => {
+      throw new Error(`${err.message}\n${database} is filled but NOT ready. Never let Invex use it: delete it, make a new one and run this again.`);
+    });
     await report(db);
     const setting = config.db.connectionString ? `end the address in DATABASE_URL with /${database}` : `set DB_NAME=${database}`;
-    return console.log(`\nDone. To let Invex use it, ${setting} in backend/.env and start Invex again.`);
+    return console.log(`
+Done. To let Invex use it, ${setting} in backend/.env and start Invex again.
+
+Everything is as it was ${made ? `on ${made} (Manila)` : 'when the backup was made'}. What was changed after that is not in it. Do this first, before the others start:
+  - Everybody is signed out and signs in again. Shared iPads stay set up.
+  - Accounts that were disabled since then work again: disable them again. Make new accounts again.
+  - Roles, sites, passwords or PINs that were changed since then are the old ones again: change them again.
+  - Shared iPads that were removed since then work again: remove them again. Set up new ones again.
+  - Look at To review: devices send what they still have. What belongs to a product or transfer that is lost waits there: make
+    the product or the transfer again by hand, then refuse it.
+  - What was saved under an account or iPad that is not in the backup stays on the device ("Needs attention"): enter it by hand.
+  - Copy the backup files into BACKUP_DIR if they are not in it: the next backup looks for them there.`);
   } finally {
     await db.end();
   }

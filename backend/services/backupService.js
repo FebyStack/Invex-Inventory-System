@@ -11,7 +11,7 @@ const pushModel = require('../models/pushModel');
 const pushService = require('./pushService');
 const realtimeService = require('./realtimeService');
 const { run: runTool, version, misfit, restore } = require('./pgTools');
-const { manilaToday, manilaTime, addDays } = require('./askTime');
+const { manilaToday, manilaTime, addDays, daysBetween } = require('./askTime');
 const { BackupError, readKey, encrypt } = require('../src/utils/backupBox');
 const { describeError } = require('../src/utils/describeError');
 const { HttpError, withTransaction } = require('../src/utils/transaction');
@@ -21,7 +21,10 @@ const MINUTE = 60_000;
 const LONGEST = 45 * MINUTE; // after an hour it counts as stopped, whatever it does (backupModel.closeStopped)
 const NOT_SET_UP_WAITS = 30; // minutes, for a server that has it all to go first
 const APP = fs.realpathSync.native(path.resolve(__dirname, '../..'));
-const FILE = /^invex-(\d{4}-\d\d-\d\d)(-\d{4})?\.dump\.enc$/;
+const FILE = /^invex-(\d{4}-\d\d-\d\d)(-\d{4}(?:\d\d)?)?\.dump\.enc$/;
+const KEEP = 7; // files, however old
+const TAKEN = 'There is a backup of this moment already.';
+const GAP = 40; // days between two backups: more than that is a clock that is wrong, or was
 
 const setUp = () => Boolean(config.backup.dir && config.backup.key);
 
@@ -46,8 +49,15 @@ async function folder() {
   return real;
 }
 
-/** Makes the file `name` and reads it back. Returns { file, bytes, folder }. Stops when `lost` says so. */
-async function make(name, lost) {
+/** The names a backup made `at` may have, best first; the plain one only for the night's. */
+function namesOf(at, plain) {
+  const day = `invex-${manilaToday(at)}`;
+  const time = manilaTime(at).replace(':', '');
+  return [...(plain ? [day] : []), `${day}-${time}`, `${day}-${time}${at.toISOString().slice(17, 19)}`].map((name) => `${name}.dump.enc`);
+}
+
+/** Makes a file with the first of `names` that is free and reads it back. Returns { file, bytes, folder }. Stops when `lost` says so. */
+async function make(names, lost) {
   const dir = await folder();
   const { key } = config.backup;
   readKey(key);
@@ -58,8 +68,11 @@ async function make(name, lost) {
   const there = await fs.promises.readdir(dir);
   // The folder a disk is seen in can stay when the disk is gone; then this is the computer's own disk. The newest file is never deleted.
   if (!there.some((file) => FILE.test(file)) && await backupModel.wroteTo(config.backup.dir)) {
-    throw new BackupError('The backup folder has none of the backups Invex made in it. Is its disk connected? For a new disk, copy the old backups to it first, or set another folder as BACKUP_DIR.');
+    throw new BackupError('The backup folder has none of the backups Invex made in it. Is its disk connected? For a new disk, or after a restore, copy the old backups to it first.');
   }
+  // After a restore the database can lack a backup whose file is there. That file may be the only good one of its day.
+  const name = names.find((free) => !there.includes(free));
+  if (!name) throw new BackupError(TAKEN);
   // One backup runs at a time, so what is half done here is from a server that stopped.
   for (const left of there.filter((file) => /^\.invex-.*\.part$/.test(file))) await fs.promises.rm(path.join(dir, left));
   const part = path.join(dir, `.${name}.part`);
@@ -70,6 +83,8 @@ async function make(name, lost) {
     const list = await restore(part, key, ['--list'], { signal });
     if ((list.match(/ TABLE DATA invex /g) ?? []).length < tables) throw new BackupError('The backup does not hold every table.');
     const { size } = await fs.promises.stat(part);
+    // A server on another database may have written here meanwhile.
+    if (fs.existsSync(path.join(dir, name))) throw new BackupError(TAKEN);
     await fs.promises.rename(part, path.join(dir, name));
     return { file: name, bytes: size, folder: config.backup.dir };
   } catch (err) {
@@ -80,12 +95,20 @@ async function make(name, lost) {
   }
 }
 
-/** Deletes files from more than BACKUP_KEEP_DAYS before `today`, but never `newest`. */
-async function prune(today, newest) {
-  const oldest = addDays(today, -config.backup.keepDays);
-  for (const file of await fs.promises.readdir(config.backup.dir)) {
-    if (file !== newest && FILE.exec(file)?.[1] < oldest) await fs.promises.rm(path.join(config.backup.dir, file));
-  }
+/**
+ * Deletes files from more than BACKUP_KEEP_DAYS before the newest one that was there when `made` was made, but never the KEEP newest.
+ * Nothing at all when that newest one is far from `made`: then the clock is wrong, or was. Returns that in words, else null.
+ */
+async function prune(made) {
+  const files = (await fs.promises.readdir(config.backup.dir)).map((name) => FILE.exec(name)).filter(Boolean)
+    .map(([name, day, time = '']) => ({ name, day, time })).sort((a, b) => (a.day + a.time < b.day + b.time ? 1 : -1));
+  const today = FILE.exec(made)[1];
+  const before = files.find((file) => file.name !== made)?.day;
+  if (!before) return null;
+  if (!(Math.abs(daysBetween(before, today)) <= GAP)) return `No old backup was deleted: the newest one before this is of ${before}. Check the clock of the server. If it is right and that date is not, move that file to another folder.`;
+  const oldest = addDays(before < today ? before : today, -config.backup.keepDays);
+  for (const { name, day } of files.slice(KEEP)) if (day < oldest) await fs.promises.rm(path.join(config.backup.dir, name));
+  return null;
 }
 
 async function alert(message) {
@@ -96,10 +119,10 @@ async function alert(message) {
 }
 
 /** Makes the backup a run was claimed for and notes how it went. Never throws. */
-async function work({ run: { id }, lock }, name, today) {
+async function work({ run: { id }, lock }, names) {
   let result;
   try {
-    result = { ok: true, ...await make(name, lock.lost) };
+    result = { ok: true, ...await make(names, lock.lost) };
   } catch (err) {
     result = { ok: false, message: say(err) };
     console.error('[backup] failed:', err instanceof BackupError ? err.message : describeError(err));
@@ -109,7 +132,8 @@ async function work({ run: { id }, lock }, name, today) {
     if (!result.ok) return await alert(result.message);
     const solved = await notificationModel.resolve('BACKUP');
     if (solved.length) realtimeService.broadcast({ type: 'notification:read', data: { ids: solved } }, null, 'system.view');
-    return await prune(today, name);
+    const kept = await prune(result.file);
+    return kept && await backupModel.note(id, kept);
   } catch (err) {
     return console.error('[backup] not finished:', describeError(err));
   }
@@ -124,7 +148,7 @@ async function tick(now = new Date()) {
   if (hour * 60 + minute < config.backup.hour * 60 + (setUp() ? 0 : NOT_SET_UP_WAITS)) return;
   const day = manilaToday(now);
   const mine = await backupModel.claim({ day, setUp: setUp() });
-  if (mine) await work(mine, `invex-${day}.dump.enc`, day);
+  if (mine) await work(mine, namesOf(now, true));
 }
 
 /** "Back up now": { run, done }. `done` resolves when it has ended, well or not. */
@@ -132,8 +156,7 @@ async function now(userId, at = new Date()) {
   await closeStopped();
   const mine = await backupModel.claim({ setUp: setUp(), userId });
   if (!mine) throw new HttpError(409, 'A backup is being made right now.', { code: 'BACKUP_RUNNING' });
-  const day = manilaToday(at);
-  return { run: mine.run, done: work(mine, `invex-${day}-${manilaTime(at).replace(':', '')}.dump.enc`, day) };
+  return { run: mine.run, done: work(mine, namesOf(at)) };
 }
 
 let timer = null;

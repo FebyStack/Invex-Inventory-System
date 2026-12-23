@@ -115,12 +115,14 @@ const getProductById = async (id, locationId = null) => {
 const lockCatalog = (client) => client.query("SELECT pg_advisory_xact_lock(hashtext('invex.products.sku'))");
 
 /**
- * The next `n` free codes: P-00001, P-00002, … (deleted products keep theirs).
+ * The next `n` free codes: P-00001, P-00002, … (deleted products keep theirs). After a restore they go on above the number
+ * that scripts/restore-backup.js left in product_codes_seq: codes given out after the backup never come again.
  * To save a product with one, call lockCatalog first.
  */
 const getNextCodes = async (n, client = { query }) => {
   const { rows } = await client.query(
-    `SELECT COALESCE(MAX(substring(UPPER(sku) FROM '^P-([0-9]{1,9})$')::int), 0) + 1 AS n FROM invex.products`);
+    `SELECT GREATEST(MAX(substring(UPPER(sku) FROM '^P-([0-9]{1,9})$')::int),
+                     (SELECT last_value FROM pg_sequences WHERE schemaname = 'invex' AND sequencename = 'product_codes_seq'), 0)::int + 1 AS n FROM invex.products`);
   return Array.from({ length: n }, (_, i) => `P-${String(rows[0].n + i).padStart(5, '0')}`);
 };
 const getNextCode = async (client) => (await getNextCodes(1, client))[0];

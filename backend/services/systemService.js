@@ -77,7 +77,7 @@ const CARDS = {
     const runs = await backupModel.overview();
     // A night takes a day and a bit: two hours for a server that starts late or a backup that takes long.
     const old = !runs.last_good || now - runs.last_good.finished_at > DAY + 2 * HOUR;
-    return card(old || runs.last.ok === false, { hour, keep_days: keepDays, key: Boolean(key), folder: Boolean(dir), ...runs });
+    return card(old || runs.last.ok === false || runs.last_good.message, { hour, keep_days: keepDays, key: Boolean(key), folder: Boolean(dir), ...runs });
   },
 
   async devices() {

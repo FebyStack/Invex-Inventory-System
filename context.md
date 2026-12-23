@@ -112,7 +112,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
   person; `asPerson` does this for the routes, `syncService` for records. A PIN is never returned, logged or saved in clear.
   Every wrong one is in the activity log (`PIN_WRONG`); 10 for one person in 24 hours are an alert for the admins, once a day.
   A record from before the last change of the PIN is not compared with it. Records sealed as before 024 count until that
-  device sends a new seal (`devices.pin_contents_since`).
+  device sends a new seal (`devices.pin_contents_since`; a device registered since then needs it from the start).
 - On a shared device a list that nobody touched for 10 minutes asks before it goes on (`frontend/src/lib/offline/leftList.ts`),
   and people with the same name are shown with their username.
 - Passwords need 12 characters or more, with upper case, lower case and a number.

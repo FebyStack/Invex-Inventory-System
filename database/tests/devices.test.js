@@ -536,8 +536,19 @@ test('a PIN counts only for the record as the person saw it', async () => {
   assert.equal(r.status, 'saved', JSON.stringify(r));
 });
 
+test('a new device takes no PIN that is not sealed with its record, from the first one on', async () => {
+  const pad = await shareDevice(t, { name: 'Room 4 iPad' });
+  for (const [live, answer] of [[true, ['refused', 'PIN_OLD_APP']], [false, ['review', undefined]]]) {
+    const rec = record({ live });
+    const { body } = await t.call(pad.token, 'POST', '/sync', { device_time: new Date().toISOString(), records: [{ ...rec, who: await pad.who(people.ana, rec.id, PIN.ana) }] });
+    assert.deepEqual([body.results[0].status, body.results[0].code], answer);
+    if (!live) assert.equal((await reviewsOf(rec.id))[0].details.why, 'old_app');
+  }
+});
+
 test('a record that the app before 024 sealed still arrives; once the device has the new app, an admin looks at it', async () => {
   const old = await shareDevice(t, { name: 'Room 3 iPad' });
+  await t.db.query('UPDATE invex.devices SET pin_contents_since = NULL WHERE id = $1', [old.id]); // it was there before 024
   const post = async (rec) => (await t.call(old.token, 'POST', '/sync', { device_time: new Date().toISOString(), records: [rec] })).body.results[0];
   const before = async (extra) => { const rec = record(extra); return { ...rec, who: await old.who(people.ana, rec.id, PIN.ana) }; };
   for (const live of [false, true]) {

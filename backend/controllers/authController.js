@@ -165,14 +165,18 @@ exports.changePassword = async (req, res) => {
   if (!(await tryPassword(req, res, user, req.user.username, current_password))) {
     return res.status(400).json({ success: false, code: 'WRONG_PASSWORD', message: 'Current password is incorrect.' });
   }
-  if (supabaseAuth.isSupabaseAuthConfigured()) {
-    const account = await supabaseAuth.findByInvexId(user.id);
-    await supabaseAuth.updateUser(account.id, { password: new_password });
-  }
+  const hashed = await userModel.hashPassword(new_password);
 
   // Kept in both modes, so switching modes never strands a user. The person's other devices are signed out.
-  const hashed = await userModel.hashPassword(new_password);
   const ended = await withTransaction(async (client) => {
+    // A reset by an admin, or a sign-out, at the same moment comes first: then nothing changes here.
+    if (!await sessionModel.stillValid(client, user, req.sessionId)) {
+      throw new HttpError(401, 'Your password or your sign-in just changed. Sign in again.', { code: 'AUTH_FAILED' });
+    }
+    if (supabaseAuth.isSupabaseAuthConfigured()) {
+      const account = await supabaseAuth.findByInvexId(user.id);
+      await supabaseAuth.updateUser(account.id, { password: new_password });
+    }
     await userModel.updateUser(client, user.id, { password: hashed });
     await signInTryModel.forget(client, user.id);
     return sessionModel.end(user.id, { exceptId: req.sessionId }, client);

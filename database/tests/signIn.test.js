@@ -234,6 +234,26 @@ test('no session is opened with a password or an account that stopped being righ
   assert.equal(await sessions(), 0);
 });
 
+test('a reset by an admin wins from a password change that was on its way', async () => {
+  const d = await device();
+  const reset = await bcrypt.hash('Another-Horse-2', 4);
+  const change = await t.during('UPDATE invex.users SET password = $2 WHERE id = $1', [userId, reset],
+    () => t.call(d.token, 'PUT', '/auth/change-password', { current_password: PASSWORD, new_password: 'Mine-Again-3' }));
+  assert.deepEqual([change.status, change.body.code], [401, 'AUTH_FAILED'], change.text);
+  assert.equal((await t.db.query('SELECT password FROM invex.users WHERE id = $1', [userId])).rows[0].password, reset);
+});
+
+test('who becomes an admin signs in again, and nobody else sets their PIN at that moment', async () => {
+  const d = await device();
+  const pin = await t.during(`UPDATE invex.users SET role = 'admin', location_id = NULL WHERE id = $1`, [userId], () => t.call(boss, 'PUT', `/users/${userId}/pin`, { pin: '4821' }));
+  assert.deepEqual([pin.status, pin.body.code], [403, 'NOT_ALLOWED'], pin.text);
+  assert.equal((await t.db.query('SELECT pin_hash FROM invex.users WHERE id = $1', [userId])).rows[0].pin_hash, null);
+
+  await t.db.query(`UPDATE invex.users SET role = 'staff', location_id = $2 WHERE id = $1`, [userId, t.ids.storeA]);
+  assert.equal((await t.call(await signIn(t.db, t.ids.user), 'PUT', `/users/${userId}`, { role: 'admin' })).status, 200);
+  await signedOut(d);
+});
+
 test('a sign-in and a refresh answer with the role and the site of that moment', async () => {
   const promoted = await t.during("UPDATE invex.users SET role = 'admin', location_id = NULL WHERE id = $1", [userId], () => login());
   assert.deepEqual([promoted.status, promoted.body.user.role, promoted.body.user.location_id], [200, 'admin', null]);

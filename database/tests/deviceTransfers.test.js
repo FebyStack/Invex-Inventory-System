@@ -94,6 +94,14 @@ test('a sending that waits here can be received once, and only at its own site',
   assert.equal(app.incomingOf(S(), [...waiting, { user_id: 41, record: receive([], { send_id: 'send-1' }) }]).length, 0);
 });
 
+test('a stock in of something on its way here is noticed, until the transfer was counted or when it is something else', () => {
+  const stock = S({ transfers: [comes(), comes({ id: 9, items: [{ product_id: 2 }] }), asked()] });
+  const waits = [{ user_id: 40, record: rec('transfer_send', { to_location_id: 1, items: [{ product_id: 1, quantity: 3 }] }, { id: 'send-1', location_id: 2 }) }];
+  assert.deepEqual(app.comingWith(stock, waits, [1, 5]).map((t) => t.key), ['7', 'send-1']);
+  assert.deepEqual(app.comingWith(stock, [], [5]), []);
+  assert.deepEqual(app.comingWith(after(stock, receive([{ product_id: 1, quantity: 1 }])), [], [1]), []);
+});
+
 test('a labelled box starts without a number: somebody counts what is inside', () => {
   const box = (over = {}) => ({ product: P(), raw: CODE, barcode: null, lot: 'C', expiry: '2092-01-01', count: null, label: L({ status: 'in_transit', pieces: 30, pieces_left: 28 }), ...over });
   const [row] = app.addBox([], box(), { out: false, counting: true });

@@ -1,0 +1,56 @@
+/* ---------- Send and receive: the stock form with what it is about on top ---------- */
+.scan-about { margin-bottom: 12px; font-size: 14px; line-height: 1.5; color: var(--fg-2); overflow-wrap: anywhere; }
+.scan-about b { color: var(--fg-1); }
+.scan-about h2 { margin-bottom: 8px; font-size: 15px; }
+@media (min-width: 768px) {
+  .scan-form.with-about { grid-template-rows: auto 1fr auto; }
+  .scan-about { grid-column: 1 / -1; }
+  .with-about .scan-find { grid-row: 2 / 4; }
+  .scan-about > .form-group { max-width: 420px; }
+}
+.about-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.about-line p { flex: 1 1 220px; }
+
+.choice-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; margin-bottom: 16px; list-style: none; }
+.choice-list li { display: flex; }
+.choice-list li > * { display: flex; flex-direction: column; flex: 1; gap: 4px; min-width: 0; min-height: 64px; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--fg-2); font: inherit; font-size: 14px; line-height: 1.45; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.choice-list li > :hover { border-color: var(--fg-3); }
+.choice-list .name { color: var(--fg-1); font-size: 16px; font-weight: 600; }
+.choice-list .sub { color: var(--fg-3); font-size: 12px; }
+.choice-list li > :disabled, .choice-list [aria-disabled] { border-style: dashed; background: none; cursor: default; }
+
+.checklist { margin-bottom: 16px; }
+.checklist h2 { margin-bottom: 4px; font-size: 14px; }
+.checklist ul { list-style: none; }
+.checklist li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; color: var(--fg-1); }
+.checklist li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.checklist li b { flex: none; color: var(--fg-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.checklist svg { flex: none; width: 20px; height: 20px; color: var(--fg-4); }
+.checklist .done svg, .checklist .done b { color: var(--success); }
+.saved-sheet .difference { color: var(--warning); }
+
+/* ---------- Transfers ---------- */
+.tab-site { width: 180px; margin-left: auto; }
+@media (max-width: 480px) { .tab-site { width: 100%; } }
+.list-heading { margin: 24px 0 8px; font-size: 15px; }
+.transfer-list .sub { white-space: normal; }
+.transfer-page { max-width: 900px; }
+.transfer-page > * { margin-bottom: 24px; }
+.transfer-page h2 { margin-bottom: 10px; font-size: 15px; }
+.transfer-now { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 15px; line-height: 1.5; color: var(--fg-2); overflow-wrap: anywhere; }
+.transfer-now .sub { color: var(--fg-3); font-size: 13px; }
+.transfer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.transfer-actions:not(:empty) { margin-top: 4px; }
+@media (max-width: 480px) { .transfer-actions { width: 100%; } .transfer-actions .btn { flex: 1 1 auto; } }
+.resolve { padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
+.resolve fieldset { border: 0; min-width: 0; }
+.resolve .btn { margin-top: 12px; }
+.timeline { list-style: none; }
+.timeline li { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 0 0 18px 24px; font-size: 14px; line-height: 1.45; color: var(--fg-2); overflow-wrap: anywhere; }
+.timeline li::before { content: ''; position: absolute; left: 3px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--fg-3); }
+.timeline li:not(:last-child)::after { content: ''; position: absolute; left: 7px; top: 19px; bottom: 0; width: 1px; background: var(--border-strong); }
+.timeline b { color: var(--fg-1); font-weight: 600; }
+.timeline time { color: var(--fg-3); font-size: 12px; }
+.request-form { display: flex; min-height: 0; }
+.request-to { margin-bottom: 12px; font-size: 14px; color: var(--fg-2); }
+.request-to b { color: var(--fg-1); }

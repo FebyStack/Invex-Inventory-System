@@ -76,7 +76,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   const [saved, setSaved] = useState<{ result: Saved; lines: string[] } | null>(null);
   const [taken, setTaken] = useState<Taken | null>(null);
   const [coming, setComing] = useState<Incoming[]>([]); // on its way here: is this stock in that transfer?
-  const separate = useRef(''); // why it is not
+  const [separate, setSeparate] = useState(''); // why it is not
   const last = useRef<{ before: Row[]; after: Row[]; product: number; apart: boolean }>(null); // so that a box read better a moment later is not counted twice
   const busy = useRef(false); // a double tap comes before React has disabled the button
   const leaving = useRef<AbortController | null>(null);
@@ -173,7 +173,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     setStatus(rows.length ? `${fullName(box.product)}: comes next, as expired. Press Done for this list first.` : `${fullName(box.product)}: on the list as expired.`);
   }
 
-  async function save(pin?: Pin) {
+  async function save(pin?: Pin, why = separate) {
     if (busy.current) return;
     busy.current = true;
     setSaving(true); setError('');
@@ -190,11 +190,11 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     const title = !out ? 'Stock in' : reason === 'used' ? 'Stock out' : `Stock out, ${reason}`;
     try {
       leaving.current = new AbortController();
-      const result = await saveRecord(kind, stock.site.id, out ? { reason, ...(reason === 'other' && { note: note.trim() }), items } : { items, ...(separate.current && { separate_delivery: { reason: separate.current } }) }, { title, lines }, leaving.current.signal, pin);
+      const result = await saveRecord(kind, stock.site.id, out ? { reason, ...(reason === 'other' && { note: note.trim() }), items } : { items, ...(why && { separate_delivery: { reason: why } }) }, { title, lines }, leaving.current.signal, pin);
       if (result.status !== 'refused') {
         finishedList(listKey);
         change((f) => (f.expired.length ? { ...EMPTY, reason: 'expired', rows: f.expired, started: f.started } : EMPTY));
-        last.current = null; chosen.current = null; separate.current = '';
+        last.current = null; chosen.current = null; setSeparate('');
         setAsking(false); setStatus('');
         setSaved({ result, lines });
         playSaved();
@@ -228,10 +228,10 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     else proceed('');
   }
   function proceed(why: string) {
-    separate.current = why;
+    setSeparate(why);
     setComing([]);
     if (isShared()) setAsking(true);
-    else void save();
+    else void save(undefined, why);
   }
 
   function onRemove(key: number) {
@@ -303,7 +303,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
           })}
           onOther={() => answered(() => putApart(question))} />
       ) : <PackSizeDialog box={question.box} onClose={() => answered()} onSave={(pack) => answered(() => add(question.box, question.again, pack, true))} />)}
-      {!!coming.length && !found && <OnItsWay arrivals={coming} reason={separate.current} nameOf={(id) => { const p = stock.products.find((x) => x.id === id); return p ? fullName(p) : 'A deleted product'; }}
+      {!!coming.length && !found && <OnItsWay arrivals={coming} reason={separate} nameOf={(id) => { const p = stock.products.find((x) => x.id === id); return p ? fullName(p) : 'A deleted product'; }}
         stays={(t) => rows.some((r) => r.label || !t.product_ids.includes(r.product_id))} onClose={() => setComing([])} onSeparate={proceed}
         onReceive={(t) => { left.current = true; const stay = moveToCount(stock.site.id, t, rows); change((f) => ({ ...f, rows: stay })); navigate(`/scan/receive/${t.key}`); }} />}
       {asking && !found && <WhoAreYou people={stock.people ?? []} onPerson={takesOver} onPin={save} onClose={() => setAsking(false)} />}

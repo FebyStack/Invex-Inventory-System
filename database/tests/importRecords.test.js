@@ -108,7 +108,7 @@ test('the check says which rows go to a product that exists, and how many it has
   k.saved(await k.send([[p, 10]]));
   const name = await nameOf(p);
   const { data } = await check(`name,strength,initial_quantity,unit_price\n${name.toLowerCase()},,5,1\nImporta new,5 mg,5,1\n${name},,x,1\n`);
-  assert.deepEqual(data[0].product, { id: p, name, strength: null, unit_of_measure: 'pcs', stock: { [storeA]: 90 } });
+  assert.deepEqual(data[0].product, { id: p, name, strength: null, unit_of_measure: 'pcs', unit_price: 0, track_expiry: false, stock: { [storeA]: 90 }, levels: { low: { [storeA]: 0 }, fill: { [storeA]: 0 } } });
   assert.equal(data[1].product, null);
   assert.deepEqual([data[2].product.id, data[2].errors.length], [p, 1], 'also for a row to correct');
   await commit(row(name, 1, { location_id: storeB }));

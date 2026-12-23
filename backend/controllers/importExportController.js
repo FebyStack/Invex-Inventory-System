@@ -64,7 +64,7 @@ function normalizeRow(raw) {
     name: toText(raw.name),
     strength: toText(raw.strength) || null,
     initial_quantity: toWhole(raw.initial_quantity) ?? 0,
-    unit_of_measure: toText(raw.unit_of_measure) || 'pcs',
+    unit_of_measure: toText(raw.unit_of_measure) || null,
     low_level: low ?? (fill === null ? null : 0),
     fill_level: fill ?? (typeof low === 'number' ? Math.min(low * 2, MAX_INT) : null),
     unit_price: toNumber(raw.unit_price),
@@ -88,7 +88,7 @@ function validateRow(row) {
   if (row.name.length > 100) errors.push('name can have at most 100 characters');
   if (row.strength?.length > 60) errors.push('strength can have at most 60 characters');
   if (isNumber('initial_quantity', 'whole number') && row.initial_quantity > MAX_QUANTITY) errors.push(`initial_quantity can be at most ${MAX_QUANTITY}`);
-  if (!isValidUnit(row.unit_of_measure)) errors.push(UNIT_MESSAGE);
+  if (row.unit_of_measure !== null && !isValidUnit(row.unit_of_measure)) errors.push(UNIT_MESSAGE);
   if (row.low_level !== null && isNumber('low_level', 'whole number') && isNumber('fill_level', 'whole number')) {
     if (row.fill_level < row.low_level) errors.push('fill_level must be at least low_level');
     if (row.fill_level > MAX_INT) errors.push('fill_level is too large');
@@ -104,7 +104,8 @@ const letters = (name) => name.normalize('NFC').trim().toLowerCase();
 
 /**
  * Gives every row its `product`: the one of `products` that the product form takes for the same, or a new one, which the rows after
- * it share. What cannot be said for certain is added to the `errors` of the row, so that a person corrects it.
+ * it share (`isNew`). A row without a unit gets that of its product. What cannot be said for certain is added to the `errors` of the
+ * row, so that a person corrects it.
  */
 function matchRows(rows, products) {
   const lists = new Map();
@@ -119,17 +120,19 @@ function matchRows(rows, products) {
     const exact = same.filter((p) => letters(p.name) === letters(r.name));
     const [found, another] = exact.length ? exact : same;
     if (another) {
-      r.errors.push(exact.length ? `name "${fullName(found)}" is there more than once. Take this row out of the file and use Stock in.`
-        : `name "${fullName(r)}" can be ${same.map((p) => `"${fullName(p)}"`).join(' or ')}. Write it like the one you mean.`);
+      const names = new Map((exact.length ? exact : same).map((p) => [letters(p.name), `"${fullName(p)}"`]));
+      r.errors.push(names.size === 1 ? `name "${fullName(found)}" is in Products more than once, and Invex cannot tell them apart. Take this row out of the file and use Stock in.`
+        : `name "${fullName(r)}" can be ${[...names.values()].join(' or ')}. Write it like the one you mean.`);
     }
     // Pieces of a product that tracks expiry belong to a lot; without a date there is none to put them in.
     if (found?.track_expiry && r.initial_quantity > 0 && !r.expiry_date) r.errors.push(`expiry_date is missing: ${fullName(found)} needs one`);
-    r.product = found ?? { name: r.name, strength: r.strength, row: r.row };
+    r.product = found ?? { name: r.name, strength: r.strength, unit_of_measure: r.unit_of_measure ?? 'pcs', row: r.row, isNew: true };
+    r.unit_of_measure ??= r.product.unit_of_measure;
     if (!found) same.push(r.product);
   }
   // Only now, so that the order of the rows changes nothing. Nobody knows it yet of a new product without pieces.
   const [dated, filled] = [(r) => r.expiry_date, (r) => r.initial_quantity > 0].map((is) => new Set(rows.filter(is).map((r) => r.product)));
-  for (const { product } of rows) product.track_expiry ||= dated.has(product) || (!product.id && !filled.has(product));
+  for (const { product } of rows) if (product.isNew) product.track_expiry = dated.has(product) || !filled.has(product);
 }
 
 /**
@@ -185,8 +188,9 @@ function readRows({ headers, rows }) {
 // in it; `unknown` columns are not read, `note` says when its letters are a
 // guess, `warnings` need a yes in step 2 (also a row that goes to a product
 // with its name written in another way), and `file` is its fingerprint.
-// `product` of a row: the one its pieces are added to, with its stock at
-// each site, or null when it is a new one.
+// `product` of a row: the one its pieces are added to, with its stock and
+// levels at each site, or null when it is a new one. An import only adds
+// pieces to it: the page says which other values of the row are not used.
 // Nothing is written to the database yet.
 const importProducts = async (req, res, next) => {
   if (!req.file) {
@@ -228,10 +232,14 @@ const importProducts = async (req, res, next) => {
   matchRows(all, products);
   const stock = await importModel.getStock(all.flatMap((r) => r.product.id ?? []));
   const closed = await countModel.hidden(req.user);
-  const known = ({ id, name, strength, unit_of_measure }) => ({
-    id, name, strength, unit_of_measure,
-    stock: Object.fromEntries(Object.entries(stock.get(id) ?? {}).map(([site, pieces]) => [site, closed.has(id) ? null : pieces])),
-  });
+  const known = ({ id, name, strength, unit_of_measure, unit_price, track_expiry }) => {
+    const { pieces, low, fill } = stock.get(id) ?? { pieces: {}, low: {}, fill: {} };
+    return {
+      id, name, strength, unit_of_measure, unit_price: Number(unit_price), track_expiry,
+      stock: Object.fromEntries(Object.entries(pieces).map(([site, n]) => [site, closed.has(id) ? null : n])),
+      levels: { low, fill },
+    };
+  };
 
   return res.json({
     success: true,
@@ -241,7 +249,7 @@ const importProducts = async (req, res, next) => {
     note: older ? 'This file was saved in an older format. Check names with accents.' : null,
     warnings: doubtsAbout(read.filter((r) => !r.errors.length), await activityLogModel.fileImportedOn(file)),
     file,
-    data: data.map((r, i) => ({ ...r, product: all[i].product.id ? known(all[i].product) : null })),
+    data: data.map((r, i) => ({ ...r, unit_of_measure: all[i].unit_of_measure, product: all[i].product.id ? known(all[i].product) : null })),
   });
 };
 

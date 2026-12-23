@@ -23,7 +23,8 @@ type Review = {
   decided_by_name: string | null; decided_at: string | null; decision_note: string | null; details: any;
   label_code: string | null; /** What one scan of the barcode counts for now; null when the barcode is gone. */ pack_size: number | null;
   user_id: number | null; device_id: number | null; /** Deleted products that applying this brings back. */ comes_back: string[] | null;
-  /** The transfer it is about, and how that is now. */ transfer_id: number | null; transfer_status: string | null;
+  /** The transfer it is about, and how that is now. */ transfer_id: number | null; transfer_status: string | null; /** The site that sent it. */ from_location_id: number | null; from_location_name: string | null;
+  /** The number of the record, as in Records. */ reference_no: string | null;
   /** A count since then did not find the pieces of this write-off. */ count_assumed: boolean;
 };
 type LeftOut = { item: number; code: string; message: string };
@@ -31,8 +32,8 @@ type Action = 'approve' | 'apply' | 'accept' | 'checked' | 'refuse';
 
 const PAGE = 50;
 const TABS = [['waiting', 'Waiting'], ['', 'All']] as const;
-/** The record a held review is about, as its title. */
-const RECORD: Record<string, string> = { transfer_send: 'Sending', transfer_receive: 'Count of a transfer', count: 'Count' };
+/** The record a held review, or one about the person, is about, as its title. */
+const RECORD: Record<string, string> = { transfer_send: 'Sending', transfer_receive: 'Count of a transfer', count: 'Count', stock_in: 'Stock in', stock_out: 'Stock out' };
 const TONE: Record<Review['status'], Tone> = { waiting: 'warn', approved: 'ok', checked: 'ok', refused: 'neutral', undone: 'neutral' };
 const DONE: Record<Action, string> = { approve: 'Approved', apply: 'Applied', accept: 'Accepted', checked: 'Marked as checked', refuse: 'Refused' };
 
@@ -60,14 +61,14 @@ function sentence(r: Review) {
       : r.reason === 'clock_off' ? `The clock on the device of ${who} was wrong: it said ${fmtDateTime(d.device_time)} at ${fmtDateTime(d.arrived_at)}. Set the clock of that device.`
       : `The date on this record of ${who} cannot be right: ${fmtDateTime(d.made_at)}. It arrived on ${fmtDateTime(d.arrived_at)}.`;
     case 'write_off': return `${who} wants to write off ${pieces(r.quantity)} as ${r.reason}${r.lot ? `, from lot ${r.lot}${r.expiry ? ` (expires ${fmtDay(r.expiry)})` : ''}` : ''}.`;
-    case 'person': return `${d.picked_name ? `${d.picked_name} was chosen on ${r.device}, ${UNSURE[d.why] ?? 'without a PIN'}` : `A record came from ${r.device} without a name`}. The stock has changed. Ask who made this record.`;
+    case 'person': return `${d.picked_name ? `${d.picked_name} was chosen on ${r.device}, ${UNSURE[d.why] ?? 'without a PIN'}` : `A record came from ${r.device} without a name`}. It is saved${r.reference_no ? ` as ${r.reference_no}` : ''}. Ask who made this record${d.items ? ':' : '.'}`;
     case 'no_barcode': return d.products ? `${who} recorded ${pieces(r.quantity)} of this controlled product. Its barcode is also on ${d.products.join(' and ')}, and nobody said which one it was. Check the shelf.`
       : `${who} recorded ${pieces(r.quantity)} of this controlled product without scanning its barcode. Check the shelf.`;
     case 'other_product': return `${who} recorded ${pieces(r.quantity)} of this product, but the barcode that was scanned is on ${d.products.join(' and ')} now. Check which box it was.`;
     case 'pack_size': return `${who} said that one scan of barcode ${codeText(d.code)} counts for ${pieces(d.pack_size)}${(d.others ?? []).map((o: any) => `. ${o.made_by ?? `Someone on ${o.device}`} said ${pieces(o.pack_size)}`).join('')}${d.saved ? `, but Invex had ${d.saved} already` : ''}. ${(d.others || d.saved) && r.status === 'waiting' && r.pack_size ? `It counts for ${r.pack_size} now. ` : ''}${r.status !== 'waiting' ? r.pack_size && r.pack_size !== d.pack_size ? `It is ${r.pack_size} now.` : '' : r.pack_size === null ? 'This barcode is no longer on the product.' : 'Look at the box. What was recorded before stays as it is, so count this item if the stock is wrong.'}`;
     case 'label_used': return d.status === 'void' ? `${who} received a box with a label that was cancelled. Nothing was added. Print a new label for the box, then record it as stock in.`
       : `${who} received a box that Invex already had${d.received_at ? `, since ${fmtDate(d.received_at)}` : ''}${d.location_name ? ` at ${d.location_name}` : ''}. Nothing was added. Check that the box was counted once.`;
-    case 'transfer_difference': return `${d.counted === null ? `${who} counted more than was sent. What was not sent is` : `${who} counted ${d.counted}, but ${d.sent} ${d.sent === 1 ? 'was' : 'were'} sent. The other ${r.quantity} ${r.quantity === 1 ? 'is' : 'are'}`} not in the stock. Count this item: what is really there is then in the stock.`;
+    case 'transfer_difference': return `${d.counted === null ? `${who} counted more than was sent. What was not sent is` : `${who} counted ${d.counted}, but ${d.sent} ${d.sent === 1 ? 'was' : 'were'} sent. The other ${r.quantity} ${r.quantity === 1 ? 'is' : 'are'}`} not in the stock.${r.from_location_name ? ` ${r.from_location_name} can have too many in Invex now, because more left than was recorded there.` : ''}${r.status !== 'waiting' ? '' : r.from_location_name ? ` So both sites have it on their list of counts for that day. Count it at ${r.location_name} and at ${r.from_location_name}: then the stock is what is really there, and this is done.` : ' Count this item: what is really there is then in the stock.'}`;
     case 'count_difference': return d.counted === null ? `${who} counted this product, and the number was far from what Invex expected.`
       : `${who} counted ${d.counted}. Invex expected ${d.was ? `${d.was.expected} then${d.was.approved ? `, and an admin approved ${Math.abs(d.was.difference)} ${d.was.difference < 0 ? 'fewer' : 'more'}` : ''}. A record from before the count was refused or undone later, so it is ${d.expected} now` : d.expected}${d.reported ? `, without ${d.reported} that ${d.reported === 1 ? 'waits' : 'wait'} to be written off` : ''}: ${r.quantity} ${d.difference < 0 ? 'fewer' : 'more'}.${r.status !== 'waiting' ? ''
         : ` If you approve it, ${pieces(r.quantity)} ${d.difference < 0 ? `${r.quantity === 1 ? 'is' : 'are'} taken off${d.as_used ? ' and recorded as used' : ''}` : `${r.quantity === 1 ? 'is' : 'are'} added`}. Until then the stock stays as it is.`}`;
@@ -103,6 +104,9 @@ const WHAT_NOW: Record<string, string> = {
 /** What a count settles. */
 const TO_COUNT = new Set(['short', 'transfer_difference', 'pack_size']);
 const countAgain = (r: Review, what: string) => r.product_id && r.location_id && <CountLink product={r.product_id} site={r.location_id} label={`${r.product_name} at ${r.location_name}`}>{what}</CountLink>;
+/** More came than was sent: the stock of both sites can be wrong. */
+const countBoth = (r: Review) => can('sites.all') && r.product_id && r.from_location_id && (
+  <>{countAgain(r, `Count at ${r.location_name}`)}<CountLink product={r.product_id} site={r.from_location_id} label={`${r.product_name} at ${r.from_location_name}`}>{`Count at ${r.from_location_name}`}</CountLink></>);
 
 export default function ReviewsPage() {
   const [status, setStatus] = useState<string>('waiting');
@@ -178,6 +182,9 @@ export default function ReviewsPage() {
               {r.kind === 'separate_delivery' && (
                 <ul className="lots">{r.details?.items?.map((i: any) => <li key={i.product_id}><b>{i.quantity}</b> × {i.name}</li>)}</ul>
               )}
+              {r.kind === 'person' && r.details?.items?.length > 0 && (
+                <ul className="lots">{r.details.items.map((i: any, n: number) => <li key={n}>{i.quantity !== null && <><b>{i.quantity}</b> × </>}{i.name}</li>)}</ul>
+              )}
               {r.kind === 'held' && r.details?.items?.length > 0 && (
                 <ul className="lots">
                   {r.details.items.map((i: any, n: number) => {
@@ -206,7 +213,7 @@ export default function ReviewsPage() {
               {failed?.id === r.id && <ErrorText message={failed.text} />}
               {r.status === 'waiting' && (can('reviews.decide') || TO_COUNT.has(r.kind)) && (
                 <div className="review-actions">
-                  {TO_COUNT.has(r.kind) && countAgain(r, 'Count this item')}
+                  {TO_COUNT.has(r.kind) && ((r.kind === 'transfer_difference' && countBoth(r)) || countAgain(r, 'Count this item'))}
                   {!can('reviews.decide') ? null : r.kind === 'pack_size' && r.pack_size !== null ? <PackSizeForm review={r} busy={busy === r.id} onSave={(pack_size) => press(r, 'checked', { pack_size })} /> : r.kind === 'write_off' || r.kind === 'held' || r.kind === 'separate_delivery' || r.kind === 'count_difference' ? (
                     <>
                       <button type="button" className="btn btn-secondary" disabled={busy === r.id} onClick={() => setRefusing(r)}>Refuse</button>

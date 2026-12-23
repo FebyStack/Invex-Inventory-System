@@ -2,12 +2,14 @@ const { query } = require('../src/config/db');
 
 /** What an import compares its rows with: every active product. */
 const getProducts = async (client = { query }) =>
-  (await client.query('SELECT id, name, strength, sku, track_expiry, unit_of_measure FROM invex.active_products ORDER BY id')).rows;
+  (await client.query('SELECT id, name, strength, sku, track_expiry, unit_of_measure, unit_price FROM invex.active_products ORDER BY id')).rows;
 
-/** How many there are of these products at each site that has or had them: a Map of product id → { [location_id]: pieces }. */
+/** What there is of these products at each site that has or had them: a Map of product id → { pieces, low, fill }, each { [location_id]: number }. */
 const getStock = async (ids) => new Map((await query(
-  `SELECT s.product_id, jsonb_object_agg(s.location_id, s.quantity) AS stock FROM invex.product_stock s JOIN invex.active_locations l ON l.id = s.location_id
-    WHERE s.product_id = ANY($1::int[]) GROUP BY 1`, [ids])).rows.map((row) => [row.product_id, row.stock]));
+  `SELECT s.product_id, jsonb_object_agg(s.location_id, s.quantity) AS pieces, jsonb_object_agg(s.location_id, s.low_level) AS low,
+          jsonb_object_agg(s.location_id, s.fill_level) AS fill
+     FROM invex.product_stock s JOIN invex.active_locations l ON l.id = s.location_id
+    WHERE s.product_id = ANY($1::int[]) GROUP BY 1`, [ids])).rows.map((row) => [row.product_id, row]));
 
 /** Holds these products until the transaction ends; false when one of them was deleted meanwhile. Before the stock is locked. */
 const lockProducts = async (client, ids) =>
@@ -17,8 +19,9 @@ const ROWS = `json_to_recordset($1::json) AS r(n int, id int, name text, strengt
   unit_price numeric, unit_of_measure text, track_expiry boolean, expiry_date date, location_id int, initial_quantity int, low_level int, fill_level int)`;
 
 /**
- * Saves the rows of an import, each with the `product` it is for: { id, sku, track_expiry }, a new one still without id (it gets
- * one here). Returns the pieces that came in: [{ location_id, product_id, batch_id, quantity }].
+ * Saves the rows of an import, each with the `product` it is for: { id, sku, track_expiry, isNew }, a new one still without id (it
+ * gets one here). One that was there already only gets the pieces, so that Undo takes back all that the import did to it.
+ * Returns the pieces that came in: [{ location_id, product_id, batch_id, quantity }].
  * Every other save of a product waits for this one, so each step is one statement for all rows, not one per row. Only a
  * product that is in the file again takes its next row after the first.
  */
@@ -37,8 +40,9 @@ const saveRows = async (client, rows) => {
   const lines = [];
   for (const round of rounds) {
     const run = (sql, some) => client.query(sql, [JSON.stringify(some.map(({ product, errors, ...r }, n) => ({ ...r, n, id: product.id, sku: product.sku, track_expiry: product.track_expiry })))]);
-    const known = round.filter((r) => r.product.id);
-    const fresh = round.filter((r) => !r.product.id);
+    const ofNew = round.filter((r) => r.product.isNew);
+    const later = ofNew.filter((r) => r.product.id);
+    const fresh = ofNew.filter((r) => !r.product.id);
     // They have no photos yet; an admin adds them later.
     const made = await run(
       `INSERT INTO invex.products (name, strength, sku, category_id, supplier_id, unit_price, unit_of_measure, track_expiry)
@@ -48,10 +52,7 @@ const saveRows = async (client, rows) => {
     fresh.forEach((r) => { r.product.id = ids.get(r.product.sku); });
 
     await run(
-      `UPDATE invex.products p SET unit_price = r.unit_price, unit_of_measure = r.unit_of_measure, track_expiry = p.track_expiry OR r.expiry_date IS NOT NULL
-         FROM ${ROWS} WHERE p.id = r.id`, known);
-    // A product that tracks lots from now on: its pieces that are in none go to a lot without a date.
-    await run(`SELECT invex.fn_undated_lots(id) FROM ${ROWS} WHERE expiry_date IS NOT NULL ORDER BY id`, known);
+      `UPDATE invex.products p SET unit_price = r.unit_price, unit_of_measure = r.unit_of_measure FROM ${ROWS} WHERE p.id = r.id`, later);
 
     // Also at 0: the product then shows at this site, as out of stock.
     await run(
@@ -60,8 +61,9 @@ const saveRows = async (client, rows) => {
     // Into the lot of its date, so another date is another lot.
     const { rows: came } = await run(
       `SELECT n, location_id, id AS product_id, initial_quantity AS quantity,
-              CASE WHEN expiry_date IS NOT NULL THEN invex.fn_lot_for(id, location_id, left('INIT-' || sku, 50), expiry_date)
-                   WHEN track_expiry AND initial_quantity > 0 THEN invex.fn_lot_for(id, location_id, 'No date', NULL) END AS batch_id
+              CASE WHEN NOT track_expiry THEN NULL
+                   WHEN expiry_date IS NOT NULL THEN invex.fn_lot_for(id, location_id, left('INIT-' || sku, 50), expiry_date)
+                   WHEN initial_quantity > 0 THEN invex.fn_lot_for(id, location_id, 'No date', NULL) END AS batch_id
          FROM ${ROWS} ORDER BY id`, round);
     await client.query(
       `UPDATE invex.product_batches b SET quantity = b.quantity + r.quantity
@@ -70,7 +72,7 @@ const saveRows = async (client, rows) => {
     await run(
       `UPDATE invex.product_stock s SET low_level = r.low_level, fill_level = r.fill_level FROM ${ROWS}
         WHERE s.product_id = r.id AND s.location_id = r.location_id AND r.low_level IS NOT NULL
-          AND (s.low_level, s.fill_level) IS DISTINCT FROM (r.low_level, r.fill_level)`, round);
+          AND (s.low_level, s.fill_level) IS DISTINCT FROM (r.low_level, r.fill_level)`, ofNew);
   }
   return lines.sort((a, b) => a.row - b.row); // in the order of the file
 };

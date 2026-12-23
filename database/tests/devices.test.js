@@ -49,6 +49,8 @@ afterEach(async () => {
 const stock = async (id) => (await one('SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [id, ids.storeA])).quantity;
 const failed = async (name) => (await one('SELECT pin_failed AS n FROM invex.users WHERE id = $1', [people[name]])).n;
 const orderOf = async (id) => one('SELECT user_id, device_id FROM invex.orders WHERE id = $1', [id]);
+/** What a review says of the record of `record`. */
+const ONE = { kind: 'stock_out', reason: 'used', items: [{ product_id: 2, name: 'GADGET', quantity: 1 }] };
 const reviewsOf = (key) => rows('SELECT kind, status, user_id, device_id, details FROM invex.stock_reviews WHERE submission_id = $1 ORDER BY id', [key]);
 
 const record = (extra = {}) => ({
@@ -353,7 +355,7 @@ test('a PIN changed after a record was made: the record is not a try, and an adm
   await setPin(t, dan, '7185');
   const answers = await send(wait);
   assert.ok(answers.every((r) => r.status === 'review' && r.reviews.join() === 'person'), JSON.stringify(answers));
-  assert.deepEqual((await reviewsOf(wait[0].id))[0].details, { picked: dan, picked_name: 'dan', why: 'changed' });
+  assert.deepEqual((await reviewsOf(wait[0].id))[0].details, { picked: dan, picked_name: 'dan', why: 'changed', ...ONE });
   assert.deepEqual(await one('SELECT pin_failed, pin_locked_until FROM invex.users WHERE id = $1', [dan]), { pin_failed: 0, pin_locked_until: null });
   // The new PIN says no more about it than the old one, so nobody can try PINs this way.
   const old = record({ live: false, made_at: before });
@@ -392,7 +394,7 @@ test('made offline: never lost, saved as made by the device and shown to an admi
     assert.deepEqual(await orderOf(r.record.id), { user_id: null, device_id: ipad.id }, why);
     const [review, ...more] = await reviewsOf(rec.id);
     assert.deepEqual([more.length, review.kind, review.user_id, review.device_id, review.details],
-      [0, 'person', null, ipad.id, { picked: name && people[name], picked_name: name, why }]);
+      [0, 'person', null, ipad.id, { picked: name && people[name], picked_name: name, why, ...ONE }]);
     const [again] = await send([rec]);
     assert.equal(again.duplicate, true);
   }
@@ -580,7 +582,7 @@ test('a record that the app before 024 sealed still arrives; once the device has
   const rec = await before({ live: false });
   const r = await post(rec);
   assert.deepEqual([r.status, r.reviews], ['review', ['person']]);
-  assert.deepEqual((await reviewsOf(rec.id))[0].details, { picked: people.ana, picked_name: 'ana', why: 'old_app' });
+  assert.deepEqual((await reviewsOf(rec.id))[0].details, { picked: people.ana, picked_name: 'ana', why: 'old_app', ...ONE });
   assert.equal((await orderOf(r.record.id)).user_id, null);
   assert.equal(await failed('ana'), 0);
   assert.equal((await post(await before({ live: false }))).status, 'review');

@@ -161,7 +161,9 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
   });
   const { order, transfer } = done;
   const waiting = new Set();
-  const odd = [...(unconfirmed ? [{ kind: 'person', details: unconfirmed }] : []), ...(clock ? [{ kind: 'clock', ...clock }] : [])];
+  const odd = [...(unconfirmed ? [{ kind: 'person', details: {
+    ...unconfirmed, kind: record.kind, ...(record.data.reason && { reason: record.data.reason }),
+    items: done.result.items.map(({ product_id, name, quantity, counted }) => ({ product_id, name, quantity: counted ?? quantity })) } }] : []), ...(clock ? [{ kind: 'clock', ...clock }] : [])];
   for (const review of [...done.reviews, ...odd]) {
     const aboutBarcode = review.kind === 'pack_size'; // the record itself is right
     if (aboutBarcode && can(user.role, 'products.edit')) continue;

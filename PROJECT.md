@@ -615,6 +615,10 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   photos, no PIN and no stock numbers. Saving takes it away in the same step as the record is kept (`addEntry`, `settle` puts a refused one
   back); one tab keeps them (the lock `invex-lists`); a request for stock keeps its submission key. A task of another site changes the
   site of an admin's device only until its page is left (`lib/detour.ts`).
+- Import (part 10): for a product that exists it only adds pieces; price, unit, levels, and whether it keeps lots stay (`importModel.saveRows`),
+  and `whatStays` in `lib/importRows.ts` says at the row what the file has instead. When more came with a transfer than was sent, both sites
+  get the product on today's list (`countModel.ask`), and the review closes when both have counted it. `lib/detour.ts`: "Count this item"
+  changes the site of the device only until that count is left. `helpNames.test.js` checks every button that the help names.
 - Clinic 10, fixes after the hard tests (branch `clinic-10-fix2`, on top of 9b, no new migration): a database that misses a migration
   from 018 on is named in the log and on System, `/api/health` is 503 `UPDATING` and the sign-in page says so (`systemModel.MIGRATIONS`).
   020 run again changes no function or rule that a later file made; 022 to 025 run again say in a NOTICE which files have to follow

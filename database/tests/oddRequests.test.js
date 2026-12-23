@@ -24,6 +24,13 @@ test('what cannot be read is refused in our own words, not those of a library', 
   assert.equal((await t.call(admin, 'GET', '/products?search[toString]=1')).body.message, 'Give the search only once.');
 });
 
+test('a field name of 90,000 characters costs nothing', async () => {
+  const started = process.cpuUsage();
+  const r = await t.call(admin, 'POST', '/categories', { [`${'['.repeat(90_000)}\n`]: [1] });
+  assert.deepEqual([r.status, r.body.message], [400, 'The value must be one value, not a list.']);
+  assert.ok(process.cpuUsage(started).user < 500_000, `${process.cpuUsage(started).user} µs`);
+});
+
 test('a request that offers another protocol gets its ordinary answer', async () => {
   const status = await new Promise((resolve, reject) => {
     http.get({ host: '127.0.0.1', port: t.port, path: '/api/health', agent: false, headers: { Connection: 'Upgrade, HTTP2-Settings', Upgrade: 'h2c', 'HTTP2-Settings': 'AAMAAABkAARAAAAAAAIAAAAA' } },

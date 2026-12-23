@@ -3,7 +3,7 @@
 // which it was made. Invex, which only ever changes what it has, must say the same after every step.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { countKit, GOOD, LATER, SOON, ago } = require('./countKit');
+const { countKit, GOOD, LATER, SOON } = require('./countKit');
 
 let k;
 before(async () => { k = await countKit(); });
@@ -67,7 +67,8 @@ async function run(seed, steps) {
     shelves.set(`${p}:${storeB}`, Object.assign(new Shelf(0), { p, site: storeB, lots }));
   }
   const all = [...shelves.values()];
-  const minutes = steps / 30 + 5; // the first late record was made so long ago; they are two seconds apart
+  // Late records were made two seconds apart, the last one five minutes before this started, however long it takes.
+  const first = Date.now() - (steps * 2 + 300) * 1000;
   let clock = 0;
   let live = 1e6;
   let queue = []; // made, and still on the device
@@ -79,7 +80,7 @@ async function run(seed, steps) {
     const at = isLive ? (live += 1) : made;
     const [item] = data.items;
     const [stock, free, reported, waits] = [s.play(), s.free(at), s.reported(), s.waiting()];
-    const r = await k.sync(kind, data, { by, site: s.site, live: isLive, ...(!isLive && { made_at: ago(minutes - made / 60) }) });
+    const r = await k.sync(kind, data, { by, site: s.site, live: isLive, ...(!isLive && { made_at: new Date(first + made * 1000).toISOString() }) });
     const what = `${kind} ${JSON.stringify(data)} at ${at} by ${by}, had ${stock} (free ${free}, reported ${reported}) → ${JSON.stringify(r)}`;
     const [got] = r.record?.items ?? [];
     if (kind === 'count' && waits) {

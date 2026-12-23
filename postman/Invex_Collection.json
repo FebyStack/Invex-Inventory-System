@@ -1226,50 +1226,6 @@
       "name": "Reason Codes",
       "item": [
         {
-          "name": "Create reason code",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/reason-codes",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{superAdminToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"code\": \"PM_{{run}}\",\n  \"description\": \"Postman test reason\",\n  \"adjustment_type\": \"BOTH\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
-                  "if ([201].includes(pm.response.code)) pm.environment.set('reasonCodeId', String(pm.response.json().data.id));"
-                ]
-              }
-            }
-          ]
-        },
-        {
           "name": "Get all reason codes",
           "request": {
             "method": "GET",
@@ -1292,7 +1248,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) pm.environment.set('reasonCodeId', String(pm.response.json().data[0].id));"
                 ]
               }
             }
@@ -4167,37 +4124,23 @@
       ]
     },
     {
-      "name": "Adjustments",
+      "name": "Counts",
       "item": [
         {
-          "name": "Create adjustment (increase)",
+          "name": "What a site counts today",
           "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/adjustments",
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/counts/today",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{adminToken}}",
+                  "value": "{{staffToken}}",
                   "type": "string"
                 }
               ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId}}\",\n  \"adjustment_type\": \"INCREASE\",\n  \"quantity_change\": 4,\n  \"reason_code_id\": \"{{reasonCodeId}}\",\n  \"notes\": \"Postman adjustment\",\n  \"lot\": \"PML-{{run}}\",\n  \"expiry_date\": \"2099-01-31\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
             }
           },
           "event": [
@@ -4206,42 +4149,27 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
-                  "if ([201].includes(pm.response.code)) pm.environment.set('adjustmentId', String(pm.response.json().data.id));"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Create adjustment (increase) – no lot (400)",
+          "name": "Another site – staff token (403)",
           "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/adjustments",
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/counts/today?location_id={{locationId2}}",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{adminToken}}",
+                  "value": "{{staffToken}}",
                   "type": "string"
                 }
               ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId}}\",\n  \"adjustment_type\": \"INCREASE\",\n  \"quantity_change\": 1,\n  \"reason_code_id\": \"{{reasonCodeId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
             }
           },
           "event": [
@@ -4250,15 +4178,14 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 400', () => pm.expect(pm.response.code).to.be.oneOf([400]));",
-                  "pm.test('LOT_REQUIRED', () => pm.expect(pm.response.json().code).to.eql('LOT_REQUIRED'));"
+                  "pm.test('status 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Create adjustment – no reason code (400)",
+          "name": "Far more than Invex has (staff) waits for an admin",
           "request": {
             "method": "POST",
             "header": [
@@ -4267,20 +4194,20 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/adjustments",
+            "url": "{{baseUrl}}/sync",
             "auth": {
               "type": "bearer",
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{adminToken}}",
+                  "value": "{{staffToken}}",
                   "type": "string"
                 }
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId}}\",\n  \"adjustment_type\": \"INCREASE\",\n  \"quantity_change\": 1\n}",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"count\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"counted\": 900\n          }\n        ]\n      }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4294,12 +4221,311 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 400', () => pm.expect(pm.response.code).to.be.oneOf([400]));"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is review', () => pm.expect(pm.response.json().results[0].status).to.eql('review'));"
                 ]
               }
             }
           ]
         },
+        {
+          "name": "Count it while that waits, refused",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"count\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"counted\": 1\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is refused', () => pm.expect(pm.response.json().results[0].status).to.eql('refused'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List counts that wait",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/reviews?status=waiting&kind=count_difference",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) pm.environment.set('reviewId', String(pm.response.json().data[0].id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refuse the count",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/reviews/{{reviewId}}/decide",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"refuse\",\n  \"note\": \"Count again\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A count of an admin corrects at once",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"count\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"counted\": 40\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if ([200].includes(pm.response.code)) pm.environment.set('adjustmentId', String(pm.response.json().results[0].record.undo.id));",
+                  "pm.test('the record is saved', () => pm.expect(pm.response.json().results[0].status).to.eql('saved'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A count without a number, refused",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"count\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"counted\": null\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is refused', () => pm.expect(pm.response.json().results[0].status).to.eql('refused'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List counts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/counts?product_id={{productId}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Write-off totals",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/reports/write-offs?months=3",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Expired lots that still have pieces",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/batches/expired",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Adjustments",
+      "item": [
         {
           "name": "Get all adjustments",
           "request": {
@@ -4359,7 +4585,7 @@
           ]
         },
         {
-          "name": "Create adjustment – staff token (403)",
+          "name": "Change the stock without a count (404)",
           "request": {
             "method": "POST",
             "header": [
@@ -4374,14 +4600,14 @@
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{staffToken}}",
+                  "value": "{{adminToken}}",
                   "type": "string"
                 }
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId}}\",\n  \"adjustment_type\": \"INCREASE\",\n  \"quantity_change\": 1,\n  \"reason_code_id\": \"{{reasonCodeId}}\"\n}",
+              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId}}\",\n  \"adjustment_type\": \"INCREASE\",\n  \"quantity_change\": 1\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4395,7 +4621,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                  "pm.test('status 404', () => pm.expect(pm.response.code).to.be.oneOf([404]));"
                 ]
               }
             }
@@ -5992,11 +6218,16 @@
           ]
         },
         {
-          "name": "What is left of it",
+          "name": "Nothing is left at site A",
           "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/products/{{productId}}/stock",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/sync",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -6006,6 +6237,15 @@
                   "type": "string"
                 }
               ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"count\",\n      \"location_id\": \"{{locationId}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"counted\": 0\n          }\n        ]\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           },
           "event": [
@@ -6015,15 +6255,14 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
-                  "if ([200].includes(pm.response.code)) pm.environment.set('leftA', String((pm.response.json().data.find(s => s.location_id == pm.environment.get('locationId')) || {}).quantity));",
-                  "if ([200].includes(pm.response.code)) pm.environment.set('leftB', String((pm.response.json().data.find(s => s.location_id == pm.environment.get('locationId2')) || {}).quantity));"
+                  "pm.test('the record is saved', () => pm.expect(pm.response.json().results[0].status).to.eql('saved'));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Take out the pieces at site A",
+          "name": "Nothing is left at site B",
           "request": {
             "method": "POST",
             "header": [
@@ -6032,7 +6271,7 @@
                 "value": "application/json"
               }
             ],
-            "url": "{{baseUrl}}/adjustments",
+            "url": "{{baseUrl}}/sync",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -6045,7 +6284,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId}}\",\n  \"adjustment_type\": \"DECREASE\",\n  \"quantity_change\": \"{{leftA}}\",\n  \"reason_code_id\": \"{{reasonCodeId}}\",\n  \"notes\": \"Postman clean-up\"\n}",
+              "raw": "{\n  \"device_time\": \"{{$isoTimestamp}}\",\n  \"waiting\": 0,\n  \"records\": [\n    {\n      \"id\": \"{{$guid}}\",\n      \"kind\": \"count\",\n      \"location_id\": \"{{locationId2}}\",\n      \"made_at\": \"{{$isoTimestamp}}\",\n      \"live\": true,\n      \"data\": {\n        \"items\": [\n          {\n            \"product_id\": \"{{productId}}\",\n            \"counted\": 0\n          }\n        ]\n      }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -6059,50 +6298,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Take out the pieces at site B",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/adjustments",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{adminToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{productId}}\",\n  \"location_id\": \"{{locationId2}}\",\n  \"adjustment_type\": \"DECREASE\",\n  \"quantity_change\": \"{{leftB}}\",\n  \"reason_code_id\": \"{{reasonCodeId}}\",\n  \"notes\": \"Postman clean-up\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));"
+                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('the record is saved', () => pm.expect(pm.response.json().results[0].status).to.eql('saved'));"
                 ]
               }
             }
@@ -6120,35 +6317,6 @@
                 {
                   "key": "token",
                   "value": "{{adminToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('status 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Delete reason code",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": "{{baseUrl}}/reason-codes/{{reasonCodeId}}",
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{superAdminToken}}",
                   "type": "string"
                 }
               ]

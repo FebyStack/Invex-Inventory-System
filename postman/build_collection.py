@@ -128,10 +128,7 @@ req('Suppliers', 'Get all suppliers', 'GET', '/suppliers', 200)
 req('Suppliers', 'Get supplier by id', 'GET', '/suppliers/{{supplierId}}', 200)
 req('Suppliers', 'Update supplier', 'PUT', '/suppliers/{{supplierId}}', 200,
     {'name': f'Postman Supplier {RUN} (edited)', 'contact_person': 'Test Contact'})
-req('Reason Codes', 'Create reason code', 'POST', '/reason-codes', 201,
-    {'code': f'PM_{RUN}', 'description': 'Postman test reason', 'adjustment_type': 'BOTH'}, token=BOSS,
-    save={'reasonCodeId': f'{J}.data.id'})
-req('Reason Codes', 'Get all reason codes', 'GET', '/reason-codes', 200)
+req('Reason Codes', 'Get all reason codes', 'GET', '/reason-codes', 200, save={'reasonCodeId': f'{J}.data[0].id'})
 req('Reason Codes', 'Get reason code by id', 'GET', '/reason-codes/{{reasonCodeId}}', 200)
 
 # ── Products ──
@@ -291,22 +288,29 @@ req('Transfers', 'Send one that stays there', 'POST', '/sync', 200, token='staff
 req('Transfers', 'Receive it', 'POST', '/sync', 200,
     record('transfer_receive', {'transfer_id': '{{transferId}}', 'items': pieces(1)}, site='{{locationId2}}'), script=result('saved'))
 
-# ── Adjustments ──
-req('Adjustments', 'Create adjustment (increase)', 'POST', '/adjustments', 201,
-    {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE',
-     'quantity_change': 4, 'reason_code_id': '{{reasonCodeId}}', 'notes': 'Postman adjustment', 'lot': f'PML-{RUN}', 'expiry_date': '2099-01-31'},
-    save={'adjustmentId': f'{J}.data.id'})
-req('Adjustments', 'Create adjustment (increase) – no lot (400)', 'POST', '/adjustments', 400,
-    {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE', 'quantity_change': 1,
-     'reason_code_id': '{{reasonCodeId}}'}, script="pm.test('LOT_REQUIRED', () => pm.expect(pm.response.json().code).to.eql('LOT_REQUIRED'));")
-req('Adjustments', 'Create adjustment – no reason code (400)', 'POST', '/adjustments', 400,
-    {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE', 'quantity_change': 1})
+# ── Counts ── (a count is a record)
+def counted(number, site='{{locationId}}'):
+    return record('count', {'items': [{'product_id': '{{productId}}', 'counted': number}]}, site=site)
+
+
+req('Counts', 'What a site counts today', 'GET', '/counts/today', 200, token='staffToken')
+req('Counts', 'Another site – staff token (403)', 'GET', '/counts/today', 403, token='staffToken', query={'location_id': '{{locationId2}}'})
+req('Counts', 'Far more than Invex has (staff) waits for an admin', 'POST', '/sync', 200, token='staffToken', body=counted(900),
+    script=result('review'))
+req('Counts', 'Count it while that waits, refused', 'POST', '/sync', 200, counted(1), script=result('refused'))
+req('Counts', 'List counts that wait', 'GET', '/reviews', 200, query={'status': 'waiting', 'kind': 'count_difference'},
+    save={'reviewId': f'{J}.data[0].id'})
+req('Counts', 'Refuse the count', 'POST', '/reviews/{{reviewId}}/decide', 200, {'action': 'refuse', 'note': 'Count again'})
+req('Counts', 'A count of an admin corrects at once', 'POST', '/sync', 200, counted(40),
+    save={'adjustmentId': f'{J}.results[0].record.undo.id'}, script=result('saved'))
+req('Counts', 'A count without a number, refused', 'POST', '/sync', 200, counted(None), script=result('refused'))
+req('Counts', 'List counts', 'GET', '/counts', 200, token='staffToken', query={'product_id': '{{productId}}'})
+req('Counts', 'Write-off totals', 'GET', '/reports/write-offs', 200, query={'months': 3})
+req('Counts', 'Expired lots that still have pieces', 'GET', '/batches/expired', 200)
 req('Adjustments', 'Get all adjustments', 'GET', '/adjustments', 200)
 req('Adjustments', 'Get adjustment by id', 'GET', '/adjustments/{{adjustmentId}}', 200)
-
-req('Adjustments', 'Create adjustment – staff token (403)', 'POST', '/adjustments', 403,
-    {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE', 'quantity_change': 1,
-     'reason_code_id': '{{reasonCodeId}}'}, token='staffToken')
+req('Adjustments', 'Change the stock without a count (404)', 'POST', '/adjustments', 404,
+    {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE', 'quantity_change': 1})
 
 # ── Records and undo ──
 req('Records', 'List records', 'GET', '/records', 200, token='staffToken')
@@ -383,15 +387,10 @@ req('Activity Logs', 'Activity logs – staff token (403)', 'GET', '/activity-lo
 req('Clean-up', 'Delete product – staff token (403)', 'DELETE', '/products/{{productId}}', 403, token='staffToken')
 req('Clean-up', 'Delete product while sites have pieces of it (409)', 'DELETE', '/products/{{productId}}', 409,
     script="pm.test('PRODUCT_IN_USE', () => pm.expect(pm.response.json().code).to.eql('PRODUCT_IN_USE'));")
-left = "({J}.data.find(s => s.location_id == pm.environment.get('{site}')) || {{}}).quantity"
-req('Clean-up', 'What is left of it', 'GET', '/products/{{productId}}/stock', 200,
-    save={'leftA': left.format(J=J, site='locationId'), 'leftB': left.format(J=J, site='locationId2')})
-for site, left in (('locationId', 'leftA'), ('locationId2', 'leftB')):
-    req('Clean-up', f'Take out the pieces at site {left[-1]}', 'POST', '/adjustments', 201,
-        {'product_id': '{{productId}}', 'location_id': '{{' + site + '}}', 'adjustment_type': 'DECREASE',
-         'quantity_change': '{{' + left + '}}', 'reason_code_id': '{{reasonCodeId}}', 'notes': 'Postman clean-up'})
+for site in ('locationId', 'locationId2'):
+    req('Clean-up', f"Nothing is left at site {'A' if site == 'locationId' else 'B'}", 'POST', '/sync', 200, counted(0, '{{' + site + '}}'),
+        script=result('saved'))
 req('Clean-up', 'Delete product', 'DELETE', '/products/{{productId}}', 200)
-req('Clean-up', 'Delete reason code', 'DELETE', '/reason-codes/{{reasonCodeId}}', 200, token=BOSS)
 req('Clean-up', 'Delete supplier', 'DELETE', '/suppliers/{{supplierId}}', 200)
 req('Clean-up', 'Delete category (409 while products still use it)', 'DELETE', '/categories/{{categoryId}}', [200, 409])
 req('Clean-up', 'Sign an account out everywhere', 'DELETE', '/users/{{staffUserId}}/sessions', 200)

@@ -15,6 +15,7 @@ const PAGES = [
   ['dashboard', 'Dashboard', '/dashboard'], ['products', 'Products', '/products'],
   ['categories', 'Categories', '/categories'], ['suppliers', 'Suppliers', '/suppliers'],
   ['locations', 'Sites', '/locations', 'sites.all'], ['batches', 'Lots', '/batches'],
+  ['counts', 'Counts', '/counts'],
   ['orders', 'Records', '/records'],
   ['reports', 'Reports', '/reports', 'analytics.view'], ['import-export', 'Import / Export', '/import-export'],
   ['stock-history', 'Stock History', '/stock-history'], ['profile', 'Profile', '/profile'],

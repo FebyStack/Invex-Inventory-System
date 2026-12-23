@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Behaviour snapshot of every endpoint that changes stock inside a transaction (adjustments, stock in and out, transfers,
+ * Behaviour snapshot of every endpoint that changes stock inside a transaction (stock in and out, counts, transfers,
  * undo, product create). For each call it records the HTTP status, message,
  * stock change at two sites, and how many connections were left inside an open transaction.
  *
@@ -52,7 +52,6 @@ async function login(username) {
   const P = Number(sql(`select product_id from product_stock ps join active_products p on p.id=ps.product_id where location_id=${staffLoc} and quantity>=20 order by product_id limit 1`));
   const A = staffLoc;
   const B = Number(sql(`select id from active_locations where id<>${A} order by id limit 1`));
-  const reason = Number(sql("select id from reason_codes where adjustment_type='BOTH' and is_deleted=false order by id limit 1"));
 
   const stock = () => {
     const a = Number(sql(`select coalesce((select quantity from product_stock where product_id=${P} and location_id=${A}),0)`));
@@ -77,23 +76,6 @@ async function login(username) {
     return r.json && r.json.data;
   };
 
-  const adj = (type, qty, extra = {}) => ({ product_id: P, location_id: A, adjustment_type: type, quantity_change: qty, reason_code_id: reason, ...extra });
-
-  // --- adjustments ---
-  const a1 = await step('adj INCREASE 3', admin, 'POST', '/api/adjustments', adj('INCREASE', 3, { lot: 'CHECK', expiry_date: '2099-01-31' }));
-  const a2 = await step('adj DECREASE 2', admin, 'POST', '/api/adjustments', adj('DECREASE', 2));
-  await step('adj TRANSFER (refused)', admin, 'POST', '/api/adjustments', adj('TRANSFER', 1, { to_location_id: B }));
-  await step('adj DECREASE too much', admin, 'POST', '/api/adjustments', adj('DECREASE', 99999999));
-  await step('adj bad type', admin, 'POST', '/api/adjustments', adj('FOO', 1));
-  await step('adj missing fields', admin, 'POST', '/api/adjustments', { product_id: P });
-  await step('adj bad reason', admin, 'POST', '/api/adjustments', { ...adj('INCREASE', 1), reason_code_id: 99999999 });
-  await step('adj fractional qty', admin, 'POST', '/api/adjustments', adj('INCREASE', 1.5));
-  await step('adj staff other location', staff, 'POST', '/api/adjustments', { ...adj('INCREASE', 1), location_id: B });
-  await step('adj staff own location (refused)', staff, 'POST', '/api/adjustments', adj('INCREASE', 1));
-  await step('adj undo INCREASE', admin, 'POST', `/api/records/correction/${a1 && a1.id}/undo`, {});
-  await step('adj undo DECREASE', admin, 'POST', `/api/records/correction/${a2 && a2.id}/undo`, {});
-  await step('adj undo missing', admin, 'POST', '/api/records/correction/99999999/undo', {});
-
   // --- stock in and stock out ---
   const move = async (name, token, kind, location_id, data) => {
     const before = stock();
@@ -102,7 +84,7 @@ async function login(username) {
     const [result] = (r.json && r.json.results) || [];
     const after = stock();
     out.push({ name, status: r.status, result: result && result.status, code: result && result.code, dA: after[0] - before[0], dB: after[1] - before[1] });
-    return result && result.record && result.record.id;
+    return result && result.record && (kind === 'count' ? result.record.undo?.id : result.record.id);
   };
   const item = (quantity) => [{ product_id: P, quantity, expiry: '2099-01-31' }];
   const o1 = await move('stock in 4', admin, 'stock_in', A, { items: item(4) });
@@ -116,6 +98,19 @@ async function login(username) {
   await step('stock in undo', admin, 'POST', `/api/records/stock_in/${o1}/undo`, {});
   await step('stock out undo', admin, 'POST', `/api/records/stock_out/${o2}/undo`, {});
   await step('stock out undo missing', admin, 'POST', '/api/records/stock_out/99999999/undo', {});
+
+  // --- counts ---
+  const counted = (n) => ({ items: [{ product_id: P, counted: n }] });
+  const [now] = stock();
+  const c1 = await move('count 3 more', admin, 'count', A, counted(now + 3));
+  await step('count undo', admin, 'POST', `/api/records/correction/${c1}/undo`, {});
+  await step('count undo missing', admin, 'POST', '/api/records/correction/99999999/undo', {});
+  await move('count as expected', staff, 'count', A, counted(now));
+  await move('count staff, far off (waits)', staff, 'count', A, counted(now + 500));
+  await move('count while one waits', admin, 'count', A, counted(now));
+  await move('count staff other location', staff, 'count', B, counted(1));
+  await move('count without a number', admin, 'count', A, { items: [{ product_id: P }] });
+  await step('adjustment (gone)', admin, 'POST', '/api/adjustments', { product_id: P, location_id: A, adjustment_type: 'INCREASE', quantity_change: 1 });
 
   // --- transfers ---
   const [curA, curB] = stock();

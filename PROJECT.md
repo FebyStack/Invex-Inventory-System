@@ -55,10 +55,10 @@ start a second server on it (`PORT=3100 DB_NAME=invex_smoke NOTIF_SCAN_INTERVAL_
 `INVEX_URL=http://localhost:3100 INVEX_USER=<user> INVEX_PASS=<pw> ./scripts/smoke-test.sh`. Drop `invex_smoke` after.
 Since 2026-11-27 `backend/.env` points at Supabase, so `DB_NAME` alone is NOT enough: start the test server with
 `PORT=3100 DB_HOST=/tmp DB_PORT=5432 DB_NAME=invex_smoke DB_USER=postgres DB_SSL=false DB_SSL_CA= SUPABASE_URL= SUPABASE_SECRET_KEY= NOTIF_SCAN_INTERVAL_MS=0 JWT_SECRET=<random 64 hex> node server.js`
-(`/tmp` is the local Postgres socket, no password needed; the empty `SUPABASE_*` keep the test scripts on JWT sign-in). Three checks to run on it: `scripts/smoke-test.sh` (43),
-`node scripts/run-postman.js` (172, `INVEX_USER` is the super admin here and an admin for the smoke test; `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
+(`/tmp` is the local Postgres socket, no password needed; the empty `SUPABASE_*` keep the test scripts on JWT sign-in). Three checks to run on it: `scripts/smoke-test.sh` (44),
+`node scripts/run-postman.js` (181, `INVEX_USER` is the super admin here and an admin for the smoke test; `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
 `INVEX_STAFF_PASS`/`INVEX_STAFF_PASS_NEW`/`INVEX_ADMIN_PASS`, any policy-valid throwaway values; see `.env.example`), and
-`node scripts/stock-behaviour-check.js` (48 steps; run before and after a change to stock code and diff the output).
+`node scripts/stock-behaviour-check.js` (46 steps; run before and after a change to stock code and diff the output).
 
 Database: PostgreSQL, schema `invex`. From 2026-11-27 the team uses one shared Supabase database (`invex-sg`, see State;
 setup in `docs/TEAM-SETUP.md`); the owner's old local database is `inventory_db` (user `postgres`). Whole-system description: `context.md`. Config in `backend/.env` (gitignored): `PORT`, `NODE_ENV`,
@@ -566,5 +566,18 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     it saves through `useSaveList.ts`, like the scan pages, so a list without an answer has one set of rules. An unread message about
     a saved count is only compared with a count of the same transfer (`maybeSame`). A form in a dialog over one of these pages
     needs `stopPropagation`, or Done of the page is pressed too. The device database is version 4: `db.ts` cannot go back.
+- Clinic 8 of 11 (branch `clinic-8-counts`, migration `026_counts.sql`): the stock is corrected by counting it, and in no other way. A
+  count is a record (`count`), so it works without a connection. Five products a day per site (`locations.daily_counts`), chosen
+  once a day. Up to 5 pieces and up to 10% off is corrected at once; more waits for an admin (`count_difference`). Typing in a correction,
+  choosing its reason and changing the quantity of a lot are gone (`POST /api/adjustments`, reason codes); old rows stay readable. The
+  rules are in `context.md` ("A count …"). What to know when adding code:
+  - **A count is blind, not secret:** people who count see no finished stock figure of a product that is still to be counted, and no
+    number that gives it in one step. `countBlind.test.js` walks every route; a new field of a record, refusal or review is hidden until
+    `countModel.js` names it. Adding up movements stays possible.
+  - **What changes the stock of an earlier moment** (late records, undo, decisions) goes through `countService.around()`, or a later count is
+    applied twice.
+  - 026 is **not applied on Supabase**. It goes first, then the code: the older code works with it. After 025, by whoever owns the
+    database: `psql -v ON_ERROR_STOP=1 -d "<connection string>" -f database/migrations/026_counts.sql`. When one of 021 to 025 runs
+    again later, 026 has to run again after it.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

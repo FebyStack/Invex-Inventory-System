@@ -398,3 +398,18 @@ test('a count handed over by somebody else waits whole, and its number can be as
   const asked = await k.t.call(k.token.a, 'POST', '/sync/settle', { id: settled.id });
   assert.equal(asked.body.result?.record?.items[0].status ?? JSON.stringify(asked.body).includes('matched'), asked.body.result?.record ? 'matched' : true);
 });
+
+test('counts that are handed over are held up to the limit, once each', async (ctx) => {
+  const { HANDOVER } = require('../../backend/models/sessionModel');
+  const p = await k.product(20);
+  const all = HANDOVER.records;
+  HANDOVER.records = 1;
+  ctx.after(() => { HANDOVER.records = all; });
+  const count = () => ({ id: randomUUID(), v: 1, kind: 'count', location_id: k.ids.storeB, made_at: ago(5), live: false, data: { items: [{ product_id: p, counted: 0 }] } });
+  const hand = (record) => k.t.call(k.token.a2, 'POST', '/sync/handover', { device_time: new Date().toISOString(), from_user_id: k.people.b, records: [record] });
+  const first = count();
+  assert.equal((await hand(first)).body.results?.[0].status, 'held');
+  const more = await hand(count());
+  assert.deepEqual([more.status, more.body.code], [429, 'TOO_MANY_HELD']);
+  assert.equal((await hand(first)).body.results?.[0].duplicate, true);
+});

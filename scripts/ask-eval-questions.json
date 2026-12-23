@@ -790,15 +790,15 @@
     "note": "[mix] admin page"
   },
   {
-    "q": "adto sa reason codes",
-    "role": "super_admin",
+    "q": "adto sa counts",
+    "role": "staff",
     "expect": {
       "tool": "open_page",
       "args": {
-        "page": "reason-codes"
+        "page": "counts"
       }
     },
-    "note": "[ceb] admin page"
+    "note": "[ceb] page"
   },
   {
     "q": "unsay gihimo sa mga user karong semana",
@@ -1201,15 +1201,6 @@
       }
     },
     "note": "[en] admins see the audit logs"
-  },
-  {
-    "q": "adto sa reason codes",
-    "role": "admin",
-    "expect": {
-      "tool": null,
-      "args": {}
-    },
-    "note": "[ceb] admin: super_admin page"
   },
   {
     "q": "pila ang mouse",

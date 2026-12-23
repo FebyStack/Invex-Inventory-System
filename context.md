@@ -7,7 +7,7 @@ on 2026-12-23. Running it, setting it up and the stored procedures: `README.md`.
 ## 1. What it is
 
 Invex is a web-based inventory system for an organisation with several sites. It tracks products, how many of each sit
-at each site, batches with expiry dates, stock coming in and going out, adjustments, transfers between sites, and who
+at each site, batches with expiry dates, stock coming in and going out, counts, transfers between sites, and who
 did what.
 
 - Repo: `FebyStack/Invex-Inventory-System`, branch `main`.
@@ -64,7 +64,8 @@ did what.
 | `stock.move`: stock in, stock out, scanning, their own PIN, saying how many are in a pack | own site | yes | no |
 | `transfers.move`: ask for, send, decline and receive transfers, say that a cancelled one is back | own site | yes | no |
 | `transfers.manage`: cancel a transfer, decide about missing pieces, take one back, receive what they sent themselves (with a reason) | no | yes | no |
-| `stock.correct`: adjustments, changing the date of a lot | no | yes | no |
+| `stock.count`: count what is there. A small difference is corrected at once; a bigger one of staff waits for an admin | own site | yes | no |
+| `stock.correct`: changing the date of a lot | no | yes | no |
 | `records.view` | own site | yes | yes |
 | `records.undo.own`: undo what they made themselves, for 5 minutes | yes | no | no |
 | `records.undo`: undo any record, at any time | no | yes | yes, with a reason |
@@ -74,7 +75,7 @@ did what.
 | `products.edit`: products with their photos, barcodes and levels, box labels, reading photos, categories, suppliers, product import | no | yes | no |
 | `users.staff`: staff accounts | no | yes | yes |
 | `users.admins`: admin accounts, changing a role | no | no | yes |
-| `settings.manage`: sites, the alert scan | no | no | yes |
+| `settings.manage`: sites with how many products each counts a day, the alert scan | no | no | yes |
 | `devices.manage`: shared iPads | no | yes | yes |
 | `sites.all` | no | yes | yes |
 | `analytics.view`: reports, forecast, money in Ask Invex | no | yes | yes |
@@ -125,8 +126,8 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 | --- | --- |
 | `users`, `sessions`, `sign_in_tries` | accounts, signed-in devices, wrong passwords |
 | `devices` | shared devices, each of one site. A person's PIN is on `users`: `pin_hash` (bcrypt), `pin_failed`, `pin_locked_until`, `pin_changed_at` |
-| `locations` | the sites: `name`, `code` (unique), `open_time`, `close_time` |
-| `categories`, `suppliers`, `reason_codes` | lists that products, orders and adjustments point at |
+| `locations` | the sites: `name`, `code` (unique), `open_time`, `close_time`, `daily_counts` (how many products to count a day) |
+| `categories`, `suppliers`, `reason_codes` | lists that products, orders and corrections point at. Nobody edits reason codes: corrections of a count have `COUNT` |
 | `products` | `name`, `strength`, `form`, `maker` (together unique), `sku` (unique; the app calls it Code), `unit_price`, `track_expiry`, `is_controlled` (scan the barcode to take it out), `front_text` and `back_text` (what was read from the photos) |
 | `product_photos` | front and back, each as a JPEG with a small copy. The only place a photo is kept |
 | `product_barcodes` | `code` (14 digits for a product number; once per product, on several when an admin said so), `pack_size` (NULL: not asked yet) |
@@ -138,7 +139,9 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 | `product_batches` | batches (lots) per product and site. `expiry_date` is empty for pieces nobody has entered a date for yet |
 | `orders`, `order_items` | saved stock ins and stock outs, one line per lot (older rows can be transfers). `short_quantity`: pieces taken that Invex did not have |
 | `stock_reviews` | what an admin has to look at: write-offs, held records, and records that did not match the stock |
-| `stock_adjustments` | corrections, each with a reason code |
+| `stock_adjustments` | corrections: of a count (`COUNT`, with their lots in `lots`), approved write-offs, and those typed in by hand before 026. `user_id` is empty when a shared device does not know who |
+| `counts` | one row per product counted: `counted`, `expected`, `difference`, `status`, and the correction or stock out it led to |
+| `count_tasks` | what each site counts on a day. `open_counts` (a view): those of today nobody counted yet; `open_shorts`: records that asked for more than there was of such a product |
 | `transfers`, `transfer_items`, `transfer_lots` | transfers: who asked, sent, counted, cancelled and why; one row per product (requested, sent, received, what became of the missing ones); the lots and boxes that travel |
 | `location_transfer_logs` | transfers from before 025, only read |
 | `submissions` | one row per saved form or device record, so sending it twice moves the stock once. `result`: the first answer to a device record |
@@ -211,7 +214,19 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **A transfer made offline** is saved as far as it can be; what no longer fits (received or cancelled meanwhile, the same person) is held for
   an admin. More counted than sent is not added to the stock: review `transfer_difference`.
 - **Stock in of a product that is on its way** asks first (409 `TRANSFER_ON_WAY`, or `comingWith` from the list on the device); a separate delivery gets a review, and refusing that undoes it.
-- **Adjustments** are for admins, and need a reason code whose type is `BOTH` or equals the adjustment type.
+- **The stock changes in no other way** than stock in, stock out, a transfer, a count, an approved write-off, or the undo of one of them. A new
+  product and an import bring first pieces. `counts.test.js` tries every old address.
+- **A count** (`services/records/count.js`, `services/countService.js`) is a record like stock in. It is compared with the stock at the moment it was
+  made: pieces that are reported damaged or expired and wait for an admin may be in it or not. Up to 5 pieces and up to 10% off is corrected at
+  once, more waits (`count_difference`), and approving applies the difference, so what moved since stays. Missing pieces come off the lots that
+  expire first; found ones go to the lot `No date`. "Record as used" makes it a stock out instead.
+- **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
+  `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what
+  was counted, and an admin gets a `count_changed`. `countRandom.test.js` plays random days against a model of its own.
+- **A count is blind.** Five products a day per site (chosen once, `countModel.today`), and until one is counted, staff and shared devices see
+  `null` for how many there are: no finished stock figure, and no number that gives it in one step (what a stock out was short of). `countModel.told`
+  lists what an answer may keep; a new field is hidden until it is named there. A new route that shows stock uses `open_counts`, and one that
+  shows what a record took uses `open_shorts` (`countBlind.test.js` walks every route). Movements can still be added up; that is accepted.
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
   record, stock, lots. Refused when the pieces were used since, or are in another lot since (`LOT_MOVED`:
   they got a date). The record stays in the list as undone. A transfer is taken back with `reverse` instead.

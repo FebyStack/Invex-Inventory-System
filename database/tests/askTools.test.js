@@ -86,6 +86,7 @@ test('activity and the audit trail open the Logs page tabs, not the old routes',
   assert.equal(route('activity-log'), '/logs');
   assert.equal(route('audit-logs'), '/logs?tab=audit');
   assert.equal(route('forecast'), '/forecast');
+  assert.equal(route('counts'), '/counts');
   assert.equal(getTool('recent_activity').link(), '/logs');
   assert.equal(getTool('audit_changes').link(), '/logs?tab=audit');
 });

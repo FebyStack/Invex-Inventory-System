@@ -270,6 +270,7 @@ const commitImportedProducts = async (req, res, next) => {
             unit_of_measure: r.unit_of_measure,
             track_expiry: trackExpiry,
           });
+          if (trackExpiry) await stockModel.undatedLots(client, productId);
         } else {
           // NO MATCH: Create new product
           productSku = await productModel.getNextCode(client);
@@ -288,21 +289,15 @@ const commitImportedProducts = async (req, res, next) => {
           productId = inserted.id;
         }
 
-        if (trackExpiry) {
-          const kept = await productModel.insertInitialBatch(client, {
-            product_id: productId,
-            location_id: r.location_id,
-            sku: productSku,
-            expiry_date: r.expiry_date,
-          });
-          if (!kept) {
-            throw new HttpError(409, `Nothing was imported: ${fullName(r)} already has its first expiry date at that site. Take that row out, or receive it as stock.`);
-          }
-        }
-
         // Also at 0: the product then shows at this site, as out of stock.
         await stockModel.incrementStock(client, productId, r.location_id, r.initial_quantity);
-        await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity);
+        const first = trackExpiry && await productModel.insertInitialBatch(client, {
+          product_id: productId,
+          location_id: r.location_id,
+          sku: productSku,
+          expiry_date: r.expiry_date,
+        });
+        await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity, first);
         if (r.low_level !== null) {
           await stockModel.setLevels(client, productId, [r]);
         }

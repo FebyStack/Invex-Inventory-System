@@ -104,13 +104,14 @@ after it, in name order.
 | 022 | Undo (who, when, why), shared devices (`devices`), PINs (`users.pin_hash`), which device made a record, the reviews `person` and `no_barcode` |
 | 023 | Stock levels per site (`low_level`, `fill_level`) instead of `products.reorder_level`; the restock list (`fn_restock`, `restock_orders`), opening hours, `restock_sends`, notifications read per person, `push_subscriptions`, `box_labels` |
 | 024 | What can be used (`vw_usable_stock`) behind the restock list, forecast and Ask Invex; orders stay open until all of it came (`open_restock_orders`); a product in use cannot be deleted |
+| 024 | Another date is another lot (`fn_lot_for`), also in a transfer; lots without a date yet (`fn_undated_lots`); "today" is the date in Manila |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
 
 **019, 020 and 023 each go live together with the code that uses them**: older code reads columns 019 and 023 remove, and calls
 the procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
-**021 and 022 go first, then their code**, which reads the new columns. Products from before it have no photos until an admin adds them.
+**021 and 022 go first, then their code**, which reads the new columns. So does 024, right before its code. Products from before it have no photos until an admin adds them.
 
 ### Stored procedures
 

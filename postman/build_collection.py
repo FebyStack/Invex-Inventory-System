@@ -172,14 +172,15 @@ req('Products', 'Update product', 'PUT', '/products/{{productId}}', 200,
 req('Products', 'Product history', 'GET', '/products/{{productId}}/history', 200)
 
 # ── Batches ──
-req('Batches', 'Create batch', 'POST', '/batches', 201,
-    {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'batch_no': f'PMB-{RUN}', 'quantity': 10,
-     'expiry_date': '2027-01-31'}, save={'batchId': f'{J}.data.id'})
-req('Batches', 'Get all batches', 'GET', '/batches', 200)
+req('Batches', 'Get all batches', 'GET', '/batches', 200,
+    save={'batchId': f"{J}.data.find((b) => String(b.product_id) === pm.environment.get('productId')).id"})
 req('Batches', 'Get expiring batches', 'GET', '/batches/expiring', 200, query={'days': 400})
 req('Batches', 'Get batch by id', 'GET', '/batches/{{batchId}}', 200)
-req('Batches', 'Update batch', 'PUT', '/batches/{{batchId}}', 200,
-    {'batch_no': f'PMB-{RUN}', 'quantity': 12, 'expiry_date': '2027-02-28'})
+req('Batches', 'Change the date of a batch', 'PUT', '/batches/{{batchId}}/expiry', 200,
+    {'expiry_date': '2098-06-30', 'reason': 'Read wrong'})
+req('Batches', 'Change the date – no reason (400)', 'PUT', '/batches/{{batchId}}/expiry', 400, {'expiry_date': '2098-07-31'})
+req('Batches', 'Change the date – staff token (403)', 'PUT', '/batches/{{batchId}}/expiry', 403,
+    {'expiry_date': '2098-07-31', 'reason': 'Read wrong'}, token='staffToken')
 
 # ── Stock in and out: records made on a device ──
 NOW = '{{$isoTimestamp}}'
@@ -241,8 +242,11 @@ req('Transfers', 'Get transfer by id', 'GET', '/transfers/{{transferId}}', 200)
 # ── Adjustments ──
 req('Adjustments', 'Create adjustment (increase)', 'POST', '/adjustments', 201,
     {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE',
-     'quantity_change': 4, 'reason_code_id': '{{reasonCodeId}}', 'notes': 'Postman adjustment'},
+     'quantity_change': 4, 'reason_code_id': '{{reasonCodeId}}', 'notes': 'Postman adjustment', 'lot': f'PML-{RUN}', 'expiry_date': '2099-01-31'},
     save={'adjustmentId': f'{J}.data.id'})
+req('Adjustments', 'Create adjustment (increase) – no lot (400)', 'POST', '/adjustments', 400,
+    {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE', 'quantity_change': 1,
+     'reason_code_id': '{{reasonCodeId}}'}, script="pm.test('LOT_REQUIRED', () => pm.expect(pm.response.json().code).to.eql('LOT_REQUIRED'));")
 req('Adjustments', 'Create adjustment – no reason code (400)', 'POST', '/adjustments', 400,
     {'product_id': '{{productId}}', 'location_id': '{{locationId}}', 'adjustment_type': 'INCREASE', 'quantity_change': 1})
 req('Adjustments', 'Get all adjustments', 'GET', '/adjustments', 200)
@@ -324,7 +328,6 @@ req('Activity Logs', 'Activity logs – staff token (403)', 'GET', '/activity-lo
 # ── Clean-up (soft deletes; accounts are disabled, never deleted) ──
 req('Clean-up', 'Delete product – staff token (403)', 'DELETE', '/products/{{productId}}', 403, token='staffToken')
 req('Clean-up', 'Delete transfer', 'DELETE', '/transfers/{{transferId}}', 200)
-req('Clean-up', 'Delete batch', 'DELETE', '/batches/{{batchId}}', 200)
 req('Clean-up', 'Delete product while sites have pieces of it (409)', 'DELETE', '/products/{{productId}}', 409,
     script="pm.test('PRODUCT_IN_USE', () => pm.expect(pm.response.json().code).to.eql('PRODUCT_IN_USE'));")
 left = "({J}.data.find(s => s.location_id == pm.environment.get('{site}')) || {{}}).quantity"

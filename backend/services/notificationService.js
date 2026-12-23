@@ -97,7 +97,7 @@ async function scanExpiring(daysAhead = 7) {
       pb.batch_no,
       pb.quantity,
       pb.expiry_date,
-      (pb.expiry_date - CURRENT_DATE)::int AS days_until_expiry,
+      (pb.expiry_date - (now() AT TIME ZONE 'Asia/Manila')::date)::int AS days_until_expiry,
       invex.fn_product_label(p.name, p.strength) AS product_name,
       l.id            AS location_id,
       l.name          AS location_name
@@ -106,7 +106,7 @@ async function scanExpiring(daysAhead = 7) {
     JOIN invex.active_locations l ON pb.location_id = l.id
     WHERE pb.is_deleted = FALSE
       AND pb.quantity > 0
-      AND pb.expiry_date <= CURRENT_DATE + ($1 || ' days')::interval
+      AND pb.expiry_date <= (now() AT TIME ZONE 'Asia/Manila')::date + ($1 || ' days')::interval
     ORDER BY pb.expiry_date ASC
     `,
     [daysAhead]

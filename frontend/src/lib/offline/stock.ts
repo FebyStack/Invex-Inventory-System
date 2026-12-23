@@ -94,9 +94,13 @@ export function applyRecords<T extends Stock>(stock: T, records: OfflineRecord[]
         const expiry = label?.expiry ?? item.expiry;
         let name = expiry ? lotName(label?.lot ?? item.lot, expiry) : null;
         if (name) {
-          if (product.lots.some((l) => sameName(l.lot, name!) && l.expiry !== expiry)) name = `${name} (${expiry})`;
-          const lot = product.lots.find((l) => sameName(l.lot, name!));
-          if (lot) lot.quantity += quantity;
+          const same = product.lots.filter((l) => sameName(l.lot, name!));
+          const dated = `${name} (${expiry})`; // what it is called when its name is taken by one with another date
+          const lot = [...same, ...product.lots.filter((l) => sameName(l.lot, dated))].find((l) => l.expiry === expiry)
+            ?? same.find((l) => l.quantity <= 0); // an empty lot takes the date
+          if (lot) name = lot.lot;
+          else if (same.length) name = dated;
+          if (lot) Object.assign(lot, { expiry, quantity: lot.quantity + quantity });
           else product.lots.push({ id: null, lot: name, expiry, quantity });
         }
         if (label) Object.assign(label, { status: 'in_stock', pieces_left: quantity, lot: name ?? label.lot, expiry: expiry ?? null });

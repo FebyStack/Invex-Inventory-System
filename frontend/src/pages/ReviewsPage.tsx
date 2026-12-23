@@ -42,7 +42,7 @@ function sentence(r: Review) {
     case 'short': return `${who} took ${d.asked}, Invex had ${d.had}. Count this item.`;
     case 'expired_lot': return `${who} recorded ${pieces(r.quantity)} of a lot that has expired: ${lotParts(d.lots)}. Check the shelf.`;
     case 'lot_changed': return d.saved_lot
-      ? `${who} received lot ${d.asked_lot}, expiring ${fmtDay(d.expiry)}, but Invex has that lot with ${fmtDay(d.saved_expiry)}. It is saved as lot ${d.saved_lot}. Check the box.`
+      ? `${who} received lot ${d.asked_lot}, expiring ${fmtDay(d.expiry)}, but Invex has that lot with ${d.saved_expiry ? fmtDay(d.saved_expiry) : 'no date'}. It is saved as lot ${d.saved_lot}. Check the box.`
       : `${who} took ${pieces(r.quantity)} from lot ${d.asked_lot}, but Invex had that lot as used up. It took ${lotParts(d.lots)} instead. Check which lot is on the shelf.`;
     case 'clock': return r.reason === 'late' ? `${who} made this record on ${fmtDateTime(d.made_at)}. It arrived on ${fmtDateTime(d.arrived_at)}.`
       : r.reason === 'clock_off' ? `The clock on the device of ${who} was wrong: it said ${fmtDateTime(d.device_time)} at ${fmtDateTime(d.arrived_at)}. Set the clock of that device.`

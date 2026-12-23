@@ -52,9 +52,8 @@ const count = async () => (await t.db.query(`SELECT
 const bodies = () => {
   const { widget: product_id, storeA: a, storeB: b } = t.ids;
   return {
-    '/adjustments': { product_id, location_id: a, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: found },
+    '/adjustments': { product_id, location_id: a, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: found, batch_id: t.ids.batch },
     '/transfers': { product_id, from_location_id: a, to_location_id: b, quantity: 1 },
-    '/batches': { product_id, location_id: a, batch_no: 'N1', quantity: 1, expiry_date: '2027-01-31' },
     '/products': { name: 'Gauze', category_id, unit_price: 1, photos: photos() },
   };
 };
@@ -70,7 +69,7 @@ test('bad ids and quantities are refused on every write, and nothing is saved', 
       await refused(admin, 'POST', url, body);
     }
   };
-  for (const url of ['/adjustments', '/transfers', '/batches']) await each(url, (b, v) => { b.product_id = v; }, BAD_IDS);
+  for (const url of ['/adjustments', '/transfers']) await each(url, (b, v) => { b.product_id = v; }, BAD_IDS);
   await each('/adjustments', (b, v) => { b.location_id = v; }, BAD_IDS);
   await each('/adjustments', (b, v) => { b.reason_code_id = v; }, BAD_IDS);
   await each('/adjustments', (b, v) => { b.batch_id = v; }, BAD_IDS);
@@ -78,13 +77,12 @@ test('bad ids and quantities are refused on every write, and nothing is saved', 
   await each('/transfers', (b, v) => { b.from_location_id = v; }, BAD_IDS);
   await each('/transfers', (b, v) => { b.batch_id = v; }, BAD_IDS);
   await each('/transfers', (b, v) => { b.quantity = v; }, [...BAD_QUANTITIES, 0]);
-  await each('/batches', (b, v) => { b.quantity = v; }, BAD_QUANTITIES);
   await each('/products', (b, v) => { b.category_id = v; }, BAD_IDS);
   await each('/products', (b, v) => { b.supplier_id = v; }, BAD_IDS);
   await each('/products', (b, v) => { b.initial_quantity = v; }, BAD_QUANTITIES);
   await each('/products', (b, v) => { b.levels = [{ location_id: t.ids.storeA, low_level: v, fill_level: 2147483647 }]; }, BAD_QUANTITIES);
-  for (const url of ['/products', '/categories', '/suppliers', '/batches']) await refused(admin, 'PUT', `${url}/abc`, { name: 'x', quantity: 1 });
-  for (const url of ['/products', '/categories', '/suppliers', '/batches']) await refused(admin, 'DELETE', `${url}/abc`);
+  for (const url of ['/products', '/categories', '/suppliers']) await refused(admin, 'PUT', `${url}/abc`, { name: 'x' });
+  for (const url of ['/products', '/categories', '/suppliers']) await refused(admin, 'DELETE', `${url}/abc`);
   await refused(boss, 'DELETE', '/reason-codes/abc');
   assert.deepEqual(await count(), start);
 });
@@ -111,10 +109,6 @@ test('over-long text and negative numbers are a 400 with a plain message', async
   await refused(boss, 'POST', '/reason-codes', { code: long, description: 'd', adjustment_type: 'BOTH' });
   await refused(boss, 'POST', '/reason-codes', { code: 'C', description: long, adjustment_type: 'BOTH' });
   await refused(boss, 'POST', '/reason-codes', { code: 5, description: 'd', adjustment_type: 'BOTH' });
-  await refused(admin, 'POST', '/batches', { ...bodies()['/batches'], batch_no: long });
-  await refused(admin, 'PUT', `/batches/${t.ids.batch}`, { batch_no: long });
-  await refused(admin, 'PUT', `/batches/${t.ids.batch}`, { quantity: -1 });
-  await refused(admin, 'PUT', `/batches/${t.ids.batch}`, { expiry_date: 'soon' });
   const account = { username: 'new', full_name: 'New', password: PASSWORD, location_id: t.ids.storeA };
   for (const key of ['username', 'full_name', 'email']) {
     await refused(admin, 'POST', '/users', { ...account, [key]: key === 'email' ? `${long}@example.com` : long });

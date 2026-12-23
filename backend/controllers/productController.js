@@ -158,17 +158,15 @@ exports.createProduct = async (req, res, next) => {
       if (locationId) {
         // If an expiry date was provided, create an initial batch (with 0 quantity)
         // to "auto-track" that specific expiry date for this product at this location.
-        if (firstExpiry) {
-          await productModel.insertInitialBatch(client, {
-            product_id: created.id,
-            location_id: locationId,
-            sku: created.sku,
-            expiry_date: firstExpiry,
-          });
-        }
+        const first = firstExpiry && await productModel.insertInitialBatch(client, {
+          product_id: created.id,
+          location_id: locationId,
+          sku: created.sku,
+          expiry_date: firstExpiry,
+        });
         // Also at 0: the product then shows at this site, as out of stock.
         await stockModel.incrementStock(client, created.id, locationId, initQty);
-        await stockModel.syncBatches(client, 'add', created.id, locationId, initQty);
+        await stockModel.syncBatches(client, 'add', created.id, locationId, initQty, first);
       }
       await saveLevels(client, created.id, levels);
 
@@ -204,7 +202,12 @@ exports.updateProduct = async (req, res, next) => {
     const barcodes = readBarcodes(req.body.barcodes);
     const levels = readLevels(req.body.levels);
     const photos = readPhotos(req.body.photos);
-    const newExpiry = fields.track_expiry ? req.body.expiry_date : null;
+    // The form of before sent back the date it was shown.
+    const date = fields.track_expiry && req.body.expiry_date;
+    const shown = date && await productModel.getProductById(id);
+    if (shown && shown.initial_expiry_date !== date) {
+      throw new HttpError(409, 'Nothing was saved: the expiry date of a lot is changed on the Batches page.', { code: 'CHANGE_LOT_DATE' });
+    }
 
     await withTransaction(async (client) => {
       await productModel.lockCatalog(client);
@@ -220,22 +223,12 @@ exports.updateProduct = async (req, res, next) => {
       if (barcodes) await barcodeModel.replace(client, id, barcodes, req.user.id);
       await photoModel.save(client, id, photos, req.user.id);
       await saveLevels(client, id, levels);
-
-      // A new expiry date goes on the product's INIT batch; with none yet, one is made at the site holding the most.
-      if (newExpiry && await productModel.findInitBatchByProduct(client, id)) {
-        await productModel.updateInitBatchExpiry(client, id, newExpiry);
-      } else if (newExpiry) {
-        const batchLocationId = await stockModel.getPrimaryLocationId(id, client);
-        if (!batchLocationId) {
-          throw new HttpError(400, 'This product is not at any site yet, so it has no expiry date. Receive stock first, with its expiry date.');
-        }
-        await productModel.insertInitialBatchFromProductSku(client, id, batchLocationId, newExpiry);
-      }
+      if (fields.track_expiry) await stockModel.undatedLots(client, id);
     });
 
     // Log activity (fire-and-forget)
     void logActivity(req.user.id, 'UPDATE_PRODUCT', 'products', id, {
-      updatedFields: [...Object.keys(fields), 'sku', 'barcodes', 'levels', 'photos', 'expiry_date'].filter((field) => req.body[field] !== undefined),
+      updatedFields: [...Object.keys(fields), 'sku', 'barcodes', 'levels', 'photos'].filter((field) => req.body[field] !== undefined),
     });
 
     notificationService.requestScan();

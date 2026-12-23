@@ -458,9 +458,11 @@ test('a past date, a row twice and a file twice need a yes', async () => {
   assert.equal((await commit(rows, { file: again.file, checked: again.warnings })).status, 201);
   assert.equal(await piecesOf('Twicex'), 16);
 
+  // Another date is another lot.
   const other = await commit([{ ...rows[0], expiry_date: '2031-01-31' }]);
-  assert.equal(other.status, 409);
-  assert.match(other.body.message, /already has its first expiry date/);
+  assert.equal(other.status, 201, other.text);
+  const lots = (await t.db.query('SELECT expiry_date::text AS d, quantity::int AS n FROM invex.product_batches WHERE product_id = $1 AND quantity > 0 ORDER BY 1', [other.body.data[0].id])).rows;
+  assert.deepEqual(lots.map((l) => [l.d, l.n]), [['2030-01-31', 14], ['2031-01-31', 3]]);
 });
 
 test('a row holds at most as many pieces as a record', async () => {

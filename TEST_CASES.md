@@ -131,6 +131,7 @@
 | `/api/reports/low-stock` | GET | Authenticated | 200 OK `{ data: [...] }` | 400 Invalid location ID | PASS |
 | `/api/reports/expiring` | GET | Authenticated | 200 OK `{ data: [...] }` | 400 Negative days param | PASS |
 | `/api/batches/expiring` | GET | Authenticated | 200 OK `{ data: [...] }` | 401 Missing token | PASS |
+| `/api/batches/:id/expiry` | PUT | `stock.correct` | 200 OK, the lot has the new date | 409 `LOT_EXISTS` that lot and date is there already | PASS |
 | `/api/orders/:id` | GET | Authenticated | 200 OK with calculated total | 404 Order ID missing | PASS |
 | `/api/orders` | GET | Authenticated | 200 OK list of active orders | 401 Unauthorized | PASS |
 | `/api/transfers` | POST | Sub Admin, Super Admin | 201 Created `{ transfer_id: 12 }` | 400 Insufficient stock | PASS |

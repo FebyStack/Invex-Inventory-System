@@ -117,8 +117,8 @@ export default function ReviewsPage() {
   async function decide(r: Review, action: Action, more?: { note?: string; pack_size?: number; override_reason?: string }) {
     const items = action !== 'apply' ? [] : (r.details?.items ?? []).map((_: unknown, item: number) => ({ item, expiry: dates[`${r.id}-${item}`] })).filter((i: { expiry?: string }) => i.expiry);
     const { result } = await apiJson<{ result?: { reviews?: string[]; back?: string[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...more, ...(items.length && { items }) }) });
-    toast([result?.reviews?.length ? 'Applied, with something new to check' : DONE[action], result?.back && backText(result.back)].filter(Boolean).join('. '));
-    setRefused(action === 'refuse' && r.kind === 'count_difference' ? r : null);
+    if (action === 'refuse' && r.kind === 'count_difference') setRefused(r);
+    else toast([result?.reviews?.length ? 'Applied, with something new to check' : DONE[action], result?.back && backText(result.back)].filter(Boolean).join('. '));
     changed();
   }
   async function refuseAll(r: Review, upTo: number, note: string) {
@@ -151,12 +151,6 @@ export default function ReviewsPage() {
         {!data && !error && <div role="status"><span className="sr-only">Loading…</span>{[0, 1, 2].map((i) => <Skeleton key={i} height={110} radius={8} style={{ marginBottom: 12 }} />)}</div>}
         {data?.data.length === 0 && (
           <div className="list-empty"><div className="title">{status ? 'Nothing to review' : 'No reviews yet'}</div><div>Counts that are far off, records that need a look, and write-offs appear here.</div></div>
-        )}
-        {refused && (
-          <div className="review-refused" role="status">
-            <p>The count of {refused.product_name} was refused. The stock stays as it is.</p>
-            {countAgain(refused, 'Count again')}
-          </div>
         )}
         <ul className="review-list">
           {data?.data.map((r) => {
@@ -219,6 +213,12 @@ export default function ReviewsPage() {
         <Pager page={page} total={data?.total ?? 0} size={PAGE} onPage={setPage} />
       </section>
       {overriding && <OverrideDialog onApply={(override_reason) => decide(overriding, 'apply', { override_reason })} onClose={() => setOverriding(null)} />}
+      {refused && (
+        <Modal title="Count refused" onClose={() => setRefused(null)} width={440}>
+          <div className="modal-body"><p>The stock of {refused.product_name} stays as it is. Somebody has to count it again.</p></div>
+          <div className="modal-footer"><button type="button" className="btn btn-secondary" onClick={() => setRefused(null)}>Close</button>{countAgain(refused, 'Count again')}</div>
+        </Modal>
+      )}
       {refusing && <RefuseDialog review={refusing} onRefuse={(note, upTo) => (upTo ? refuseAll(refusing, upTo, note) : decide(refusing, 'refuse', { note }))} onClose={() => setRefusing(null)} />}
     </>
   );

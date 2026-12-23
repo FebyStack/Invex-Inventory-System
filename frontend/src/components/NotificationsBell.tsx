@@ -14,8 +14,8 @@ const REFRESH_ON = ['notification:new', 'notification:read', 'notification:read-
 const TYPE_LABEL: Record<string, string> = {
   LOW_STOCK: 'Low stock',
   OUT_OF_STOCK: 'Out of stock',
-  EXPIRING_BATCH: 'Expiring batch',
-  EXPIRED_BATCH: 'Expired batch',
+  EXPIRING_BATCH: 'Expiring lot',
+  EXPIRED_BATCH: 'Expired lot',
   RESTOCK: 'Restock',
   WRONG_PINS: 'Wrong PINs',
   TRANSFER: 'Transfer',

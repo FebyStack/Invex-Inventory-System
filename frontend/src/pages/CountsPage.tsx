@@ -77,10 +77,18 @@ function Today({ stock }: { stock: Snapshot }) {
       <p className="field-hint">{done === tasks.length ? 'Everything is counted for today. Tomorrow there is a new list.' : 'Count what is on the shelf. Invex then says whether it is right.'}</p>
       <ul className="choice-list count-tasks">
         {tasks.map(({ product, done }) => {
-          const about = <><ProductPhoto product={product} /><span><span className="name">{fullName(product)}</span><span className="sub">{product.sku}</span></span></>;
+          const about = (
+            <>
+              <ProductPhoto product={product} />
+              <span>
+                <span className="name">{fullName(product)}</span><span className="sub">{product.sku}</span>
+                {done && <StatusBadge tone="ok">{product.on_hand === null ? 'Done, not synced yet' : 'Done'}</StatusBadge>}
+              </span>
+            </>
+          );
           return (
             <li key={product.id}>
-              {done ? <div aria-disabled>{about}<StatusBadge tone="ok">{product.on_hand === null ? 'Done, not synced yet' : 'Done'}</StatusBadge></div>
+              {done ? <div aria-disabled>{about}</div>
                 : <Link to={`/scan/count/${product.id}`}>{about}<b>Count</b></Link>}
             </li>
           );

@@ -85,7 +85,7 @@ function Count({ id, stock }: { id: number; stock: Snapshot }) {
         <>
           {wanted && <Wanted product={wanted} onYes={() => pick({ product: wanted, raw: null, barcode: null, lot: null, expiry: null, count: null })} />}
           <div className="scan-find">
-            <Scanner stock={stock} counting="count" onBox={onBox} refuse={countTrouble} status={wanted ? 'Hold its barcode in view, or take a photo of the box.' : 'Show one box of what you want to count: its barcode, or a photo.'} removed={0} paused={list.paused || !!other} />
+            <Scanner stock={stock} counting="count" onBox={onBox} refuse={countTrouble} status={wanted ? `Hold its barcode in view${wanted.is_controlled ? '' : ', or take a photo of the box'}.` : 'Show one box of what you want to count: its barcode, or a photo.'} removed={0} paused={list.paused || !!other} />
           </div>
         </>
       )}
@@ -143,7 +143,7 @@ function HowMany({ product, value, onChange }: { product: StockProduct; value: s
       <h2>How many are there?</h2>
       <Stepper id="counted" label="How many there are" min={0} value={value} onChange={onChange} />
       <p className="field-hint" role="status">{scanned ? 'Scans are not added up here. Count the pieces and enter the number.'
-        : `Count every piece at this site, also in opened boxes and also what has expired.${product.unit_of_measure ? ` This product is counted per ${product.unit_of_measure}.` : ''}`}</p>
+        : `Count every piece at this site, also in opened boxes and also what has expired.${product.unit_of_measure ? ` Its unit is ${product.unit_of_measure}.` : ''}`}</p>
     </>
   );
 }

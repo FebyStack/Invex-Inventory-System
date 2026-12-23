@@ -40,7 +40,7 @@ const refused = (r, status, code, extra = {}) => {
 
 test('a new product keeps everything that was sent; what was left out gets safe values', async () => {
   const full = {
-    name: ' Dermavex ', strength: ' 250 mg', form: 'capsule', maker: 'Harbor Pharma', unit_price: 12.5, reorder_level: 5, unit_of_measure: 'box',
+    name: ' Dermavex ', strength: ' 250 mg', form: 'capsule', maker: 'Harbor Pharma', unit_price: 12.5, unit_of_measure: 'box',
     track_expiry: false, is_controlled: true, notes: 'Keep cool', front_text: 'Dermavex 250 mg', back_text: 'Lot DV-22',
     barcodes: [{ code: EAN, pack_size: 10 }, { code: 'SHELF 4' }],
   };
@@ -58,7 +58,7 @@ test('a new product keeps everything that was sent; what was left out gets safe 
   for (const key of ['strength', 'form', 'maker', 'is_controlled', 'track_expiry', 'has_photos', 'photo_version']) assert.deepEqual(listed[key], data[key], key);
 
   const least = await made({ name: 'Gauze', strength: '  ' });
-  for (const [key, value] of Object.entries({ strength: null, form: null, maker: null, is_controlled: false, track_expiry: true, unit_price: '0.00', reorder_level: 0, barcodes: [] })) {
+  for (const [key, value] of Object.entries({ strength: null, form: null, maker: null, is_controlled: false, track_expiry: true, unit_price: '0.00', barcodes: [] })) {
     assert.deepEqual(least[key], value, key);
   }
 });
@@ -105,7 +105,7 @@ test('the same product twice is refused, however it is spelled; another strength
 test('products that already were the same can still be edited', async () => {
   const add = async (sku) => (await t.db.query(`INSERT INTO invex.products (name, sku, category_id) VALUES ('Twin', $1, $2) RETURNING id`, [sku, category_id])).rows[0].id;
   const [one] = [await add('T-1'), await add('T-2')];
-  assert.equal((await put(one, { name: 'TWIN', reorder_level: 3 })).status, 200);
+  assert.equal((await put(one, { name: 'TWIN', notes: 'x' })).status, 200);
   assert.equal((await put(one, { name: 'Twin 2' })).status, 200);
   refused(await put(one, { name: 'twin' }), 409, 'SAME_PRODUCT');
 });
@@ -310,7 +310,7 @@ test('an imported row goes to a product only when the strength agrees too', asyn
   assert.match(unclear.body.message, /Dermavex 250 mg/i);
   assert.equal((await t.db.query(`SELECT 1 FROM invex.products WHERE name = 'Other'`)).rows.length, 0);
   const file = new FormData();
-  file.append('file', new Blob(['name,strength,initial_quantity,unit_of_measure,reorder_level,unit_price\nDermavex,250 mg,1,pcs,0,2\n']), 'p.csv');
+  file.append('file', new Blob(['name,strength,initial_quantity,unit_of_measure,low_level,fill_level,unit_price\nDermavex,250 mg,1,pcs,3,9,2\n']), 'p.csv');
   const parsed = await (await t.page('/api/import/products', { method: 'POST', headers: { Authorization: `Bearer ${tokens.admin}` }, body: file })).json();
   assert.equal(parsed.data?.[0].strength, '250 mg', JSON.stringify(parsed));
   assert.ok(parsed.fields.includes('strength'));
@@ -318,7 +318,7 @@ test('an imported row goes to a product only when the strength agrees too', asyn
 
 test('where only a name is shown, two strengths can be told apart', async () => {
   const { storeA, storeB } = t.ids;
-  const p = await made({ name: 'Dermavex', strength: '250 mg', reorder_level: 50 });
+  const p = await made({ name: 'Dermavex', strength: '250 mg', levels: [{ location_id: storeA, low_level: 50, fill_level: 60 }] });
   const label = 'Dermavex 250 mg';
   await setStock(t.db, p.id, storeA, 10);
   const ok = async (method, url, body) => { const r = await t.call(tokens.admin, method, url, body); assert.ok(r.status < 300, `${url} ${r.text}`); return r; };

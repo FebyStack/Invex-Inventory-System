@@ -38,6 +38,8 @@ before(async () => {
   const product = (name) => id(`INSERT INTO invex.products (name, sku, category_id, unit_price, reorder_level) VALUES ($1, $1, $2, 10, 5)`, [name, category]);
   const gloves = await product('GLOVES');
   const gauze = await product('GAUZE');
+  await product('gauze'); // older data can hold codes and names that differ in capitals only
+  await user('Helper', 'staff', siteB);
   // The old triggers made a 0 row for both products at both sites. Gloves: stocked at A, used up at B.
   const stock = (p, site, sku, quantity) => db.query(
     'UPDATE invex.product_stock SET location_sku = $3, quantity = $4 WHERE product_id = $1 AND location_id = $2', [p, site, sku, quantity]);
@@ -62,9 +64,14 @@ test('sub admins become admins of every site; staff keep their site; the old rol
   assert.deepEqual(await rows('SELECT username, role, location_id, disabled_at FROM invex.users ORDER BY username'), [
     { username: 'boss', role: 'super_admin', location_id: null, disabled_at: null },
     { username: 'helper', role: 'staff', location_id: siteB, disabled_at: null },
+    { username: 'Helper', role: 'staff', location_id: siteB, disabled_at: null },
     { username: 'manager', role: 'admin', location_id: null, disabled_at: null },
   ]);
   await assert.rejects(db.query(`UPDATE invex.users SET role = 'sub_admin'`), /users_role_check/);
+});
+
+test('pairs that differ in capitals only are left alone: there is no rule against them then', async () => {
+  assert.deepEqual(await rows("SELECT indexname FROM pg_indexes WHERE schemaname = 'invex' AND indexname LIKE 'idx%lower'"), []);
 });
 
 test('a stock row stays only where the product was stocked, used-up ones included', async () => {

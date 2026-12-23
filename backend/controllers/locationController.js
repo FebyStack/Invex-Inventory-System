@@ -3,8 +3,15 @@ const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
 const { checkText } = require('../src/utils/input');
+const { HttpError } = require('../src/utils/transaction');
 
 const LIMITS = { name: 100, code: 20, address_line: 255, barangay: 100, city: 100, province: 100, postal_code: 10, color: 7 };
+
+/** An opening or closing time that was sent, '07:30'; undefined when none was. */
+const readTime = (raw, label) => {
+  if (raw === undefined || (typeof raw === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw))) return raw;
+  throw new HttpError(400, `The ${label} time must be a time like 09:00.`);
+};
 
 const normalizeLocationType = (type) => {
   if (type === undefined || type === null) return type;
@@ -60,6 +67,7 @@ exports.createLocation = async (req, res, next) => {
     const { name, code, address_line, barangay, city, province, postal_code, type, color } = req.body;
     const normalizedType = normalizeLocationType(type) || 'storeroom';
     checkText(req.body, LIMITS);
+    const hours = { open_time: readTime(req.body.open_time, 'opening'), close_time: readTime(req.body.close_time, 'closing') };
 
     if (!name) {
       return res.status(400).json({ success: false, message: 'name is required.' });
@@ -87,6 +95,7 @@ exports.createLocation = async (req, res, next) => {
       postal_code,
       type: normalizedType,
       color: color || '#6c757d',
+      ...hours,
     });
 
     void logActivity(req.user.id, 'CREATE_LOCATION', 'locations', location.id, {
@@ -111,6 +120,7 @@ exports.updateLocation = async (req, res, next) => {
     const { name, code, address_line, barangay, city, province, postal_code, type, color } = req.body;
     const normalizedType = normalizeLocationType(type);
     checkText(req.body, LIMITS);
+    const hours = { open_time: readTime(req.body.open_time, 'opening'), close_time: readTime(req.body.close_time, 'closing') };
 
     if (normalizedType && !['warehouse', 'store', 'storeroom'].includes(normalizedType)) {
       return res.status(400).json({
@@ -129,6 +139,7 @@ exports.updateLocation = async (req, res, next) => {
       postal_code,
       type: normalizedType,
       color: color === undefined ? undefined : color || '#6c757d',
+      ...hours,
     });
 
     if (!updated) {

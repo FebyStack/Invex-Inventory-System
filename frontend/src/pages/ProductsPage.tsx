@@ -13,7 +13,7 @@ import { fmtDate, fullName } from '@/lib/format';
 
 // Field names follow GET /api/products.
 type Product = {
-  id: number; name: string; strength: string | null; sku: string; unit_price: string; reorder_level: number;
+  id: number; name: string; strength: string | null; sku: string; unit_price: string; low_level: number; fill_level: number;
   category_name?: string | null; total_stock?: string | number; location_stock?: string | number;
   earliest_expiry?: string | null; has_photos: boolean; photo_version: string | null;
 };
@@ -44,7 +44,7 @@ function expiry(date?: string | null) {
 function stockBadge(p: Product) {
   // The list already carries the total: every site for admins, their own site for staff.
   const total = Number(p.total_stock ?? p.location_stock ?? 0);
-  return <StatusBadge tone={stockTone(total, p.reorder_level)}>{total} in stock</StatusBadge>;
+  return <StatusBadge tone={stockTone(total, p)}>{total} in stock</StatusBadge>;
 }
 
 export default function ProductsPage() {

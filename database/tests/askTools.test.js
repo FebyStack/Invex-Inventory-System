@@ -132,8 +132,8 @@ test('validateArgs cuts long strings', () => {
 
 test('pickColumns keeps only listed keys in order', () => {
   const t = getTool('low_stock');
-  const rows = pickColumns(t, [{ extra: 1, reorder_level: 5, current_stock: 2, location_name: 'A', sku: 'S', product_name: 'P', product_id: 9 }]);
-  assert.deepEqual(Object.keys(rows[0]), ['product_name', 'sku', 'location_name', 'current_stock', 'reorder_level']);
+  const rows = pickColumns(t, [{ extra: 1, low_level: 5, current_stock: 2, location_name: 'A', sku: 'S', product_name: 'P', product_id: 9 }]);
+  assert.deepEqual(Object.keys(rows[0]), ['product_name', 'sku', 'location_name', 'current_stock', 'low_level']);
 });
 
 test('links point at React routes', () => {

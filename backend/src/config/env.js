@@ -96,6 +96,15 @@ module.exports = {
     from: process.env.SMTP_FROM || '',
   },
 
+  // Web push (pushService). `node -e "console.log(require('web-push').generateVAPIDKeys())"` makes a pair; empty: push is off.
+  push: {
+    publicKey: process.env.VAPID_PUBLIC_KEY || '',
+    privateKey: process.env.VAPID_PRIVATE_KEY || '',
+    subject: process.env.VAPID_SUBJECT || '',
+  },
+  // The hourly restock messages (restockService). Two servers may both have it on: each hour is sent once.
+  restockSender: process.env.RESTOCK_SENDER !== 'off',
+
   notifications: {
     // 0 disables the scanner entirely. Default: 15 minutes.
     intervalMs: Number.isNaN(parseInt(process.env.NOTIF_SCAN_INTERVAL_MS, 10))

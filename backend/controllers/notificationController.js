@@ -8,7 +8,7 @@ const siteOf = (req) => resolveLocationScope(req).locationId;
 
 exports.list = async (req, res, next) => {
   try {
-    const items = await notificationModel.listActive(siteOf(req));
+    const items = await notificationModel.listActive(req.user, siteOf(req));
     res.json({ success: true, count: items.length, data: items });
   } catch (err) {
     next(err);
@@ -18,9 +18,9 @@ exports.list = async (req, res, next) => {
 exports.markRead = async (req, res, next) => {
   try {
     const id = toId(req.params.id);
-    const read = id && await notificationModel.markRead(siteOf(req), id);
+    const read = id && await notificationModel.markRead(req.user, siteOf(req), id);
     if (!read) return res.status(404).json({ success: false, message: 'Alert not found.' });
-    realtimeService.broadcast({ type: 'notification:read', data: { id } }, read.location_id);
+    realtimeService.sendTo(req.user.id, { type: 'notification:read', data: { id } });
     return res.json({ success: true });
   } catch (err) {
     return next(err);
@@ -29,8 +29,8 @@ exports.markRead = async (req, res, next) => {
 
 exports.markAllRead = async (req, res, next) => {
   try {
-    await notificationModel.markAllRead(siteOf(req));
-    realtimeService.broadcast({ type: 'notification:read-all' }, siteOf(req));
+    await notificationModel.markAllRead(req.user, siteOf(req));
+    realtimeService.sendTo(req.user.id, { type: 'notification:read-all' });
     res.json({ success: true });
   } catch (err) {
     next(err);

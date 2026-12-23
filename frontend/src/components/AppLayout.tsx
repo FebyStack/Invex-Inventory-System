@@ -2,6 +2,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { can, getUser, isShared, needsLocation, type Capability } from '@/lib/session';
 import { apiJson, NO_LOCATION_EVENT, REVIEWS_EVENT } from '@/lib/api';
 import { useOnline } from '@/lib/online';
+import { Restock, useLoadRestock } from '@/lib/restock';
 import { useLoad } from '@/lib/useLoad';
 import { roleLabel } from '@/lib/format';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -22,6 +23,7 @@ const icons = {
   stock: <><path d="M3 9l9-6 9 6v12H3z"/><path d="M7 21v-8h10v8M7 17h10"/></>,
   stockOut: <path d="M12 15V3M7 8l5-5 5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>,
   stockIn: <path d="M12 3v12M7 10l5 5 5-5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>,
+  restock: <><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.2a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L20.5 8H6"/></>,
   reviews: <path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>,
   products: <><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12M3.3 7l8.7 5 8.7-5M7.5 4.27l9 5.15"/></>,
   categories: <><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1"/></>,
@@ -47,7 +49,7 @@ const icons = {
 type NavItem = [label: string, to: string, icon: keyof typeof icons, needs?: Capability];
 /** `needs` mirrors the route guards in App.tsx: nobody sees a link they cannot open. */
 const navGroups = (): { label?: string; items: NavItem[] }[] => [
-  { items: [['Dashboard', '/dashboard', 'dashboard'], ['Stock', '/stock', 'stock'], ['Stock out', '/scan/out', 'stockOut', 'stock.move'], ['Stock in', '/scan/in', 'stockIn', 'stock.move'], ['To review', '/reviews', 'reviews', 'sites.all']] },
+  { items: [['Dashboard', '/dashboard', 'dashboard'], ['Stock', '/stock', 'stock'], ['Restock', '/restock', 'restock'], ['Stock out', '/scan/out', 'stockOut', 'stock.move'], ['Stock in', '/scan/in', 'stockIn', 'stock.move'], ['To review', '/reviews', 'reviews', 'sites.all']] },
   { label: 'Catalog', items: [['Products', '/products', 'products'], ['Categories', '/categories', 'categories'], ['Batches', '/batches', 'batches']] },
   { label: 'Operations', items: [['Records', '/records', 'records'], ['Adjustments', '/adjustments', 'adjustments'], ['Suppliers', '/suppliers', 'suppliers'], ['Sites', '/locations', 'locations', 'sites.all']] },
   { label: 'Insights', items: [['Reports', '/reports', 'reports', 'analytics.view'], ['Forecast', '/forecast', 'forecast', 'analytics.view']] },
@@ -55,7 +57,7 @@ const navGroups = (): { label?: string; items: NavItem[] }[] => [
   { label: 'Admin', items: [[can('users.admins') ? 'Accounts' : 'Staff', '/users', 'users', 'users.staff'], ['Shared iPads', '/devices', 'devices', 'devices.manage'], ['Reason codes', '/reason-codes', 'reasonCodes', 'settings.manage'], ['Logs', '/logs', 'logs', 'logs.view']] },
 ];
 /** All there is on a shared device; the server refuses the rest there. */
-const SHARED_LINKS = ['/stock', '/scan/out', '/scan/in', '/records'];
+const SHARED_LINKS = ['/stock', '/restock', '/scan/out', '/scan/in', '/records'];
 
 export default function AppLayout() {
   const user = getUser();
@@ -74,7 +76,9 @@ export default function AppLayout() {
   const online = useOnline();
   const reviews = useLoad(() => (can('sites.all') && online ? apiJson('/reviews/count').then((r) => r.data.waiting as number) : Promise.resolve(null)), [pathname, online]);
   const recount = reviews.reload;
+  const restock = useLoadRestock(!noLocation);
   useEffect(() => { window.addEventListener(REVIEWS_EVENT, recount); return () => window.removeEventListener(REVIEWS_EVENT, recount); }, [recount]);
+  const badges: Record<string, [n: number | null, what: string]> = { '/reviews': [reviews.data, 'waiting'], '/restock': [restock.toOrder, 'to order'] };
   const menuRef = useRef<HTMLDivElement>(null);
   const groups = navGroups().map((g) => ({ ...g, items: g.items.filter(([, to, , needs]) => (!needs || can(needs)) && (!shared || SHARED_LINKS.includes(to))) })).filter((g) => g.items.length);
   const name = user?.device?.name || user?.full_name || user?.username || 'User';
@@ -136,7 +140,7 @@ export default function AppLayout() {
               {g.items.map(([label, to, icon]) => (
                 <NavLink key={to} to={to} end title={label} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
                   <Icon>{icons[icon]}</Icon><span className="nav-label">{label}</span>
-                  {to === '/reviews' && !!reviews.data && <span className="nav-badge"><span className="sr-only">, </span>{reviews.data}<span className="sr-only"> waiting</span></span>}
+                  {!!badges[to]?.[0] && <span className="nav-badge"><span className="sr-only">, </span>{badges[to][0]}<span className="sr-only"> {badges[to][1]}</span></span>}
                 </NavLink>
               ))}
             </div>
@@ -163,7 +167,7 @@ export default function AppLayout() {
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<PageNotes /><HomeScreenNotice /><Outlet /></>}</main>
+      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<PageNotes /><Restock value={restock}><HomeScreenNotice /><Outlet /></Restock></>}</main>
     </div>
     <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
     {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}

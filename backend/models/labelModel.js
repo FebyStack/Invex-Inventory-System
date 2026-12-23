@@ -1,0 +1,94 @@
+const { randomBytes } = require('node:crypto');
+const { query } = require('../src/config/db');
+
+// Box labels (migration 023): one sticker with its own code per box. printed → in_stock (its stock in) → empty; void at any time.
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const newCode = () => `IVX-${[...randomBytes(16)].map((byte) => LETTERS[byte % 32]).join('')}`;
+
+/** A scanned or sent text as a label's code, or null when it is not one. */
+const readCode = (text) => (typeof text === 'string' && /^\s*(IVX-[A-Z2-7]{16})\s*$/i.exec(text)?.[1].toUpperCase()) || null;
+
+// The lot and the date are those the box was received with; before that, what is printed on it.
+const LABEL = `SELECT b.id, b.code, b.product_id, b.pieces, b.pieces_left, COALESCE(l.batch_no, b.lot) AS lot, COALESCE(l.expiry_date, b.expiry)::text AS expiry,
+         b.status, b.location_id, s.name AS location_name, b.received_at, b.created_at`;
+const FROM = `FROM invex.box_labels b LEFT JOIN invex.product_batches l ON l.id = b.batch_id LEFT JOIN invex.locations s ON s.id = b.location_id`;
+
+/** Makes `count` labels and returns them. `here` { location_id, batch_id }: the boxes are in stock there already. */
+const create = async (client, { product_id, count, pieces, lot, expiry, here, userId }) => {
+  const { rows } = await client.query(
+    `INSERT INTO invex.box_labels (code, product_id, pieces, pieces_left, lot, expiry, created_by)
+     SELECT code, $2, $3, $3, $4, $5, $6 FROM unnest($1::text[]) AS code RETURNING id`,
+    [Array.from({ length: count }, newCode), product_id, pieces, lot, expiry, userId]);
+  if (here) await receive(client, rows.map(({ id }) => ({ id, batch_id: here.batch_id })), here.location_id, new Date());
+  return (await client.query(`${LABEL} ${FROM} WHERE b.id = ANY($1::int[]) ORDER BY b.id`, [rows.map((r) => r.id)])).rows;
+};
+
+/** The newest labels of a product, at most 500. */
+const list = async (productId) => (await query(`${LABEL} ${FROM} WHERE b.product_id = $1 ORDER BY b.id DESC LIMIT 500`, [productId])).rows;
+
+/** The label with this code, of a product that is not deleted. */
+const find = async (code) => (await query(
+  `${LABEL} ${FROM} JOIN invex.active_products p ON p.id = b.product_id WHERE b.code = $1`, [code])).rows[0];
+
+/** What is printed on these labels; a void one is left out. */
+const forPrint = async (ids) => (await query(
+  `${LABEL}, p.name, p.strength ${FROM} JOIN invex.products p ON p.id = b.product_id WHERE b.id = ANY($1::int[]) AND b.status <> 'void' ORDER BY b.id`, [ids])).rows;
+
+/** Locks labels, always in the same order and after the stock rows: [label with batch_id and product_name]. */
+async function lock(client, codes) {
+  // First only the lock: who waited here for somebody else reads what that one has just saved, the site included.
+  await client.query('SELECT 1 FROM invex.box_labels WHERE code = ANY($1::text[]) ORDER BY id FOR UPDATE', [codes]);
+  return (await client.query(
+    `${LABEL}, b.batch_id, invex.fn_product_label(p.name, p.strength) AS product_name
+       ${FROM} JOIN invex.products p ON p.id = b.product_id WHERE b.code = ANY($1::text[]) ORDER BY b.id`, [codes])).rows;
+}
+
+/** A box is in stock now: `boxes` [{ id, batch_id }]. */
+const receive = (client, boxes, locationId, madeAt) => client.query(
+  `UPDATE invex.box_labels b SET status = 'in_stock', location_id = $2, received_at = $3, batch_id = x.batch_id
+     FROM jsonb_to_recordset($1::jsonb) AS x(id int, batch_id int) WHERE b.id = x.id`, [JSON.stringify(boxes), locationId, madeAt]);
+
+/** How many pieces of a lot (null: in no lot) at a site are in boxes with a label. */
+const labelled = async (client, productId, locationId, batchId) => (await client.query(
+  `SELECT COALESCE(sum(pieces_left), 0)::int AS pieces FROM invex.box_labels
+    WHERE product_id = $1 AND location_id = $2 AND batch_id IS NOT DISTINCT FROM $3 AND status = 'in_stock'`, [productId, locationId, batchId])).rows[0].pieces;
+
+/** Takes pieces out of a box. False when it has not that many. */
+const take = async (client, id, quantity) => (await client.query(
+  `UPDATE invex.box_labels SET pieces_left = pieces_left - $2, status = CASE WHEN status = 'in_stock' AND pieces_left = $2 THEN 'empty' ELSE status END
+    WHERE id = $1 AND pieces_left >= $2`, [id, quantity])).rowCount === 1;
+
+const left = async (client, id) => (await client.query('SELECT pieces_left FROM invex.box_labels WHERE id = $1 FOR UPDATE', [id])).rows[0].pieces_left;
+
+/** Pieces of these boxes that wait to be written off: a Map of label id → pieces. */
+const reported = async (client, ids) => new Map((await client.query(
+  `SELECT label_id, sum(quantity)::int AS quantity FROM invex.stock_reviews
+    WHERE label_id = ANY($1::int[]) AND kind = 'write_off' AND status = 'waiting' GROUP BY 1`, [ids])).rows.map((r) => [r.label_id, r.quantity]));
+
+/** Undo of what was taken: `boxes` [{ id, quantity }], the pieces are in the box again. */
+const putBack = (client, boxes) => client.query(
+  `WITH held AS (SELECT id FROM invex.box_labels WHERE id IN (SELECT id FROM jsonb_to_recordset($1::jsonb) AS x(id int)) ORDER BY id FOR UPDATE)
+   UPDATE invex.box_labels b SET pieces_left = b.pieces_left + x.quantity, status = CASE WHEN b.status = 'empty' AND x.quantity > 0 THEN 'in_stock' ELSE b.status END
+     FROM (SELECT id, sum(quantity)::int AS quantity FROM jsonb_to_recordset($1::jsonb) AS x(id int, quantity int) GROUP BY 1) x JOIN held USING (id)
+    WHERE b.id = x.id`, [JSON.stringify(boxes)]);
+
+/** Undo of a stock in: these boxes can come in again. False when something was taken from one, or waits to be written off. */
+async function sendBack(client, ids) {
+  const { rows } = await client.query('SELECT pieces, pieces_left FROM invex.box_labels WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE', [ids]);
+  if (rows.some((box) => box.pieces_left < box.pieces) || (await reported(client, ids)).size) return false;
+  await client.query(
+    `UPDATE invex.box_labels SET status = CASE status WHEN 'void' THEN 'void' ELSE 'printed' END, location_id = NULL, received_at = NULL, batch_id = NULL
+      WHERE id = ANY($1::int[])`, [ids]);
+  return true;
+}
+
+/** The voided label; null when it was void already, undefined when there is none. */
+async function cancel(client, id) {
+  const { rows: [label] } = await client.query('SELECT status FROM invex.box_labels WHERE id = $1 FOR UPDATE', [id]);
+  if (!label) return undefined;
+  if (label.status === 'void') return null;
+  await client.query(`UPDATE invex.box_labels SET status = 'void' WHERE id = $1`, [id]);
+  return (await client.query(`${LABEL} ${FROM} WHERE b.id = $1`, [id])).rows[0];
+}
+
+module.exports = { readCode, create, list, find, forPrint, lock, receive, labelled, take, left, reported, putBack, sendBack, cancel };

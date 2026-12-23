@@ -3,7 +3,7 @@
 // Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { signIn, addUser, setStock } = require('./setup');
+const { signIn, addUser, setLevels, setStock } = require('./setup');
 const { start } = require('./api');
 const { photos } = require('./photos');
 const bcrypt = require('bcrypt');
@@ -82,7 +82,7 @@ test('bad ids and quantities are refused on every write, and nothing is saved', 
   await each('/products', (b, v) => { b.category_id = v; }, BAD_IDS);
   await each('/products', (b, v) => { b.supplier_id = v; }, BAD_IDS);
   await each('/products', (b, v) => { b.initial_quantity = v; }, BAD_QUANTITIES);
-  await each('/products', (b, v) => { b.reorder_level = v; }, BAD_QUANTITIES);
+  await each('/products', (b, v) => { b.levels = [{ location_id: t.ids.storeA, low_level: v, fill_level: 2147483647 }]; }, BAD_QUANTITIES);
   for (const url of ['/products', '/categories', '/suppliers', '/batches']) await refused(admin, 'PUT', `${url}/abc`, { name: 'x', quantity: 1 });
   for (const url of ['/products', '/categories', '/suppliers', '/batches']) await refused(admin, 'DELETE', `${url}/abc`);
   await refused(boss, 'DELETE', '/reason-codes/abc');
@@ -93,7 +93,7 @@ test('over-long text and negative numbers are a 400 with a plain message', async
   const long = 'x'.repeat(300);
   const start = await count();
   const product = bodies()['/products'];
-  for (const change of [{ name: long }, { unit_price: -1 }, { unit_price: 1e12 }, { reorder_level: -1 }, { name: ['a'] }]) {
+  for (const change of [{ name: long }, { unit_price: -1 }, { unit_price: 1e12 }, { levels: [{ location_id: t.ids.storeA, low_level: -1, fill_level: 1 }] }, { name: ['a'] }]) {
     await refused(admin, 'POST', '/products', { ...product, ...change });
     await refused(admin, 'PUT', `/products/${t.ids.widget}`, change);
   }
@@ -148,9 +148,9 @@ test('a batch of another site or another product is refused', async () => {
 });
 
 test('the dashboard counts low and out per product and site, like the low-stock list', async () => {
-  await t.db.query('UPDATE invex.products SET reorder_level = 5 WHERE id = $1', [t.ids.widget]);
   await setStock(t.db, t.ids.widget, t.ids.storeA, 100);
   await setStock(t.db, t.ids.widget, t.ids.storeB, 2);
+  await setLevels(t.db, t.ids.widget, 5);
   await setStock(t.db, t.ids.gadget, t.ids.storeB, 0);
   const list = (await t.call(admin, 'GET', '/reports/low-stock')).body.data;
   const { lowStock, outOfStock } = (await t.call(admin, 'GET', '/reports/dashboard')).body.data.summary;
@@ -213,11 +213,4 @@ test('usernames and emails ignore capitals, at sign-in and when taken', async ()
     assert.equal((await t.call(boss, 'PUT', `/users/${r.body.user.id}`, { username: name, full_name: 'Cara C' })).status, 200);
   }
   assert.equal((await login({ username: 'CARA' })).status, 401);
-});
-
-test('019 still runs on a database that has such pairs, and leaves them alone', async () => {
-  const file = require('node:path').join(__dirname, '../migrations/019_roles_sites_signin.sql');
-  await t.db.query(require('node:fs').readFileSync(file, 'utf8'));
-  const { rows } = await t.db.query("SELECT indexname FROM pg_indexes WHERE schemaname = 'invex' AND indexname LIKE 'idx%lower'");
-  assert.deepEqual(rows, []);
 });

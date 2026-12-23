@@ -1,7 +1,7 @@
 // backend/services/askService.js against the throwaway test database, with Groq stubbed at fetch. Run: pnpm test
 const { test, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { DB, ASK_DB, rebuild, seed, connect } = require('./setup');
+const { DB, ASK_DB, rebuild, seed, connect, setLevels } = require('./setup');
 const { arrange } = require('./askFixture');
 
 // Point the backend's pool at invex_test. Values already in process.env win over backend/.env (Supabase).
@@ -67,9 +67,9 @@ const admin = () => ({ id: ids.admin, role: 'admin', location_id: null });
 const boss = () => ({ id: ids.user, role: 'super_admin', location_id: null });
 const run = (user, question, history = []) => ask({ user, question, history });
 
-// Store A's only low-stock row is GADGET, 5 on hand against a reorder level of 8.
-const GADGET_EN = '1 product is below reorder level at Store A. Lowest: GADGET, with 5 left. Order na bay.';
-const GADGET_CEB = 'Usa ka produkto ubos na sa reorder level sa Store A. Pinakaubos ang GADGET, 5 nalang. Order na bay.';
+// Store A's only low-stock row is GADGET, 5 on hand against a low level of 8.
+const GADGET_EN = '1 product is below low level at Store A. Lowest: GADGET, with 5 left. Order na bay.';
+const GADGET_CEB = 'Usa ka produkto ubos na sa low level sa Store A. Pinakaubos ang GADGET, 5 nalang. Order na bay.';
 const STAFF_REFUSAL = `${line('cant_answer', 'en')} ${line('read_only', 'en')}`;
 const userMessages = (body) => body.messages.filter((m) => m.role === 'user');
 const setStock = (product, location, quantity) => db.query(
@@ -97,7 +97,7 @@ test('answers a question with a table and a server-written sentence', async () =
   assert.equal(r.source.private, false);
   assert.deepEqual(r.source.params, {});
   assert.ok(r.rows.some((row) => row.product_name === 'GADGET'));
-  assert.deepEqual(r.columns.map((c) => c.key), ['product_name', 'sku', 'location_name', 'current_stock', 'reorder_level']);
+  assert.deepEqual(r.columns.map((c) => c.key), ['product_name', 'sku', 'location_name', 'current_stock', 'low_level']);
   assert.equal(r.truncated, false);
   assert.equal(bodies.length, 2);
   assert.equal(bodies[0].temperature, 0);
@@ -300,6 +300,22 @@ test('no rows for a product uses its database name', async () => {
   assert.equal(r.answer, 'No stock movement for WIDGET PRO today.');
 });
 
+test('the low-stock answer counts every product, also those after the 50 that are shown', async () => {
+  try {
+    await db.query(`WITH p AS (INSERT INTO invex.products (name, sku, category_id, unit_price) SELECT 'Bulk low ' || n, 'BULKLOW-' || n, (SELECT min(id) FROM invex.categories), 1 FROM generate_series(1, 60) n RETURNING id)
+                    INSERT INTO invex.product_stock (product_id, location_id, quantity, low_level, fill_level) SELECT id, $1, 0, 5, 10 FROM p`, [ids.storeA]);
+    groq(...agreed('low_stock', {}));
+    const r = await run(boss(), 'which goods are nearly gone?');
+    const { rows: [{ n }] } = await db.query('SELECT count(*)::int AS n FROM invex.fn_get_low_stock()');
+    assert.ok(n >= 60);
+    assert.equal(r.rows.length, MAX_ROWS);
+    assert.match(r.answer, new RegExp(`^${n} products are below low level`));
+  } finally {
+    await db.query(`DELETE FROM invex.product_stock USING invex.products p WHERE p.id = product_id AND p.sku LIKE 'BULKLOW-%'`);
+    await db.query(`DELETE FROM invex.products WHERE sku LIKE 'BULKLOW-%'`);
+  }
+});
+
 test('more than 50 rows are cut and flagged', async () => {
   try {
     for (let n = 0; n < 60; n++) {
@@ -400,7 +416,7 @@ test('a Bisaya question gets the Bisaya sentence, and it is saved', async () => 
 
 test('a single-location stock question names the location', async () => {
   const r = await run(staff(), 'how many widgets?');
-  assert.equal(r.answer, 'There are 10 WIDGET at Store A. Still fine, the reorder level is 0.');
+  assert.equal(r.answer, 'There are 10 WIDGET at Store A. Still fine, the low level is 0.');
 });
 
 test('an admin sees activity at every site, and rows that belong to none', async () => {
@@ -532,7 +548,7 @@ test('a remembered question is re-checked after a role change', async () => {
 
 test('a remembered question is re-checked after a location change', async () => {
   try {
-    await db.query('UPDATE invex.products SET reorder_level = 10 WHERE id = $1', [ids.widgetPro]);
+    await setLevels(db, ids.widgetPro, 10);
     groq(tool('low_stock', {}));
     const first = await run(staff(), 'low stock');
     assert.ok(first.rows.length > 0 && first.rows.every((row) => row.location_name === 'Store A'));
@@ -541,11 +557,11 @@ test('a remembered question is re-checked after a location change', async () => 
     const second = await run({ ...staff(), location_id: ids.storeB }, 'low stock');
     assert.equal(second.remembered, true);
     assert.equal(bodies.length, 0);
-    assert.equal(second.answer, '1 product is below reorder level at Store B. Lowest: WIDGET PRO, with 7 left. Order na bay.');
+    assert.equal(second.answer, '1 product is below low level at Store B. Lowest: WIDGET PRO, with 7 left. Order na bay.');
     assert.ok(second.rows.length > 0 && second.rows.every((row) => row.location_name === 'Store B'));
     assert.ok(second.rows.some((row) => row.product_name === 'WIDGET PRO'));
   } finally {
-    await db.query('UPDATE invex.products SET reorder_level = 0 WHERE id = $1', [ids.widgetPro]);
+    await setLevels(db, ids.widgetPro, 0);
     await db.query('UPDATE invex.users SET location_id = $1 WHERE id = $2', [ids.storeA, ids.staffa]);
   }
 });
@@ -676,7 +692,7 @@ test('a choice from a clarify reply runs with no Groq call and is remembered', a
   assert.equal(bodies.length, 0);
   assert.equal(r.outcome, 'answered');
   assert.equal(r.via, 'choice');
-  assert.equal(r.answer, 'There are 5 GADGET left at Store A, below the reorder level of 8. Order na bay.');
+  assert.equal(r.answer, 'There are 5 GADGET left at Store A, below the low level of 8. Order na bay.');
   assert.deepEqual(await savedPick(ids.staffa), [{ tool: 'stock_of_product', params: { product: 'gadget' } }]);
 });
 
@@ -812,7 +828,7 @@ test('a misspelt product is found by rule, inside the scope', async () => {
   const r = await run(staff(), 'how many gadgt?');
   assert.equal(bodies.length, 0);
   assert.equal(r.outcome, 'answered');
-  assert.equal(r.answer, 'There are 5 GADGET left at Store A, below the reorder level of 8. Order na bay.');
+  assert.equal(r.answer, 'There are 5 GADGET left at Store A, below the low level of 8. Order na bay.');
   refused(await run(staff(), 'how many widgte pro?'), 'product_not_found');
 });
 

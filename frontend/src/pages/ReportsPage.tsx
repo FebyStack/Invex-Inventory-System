@@ -11,7 +11,7 @@ import Pager from '@/components/Pager';
 import StatusBadge from '../components/StatusBadge';
 import ExportButton from '@/components/ExportButton';
 
-type LowStock = { product_id: number; sku: string; product_name: string; location_name: string | null; current_stock: number; reorder_level: number };
+type LowStock = { product_id: number; sku: string; product_name: string; location_name: string | null; current_stock: number; low_level: number; fill_level: number };
 type Expiring = { batch_no: string | null; sku: string; product_name: string; location_name: string; quantity: number; expiry_date: string; days_until_expiry: number };
 type Summary = { location_id: number; location_name: string; total_unique_products: string; total_items: string; total_value: string };
 type Movement = { movement_id: number; movement_date: string; sku: string; product_name: string; quantity_change: number; location_name: string; performed_by: string | null; source_type: string | null; notes: string | null };
@@ -114,24 +114,25 @@ export default function ReportsPage() {
           {exportButtons('stock-report')}
           <div className="table-container">
           <table className="stack-table">
-            <thead><tr><th>Product</th><th style={right}>Current Stock</th><th style={right}>Reorder Level</th><th>Status</th></tr></thead>
+            <thead><tr><th>Product</th><th style={right}>Can be used</th><th style={right}>Low</th><th style={right}>Fill up to</th><th>Status</th></tr></thead>
             <tbody>
               {!lowStock.error && lowStock.data?.map((i) => {
                 const out = Number(i.current_stock) === 0;
                 return (
-                  <tr key={`${i.product_id}-${i.sku}`}>
+                  <tr key={`${i.product_id}-${i.location_name}`}>
                     <td><div>
                       <div style={nameStyle}>{i.product_name}</div>
                       <div style={skuStyle}>{i.sku}</div>
                       {i.location_name && <div style={{ fontSize: 12, color: 'var(--fg-3)', marginTop: 2 }}>{i.location_name}</div>}
                     </div></td>
-                    <td data-label="Current stock" style={{ ...num, color: out ? 'var(--danger)' : 'var(--warning)' }}>{Number(i.current_stock) || 0}</td>
-                    <td data-label="Reorder level" style={{ ...num, color: 'var(--fg-3)' }}>{Number(i.reorder_level) || 0}</td>
+                    <td data-label="Can be used" style={{ ...num, color: out ? 'var(--danger)' : 'var(--warning)' }}>{Number(i.current_stock) || 0}</td>
+                    <td data-label="Low" style={{ ...num, color: 'var(--fg-3)' }}>{i.low_level}</td>
+                    <td data-label="Fill up to" style={{ ...num, color: 'var(--fg-3)' }}>{i.fill_level}</td>
                     <td data-label="Status"><StatusBadge tone={out ? 'danger' : 'warn'}>{out ? 'Out' : 'Low'}</StatusBadge></td>
                   </tr>
                 );
               })}
-              {lowStock.loading && !lowStock.data && <TableSkeletonRows rows={6} cols={[{w:'65%',lines:2},{w:50,right:true},{w:50,right:true},{w:90,pill:90}]} />}
+              {lowStock.loading && !lowStock.data && <TableSkeletonRows rows={6} cols={[{w:'65%',lines:2},{w:50,right:true},{w:50,right:true},{w:50,right:true},{w:90,pill:90}]} />}
             </tbody>
           </table>
           </div>

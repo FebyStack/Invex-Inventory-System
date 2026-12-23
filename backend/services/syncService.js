@@ -11,6 +11,7 @@ const { seesSite } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
 const { logActivity } = require('../src/utils/logger');
 const stockModel = require('../src/models/stockModel');
+const labelModel = require('../models/labelModel');
 const reviewModel = require('../models/reviewModel');
 const notificationService = require('./notificationService');
 const { confirm } = require('./pinService');
@@ -63,15 +64,17 @@ async function check(client, who, raw) {
 
 /** Takes the pieces of a write-off review out of the stock, as a stock adjustment by `userId`. 409 when they are gone. */
 async function writeOff(client, review, userId, note) {
-  const { product_id, location_id, batch_id, quantity } = review;
+  const { product_id, location_id, batch_id, label_id, quantity } = review;
   const [{ quantity: stock }] = await stockModel.lockStock(client, [product_id], [location_id]);
   const { rows: [lots] } = await client.query(
     `SELECT COALESCE(sum(quantity), 0)::int AS all, COALESCE(sum(quantity) FILTER (WHERE id = $3), 0)::int AS named
        FROM invex.product_batches WHERE product_id = $1 AND location_id = $2 AND NOT is_deleted`, [product_id, location_id, batch_id]);
-  const left = Math.max(0, batch_id ? Math.min(stock, lots.named) : stock - lots.all);
+  const boxed = label_id ? await labelModel.left(client, label_id) : Infinity;
+  const left = Math.max(0, Math.min(boxed, batch_id ? Math.min(stock, lots.named) : stock - lots.all));
   if (left < quantity) {
     throw new HttpError(409, `Only ${left} of these pieces are left. Count them, then refuse this one.`, { code: 'NOT_ENOUGH', left });
   }
+  if (label_id) await labelModel.take(client, label_id, quantity);
   const { rows: [reason] } = await client.query(
     'SELECT id FROM invex.reason_codes WHERE code = $1 ORDER BY is_deleted, id LIMIT 1', [review.reason.toUpperCase()]);
   const { p_adjustment_id } = await call(client, 'sp_adjust_stock',
@@ -167,6 +170,7 @@ async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed 
       product_id, name: names.get(product_id) ?? null,
       quantity: Number.isSafeInteger(item?.quantity) ? item.quantity : null,
       lot: typeof item?.lot === 'string' ? clean(item.lot.slice(0, 50)) : null,
+      ...(typeof item?.label_code === 'string' && { label_code: clean(item.label_code.slice(0, 50)) }),
       ...wrong.get(i),
     };
   });

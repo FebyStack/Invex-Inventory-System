@@ -56,7 +56,7 @@ start a second server on it (`PORT=3100 DB_NAME=invex_smoke NOTIF_SCAN_INTERVAL_
 Since 2026-11-27 `backend/.env` points at Supabase, so `DB_NAME` alone is NOT enough: start the test server with
 `PORT=3100 DB_HOST=/tmp DB_PORT=5432 DB_NAME=invex_smoke DB_USER=postgres DB_SSL=false DB_SSL_CA= SUPABASE_URL= SUPABASE_SECRET_KEY= NOTIF_SCAN_INTERVAL_MS=0 JWT_SECRET=<random 64 hex> node server.js`
 (`/tmp` is the local Postgres socket, no password needed; the empty `SUPABASE_*` keep the test scripts on JWT sign-in). Three checks to run on it: `scripts/smoke-test.sh` (39),
-`node scripts/run-postman.js` (109, `INVEX_USER` is the super admin here and an admin for the smoke test; `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
+`node scripts/run-postman.js` (144, `INVEX_USER` is the super admin here and an admin for the smoke test; `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
 `INVEX_STAFF_PASS`/`INVEX_STAFF_PASS_NEW`/`INVEX_ADMIN_PASS`, any policy-valid throwaway values; see `.env.example`), and
 `node scripts/stock-behaviour-check.js` (64 steps; run before and after a change to stock code and diff the output).
 
@@ -524,5 +524,14 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   `JWT_SECRET`), so a PIN cannot be checked on the device. What a shared device may call is a closed list
   (`authMiddleware.js`). Set-stock, adjust-stock and import-stock are gone; corrections are for admins. 022 is **not
   applied on Supabase**.
+- Clinic 6 of 11 (branch `clinic-6-restock-labels`, migration `023_restock_push_labels.sql`): each site has a low and a fill
+  level per product (`product_stock.low_level`, `fill_level`; `products.reorder_level` is gone). `invex.fn_restock` is the one
+  place that says what is low. The Restock page and its PDF list what to order; an admin marks it Ordered, and it stays quiet
+  until the expected date. Every full hour of a site's opening hours (`backend/services/restockService.js`) its people hear
+  how many items are to order, in the bell and by push (`pushService.js`, `VAPID_*` in `backend/.env`; without them push is
+  off). `RESTOCK_SENDER=off` on every server but the clinic's own: `.env.example` has it on that line. Box labels
+  (`invex.box_labels`, `labelPdf.js`: QR stickers, 24 on an A4): a scanned box comes in whole, once, and stock out counts
+  down what is left in it. Notifications are read per person. 023 is **not applied on Supabase**, goes live together with
+  the code (it drops `reorder_level`), and 019 may not run after it.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

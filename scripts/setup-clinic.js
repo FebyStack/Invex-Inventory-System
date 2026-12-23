@@ -30,8 +30,14 @@ function readSetup(file) {
     return text;
   };
   if (!Array.isArray(setup.sites) || !setup.sites.length) throw new Error('List at least one site.');
+  // The opening hours may be left out: then they stay as they are, 09:00 to 18:00 for a new site.
+  const time = (value, label) => {
+    if (value !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw new Error(`${label} in ${path.basename(file)} must be a time like "09:00".`);
+    return value ?? null;
+  };
   const sites = setup.sites.map((site, i) => ({
     name: field(site.name, `The name of site ${i + 1}`, 100), code: field(site.code, `The code of site ${i + 1}`, 20).toUpperCase(),
+    open_time: time(site.open_time, `The open_time of site ${i + 1}`), close_time: time(site.close_time, `The close_time of site ${i + 1}`),
   }));
   if (new Set(sites.map((site) => site.code)).size < sites.length) throw new Error('Two sites have the same code.');
   const owner = {
@@ -75,8 +81,8 @@ async function main() {
   console.log(`Sites: ${sites.map((site) => `${site.name} (${site.code})`).join(', ')}\nSuper admin: ${owner.username}`);
   if (!args.includes('--yes')) return console.log('Nothing was changed. Is that the right database? Run it again with --yes.');
 
-  if (!(await query("SELECT to_regclass('invex.sessions') AS found")).rows[0].found) {
-    throw new Error('This database is missing migrations. Apply database/migrations up to 019 first.');
+  if (!(await query("SELECT to_regclass('invex.restock_sends') AS found")).rows[0].found) {
+    throw new Error('This database is missing migrations. Apply database/migrations up to 023 first.');
   }
   const { rows: [existing] } = await query(
     "SELECT id, username FROM invex.users WHERE role = 'super_admin' AND is_deleted = FALSE ORDER BY username = $1 DESC, id LIMIT 1",
@@ -85,10 +91,11 @@ async function main() {
   const password = existing ? null : await newPassword(owner.username);
 
   await withTransaction(async (client) => {
-    for (const { name, code } of sites) {
+    for (const { name, code, open_time, close_time } of sites) {
       await client.query(
-        `INSERT INTO invex.locations (name, code, type) VALUES ($1, $2, 'storeroom')
-         ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name`, [name, code]);
+        `INSERT INTO invex.locations (name, code, type, open_time, close_time) VALUES ($1, $2, 'storeroom', COALESCE($3::time, '09:00'), COALESCE($4::time, '18:00'))
+         ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, open_time = COALESCE($3, locations.open_time), close_time = COALESCE($4, locations.close_time)`,
+        [name, code, open_time, close_time]);
     }
     if (existing?.username === owner.username) {
       await client.query('UPDATE invex.users SET full_name = $2 WHERE id = $1', [existing.id, owner.full_name]);

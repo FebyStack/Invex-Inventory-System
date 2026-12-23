@@ -37,7 +37,7 @@ test('every function returns exactly its listed keys', async () => {
   const cases = [
     [model.findLocations('store a'), ['code', 'id', 'name']],
     [model.findProducts('widget', null), ['id', 'name', 'sku']],
-    [model.stockOfProduct(ids.widget, null), ['location_name', 'on_hand', 'product_name', 'reorder_level', 'sku']],
+    [model.stockOfProduct(ids.widget, null), ['expired', 'location_name', 'low_level', 'on_hand', 'product_name', 'sku']],
     [model.expiringBatches({ days: 30, locationId: null }),
       ['batch_no', 'days_until_expiry', 'expiry_date', 'location_name', 'product_name', 'quantity', 'sku']],
     [model.productMovements({ productId: ids.widget, days: 30, locationId: null }),
@@ -101,6 +101,14 @@ test('stockOfProduct is scoped', async () => {
   assert.equal(one.length, 1);
   assert.equal(one[0].on_hand, 10);
   assert.equal((await model.stockOfProduct(ids.widget, null)).length, 2);
+});
+
+test('stockOfProduct counts the expired pieces of that site, today not included', async () => {
+  await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
+                  VALUES ($1, $2, 'LOT-GONE', 2, (now() AT TIME ZONE 'Asia/Manila')::date - 1), ($1, $2, 'LOT-TODAY', 3, (now() AT TIME ZONE 'Asia/Manila')::date)`, [ids.widget, ids.storeA]);
+  const rows = await model.stockOfProduct(ids.widget, null);
+  await db.query(`DELETE FROM invex.product_batches WHERE batch_no IN ('LOT-GONE', 'LOT-TODAY')`);
+  assert.deepEqual(rows.map((r) => r.expired).sort(), [0, 2]);
 });
 
 test('expiringBatches: expiring is upcoming only (any quantity), expired is past expiry with stock, newest first', async () => {

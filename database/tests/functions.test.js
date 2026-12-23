@@ -2,7 +2,7 @@
 // Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { rebuild, seed, connect } = require('./setup');
+const { rebuild, seed, connect, setLevels } = require('./setup');
 
 let db;
 let ids;
@@ -33,15 +33,15 @@ it('fn_get_available_stock returns what is on hand, 0 where there is no stock ro
   assert.equal(await one('SELECT invex.fn_get_available_stock($1, $2)', [-1, -1]), 0);
 });
 
-it('fn_get_low_stock lists stocked products at or below reorder level, worst first, by location', async () => {
-  await db.query('UPDATE invex.products SET reorder_level = 8 WHERE id = ANY($1)', [[ids.widget, ids.gadget]]);
+it('fn_get_low_stock lists stocked products at or below their low level, worst first, by location', async () => {
+  await setLevels(db, [ids.widget, ids.gadget], 8);
 
-  // Widget 10 > 8 is fine; gadget 5 <= 8 is low; empty has no reorder level.
-  const all = await rows('SELECT product_id, current_stock, reorder_level FROM invex.fn_get_low_stock(NULL)');
-  assert.deepEqual(all, [{ product_id: ids.gadget, current_stock: 5, reorder_level: 8 }]);
+  // Widget 10 > 8 is fine; gadget 5 <= 8 is low; empty has no levels.
+  const all = await rows('SELECT product_id, current_stock, low_level, fill_level FROM invex.fn_get_low_stock(NULL)');
+  assert.deepEqual(all, [{ product_id: ids.gadget, current_stock: 5, low_level: 8, fill_level: 16 }]);
   assert.deepEqual(await rows('SELECT product_id FROM invex.fn_get_low_stock($1)', [ids.storeB]), []);
 
-  await db.query('UPDATE invex.products SET reorder_level = 12 WHERE id = $1', [ids.widget]);
+  await setLevels(db, ids.widget, 12);
   // Gadget is 3 short, widget 2 short: gadget first.
   const order = (await rows('SELECT product_id FROM invex.fn_get_low_stock($1)', [ids.storeA])).map((r) => r.product_id);
   assert.deepEqual(order, [ids.gadget, ids.widget]);

@@ -23,7 +23,8 @@ const TEMPLATE_FIELDS = [
   'strength',
   'initial_quantity',
   'unit_of_measure',
-  'reorder_level',
+  'low_level',
+  'fill_level',
   'unit_price',
   'expiry_date',
 ];
@@ -56,13 +57,16 @@ function normalizeRow(raw) {
     : 'pcs';
   const iq = toIntStrict(get('initial_quantity'));
   const initial_quantity = iq === null ? 0 : iq;
-  const rl = toIntStrict(get('reorder_level'));
-  const reorder_level = rl === null ? 0 : rl;
+  // For every site. Left empty, a product that is already there keeps its levels; only the low one: fill up to twice that.
+  const low = toIntStrict(get('low_level') ?? get('reorder_level')); // the second name is that of older files
+  const fill = toIntStrict(get('fill_level'));
+  const low_level = low ?? (fill === null ? null : 0);
+  const fill_level = fill ?? (low === null ? null : Math.min(low * 2, MAX_INT));
   const up = toDecimalStrict(get('unit_price'));
   const unit_price = up === null ? NaN : up;
   const expRaw = get('expiry_date');
   const expiry_date = expRaw ? String(expRaw).trim() : null;
-  return { name, strength, initial_quantity, unit_of_measure, reorder_level, unit_price, expiry_date };
+  return { name, strength, initial_quantity, unit_of_measure, low_level, fill_level, unit_price, expiry_date };
 }
 
 function validateRow(row) {
@@ -72,12 +76,14 @@ function validateRow(row) {
   if (row.strength?.length > 60) errors.push('strength can have at most 60 characters');
   if (!isValidUnit(row.unit_of_measure)) errors.push(UNIT_MESSAGE);
   if (row.unit_price > MAX_PRICE) errors.push(`unit_price can be at most ${MAX_PRICE}`);
-  if (row.reorder_level > MAX_INT || row.initial_quantity > MAX_INT) errors.push('a quantity is too large');
+  if (row.low_level > MAX_INT || row.fill_level > MAX_INT || row.initial_quantity > MAX_INT) errors.push('a quantity is too large');
   if (Number.isNaN(row.unit_price) || row.unit_price < 0) {
     errors.push('unit_price must be a non-negative number');
   }
-  if (Number.isNaN(row.reorder_level) || row.reorder_level < 0) {
-    errors.push('reorder_level must be a non-negative integer');
+  if (Number.isNaN(row.low_level) || row.low_level < 0) {
+    errors.push('low_level must be a non-negative integer');
+  } else if (Number.isNaN(row.fill_level) || row.fill_level < row.low_level) {
+    errors.push('fill_level must be an integer of at least low_level');
   }
   if (Number.isNaN(row.initial_quantity) || row.initial_quantity < 0) {
     errors.push('initial_quantity must be a non-negative integer');
@@ -225,7 +231,6 @@ const commitImportedProducts = async (req, res, next) => {
           await productModel.applyImportUpdate(client, productId, {
             unit_price: r.unit_price,
             unit_of_measure: r.unit_of_measure,
-            reorder_level: r.reorder_level,
             track_expiry: trackExpiry,
           });
         } else {
@@ -240,7 +245,6 @@ const commitImportedProducts = async (req, res, next) => {
             category_id: r.category_id,
             supplier_id: r.supplier_id,
             unit_price: r.unit_price,
-            reorder_level: r.reorder_level,
             unit_of_measure: r.unit_of_measure,
             track_expiry: trackExpiry || r.initial_quantity === 0,
           });
@@ -259,6 +263,10 @@ const commitImportedProducts = async (req, res, next) => {
         // Also at 0: the product then shows at this site, as out of stock.
         await stockModel.incrementStock(client, productId, r.location_id, r.initial_quantity);
         await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity);
+        if (r.low_level !== null) {
+          const { low_level, fill_level } = r;
+          await stockModel.setLevels(client, productId, locationIds.map((location_id) => ({ location_id, low_level, fill_level })));
+        }
 
         imported.push({ id: productId, sku: productSku, name: r.name });
       }

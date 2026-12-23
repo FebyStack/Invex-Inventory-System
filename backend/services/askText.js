@@ -72,7 +72,7 @@ const span = (lang, w, style = 'past') => {
 // One nothing-found sentence per tool, built from the validated params. loc is set only when exactly one location was queried.
 const NO_ROWS = {
   stock_of_product: [({ product }, at) => `${product.name} has no stock${at}.`, ({ product }, at) => `Wala nay stock ang ${product.name}${at}.`],
-  low_stock: [(_, at) => `Nothing is below reorder level${at}.`, (_, at) => `Walay produkto nga ubos sa reorder level${at}.`],
+  low_stock: [(_, at) => `Nothing is below low level${at}.`, (_, at) => `Walay produkto nga ubos sa low level${at}.`],
   expiring_batches: [({ args, w }, at) => (args.status === 'expired' ? `No expired batch still holds stock${at}.` : `No batch expires ${w('next')}${at}.`),
     ({ args, w }, at) => (args.status === 'expired' ? `Walay na-expire nga batch nga naa pay stock${at}.` : `Walay batch nga ma-expire ${w()}${at}.`)],
   product_movements: [({ w, product }, at) => `No stock movement for ${product.name} ${w()}${at}.`,

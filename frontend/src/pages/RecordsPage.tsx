@@ -19,7 +19,7 @@ type Status = 'saved' | 'waiting' | 'approved' | 'refused' | 'undone';
 type RecordRow = {
   kind: Kind; id: string; at: string; made_at: string | null; location_name: string | null; to_location_name: string | null;
   by: string | null; device: string | null; reference_no: string | null; reason: string | null; note: string | null;
-  items: { product_id: number; product_name: string; quantity: number; short: number; lot: string | null; expiry: string | null }[];
+  items: { product_id: number; product_name: string; quantity: number; short: number; lot: string | null; expiry: string | null; label_code: string | null }[];
   status: Status; undone_by: string | null; undone_at: string | null; undo_reason: string | null; can_undo: boolean;
 };
 type Option = { id: number; name: string };
@@ -108,6 +108,7 @@ const Items = ({ record }: { record: RecordRow }) => (
     {record.items.map((i, n) => (
       <li key={n}>
         <b>{record.kind === 'correction' && i.quantity > 0 && '+'}{i.quantity}</b> × {i.product_name}{i.lot && `, lot ${i.lot}`}{i.expiry && ` (${fmtDay(i.expiry)})`}
+        {i.label_code && <span className="sub"> · label {i.label_code}</span>}
         {i.short > 0 && <span className="warn"> · {i.short} more taken than Invex had</span>}
       </li>
     ))}

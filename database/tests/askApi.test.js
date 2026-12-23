@@ -182,7 +182,7 @@ test('answers over HTTP with the outcome, language and memory flag', async () =>
   assert.equal(r.body.success, true);
   assert.deepEqual(Object.keys(r.body.data).sort(),
     ['aiWritten', 'answer', 'columns', 'lang', 'outcome', 'remembered', 'rows', 'source', 'truncated', 'via']);
-  assert.equal(r.body.data.answer, '1 product is below reorder level at Store A. Lowest: GADGET, with 5 left. Order na bay.');
+  assert.equal(r.body.data.answer, '1 product is below low level at Store A. Lowest: GADGET, with 5 left. Order na bay.');
   assert.equal(r.body.data.via, 'rule');
   assert.equal(bodies.length, 0);
   assert.equal(r.body.data.outcome, 'answered');

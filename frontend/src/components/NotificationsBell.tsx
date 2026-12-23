@@ -16,11 +16,12 @@ const TYPE_LABEL: Record<string, string> = {
   OUT_OF_STOCK: 'Out of stock',
   EXPIRING_BATCH: 'Expiring batch',
   EXPIRED_BATCH: 'Expired batch',
+  RESTOCK: 'Restock',
 };
 
 // Alerts from before the app's own routes still link to /reports.html#low-stock; the extension is dropped.
 // Staff can't open Reports or Sites, so they go to the matching stock list instead.
-const toRoute = (n: Notification) => can('analytics.view') ? n.link!.replace(/\.html(?=$|[?#])/, '') : n.type.endsWith('_BATCH') ? '/batches' : '/products';
+const toRoute = (n: Notification) => can('analytics.view') ? n.link!.replace(/\.html(?=$|[?#])/, '') : n.type === 'RESTOCK' ? '/restock' : n.type.endsWith('_BATCH') ? '/batches' : '/products';
 
 /** Header bell with low-stock and expiring-batch alerts, updated live over the /ws socket. */
 export default function NotificationsBell() {

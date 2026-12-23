@@ -1,5 +1,7 @@
 // Undo: who may, and putting back exactly what a record did to the stock.
 const recordModel = require('../models/recordModel');
+const labelModel = require('../models/labelModel');
+const restockModel = require('../models/restockModel');
 const activityLogModel = require('../models/activityLogModel');
 const stockModel = require('../src/models/stockModel');
 const notificationService = require('./notificationService');
@@ -108,8 +110,12 @@ async function undo(user, kind, id, reason) {
     check(user, await recordModel.get(kind, id, client)); // as it is now that nobody else can change it
     if (!why && !can(user.role, 'stock.move')) throw new HttpError(400, 'Say why you undo this.', { code: 'REASON_REQUIRED' });
     const moves = await recordModel.movesOf(client, found);
+    const boxes = await recordModel.boxesOf(client, found);
     await recordModel.markUndone(client, found, user.id, why);
     await putBack(client, found.location_id, moves);
+    if (kind === 'stock_in') await restockModel.giveBack(client, found.row_id);
+    if (boxes.length && kind !== 'stock_in') await labelModel.putBack(client, boxes);
+    else if (boxes.length && !await labelModel.sendBack(client, boxes.map((box) => box.id))) throw used();
     await activityLogModel.insertLog(client, {
       user_id: user.id, action: 'UNDO_RECORD', entity_type: found.source, entity_id: found.row_id, location_id: found.location_id,
       details: JSON.stringify({ kind, reference_no: found.reference_no, reason: why }),

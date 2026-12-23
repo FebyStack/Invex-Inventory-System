@@ -51,8 +51,20 @@ node scripts/setup-clinic.js                     # shows which database it would
 node scripts/setup-clinic.js --yes               # does it; asks for the password without showing it
 ```
 
-It is safe to run again: it updates names and never makes a second super admin. The super admin then adds the admins,
+It is safe to run again: it updates names and the opening hours in the file, and never makes a second super admin. The super admin then adds the admins,
 and admins add the staff, on the Accounts page (admins see it as Staff).
+
+### Hourly restock messages and push
+
+From opening to closing time of a site, every full hour in Manila, its people and the admins hear how many items are to order:
+in the bell, and on their phone when they turned that on. The clinic's server needs, in `backend/.env`:
+
+- no `RESTOCK_SENDER=off` line. Every other server on the same database keeps it: the first one to reach an hour sends it.
+- a pair of push keys, made once: `node -e "console.log(require('web-push').generateVAPIDKeys())"` into `VAPID_PUBLIC_KEY` and
+  `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT=mailto:` with an address of whoever runs the server. A new pair ends every
+  subscription. Without them the bell works and push is off.
+
+Push needs https and an outgoing connection to the push services of Google, Apple and Mozilla. A message never names a product.
 
 ## Test the API with Swagger
 
@@ -90,12 +102,13 @@ after it, in name order.
 | 020 | Records from devices: `submissions.result`, what a stock out was for, `stock_reviews` for what an admin has to look at. Drops the two order procedures and `fn_calculate_order_total` |
 | 021 | Products: strength, form, maker, photos (`product_photos`), barcodes (`product_barcodes`), the count of photo readings (`photo_reads`). `fn_product_label`: name and strength together. New products track expiry unless told otherwise |
 | 022 | Undo (who, when, why), shared devices (`devices`), PINs (`users.pin_hash`), which device made a record, the reviews `person` and `no_barcode` |
+| 023 | Stock levels per site (`low_level`, `fill_level`) instead of `products.reorder_level`; the restock list (`fn_restock`, `restock_orders`), opening hours, `restock_sends`, notifications read per person, `push_subscriptions`, `box_labels` |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
 
-**019 and 020 each go live together with the code that uses them**: older code reads a column 019 removes, and calls the
-procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
+**019, 020 and 023 each go live together with the code that uses them**: older code reads columns 019 and 023 remove, and calls
+the procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
 **021 and 022 go first, then their code**, which reads the new columns. Products from before it have no photos until an admin adds them.
 
 ### Stored procedures
@@ -180,12 +193,13 @@ Other checks, against a running server on a test database: `scripts/smoke-test.s
 ## Layout
 
 ```
-server.js               starts the HTTP server and the alert checks
+server.js               starts the HTTP server, the alert checks and the hourly restock messages
 backend/routes          every request the API accepts, and who may make it
 backend/middleware      sign-in, role and site checks, uploads, errors
 backend/controllers     one handler per request
 backend/models          SQL for each kind of record
-backend/services        alerts, Ask Invex, forecast, Groq, Supabase Auth
+backend/services        alerts, restock messages, push, PDFs, Ask Invex, forecast, Groq, Supabase Auth
+backend/assets          the font of the PDFs: IBM Plex Sans, SIL Open Font License (`fonts/OFL.txt`)
 backend/src             app setup, config, shared helpers (transactions, procedures, stock rules)
 database/               schema, migrations, tests
 frontend/src            the React app

@@ -4,6 +4,7 @@ import { ApiError, apiJson, newSubmitKey } from '@/lib/api';
 import { codeKey, codeText, productNumber, readCodes } from '@/lib/barcode';
 import { fullName } from '@/lib/format';
 import { clearFieldErrors, fieldError } from '@/lib/formErrors';
+import type { Site } from '@/lib/offline/db';
 import { syncNow } from '@/lib/offline/sync';
 import { useOnline } from '@/lib/online';
 import { photoOf, pixelsOf, toBase64, type Photo } from '@/lib/photo';
@@ -18,17 +19,19 @@ import { toast } from '@/components/Toast';
 import type { ProductDetails } from '@/pages/ProductPage';
 
 type Option = { id: number; name: string };
-type Refs = { categories: Option[]; suppliers: Option[] };
+type Refs = { categories: Option[]; suppliers: Option[]; sites: Site[] };
 type Side = 'front' | 'back';
 type Named = { id: number; name: string; strength: string | null };
 /** `pack` is text, as typed; `savedPack` what Invex has. `read`: taken from the photo. `owner`: another product has this code. */
 type Code = { code: string; pack: string; savedPack?: string; read?: boolean; owner?: Named; error?: string };
+/** The restock levels of one site, as typed. */
+type SiteLevels = { site: Site; low: string; fill: string };
 const READ_FIELDS = ['name', 'strength', 'form', 'maker'] as const;
 type ReadField = (typeof READ_FIELDS)[number];
 type Reading = Record<ReadField | 'barcode' | 'front_text' | 'back_text', string | null>;
-type Values = Record<ReadField | 'category_id' | 'supplier_id' | 'sku' | 'unit_of_measure' | 'unit_price' | 'reorder_level' | 'notes', string>;
+type Values = Record<ReadField | 'category_id' | 'supplier_id' | 'sku' | 'unit_of_measure' | 'unit_price' | 'notes', string>;
 type Form = {
-  values: Values; track: boolean; controlled: boolean; codes: Code[];
+  values: Values; track: boolean; controlled: boolean; codes: Code[]; levels: SiteLevels[];
   /** New photos only; the saved ones stay on the server. */
   photos: Partial<Record<Side, Photo>>;
   /** What is printed on the new photos, for recognizing the box later. */
@@ -62,8 +65,8 @@ export default function ProductFormPage() {
   const { id } = useParams();
   const { data, error, reload } = useLoad(() => Promise.all([
     apiJson<{ data: Option[] }>('/categories'), apiJson<{ data: Option[] }>('/suppliers'),
-    id ? apiJson<{ data: ProductDetails }>(`/products/${encodeURIComponent(id)}`) : null,
-  ]).then(([categories, suppliers, product]) => ({ refs: { categories: categories.data, suppliers: suppliers.data }, product: product?.data ?? null })), [id]);
+    id ? apiJson<{ data: ProductDetails }>(`/products/${encodeURIComponent(id)}`) : null, id ? null : apiJson<{ data: Site[] }>('/locations'),
+  ]).then(([categories, suppliers, product, sites]) => ({ refs: { categories: categories.data, suppliers: suppliers.data, sites: sites?.data ?? [] }, product: product?.data ?? null })), [id]);
   return (
     <>
       <header className="top-header">
@@ -87,10 +90,12 @@ const startForm = (product: ProductDetails | null, refs: Refs): Form => ({
     name: product?.name ?? '', strength: product?.strength ?? '', form: product?.form ?? '', maker: product?.maker ?? '',
     category_id: String(product?.category_id ?? (refs.categories.length === 1 ? refs.categories[0].id : '')), supplier_id: String(product?.supplier_id ?? ''),
     sku: product?.sku ?? '', unit_of_measure: product?.unit_of_measure || 'pcs', unit_price: product?.unit_price ?? '',
-    reorder_level: String(product?.reorder_level ?? ''), notes: product?.notes ?? '',
+    notes: product?.notes ?? '',
   },
   track: product?.track_expiry ?? true, controlled: product?.is_controlled ?? false,
   codes: (product?.barcodes ?? []).map((b) => { const pack = String(b.pack_size ?? ''); return { code: b.code, pack, savedPack: pack }; }),
+  levels: product ? product.levels.map((l) => ({ site: { id: l.location_id, name: l.location_name }, low: String(l.low_level), fill: String(l.fill_level) }))
+    : refs.sites.map((site) => ({ site, low: '', fill: '' })),
   photos: {}, texts: {}, read: [], strengthChecked: false,
 });
 
@@ -114,6 +119,7 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
   const { values, codes, photos, read } = form;
   const seenName = seen?.name && fullName({ name: seen.name, strength: seen.strength });
   const set = (key: keyof Values, value: string) => setForm((f) => ({ ...f, values: { ...f.values, [key]: value }, read: f.read.filter((r) => r !== key) }));
+  const setLevel = (at: SiteLevels, next: Partial<SiteLevels>) => setForm((f) => ({ ...f, levels: f.levels.map((l) => (l === at ? { ...l, ...next } : l)) }));
   const setCode = (code: string, next: Partial<Code>) => setForm((f) => ({ ...f, codes: f.codes.map((c) => (c.code === code ? { ...c, ...next } : c)) }));
 
   // ---- Leaving ----
@@ -241,7 +247,8 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
       const body = JSON.stringify({
         ...rest, ...(!product && sku.trim() && { sku: sku.trim() }),
         category_id: Number(values.category_id), supplier_id: Number(values.supplier_id) || null,
-        unit_price: Number(values.unit_price), reorder_level: values.reorder_level === '' ? 10 : Number(values.reorder_level),
+        unit_price: Number(values.unit_price),
+        levels: form.levels.filter((l) => !start.levels.includes(l)).map((l) => ({ location_id: l.site.id, low_level: Number(l.low), fill_level: Number(l.fill) })),
         track_expiry: form.track, is_controlled: form.controlled, photos: images,
         ...(photos.front && { front_text: form.texts.front ?? null }), ...(photos.back && { back_text: form.texts.back ?? null }),
         ...(all !== start.codes && { barcodes: all.map(({ code, pack, savedPack }) => ({ code, ...(pack !== savedPack && { pack_size: Number(pack) || null }) })) }),
@@ -381,16 +388,30 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
             <input type="checkbox" role="switch" checked={form.controlled} onChange={(e) => { const controlled = e.target.checked; setForm((f) => ({ ...f, controlled })); }} />
           </label>
 
+          <fieldset className="levels">
+            <legend>Restock levels</legend>
+            <p className="field-hint">With "Low" or less in stock, the product comes on the restock list, to be filled up again. Leave both at 0 to keep it off the list.</p>
+            {form.levels.map((l) => (
+              <div key={l.site.id} role="group" aria-label={l.site.name}>
+                <b>{l.site.name}</b>
+                <div className="form-group">
+                  <label htmlFor={`low-${l.site.id}`}>Low</label>
+                  <input id={`low-${l.site.id}`} type="number" inputMode="numeric" className="form-control" min={0} step={1} placeholder="0" value={l.low} onChange={(e) => setLevel(l, { low: e.target.value })} />
+                </div>
+                <div className="form-group">
+                  <label htmlFor={`fill-${l.site.id}`}>Fill up to</label>
+                  <input id={`fill-${l.site.id}`} type="number" inputMode="numeric" className="form-control" min={Number(l.low)} step={1} required={Number(l.low) > 0} placeholder="0" value={l.fill} onChange={(e) => setLevel(l, { fill: e.target.value })} />
+                </div>
+              </div>
+            ))}
+          </fieldset>
+
           <details ref={more} onInvalidCapture={(e) => { e.currentTarget.open = true; }}>
             <summary>More details (optional)</summary>
             <div className="form-row">
               <div className="form-group">
                 <label htmlFor="unit_of_measure">Counted in</label>
                 <Select id="unit_of_measure" value={values.unit_of_measure} onChange={(v) => set('unit_of_measure', v)} options={units.map(([value, label]) => ({ value, label }))} />
-              </div>
-              <div className="form-group">
-                <label htmlFor="reorder_level">Low stock at (10 if empty)</label>
-                <input id="reorder_level" type="number" inputMode="numeric" className="form-control" min={0} value={values.reorder_level} onChange={(e) => set('reorder_level', e.target.value)} />
               </div>
               <div className="form-group">
                 <label htmlFor="unit_price">Unit price (₱)</label>

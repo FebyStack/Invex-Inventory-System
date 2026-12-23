@@ -3,6 +3,7 @@ const { HttpError } = require('../../src/utils/transaction');
 const { toId } = require('../../src/utils/ids');
 const { parseCode } = require('../../src/utils/barcode');
 const stockModel = require('../../src/models/stockModel');
+const labelModel = require('../../models/labelModel');
 
 const MAX_ITEMS = 100;
 const MAX_QUANTITY = 100_000;
@@ -16,16 +17,22 @@ const readText = (value, max, what, item) => {
   return value.trim() || null;
 };
 
-/** The items of a record; `more(raw, item)` reads the fields of one kind. The same item twice is added up. */
-function readItems(data, more) {
+/**
+ * The items of a record; `more(raw, item)` reads the fields of one kind. The same item twice is added up. With `boxes` an item
+ * with a label is that whole box: its quantity is not read (0), and the same one twice stays two items.
+ */
+function readItems(data, more, { boxes = false } = {}) {
   if (!Array.isArray(data?.items) || !data.items.length) throw invalid('Add at least one item.');
   if (data.items.length > MAX_ITEMS) throw invalid(`Save at most ${MAX_ITEMS} items at a time.`);
   const items = new Map();
   data.items.forEach((raw, item) => {
     const product_id = toId(raw?.product_id);
     if (!product_id) throw invalid('Choose a product.', item);
-    const { quantity } = raw;
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) {
+    const label_code = labelModel.readCode(raw.label_code);
+    if (raw.label_code && !label_code) throw invalid('This is not the code of a label.', item);
+    const box = boxes && label_code;
+    const quantity = box ? 0 : raw.quantity;
+    if (!box && (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY)) {
       throw invalid('Quantity must be a whole number from 1 to 100,000.', item);
     }
     const pack_size = raw.pack_size ?? null;
@@ -33,9 +40,9 @@ function readItems(data, more) {
       throw invalid('How many are in the pack must be a whole number from 1 to 100,000, with the code of the pack.', item);
     }
     const line = {
-      product_id, lot: readText(raw.lot, 50, 'The lot', item), code: readText(raw.code, 500, 'The code', item), pack_size, ...more(raw, item),
+      product_id, lot: readText(raw.lot, 50, 'The lot', item), code: readText(raw.code, 500, 'The code', item), pack_size, label_code, ...more(raw, item),
     };
-    const key = JSON.stringify({ ...line, lot: line.lot?.toLowerCase() });
+    const key = JSON.stringify({ ...line, lot: line.lot?.toLowerCase(), box: box && item });
     if (items.has(key)) items.get(key).quantity += quantity;
     else items.set(key, { ...line, item, quantity });
   });
@@ -75,8 +82,20 @@ async function openStock(client, locationId, items, mode) {
   return stock;
 }
 
+/** Locks the labels of these items and sets `line.label`. One that is not known, or of another product, is refused. */
+async function openLabels(client, items) {
+  const labelled = items.filter((line) => line.label_code);
+  const found = labelled.length ? await labelModel.lock(client, labelled.map((line) => line.label_code)) : [];
+  for (const line of labelled) {
+    line.label = found.find((label) => label.code === line.label_code);
+    if (!line.label) throw labelError(line, 'LABEL_UNKNOWN', 'Invex does not know this label.');
+    if (line.label.product_id !== line.product_id) throw labelError(line, 'LABEL_PRODUCT', `This is a label of ${line.label.product_name}.`);
+  }
+}
+const labelError = ({ item, product_id, label_code }, code, message, extra) => new HttpError(409, message, { code, item, product_id, label_code, ...extra });
+
 /**
- * What the scanned codes say about these items. A controlled product needs one of its own: `live` it is refused without,
+ * What the scanned codes say about these items. A controlled product needs one of its own, or a label: `live` it is refused without,
  * later it is asked about (the reviews returned). And how many are in a pack is saved, if nobody had said so yet.
  */
 async function readCodes(client, items, stock, live) {
@@ -85,7 +104,7 @@ async function readCodes(client, items, stock, live) {
     'SELECT id, code, product_id, pack_size FROM invex.product_barcodes WHERE code = ANY($1::text[]) ORDER BY id', [[...codes.values()]]) : { rows: [] };
   const own = (line) => rows.find((b) => b.code === codes.get(line) && b.product_id === line.product_id);
 
-  const missing = items.filter((line) => stock.get(line.product_id).is_controlled && !own(line));
+  const missing = items.filter((line) => stock.get(line.product_id).is_controlled && !line.label && !own(line));
   if (live && missing.length) {
     const [{ item, product_id }] = missing;
     throw new HttpError(409, `Scan the barcode of ${stock.get(product_id).name}.`, { code: 'BARCODE_REQUIRED', item, product_id });
@@ -105,7 +124,7 @@ const lotsNamed = (product, name) => product.lots.filter((l) => l.lot?.toLowerCa
 
 /**
  * Saves one IN or OUT order with its lines and moves the stock and the lots with it. The caller holds the stock rows
- * (openStock). `lines`: [{ product_id, batch_id, quantity, short }]. Returns { id, reference_no }.
+ * (openStock). `lines`: [{ product_id, batch_id, label_id, quantity, short }]. Returns { id, reference_no }.
  */
 async function saveOrder(client, type, { user, record, mode, stock, lines }) {
   const sites = type === 'IN' ? [null, record.location_id] : [record.location_id, null];
@@ -122,10 +141,10 @@ async function saveOrder(client, type, { user, record, mode, stock, lines }) {
 
   const json = JSON.stringify(lines);
   await client.query(
-    `INSERT INTO invex.order_items (order_id, product_id, batch_id, quantity, short_quantity, unit_price)
-     SELECT $1, x.product_id, x.batch_id, x.quantity, x.short, p.unit_price
-       FROM ROWS FROM (jsonb_to_recordset($2::jsonb) AS (product_id int, batch_id int, quantity int, short int)) WITH ORDINALITY
-            AS x(product_id, batch_id, quantity, short, n)
+    `INSERT INTO invex.order_items (order_id, product_id, batch_id, label_id, quantity, short_quantity, unit_price)
+     SELECT $1, x.product_id, x.batch_id, x.label_id, x.quantity, x.short, p.unit_price
+       FROM ROWS FROM (jsonb_to_recordset($2::jsonb) AS (product_id int, batch_id int, label_id int, quantity int, short int)) WITH ORDINALITY
+            AS x(product_id, batch_id, label_id, quantity, short, n)
        JOIN invex.products p ON p.id = x.product_id ORDER BY x.n`, [id, json]);
   const sign = type === 'IN' ? 1 : -1;
   await client.query(
@@ -147,4 +166,4 @@ const showDate = (ymd) => new Date(`${ymd}T00:00:00Z`)
 
 const shown = ({ lot, expiry, quantity }) => ({ lot, expiry, quantity });
 
-module.exports = { invalid, readText, readItems, openStock, readCodes, pieces, lotsNamed, saveOrder, showDate, shown };
+module.exports = { MAX_QUANTITY, invalid, readText, readItems, openStock, openLabels, labelError, readCodes, pieces, lotsNamed, saveOrder, showDate, shown };

@@ -41,22 +41,23 @@ const RECORDS = `
 // What was in record `r`. A correction shows what it added or took away; a write-off how far each lot is.
 const ITEMS = `
   SELECT COALESCE(jsonb_agg(jsonb_build_object('product_id', i.product_id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
-                    'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date)
+                    'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date, 'label_code', x.code)
                   || CASE WHEN i.status IS NULL THEN '{}' ELSE jsonb_build_object('status', i.status) END ORDER BY i.id), '[]') AS items
-    FROM (SELECT id, product_id, batch_id, quantity, short_quantity AS short, NULL AS status FROM invex.order_items
+    FROM (SELECT id, product_id, batch_id, label_id, quantity, short_quantity AS short, NULL AS status FROM invex.order_items
            WHERE r.source = 'orders' AND order_id = r.row_id
           UNION ALL
-          SELECT id, product_id, COALESCE(batch_id, CASE jsonb_array_length(lots) WHEN 1 THEN (lots -> 0 ->> 'batch_id')::int END),
+          SELECT id, product_id, COALESCE(batch_id, CASE jsonb_array_length(lots) WHEN 1 THEN (lots -> 0 ->> 'batch_id')::int END), NULL,
                  CASE adjustment_type WHEN 'DECREASE' THEN -quantity_change ELSE quantity_change END, 0, NULL
             FROM invex.stock_adjustments WHERE r.source = 'stock_adjustments' AND id = r.row_id
           UNION ALL
-          SELECT id, product_id, batch_id, quantity, 0, NULL FROM invex.location_transfer_logs
+          SELECT id, product_id, batch_id, NULL, quantity, 0, NULL FROM invex.location_transfer_logs
            WHERE r.source = 'location_transfer_logs' AND id = r.row_id
           UNION ALL
-          SELECT id, product_id, batch_id, quantity, 0, status FROM invex.stock_reviews
+          SELECT id, product_id, batch_id, label_id, quantity, 0, status FROM invex.stock_reviews
            WHERE r.source = 'stock_reviews' AND submission_id = r.id AND kind = 'write_off') i
     JOIN invex.products p ON p.id = i.product_id
-    LEFT JOIN invex.product_batches b ON b.id = i.batch_id`;
+    LEFT JOIN invex.product_batches b ON b.id = i.batch_id
+    LEFT JOIN invex.box_labels x ON x.id = i.label_id`;
 
 const ORDER = 'ORDER BY r.made_at DESC, r.at DESC, r.source, r.row_id DESC';
 const name = (table) => `COALESCE(NULLIF(${table}.full_name, ''), ${table}.username)`;
@@ -109,6 +110,13 @@ const movesOf = async (client, { source, row_id, id }) => (await client.query(so
        FROM invex.orders o JOIN invex.order_items i ON i.order_id = o.id WHERE o.id = $1 AND i.quantity > 0 ORDER BY i.id`
   : `SELECT adjustment_type AS type, product_id, batch_id, quantity_change AS quantity, lots FROM invex.stock_adjustments
       WHERE ${ADJUSTMENTS[source]} ORDER BY id`, [source === 'stock_reviews' ? id : row_id])).rows;
+
+/** The boxes a record moved pieces of: [{ id, quantity }]. */
+const boxesOf = async (client, { source, row_id, id }) => (await client.query(source === 'stock_reviews'
+  ? `SELECT label_id AS id, quantity FROM invex.stock_reviews WHERE submission_id = $1 AND kind = 'write_off' AND status = 'approved' AND label_id IS NOT NULL`
+  : `SELECT label_id AS id, quantity FROM invex.order_items WHERE $1 = 'orders' AND order_id = $2 AND label_id IS NOT NULL`,
+source === 'stock_reviews' ? [id] : [source, row_id])).rows;
+
 /** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more. */
 const markUndone = async (client, { source, row_id, id }, userId, reason) => {
   const table = source === 'orders' ? 'orders' : 'stock_adjustments';
@@ -122,4 +130,4 @@ const markUndone = async (client, { source, row_id, id }, userId, reason) => {
     [source === 'orders' ? row_id : id, userId, reason]);
 };
 
-module.exports = { KINDS, list, get, lock, movesOf, markUndone };
+module.exports = { KINDS, list, get, lock, movesOf, boxesOf, markUndone };

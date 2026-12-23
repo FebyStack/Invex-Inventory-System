@@ -401,7 +401,7 @@ test('the list: every kind, newest first, with who, where, what and on which dev
   assert.deepEqual(row, {
     kind: 'stock_out', id: String(used.record.id), location_id: ids.storeA, location_name: 'Store A', to_location_id: null, to_location_name: null,
     by: 'ana', by_id: staffId, device: null, reason: 'other', note: 'Training',
-    items: [{ product_id: id, product_name: `${name} 5 mg`, sku, quantity: 2, short: 0, lot: 'A', expiry }],
+    items: [{ product_id: id, product_name: `${name} 5 mg`, sku, quantity: 2, short: 0, lot: 'A', expiry, label_code: null }],
     status: 'saved', undone_by: null, undone_at: null, undo_reason: null, can_undo: true });
   assert.deepEqual([data[0].to_location_name, data[0].items[0].quantity, data[0].can_undo, data[1].to_location_id], ['Store B', 5, false, ids.storeB]);
   assert.deepEqual([data[2].by, data[2].note, data[2].items[0].quantity, data[2].items[0].lot], ['manager', 'Shelf count', -1, 'A']);

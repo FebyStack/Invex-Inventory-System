@@ -36,18 +36,18 @@ const nearest = (values, n) => values.reduce((best, v) => (Math.abs(v - n) < Mat
 const TOOLS = [
   tool({
     name: 'stock_of_product', label: 'Stock of a product',
-    description: 'How much stock of one product is on hand, and its reorder level. Use it for every question about how many of one product are left or whether it is still in stock. English: how many ... left, do we still have, is there any ... left. Tagalog: ilan pa, ilan na lang, meron pa ba, may natitira pa ba. Not for when it will run out or how long it will last (run_out). Bisaya: pila pa ang nabilin, pila nalang, naa pa ba, naa pay stock.',
+    description: 'How much stock of one product is on hand, and its low level. Use it for every question about how many of one product are left or whether it is still in stock. English: how many ... left, do we still have, is there any ... left. Tagalog: ilan pa, ilan na lang, meron pa ba, may natitira pa ba. Not for when it will run out or how long it will last (run_out). Bisaya: pila pa ang nabilin, pila nalang, naa pa ba, naa pay stock.',
     parameters: { product: str('Product name or code.'), location },
     required: ['product'], needsProduct: true,
-    columns: [...stockColumns, col('on_hand', 'On hand'), col('reorder_level', 'Reorder level')],
+    columns: [...stockColumns, col('on_hand', 'On hand'), col('expired', 'Expired'), col('low_level', 'Low level')],
     link: ({ product }) => `/products${product ? `?focus=${product.id}` : ''}`,
     run: ({ product, locationId }) => askModel.stockOfProduct(product.id, locationId),
   }),
   tool({
     name: 'low_stock', label: 'Low stock',
-    description: 'Products at or below their reorder level now. Not for when stock will run out, how long it will last or how much to reorder (run_out answers those). Bisaya: hapit na mahurot, kulang og stock, unsay kinahanglan i-order.',
+    description: 'Products at or below their low level now. Not for when stock will run out, how long it will last or how much to reorder (run_out answers those). Bisaya: hapit na mahurot, kulang og stock, unsay kinahanglan i-order.',
     parameters: { location },
-    columns: [...stockColumns, col('current_stock', 'On hand'), col('reorder_level', 'Reorder level')],
+    columns: [...stockColumns, col('current_stock', 'Usable'), col('low_level', 'Low level')],
     link: () => '/reports#low-stock',
     run: ({ locationId }) => reportModel.getLowStock({ location_id: locationId }),
   }),

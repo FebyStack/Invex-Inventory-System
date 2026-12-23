@@ -113,4 +113,4 @@ async function endByToken(token) {
   return rows[0];
 }
 
-module.exports = { toUser, create, findUser, findByToken, use, whyClosed, synced, list, end, endDevice, endByToken };
+module.exports = { FROM, toUser, create, findUser, findByToken, use, whyClosed, synced, list, end, endDevice, endByToken };

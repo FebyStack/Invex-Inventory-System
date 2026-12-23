@@ -102,7 +102,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api', authenticate, requireAssignedLocation);
 
 // Forms that move stock: a repeat of the same submission is saved once.
-app.use(['/api/adjustments', '/api/transfers', '/api/import', '/api/reviews', '/api/records'], submitOnce);
+app.use(['/api/adjustments', '/api/transfers', '/api/import', '/api/reviews', '/api/records', '/api/restock', '/api/labels'], submitOnce);
 
 app.use('/api/categories', categoryRoutes);
 app.use('/api/suppliers', supplierRoutes);
@@ -115,10 +115,13 @@ app.use('/api/transfers', transferRoutes);
 app.use('/api/locations', locationRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api', importExportRoutes);
+app.use('/api', require('../routes/restockRoute'));
+app.use('/api', require('../routes/labelRoute'));
 app.use('/api/users', userRoutes);
 app.use('/api/devices', require('../routes/deviceRoute'));
 app.use('/api/reason-codes', reasonCodeRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/push', require('../routes/pushRoute'));
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
 app.use('/api/audit-logs', auditRoutes);

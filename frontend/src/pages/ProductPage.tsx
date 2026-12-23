@@ -4,23 +4,27 @@ import { codeText } from '@/lib/barcode';
 import { fullName } from '@/lib/format';
 import type { Barcode } from '@/lib/offline/db';
 import { useSync } from '@/lib/offline/sync';
+import type { Levels } from '@/lib/offline/stock';
 import { useOnline } from '@/lib/online';
 import { can, isShared } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
+import ProductLabels from '@/components/ProductLabels';
 import ProductPhoto from '@/components/ProductPhoto';
 import { Skeleton } from '@/components/Skeleton';
 
 /** GET /api/products/:id */
 export type ProductDetails = {
   id: number; name: string; strength: string | null; form: string | null; maker: string | null; sku: string;
-  category_id: number; category_name?: string | null; supplier_id: number | null; unit_price: string; reorder_level: number;
+  category_id: number; category_name?: string | null; supplier_id: number | null; unit_price: string;
   unit_of_measure: string | null; notes: string | null; track_expiry: boolean; is_controlled: boolean;
   has_photos: boolean; photo_version: string | null; barcodes: Barcode[];
+  /** Every site this person sees. */
+  levels: (Levels & { location_id: number; location_name: string })[];
 };
 
 /** What the device keeps is enough to show a product; the rest comes from the server. */
-type Shown = Pick<ProductDetails, 'id' | 'name' | 'strength' | 'form' | 'maker' | 'sku' | 'unit_of_measure' | 'track_expiry' | 'is_controlled' | 'photo_version' | 'barcodes'> & Partial<ProductDetails>;
+type Shown = Pick<ProductDetails, 'id' | 'name' | 'strength' | 'form' | 'maker' | 'sku' | 'unit_of_measure' | 'track_expiry' | 'is_controlled' | 'photo_version' | 'barcodes'> & Partial<ProductDetails & Levels>;
 
 /** One product as it looks on the shelf: both photos, its barcodes and its settings. Everyone can see it. */
 export default function ProductPage() {
@@ -38,9 +42,10 @@ export default function ProductPage() {
         : <div role="status"><span className="sr-only">Loading…</span><Skeleton width={240} height={24} style={{ marginBottom: 16 }} /><Skeleton height={320} radius={12} /></div>}
     </section>
   );
+  const levels = product.levels ?? (snapshot ? [{ location_id: snapshot.site.id, location_name: snapshot.site.name, low_level: product.low_level ?? 0, fill_level: product.fill_level ?? 0 }] : []);
   const facts: [string, string | null | undefined][] = [
     ['Strength', product.strength], ['Form', product.form], ['Maker', product.maker], ['Invex code', product.sku], ['Category', product.category_name],
-    ['Counted in', product.unit_of_measure], ['Low stock at', product.reorder_level?.toString()], ['Lot and expiry', product.track_expiry ? 'Tracked' : 'Not tracked'],
+    ['Counted in', product.unit_of_measure], ['Lot and expiry', product.track_expiry ? 'Tracked' : 'Not tracked'],
     ['Controlled', product.is_controlled ? 'Yes: always scan the barcode' : 'No'], ['Notes', product.notes],
   ];
   return (
@@ -62,12 +67,17 @@ export default function ProductPage() {
         </div>
         <div>
           <dl className="facts">{facts.map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+          <h2>Restock levels</h2>
+          <dl className="facts">{levels.map((l) => (
+            <div key={l.location_id}><dt>{l.location_name}</dt><dd>{l.fill_level ? `Low ${l.low_level}, fill up to ${l.fill_level}` : 'Not on the restock list'}</dd></div>
+          ))}</dl>
           <h2>Barcodes</h2>
           {product.barcodes?.length ? (
             <ul className="barcode-list">
               {product.barcodes.map((b) => <li key={b.id}><span className="mono">{codeText(b.code)}</span><span>{b.pack_size ? `${b.pack_size} inside` : 'Asked at the first scan'}</span></li>)}
             </ul>
           ) : <p className="field-hint">None yet.</p>}
+          {can('products.edit') && !shared && <ProductLabels product={product} />}
         </div>
       </section>
     </>

@@ -9,6 +9,7 @@ import AppLayout from '@/components/AppLayout';
 import OnlinePage from '@/components/OnlinePage';
 import LoginPage from '@/pages/LoginPage';
 import StockPage from '@/pages/StockPage';
+import RestockPage from '@/pages/RestockPage';
 import ScanPage from '@/pages/ScanPage';
 import ReviewsPage from '@/pages/ReviewsPage';
 import DashboardPage from '@/pages/DashboardPage';
@@ -52,6 +53,7 @@ export default function App() {
         <Route element={<AppLayout />}>
           <Route index element={<Navigate to={can('sites.all') && isOnline() ? '/dashboard' : '/stock'} replace />} />
           <Route path="stock" element={<StockPage />} />
+          <Route path="restock" element={<RestockPage />} />
           <Route element={<ProtectedRoute capability="stock.move" />}>
             <Route path="scan/out" element={<ScanPage key="stock_out" kind="stock_out" />} />
             <Route path="scan/in" element={<ScanPage key="stock_in" kind="stock_in" />} />

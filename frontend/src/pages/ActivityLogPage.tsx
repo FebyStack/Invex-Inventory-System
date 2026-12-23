@@ -80,7 +80,7 @@ function details(raw: unknown, action: string): ReactNode {
     case 'DELETE_ADJUSTMENT': return 'Deleted manual stock adjustment.';
     case 'ADJUST_STOCK_BATCH':
       return <>Applied a batch of stock adjustments to {b('product_name', 'product')} across {Array.isArray(p.applied) ? p.applied.length : 0} site(s).</>;
-    case 'IMPORT_PRODUCTS': return <>Bulk imported <strong>{String(p.count || 0)}</strong> new product(s) into the catalog.</>;
+    case 'IMPORT_PRODUCTS': return <>Imported <strong>{String(p.count || 0)}</strong> product(s) from a file.</>;
     case 'IMPORT_STOCK':
       return <>Bulk imported <strong>{String(p.total_units || p.count || 0)}</strong> unit(s) across <strong>{String(p.location_count || 1)}</strong> site(s).</>;
     case 'EXPORT_PRODUCTS': return 'Generated product export file.';

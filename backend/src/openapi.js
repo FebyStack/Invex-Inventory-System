@@ -210,7 +210,7 @@ add('Products', '/products/{id}/barcodes/{barcodeId}/pack-size', 'put', 'Say how
 });
 add('Products', '/products/{id}/stock', 'get', 'Get stock for a product');
 add('Products', '/products/{id}/history', 'get', 'Get stock movement history for a product', { parameters: [location] });
-add('Batches', '/batches', 'get', 'List batches', { parameters: [location], description: 'expiry_date is null for pieces nobody has entered a date for yet.' });
+add('Batches', '/batches', 'get', 'List batches', { parameters: [location], description: 'expiry_date is null for pieces nobody has entered a date for yet; without pieces such a batch is left out.' });
 add('Batches', '/batches/expiring', 'get', 'List expiring batches', { parameters: [location, days] });
 add('Batches', '/batches/{id}', 'get', 'Get a batch', { failures: [404] });
 add('Batches', '/batches/{id}/expiry', 'put', 'Change the date of a batch', {
@@ -286,7 +286,7 @@ add('Records', '/records', 'get', 'List every record that moved stock, newest fi
 });
 add('Records', '/records/{kind}/{id}/undo', 'post', 'Undo a record: the pieces go back into the lots they came from', {
   needs: 'records.view',
-  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off, and of a transfer made as an adjustment, is text: use the one in the list. 409 when something else has used the pieces, or it was undone before. back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back.',
+  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off, and of a transfer made as an adjustment, is text: use the one in the list. 409 when something else has used the pieces (ALREADY_USED), they are in another lot since, by their date (LOT_MOVED), or it was undone before. back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back.',
   requestBody: body(object({ reason: { ...text, maxLength: 500 }, who }), { required: false }),
   failures: [400, 404, 409],
 });
@@ -394,11 +394,11 @@ add('Import and export', '/import/products', 'post', 'Upload a CSV or Excel file
     content: { 'multipart/form-data': { schema: object({ file: binary }, ['file']) } },
   },
   failures: [400],
-  description: 'Saves nothing. data has the rows as read, each with its row in the file and its errors; unknown names the columns that are not read; note says when a CSV file was not UTF-8 or UTF-16, so its letters are a guess; warnings are to be looked at before saving; file is sent back with the commit. Dates are YYYY-MM-DD or date cells of Excel. The first row holds the column names; of an Excel file only the first sheet is read. At most 2000 rows, here and in the commit.',
+  description: 'Saves nothing. data has the rows as read, each with its row in the file and its errors; unknown names the columns that are not read; note says when a CSV file was not UTF-8 or UTF-16, so its letters are a guess; warnings are to be looked at before saving, also when the name of a row is spelled in another way than that of the product it is added to; file is sent back with the commit. Dates are YYYY-MM-DD or date cells of Excel. The first row holds the column names; of an Excel file only the first sheet is read. 400 when two columns have the same name. At most 2000 rows, here and in the commit.',
 });
 add('Import and export', '/import/products/commit', 'post', 'Commit the reviewed product import rows', {
   needs: 'products.edit', status: 201, failures: [400, 409],
-  description: 'All rows or none. 400: errors has the position of each row that needs a change. 409 CHECK_ROWS: warnings has what a person has to look at; send all of them back in checked to import it as it is. The levels are those of the site of the row.',
+  description: 'All rows or none. 400: errors has the position of each row that needs a change. A row goes to the product with the same name and strength, however they are spelled; when it can be several it is one of the errors. 409 CHECK_ROWS: warnings has what a person has to look at; send all of them back in checked to import it as it is. The levels are those of the site of the row.',
   requestBody: body(object({
     rows: list(object({ ...stockedProduct, ...siteLevels }, ['name', 'location_id', 'category_id', 'unit_price'])),
     file: { ...text, description: 'From the upload: tells when the same file was imported before.' }, checked: list(text),

@@ -1,30 +1,19 @@
-const { normaliseStrength } = require('../src/utils/strength');
+const { query } = require('../src/config/db');
 
-/**
- * The active products the rows of an import can mean, all looked up at once: a function that gives for a row the list of those with
- * the same name, as the database compares it, and certainly the same strength. What the import makes itself is pushed to that list.
- */
-const findProducts = async (client, rows) => {
-  const names = new Map((await client.query('SELECT name, TRIM(LOWER(name)) AS key FROM unnest($1::text[]) AS name',
-    [[...new Set(rows.map((r) => r.name))]])).rows.map((r) => [r.name, r.key]));
-  const { rows: products } = await client.query(
-    `SELECT id, name, strength, sku, track_expiry, TRIM(LOWER(name)) AS key FROM invex.active_products
-      WHERE TRIM(LOWER(name)) = ANY($1::text[]) ORDER BY id FOR NO KEY UPDATE`, [[...new Set(names.values())]]);
-  const lists = new Map();
-  const listOf = (key, strength) => {
-    const both = JSON.stringify([key, normaliseStrength(strength)]);
-    if (!lists.has(both)) lists.set(both, []);
-    return lists.get(both);
-  };
-  products.forEach((p) => listOf(p.key, p.strength).push(p));
-  return ({ name, strength }) => listOf(names.get(name), strength);
-};
+/** What an import compares its rows with: every active product. */
+const getProducts = async (client = { query }) =>
+  (await client.query('SELECT id, name, strength, sku, track_expiry FROM invex.active_products ORDER BY id')).rows;
+
+/** Holds these products until the transaction ends; false when one of them was deleted meanwhile. Before the stock is locked. */
+const lockProducts = async (client, ids) =>
+  (await client.query('SELECT 1 FROM invex.active_products WHERE id = ANY($1::int[]) ORDER BY id FOR NO KEY UPDATE', [ids])).rowCount === ids.length;
 
 const ROWS = `json_to_recordset($1::json) AS r(n int, id int, name text, strength text, sku text, category_id int, supplier_id int,
-  unit_price numeric, unit_of_measure text, expiry_date date, location_id int, initial_quantity int, low_level int, fill_level int)`;
+  unit_price numeric, unit_of_measure text, track_expiry boolean, expiry_date date, location_id int, initial_quantity int, low_level int, fill_level int)`;
 
 /**
- * Saves the rows of an import, each with the `product` it is for: { id, sku }, a new one still without id (it gets one here).
+ * Saves the rows of an import, each with the `product` it is for: { id, sku, track_expiry }, a new one still without id (it gets
+ * one here).
  * Every other save of a product waits for this one, so each step is one statement for all rows, not one per row. Only a
  * product that is in the file again takes its next row after the first.
  */
@@ -41,13 +30,13 @@ const saveRows = async (client, rows) => {
     [[...times.keys()].flatMap((p) => p.id ?? [])]);
 
   for (const round of rounds) {
-    const run = (sql, some) => client.query(sql, [JSON.stringify(some.map(({ product, ...r }, n) => ({ ...r, n, id: product.id, sku: product.sku })))]);
+    const run = (sql, some) => client.query(sql, [JSON.stringify(some.map(({ product, errors, ...r }, n) => ({ ...r, n, id: product.id, sku: product.sku, track_expiry: product.track_expiry })))]);
     const known = round.filter((r) => r.product.id);
     const fresh = round.filter((r) => !r.product.id);
     // They have no photos yet; an admin adds them later.
     const made = await run(
       `INSERT INTO invex.products (name, strength, sku, category_id, supplier_id, unit_price, unit_of_measure, track_expiry)
-       SELECT name, strength, sku, category_id, supplier_id, unit_price, unit_of_measure, expiry_date IS NOT NULL OR initial_quantity = 0
+       SELECT name, strength, sku, category_id, supplier_id, unit_price, unit_of_measure, track_expiry
          FROM ${ROWS} ORDER BY n RETURNING id, sku`, fresh);
     const ids = new Map(made.rows.map((p) => [p.sku, p.id]));
     fresh.forEach((r) => { r.product.id = ids.get(r.product.sku); });
@@ -74,4 +63,4 @@ const saveRows = async (client, rows) => {
   }
 };
 
-module.exports = { findProducts, saveRows };
+module.exports = { getProducts, lockProducts, saveRows };

@@ -30,6 +30,12 @@ pool.on('error', (err) => {
   console.error('❌ Idle database connection closed:', err.message);
 });
 
+// A connection in use reports a drop on itself, not on the pool, and an unheard error ends the whole server.
+// The request that was using it still fails, and its transaction is undone.
+pool.on('connect', (client) => {
+  client.on('error', (err) => console.error('❌ Database connection closed:', err.message));
+});
+
 /**
  * The signed-in user's id for the request being handled (set by the authenticate middleware, read below and by
  * withTransaction). The audit trigger (fn_audit_row, migration 005) records it as audit_logs.changed_by.

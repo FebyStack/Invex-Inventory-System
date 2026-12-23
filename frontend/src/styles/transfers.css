@@ -30,10 +30,12 @@
 .saved-sheet .difference { color: var(--warning); }
 
 /* ---------- Transfers ---------- */
-.tab-site { width: 180px; margin-left: auto; }
-@media (max-width: 480px) { .tab-site { width: 100%; } }
+.transfer-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; }
+.transfer-filters .tab-bar { padding: 0; }
+.transfer-filters > :not(.tab-bar) { flex: 0 1 200px; }
+@media (max-width: 480px) { .transfer-filters > :not(.tab-bar) { flex: 1 1 100%; } }
 .list-heading { margin: 24px 0 8px; font-size: 15px; }
-.transfer-list .sub { white-space: normal; }
+.transfer-list .sub { font-family: inherit; white-space: normal; }
 .transfer-page { max-width: 900px; }
 .transfer-page > * { margin-bottom: 24px; }
 .transfer-page h2 { margin-bottom: 10px; font-size: 15px; }
@@ -44,6 +46,7 @@
 @media (max-width: 480px) { .transfer-actions { width: 100%; } .transfer-actions .btn { flex: 1 1 auto; } }
 .resolve { padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
 .resolve fieldset { border: 0; min-width: 0; }
+.resolve legend { color: var(--fg-1); font-size: 14px; letter-spacing: 0; text-transform: none; }
 .resolve .btn { margin-top: 12px; }
 .timeline { list-style: none; }
 .timeline li { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 0 0 18px 24px; font-size: 14px; line-height: 1.45; color: var(--fg-2); overflow-wrap: anywhere; }

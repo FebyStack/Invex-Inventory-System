@@ -184,7 +184,7 @@ export default function AppLayout() {
     {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}
     {noLocation && !signingOut && <NoLocationDialog onSignOut={() => setSigningOut(true)} />}
     {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}
-    {!noLocation && can('stock.move') && !pathname.startsWith('/scan/') && <PlusButton />}
+    {!noLocation && can('stock.move') && !pathname.startsWith('/scan/') && pathname !== '/transfers/new' && <PlusButton />}
     <UpdateBar />
     </>
   );

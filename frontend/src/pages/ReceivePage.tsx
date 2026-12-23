@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { fmtRecent, fullName } from '@/lib/format';
-import { fieldError } from '@/lib/formErrors';
 import type { Person, Snapshot } from '@/lib/offline/db';
 import { syncNow, useSync } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
@@ -109,7 +108,6 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
   function done(e: FormEvent) {
     e.preventDefault();
     if (list.isLeft()) return;
-    if (needsReason && !reason.trim()) return fieldError('receive-reason', 'Say why.');
     wakeSound();
     const left = notCounted(t, rows);
     if (left.length) setNothing(left);
@@ -119,7 +117,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
     if (!isSender(t, person.id) || reason.trim()) return true;
     list.setAsking(false);
     setSharedNeeds(true);
-    list.setError(`${t.sent_by_id === null ? 'Invex does not know who sent this' : `${person.full_name} sent this`}. ${t.sent_by_id === null ? 'An' : 'Somebody else has to receive it, or an'} admin says below why one person does both.`);
+    list.setError(`${t.sent_by_id === null ? 'Invex does not know who sent this' : `${person.full_name} sent this`}. ${t.sent_by_id === null ? 'An' : 'Somebody else has to receive it, or an'} admin gives the reason below.`);
     return false;
   }
 
@@ -141,9 +139,9 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
         <ErrorText message={error} />
         {needsReason && (
           <div className="form-group">
-            <label htmlFor="receive-reason">Why does one person send and receive this?</label>
+            <label htmlFor="receive-reason">Reason</label>
             <textarea id="receive-reason" className="form-control" rows={2} maxLength={500} required aria-describedby="receive-reason-hint" value={reason} onChange={(e) => setReason(e.target.value)} />
-            <p className="field-hint" id="receive-reason-hint">{t.sent_by_id === null ? 'Invex does not know who sent it.' : isShared() ? 'Only an admin can do this.' : 'You sent it yourself.'} The reason stays with the transfer. Do not enter patient details.</p>
+            <p className="field-hint" id="receive-reason-hint">{t.sent_by_id === null ? 'Invex does not know who sent it. Say why you receive it.' : isShared() ? 'Only an admin can send and receive. Say why one person does both.' : 'You sent it yourself. Say why you also receive it.'} The reason stays with the transfer. Do not enter patient details.</p>
           </div>
         )}
         <ItemList rows={rows} products={stock.products} onChange={list.setRow} onRemove={list.remove}
@@ -151,7 +149,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
       </fieldset>
       <DoneBar items={rows.length} busy={list.saving} />
 
-      <ListDialogs list={list} stock={stock} onPerson={onPerson} onPin={save} lost="What you counted is not saved. The transfer stays on its way here."
+      <ListDialogs list={list} stock={stock} onPerson={onPerson} onPin={save} lost={`What you counted is not saved. ${here ? 'The transfer stays on its way here.' : 'The transfer was received or cancelled already.'}`}
         why={question && !t.product_ids.includes(question.box.product.id) && (
           <Modal title="Not in this transfer" onClose={list.answered} width={420}>
             <div className="modal-body"><p><b>{fullName(question.box.product)}</b> is not in this transfer. Put it aside and tell an admin.</p></div>

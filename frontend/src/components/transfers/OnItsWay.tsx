@@ -26,7 +26,7 @@ export default function OnItsWay({ arrivals, nameOf, reason: before, stays, onRe
         <form onSubmit={submit}>
           <div className="modal-body">
             <div className="form-group">
-              <label htmlFor="separate-reason">Where did it come from?</label>
+              <label htmlFor="separate-reason">Where it came from</label>
               <textarea id="separate-reason" className="form-control" rows={2} maxLength={500} required autoFocus aria-describedby="separate-hint" value={reason} onChange={(e) => setReason(e.target.value)} />
               <p className="field-hint" id="separate-hint">An admin will check this. Do not enter patient details.</p>
             </div>

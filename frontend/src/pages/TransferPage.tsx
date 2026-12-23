@@ -95,7 +95,7 @@ export default function TransferPage() {
                     <b>{WHAT[s.what]}{s.product_name && `: ${s.product_name}`}</b>
                     <span>{s.by ?? 'Person not confirmed'}{s.device && ` on ${s.device}`}</span>
                     <time dateTime={s.at}>{fmtDateTime(s.at)}</time>
-                    {s.reason && <span className="why">{s.what === 'received' ? `One person sent and received it: ${s.reason}` : s.reason}</span>}
+                    {s.reason && <span className="why">{s.what === 'received' && !t.reversal_of ? `One person sent and received it: ${s.reason}` : s.reason}</span>}
                   </li>
                 ))}
               </ol>
@@ -118,7 +118,7 @@ function sentence(t: TransferDetails) {
     case 'cancelling': return `The transfer was cancelled. The pieces have to come back to ${t.from.name}.`;
     case 'cancelled': return t.sent_at ? `The pieces are back in the stock of ${t.from.name}.` : 'The request was withdrawn.';
     case 'reversed': return `The pieces are back in the stock of ${t.from.name}.`;
-    case 'received': return t.items.some((i) => i.outcome) ? 'What came is in the stock, and it is said what became of the rest.' : 'Everything that was sent is here.';
+    case 'received': return t.reversal_of ? `The pieces are back in the stock of ${t.to.name}.` : t.items.some((i) => i.outcome) ? 'What came is in the stock, and it is said what became of the rest.' : 'Everything that was sent is here.';
   }
 }
 

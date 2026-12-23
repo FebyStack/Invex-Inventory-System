@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import ActionSheet from './ActionSheet';
 
-/** Where every daily action starts, on every page but the scan pages themselves. */
+/** Where every daily action starts, on every page but those where a list is being made. */
 export default function PlusButton() {
   const [open, setOpen] = useState(false);
   return (

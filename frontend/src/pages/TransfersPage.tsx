@@ -45,11 +45,13 @@ export default function TransfersPage() {
         )}
       </header>
       <section className="page-shell page-pad">
-        <div className="tab-bar" role="group" aria-label="Which transfers">
-          {(Object.keys(TABS) as Tab[]).map((key) => (
-            <button key={key} type="button" className={key === tab ? 'active' : ''} aria-pressed={key === tab} onClick={() => setParams(key === 'todo' ? {} : { tab: key }, { replace: true })}>{TABS[key][0]}</button>
-          ))}
-          {sites.data && <Select ariaLabel="Site" className="tab-site" value={site} onChange={setSite}
+        <div className="transfer-filters">
+          <div className="tab-bar" role="group" aria-label="Which transfers">
+            {(Object.keys(TABS) as Tab[]).map((key) => (
+              <button key={key} type="button" className={key === tab ? 'active' : ''} aria-pressed={key === tab} onClick={() => setParams(key === 'todo' ? {} : { tab: key }, { replace: true })}>{TABS[key][0]}</button>
+            ))}
+          </div>
+          {sites.data && <Select ariaLabel="Site" value={site} onChange={setSite}
             options={[{ value: '', label: 'All sites' }, ...sites.data.map((s) => ({ value: String(s.id), label: s.name }))]} />}
         </div>
         <List key={`${tab} ${site}`} tab={tab} site={site} />

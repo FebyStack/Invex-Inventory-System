@@ -7,14 +7,16 @@ const stockModel = require('../src/models/stockModel');
 const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
 const { logActivity } = require('../src/utils/logger');
-const { withTransaction, HttpError } = require('../src/utils/transaction');
+const { withTransaction } = require('../src/utils/transaction');
 const notificationService = require('../services/notificationService');
 const { scopeLocation } = require('../src/utils/locationScope');
+const { toId } = require('../src/utils/ids');
+const { MAX_INT, MAX_PRICE } = require('../src/utils/input');
 const { isValidUnit, UNIT_MESSAGE } = require('../src/utils/unit');
 
 // ── Import-template fields ─────────────────────────────────────────────
-// SKU, category_id, supplier_id are *intentionally* not in the template.
-// The system auto-generates the SKU at commit time (per chosen location);
+// The code, category_id, supplier_id are *intentionally* not in the template.
+// The system gives each new product its code at commit time;
 // category and supplier are picked in the post-import review modal.
 const TEMPLATE_FIELDS = [
   'name',
@@ -62,7 +64,10 @@ function normalizeRow(raw) {
 function validateRow(row) {
   const errors = [];
   if (!row.name) errors.push('name is required');
+  if (row.name.length > 100) errors.push('name can have at most 100 characters');
   if (!isValidUnit(row.unit_of_measure)) errors.push(UNIT_MESSAGE);
+  if (row.unit_price > MAX_PRICE) errors.push(`unit_price can be at most ${MAX_PRICE}`);
+  if (row.reorder_level > MAX_INT || row.initial_quantity > MAX_INT) errors.push('a quantity is too large');
   if (Number.isNaN(row.unit_price) || row.unit_price < 0) {
     errors.push('unit_price must be a non-negative number');
   }
@@ -144,7 +149,7 @@ const importProducts = async (req, res, next) => {
 
 // POST /api/import/products/commit
 // Step 2: takes the reviewed rows (each with location_id + category_id +
-// optional supplier_id), auto-generates SKUs, creates products, seeds
+// optional supplier_id), gives new products a code, creates them, seeds
 // initial stock, and creates an initial batch when an expiry_date is given.
 const commitImportedProducts = async (req, res, next) => {
   const rows = Array.isArray(req.body && req.body.rows) ? req.body.rows : [];
@@ -161,13 +166,13 @@ const commitImportedProducts = async (req, res, next) => {
   const errors = [];
   const cleaned = rows.map((raw, idx) => {
     const r = normalizeRow(raw);
-    const location_id = toIntStrict(raw.location_id);
+    const location_id = toId(raw.location_id);
     const category_id = toIntStrict(raw.category_id);
     const supplier_id = toIntStrict(raw.supplier_id);
 
     const rowErrors = validateRow(r);
-    if (!Number.isInteger(location_id) || !validLocs.has(location_id)) {
-      rowErrors.push('location_id is required and must reference an active location');
+    if (!validLocs.has(location_id)) {
+      rowErrors.push('location_id is required and must reference an active site');
     }
     if (!Number.isInteger(category_id) || !validCats.has(category_id)) {
       rowErrors.push('category_id is required and must reference an active category');
@@ -190,12 +195,6 @@ const commitImportedProducts = async (req, res, next) => {
 
   try {
     const created = await withTransaction(async (client) => {
-      // Lock each touched location so concurrent imports get distinct SKUs.
-      const locks = Array.from(new Set(cleaned.map((r) => r.location_id))).sort((a, b) => a - b);
-      for (const lid of locks) {
-        await client.query('SELECT pg_advisory_xact_lock($1)', [lid]);
-      }
-
       const imported = [];
       for (const r of cleaned) {
         // 1. Check for existing product by name (case-insensitive trim match)
@@ -218,8 +217,7 @@ const commitImportedProducts = async (req, res, next) => {
           });
         } else {
           // NO MATCH: Create new product
-          productSku = await productModel.getNextSkuForLocation(r.location_id, client);
-          if (!productSku) throw new HttpError(400, `Location ${r.location_id} not found.`);
+          productSku = await productModel.getNextCode(client);
 
           const inserted = await productModel.insertProductMinimal(client, {
             name: r.name,
@@ -243,15 +241,9 @@ const commitImportedProducts = async (req, res, next) => {
           });
         }
 
-        if (r.initial_quantity > 0) {
-          await productModel.upsertInitialStock(client, {
-            product_id: productId,
-            location_id: r.location_id,
-            quantity: r.initial_quantity,
-            location_sku: productSku,
-          });
-          await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity);
-        }
+        // Also at 0: the product then shows at this site, as out of stock.
+        await stockModel.incrementStock(client, productId, r.location_id, r.initial_quantity);
+        await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity);
 
         imported.push({ id: productId, sku: productSku, name: r.name });
       }
@@ -275,7 +267,7 @@ const commitImportedProducts = async (req, res, next) => {
     if (err.code === '23505') {
       return res.status(409).json({
         success: false,
-        message: 'A SKU collision occurred — please retry the import.',
+        message: 'Nothing was imported: a product in the file already has its first expiry date at that site. Take that row out, or receive it as stock.',
       });
     }
     return next(err);

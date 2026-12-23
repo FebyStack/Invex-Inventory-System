@@ -1,245 +1,166 @@
+const { randomBytes } = require('node:crypto');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const userModel = require('../models/userModel');
+const sessionModel = require('../models/sessionModel');
+const signInTryModel = require('../models/signInTryModel');
+const supabaseAuth = require('../services/supabaseAuthService');
+const realtimeService = require('../services/realtimeService');
 const config = require('../src/config/env');
 const { logActivity } = require('../src/utils/logger');
 const { validatePassword } = require('../src/utils/passwordPolicy');
-const supabaseAuth = require('../services/supabaseAuthService');
+const { HttpError, withTransaction } = require('../src/utils/transaction');
+const { toId } = require('../src/utils/ids');
 
-// Two sign-in modes. With SUPABASE_URL + SUPABASE_SECRET_KEY set, Supabase Auth checks passwords and issues the
-// tokens (see services/supabaseAuthService.js). Without them, the backend checks the bcrypt hash and signs its own JWT
-// (local development and the test scripts).
+// Signing in opens a session (invex.sessions). The browser keeps the session's token in a cookie no script can read,
+// sent only to /api/auth, and trades it for a 15-minute access token that every other call carries.
+// With Supabase configured, Supabase checks the passwords; the session is Invex's own either way.
 
-const signToken = (user) =>
-  jwt.sign(
-    // `location_id` is on the token so the role middleware can scope queries without a DB lookup per request.
-    { id: user.id, username: user.username, role: user.role, location_id: user.location_id ?? null },
-    config.jwt.secret,
-    { expiresIn: '8h' }
-  );
+const ACCESS_SECONDS = 15 * 60;
+const COOKIE = 'invex_session';
+const cookieOptions = (req) => ({ httpOnly: true, sameSite: 'strict', path: '/api/auth', secure: req.secure });
+const cookieToken = (req) => /(?:^|;\s*)invex_session=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 
-const safeUser = (user) => ({
-  id: user.id,
-  username: user.username,
-  full_name: user.full_name,
-  email: user.email,
-  role: user.role,
-  location_id: user.location_id ?? null,
+const signedIn = ({ id, user }) => ({
+  success: true,
+  token: jwt.sign({ sid: id }, config.jwt.secret, { expiresIn: ACCESS_SECONDS }),
+  expires_in: ACCESS_SECONDS,
+  user,
 });
 
-exports.register = async (req, res, next) => {
+// Compared against when the account does not exist, so that answer takes as long as a wrong password does.
+const NO_ACCOUNT_HASH = bcrypt.hashSync(randomBytes(16).toString('hex'), 10);
+
+/** True when `password` is the user's. A sign-in service that cannot answer throws (503): never a wrong password. */
+async function passwordMatches(user, password) {
+  if (!supabaseAuth.isSupabaseAuthConfigured()) return bcrypt.compare(password, user?.password ?? NO_ACCOUNT_HASH);
+  if (!user?.email) return false;
+  let data;
   try {
-    const { username, password, full_name, email, role: requestedRole } = req.body;
-    const role = 'staff'; // Public registration is always staff, with no location until a super admin assigns one.
-
-    if (!username || !password || !full_name || !email) {
-      return res.status(400).json({ success: false, message: 'Username, password, full name, and email are required.' });
-    }
-
-    // Security: block explicit attempts to register with privileged roles
-    if (requestedRole && requestedRole !== 'staff') {
-      void logActivity(0, 'SECURITY_VIOLATION', 'auth', null, {
-        username,
-        email,
-        attemptedRole: requestedRole,
-        message: 'Unauthorized attempt to register with privileged role via public endpoint.',
-      });
-      return res.status(403).json({
-        success: false,
-        message: 'Registration with privileged roles is not allowed. Please contact an administrator.',
-      });
-    }
-
-    const pwCheck = validatePassword(password);
-    if (!pwCheck.ok) return res.status(400).json({ success: false, code: 'WEAK_PASSWORD', message: pwCheck.message });
-
-    if (await userModel.usernameExists(username)) {
-      return res.status(400).json({ success: false, message: 'Username is already taken.' });
-    }
-
-    const supabaseOn = supabaseAuth.isSupabaseAuthConfigured();
-    if (supabaseOn && await userModel.getByEmail(email)) {
-      return res.status(400).json({ success: false, message: 'Email is already registered.' });
-    }
-
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const newUser = await userModel.createWithHashedPassword({ username, password: hashedPassword, full_name, email, role });
-
-    if (supabaseOn) {
-      // The new account has no location, so it can do nothing until a super admin assigns one: that assignment is the
-      // approval step (Febriel, 2026-12-02), and the sign-in is created already confirmed. createLinkedUser refuses an
-      // email Supabase already has, so an existing account is never taken over. If it fails, the new row is removed.
-      try {
-        await supabaseAuth.createLinkedUser({ email, password, invexId: newUser.id });
-      } catch (err) {
-        await userModel.deleteNewUser(newUser.id);
-        const taken = err.statusCode === 409;
-        return res.status(taken ? 400 : err.statusCode || 500).json({ success: false, message: taken ? 'Email is already registered.' : err.message });
-      }
-    }
-
-    void logActivity(newUser.id, 'REGISTER', 'users', newUser.id, {
-      username: newUser.username,
-      full_name: newUser.full_name,
-      message: 'New user registered successfully.',
-    });
-
-    return res.status(201).json({ success: true, message: 'User registered successfully.', user: newUser });
-  } catch (error) {
-    return next(error);
+    data = await supabaseAuth.signInWithPassword(user.email, password);
+  } catch (err) {
+    if (err.statusCode === 503) throw err;
+    return false;
   }
+  void supabaseAuth.signOut(data.session.access_token); // that sign-in was only a password check
+  return supabaseAuth.invexUserId(data.user) === user.id;
+}
+
+/**
+ * passwordMatches() behind the limit on wrong tries (signInTryModel): 429 while the account or the address has to wait.
+ * The try is counted before the check, so guesses sent at the same moment cannot slip past it.
+ */
+async function tryPassword(req, res, user, typed, password) {
+  const account = signInTryModel.accountKey(user, typed);
+  const wait = await signInTryModel.count(account, req.ip);
+  if (wait) {
+    res.set('Retry-After', String(wait));
+    throw new HttpError(429, `Too many wrong tries. Try again in ${Math.ceil(wait / 60)} min.`, { code: 'TOO_MANY_TRIES', retry_after: wait });
+  }
+  let matches;
+  try {
+    matches = await passwordMatches(user, password);
+  } catch (err) {
+    await signInTryModel.giveBack(account, req.ip);
+    throw err;
+  }
+  if (matches) await signInTryModel.clear(account, req.ip);
+  return matches;
+}
+
+exports.login = async (req, res) => {
+  const { username, email, password } = req.body;
+  const typed = [username, email].find((value) => typeof value === 'string' && value.trim())?.trim();
+  if (!typed || typeof password !== 'string' || !password) {
+    return res.status(400).json({ success: false, message: 'Enter your username or email, and your password.' });
+  }
+
+  const user = await userModel.findForSignIn(typed);
+  if (!(await tryPassword(req, res, user, typed, password))) {
+    return res.status(401).json({ success: false, code: 'INVALID_LOGIN', message: 'Wrong username or password.' });
+  }
+  if (user.disabled_at) {
+    return res.status(403).json({ success: false, code: 'ACCOUNT_DISABLED', message: 'This account is disabled. Ask an admin.' });
+  }
+
+  const { id, token } = await sessionModel.create(user.id, req.get('user-agent'));
+  res.cookie(COOKIE, token, { ...cookieOptions(req), maxAge: 30 * 24 * 60 * 60 * 1000 });
+  void logActivity(user.id, 'LOGIN', 'users', user.id, {
+    username: user.username,
+    full_name: user.full_name,
+    message: 'User logged in successfully.',
+  });
+  return res.json(signedIn({ id, user: sessionModel.toUser(user) }));
 };
 
-exports.login = async (req, res, next) => {
-  try {
-    const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
-    const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
-    const password = typeof req.body.password === 'string' ? req.body.password : '';
-
-    if ((!email && !username) || !password) {
-      return res.status(400).json({ success: false, message: 'Email or username, and password, are required.' });
-    }
-
-    if (supabaseAuth.isSupabaseAuthConfigured()) {
-      const loginEmail = email || (await userModel.findByUsernameWithPassword(username))?.email;
-      const invalid = () => res.status(401).json({ success: false, message: 'Invalid email/username or password.' });
-      if (!loginEmail) return invalid();
-
-      let data;
-      try {
-        data = await supabaseAuth.signInWithPassword(loginEmail, password);
-      } catch (err) {
-        if (err.statusCode === 503) return res.status(503).json({ success: false, message: err.message });
-        return invalid();
-      }
-
-      const invexId = supabaseAuth.invexUserId(data.user);
-      const user = invexId && await userModel.getUserById(invexId);
-      if (!user) {
-        void supabaseAuth.signOut(data.session.access_token);
-        return res.status(403).json({ success: false, code: 'NO_PROFILE', message: 'This sign-in has no Invex account. Ask a super admin.' });
-      }
-
-      void logActivity(user.id, 'LOGIN', 'users', user.id, {
-        username: user.username,
-        full_name: user.full_name,
-        message: 'User logged in successfully.',
-      });
-      return res.json({
-        success: true,
-        message: 'Login successful.',
-        token: data.session.access_token,
-        refresh_token: data.session.refresh_token,
-        expires_at: data.session.expires_at,
-        user: safeUser(user),
-      });
-    }
-
-    if (!username) return res.status(400).json({ success: false, message: 'Sign in with your username.' });
-    const user = await userModel.findByUsernameWithPassword(username);
-    if (!user || !(await bcrypt.compare(password, user.password))) {
-      return res.status(401).json({ success: false, message: 'Invalid username or password.' });
-    }
-
-    void logActivity(user.id, 'LOGIN', 'users', user.id, {
-      username: user.username,
-      full_name: user.full_name,
-      message: 'User logged in successfully.',
-    });
-    return res.json({ success: true, message: 'Login successful.', token: signToken(user), user: safeUser(user) });
-  } catch (error) {
-    return next(error);
+/** POST /api/auth/refresh: a new access token for the session in the cookie. The cookie stays: tabs share it. */
+exports.refresh = async (req, res) => {
+  const token = cookieToken(req);
+  const session = token && await sessionModel.use(token);
+  if (!session) {
+    res.clearCookie(COOKIE, cookieOptions(req));
+    return res.status(401).json({ success: false, code: 'NO_SESSION', message: 'Please sign in.' });
   }
+  return res.json(signedIn(session));
 };
 
-/** POST /api/auth/refresh — trades a Supabase refresh token for a new access token (Supabase mode only). */
-exports.refresh = async (req, res, next) => {
+/** POST /api/auth/logout: always 200, so signing out never leaves someone stuck on a signed-in screen. */
+exports.logout = async (req, res) => {
+  const token = cookieToken(req);
   try {
-    if (!supabaseAuth.isSupabaseAuthConfigured()) {
-      return res.status(400).json({ success: false, message: 'Token refresh is not used with this sign-in mode.' });
+    const ended = token && await sessionModel.endByToken(token);
+    if (ended) {
+      realtimeService.closeSessions([ended.id]);
+      void logActivity(ended.user_id, 'LOGOUT', 'users', ended.user_id, { message: 'User logged out successfully.' });
     }
-    const refreshToken = typeof req.body.refresh_token === 'string' ? req.body.refresh_token : '';
-    if (!refreshToken) return res.status(400).json({ success: false, message: 'refresh_token is required.' });
-
-    let session;
-    try {
-      session = await supabaseAuth.refreshSession(refreshToken);
-    } catch (err) {
-      if (err.statusCode === 503) return res.status(503).json({ success: false, message: err.message });
-      return res.status(401).json({ success: false, code: 'TOKEN_EXPIRED', message: 'Session expired. Please sign in again.' });
-    }
-    return res.json({
-      success: true,
-      token: session.access_token,
-      refresh_token: session.refresh_token,
-      expires_at: session.expires_at,
-    });
-  } catch (error) {
-    return next(error);
+  } catch (err) {
+    console.error('[auth] session not ended at sign-out:', err.message);
   }
+  res.clearCookie(COOKIE, cookieOptions(req));
+  return res.json({ success: true, message: 'Signed out.' });
 };
 
-exports.logout = async (req, res, next) => {
-  try {
-    if (supabaseAuth.isSupabaseAuthConfigured()) await supabaseAuth.signOut(req.authToken);
-    void logActivity(req.user.id, 'LOGOUT', 'users', req.user.id, {
-      username: req.user.username,
-      message: 'User logged out successfully.',
-    });
-    return res.json({ success: true, message: 'Logout successful.' });
-  } catch (error) {
-    return next(error);
+exports.getMe = async (req, res) => res.json({ success: true, user: req.user });
+
+exports.changePassword = async (req, res) => {
+  const { current_password, new_password } = req.body;
+  if (typeof current_password !== 'string' || !current_password || !new_password) {
+    return res.status(400).json({ success: false, message: 'Current password and new password are required.' });
   }
+  const pwCheck = validatePassword(new_password);
+  if (!pwCheck.ok) return res.status(400).json({ success: false, code: 'WEAK_PASSWORD', message: pwCheck.message });
+
+  const user = await userModel.findForSignIn(req.user.username);
+  if (!(await tryPassword(req, res, user, req.user.username, current_password))) {
+    return res.status(400).json({ success: false, code: 'WRONG_PASSWORD', message: 'Current password is incorrect.' });
+  }
+  if (supabaseAuth.isSupabaseAuthConfigured()) {
+    const account = await supabaseAuth.findByInvexId(user.id);
+    await supabaseAuth.updateUser(account.id, { password: new_password });
+  }
+
+  // Kept in both modes, so switching modes never strands a user. The person's other devices are signed out.
+  const hashed = await userModel.hashPassword(new_password);
+  const ended = await withTransaction(async (client) => {
+    await userModel.updateUser(client, user.id, { password: hashed });
+    return sessionModel.end(user.id, { exceptId: req.sessionId }, client);
+  });
+  realtimeService.closeSessions(ended);
+  void logActivity(user.id, 'CHANGE_PASSWORD', 'users', user.id);
+  return res.json({ success: true, message: 'Password changed. Your other devices were signed out.' });
 };
 
-exports.getMe = async (req, res, next) => {
-  try {
-    const user = await userModel.getUserById(req.user.id);
-    if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
-
-    // The backend's own JWT carries role and location, so after an admin changes either, hand back a token that
-    // matches the database. Supabase tokens need nothing: role and location are read per request.
-    const changed = user.role !== req.user.role || (user.location_id ?? null) !== req.user.location_id;
-    const token = !supabaseAuth.isSupabaseAuthConfigured() && changed ? signToken(user) : undefined;
-    return res.json({ success: true, user, ...(token && { token }) });
-  } catch (error) {
-    return next(error);
-  }
+/** GET /api/auth/sessions: the devices I am signed in on. */
+exports.getSessions = async (req, res) => {
+  return res.json({ success: true, data: await sessionModel.list(req.user.id, req.sessionId) });
 };
 
-exports.changePassword = async (req, res, next) => {
-  try {
-    const { current_password, new_password } = req.body;
-    if (!current_password || !new_password) {
-      return res.status(400).json({ success: false, message: 'Current password and new password are required.' });
-    }
-
-    const pwCheck = validatePassword(new_password);
-    if (!pwCheck.ok) return res.status(400).json({ success: false, code: 'WEAK_PASSWORD', message: pwCheck.message });
-
-    if (supabaseAuth.isSupabaseAuthConfigured()) {
-      let check;
-      try {
-        check = await supabaseAuth.signInWithPassword(req.user.email, current_password);
-      } catch (err) {
-        if (err.statusCode === 503) return res.status(503).json({ success: false, message: err.message });
-        return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
-      }
-      void supabaseAuth.signOut(check.session.access_token); // that sign-in was only a password check
-      await supabaseAuth.updateUser(req.user.supabase_id, { password: new_password });
-    } else {
-      const user = await userModel.getUserWithPasswordById(req.user.id);
-      if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
-      if (!(await bcrypt.compare(current_password, user.password))) {
-        return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
-      }
-    }
-
-    // Kept in sync in both modes, so switching modes never strands a user.
-    await userModel.updatePasswordHash(req.user.id, await bcrypt.hash(new_password, 10));
-    void logActivity(req.user.id, 'CHANGE_PASSWORD', 'users', req.user.id);
-    return res.json({ success: true, message: 'Password changed successfully.' });
-  } catch (error) {
-    return next(error);
-  }
+/** DELETE /api/auth/sessions/:id: sign out one of my own devices. */
+exports.endSession = async (req, res) => {
+  const id = toId(req.params.id);
+  const ended = id ? await sessionModel.end(req.user.id, { id }) : [];
+  if (!ended.length) return res.status(404).json({ success: false, message: 'That device is already signed out.' });
+  realtimeService.closeSessions(ended);
+  void logActivity(req.user.id, 'END_SESSION', 'users', req.user.id);
+  return res.json({ success: true, message: 'Device signed out.' });
 };

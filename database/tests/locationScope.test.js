@@ -1,14 +1,13 @@
-// Staff and sub admins move stock only at their own location: stock in lands there, stock out and transfers leave
+// Staff move stock only at their own site: stock in lands there, stock out and transfers leave
 // from there. Drives the real Express app against the throwaway test database. Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { DB, rebuild, seed, connect } = require('./setup');
+const { DB, rebuild, seed, connect, setStock, signIn, addUser } = require('./setup');
 
 Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
   DB_SSL: 'false', NODE_ENV: 'test', SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', NOTIF_SCAN_INTERVAL_MS: '0',
 });
-const jwt = require('jsonwebtoken');
 const { pool } = require('../../backend/src/config/db');
 const config = require('../../backend/src/config/env');
 const app = require('../../backend/src/app');
@@ -39,11 +38,9 @@ before(async () => {
   rebuild();
   db = await connect();
   ids = await seed(db);
-  await db.query('UPDATE invex.product_stock SET quantity = 20 WHERE product_id = $1 AND location_id = $2', [ids.widget, ids.storeB]);
+  await setStock(db, ids.widget, ids.storeB, 20);
   ids.transferReason = (await one("SELECT id FROM invex.reason_codes WHERE code = 'TRANSFER'")).id;
-  const staff = (await one(`INSERT INTO invex.users (username, password, full_name, role, location_id)
-                            VALUES ('staff-a', 'x', 'Staff A', 'staff', $1) RETURNING id`, [ids.storeA])).id;
-  token = jwt.sign({ id: staff, username: 'staff-a', role: 'staff', location_id: ids.storeA }, config.jwt.secret);
+  token = await signIn(db, await addUser(db, 'staff-a', 'staff', ids.storeA));
   config.supabase.url = '';
   config.supabase.secretKey = '';
   await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });

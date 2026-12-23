@@ -124,6 +124,9 @@ body {
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   letter-spacing: -0.005em;
+  /* What people type (names, codes, notes) may hold one very long word: wrap it rather than widen the page.
+     Dialogs and toasts are children of body, so this covers them too. */
+  overflow-wrap: anywhere;
   /* Faint ledger grid — graph-paper warehouse feel, GPU-cheap */
   background-image:
     linear-gradient(var(--ledger-line) 1px, transparent 1px),
@@ -194,6 +197,7 @@ button { cursor: pointer; }
   align-items: center;
   justify-content: center;
   gap: 6px;
+  white-space: nowrap;
   padding: 0 14px;
   height: 34px;
   border-radius: 6px;
@@ -573,6 +577,10 @@ td[data-type="qty"], th[data-type="qty"] {
   text-transform: uppercase;
   line-height: 1.4;
 }
+
+/* Numbers, badges, column names and buttons are short and ours: a narrow table column must not split them (body wraps
+   anywhere). */
+th, td.num, .btn, .pill, .status-badge, .stock-badge, .order-type-badge { overflow-wrap: normal; }
 
 /* Inventory state colors */
 .status-in-stock, .stock-in, .type-in { color: var(--success); }
@@ -977,6 +985,26 @@ img, svg, video, canvas { max-width: 100%; height: auto; }
   color: var(--fg-1); font-size: 13px; background: var(--surface);
 }
 
+/* Fields side by side, one per line where the dialog is narrow. */
+.form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 0 16px; }
+
+.field-hint { margin: 6px 0 0; color: var(--fg-3); font-size: 12px; line-height: 1.4; }
+
+.device-list { list-style: none; margin: 0 0 16px; padding: 0; }
+.device-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.device-list li > div { min-width: 0; overflow-wrap: anywhere; }
+.device-list .btn { flex-shrink: 0; }
+.device-list .name { color: var(--fg-1); font-size: 13px; font-weight: 500; }
+.device-list .sub { color: var(--fg-3); font-size: 12px; margin-top: 2px; }
+
+/* First load, while the session cookie signs the user back in (App.tsx). The logo waits a moment so a quick start shows nothing. */
+.boot-screen {
+  min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  padding: 24px; text-align: center; color: var(--fg-1);
+}
+.boot-screen img { animation: boot-logo 200ms ease-out 400ms backwards; }
+@keyframes boot-logo { from { opacity: 0; } }
+
 /* Read by screen readers, not shown. */
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -1003,6 +1031,8 @@ img, svg, video, canvas { max-width: 100%; height: auto; }
   /* The first cell is the card's title: full width, no label. */
   .stack-table td:first-child { justify-content: flex-start; text-align: left !important; }
   .stack-table td:first-child::before { content: none; }
+  .stack-table td > .name + .sub { white-space: nowrap; }
+  .stack-table .col-wide { display: none; }
 }
 
 /* ── Field errors (lib/formErrors.ts) ── */
@@ -1018,4 +1048,23 @@ img, svg, video, canvas { max-width: 100%; height: auto; }
 .field-error::before {
   content: ''; flex: 0 0 auto; width: 13px; height: 13px; margin-top: 2px; background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7.5v5.5M12 16.5h.01'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* Fingers (phones, iPads): every control is at least 44px. min-* wins over the fixed sizes set elsewhere. */
+@media (pointer: coarse) {
+  button, summary, [role="button"], [role="listbox"] > [role="option"], .form-control, .search input, .nav-item, .user-menu-item, label:has(> input[type="checkbox"]) { min-height: 44px; }
+  .btn, .action-btn, .icon-btn, .ask-trigger, .mobile-menu-btn, .mobile-close-btn, .password-toggle, .auth-eye-btn, .back-btn, .remove-btn, .toast-close, .color-picker .swatch { min-width: 44px; min-height: 44px; }
+  input[type="checkbox"] { min-width: 20px; min-height: 20px; }
+  .password-toggle { min-height: 44px !important; right: 0; }
+  .range-toggle button { min-width: 44px; }
+  .view-all, .ie-template-link a { display: inline-flex; align-items: center; min-height: 44px; }
+}
+@media (pointer: coarse) and (min-width: 769px) {
+  /* The bell and the Ask button are wider here (notifications.css, ask.css), so the header leaves more room. */
+  .main-content > .notif-dock, .main-content > .ask-trigger { top: 16px !important; }
+  .main-content > .ask-trigger { right: calc(max(0px, (100% - 1400px) / 2) + var(--content-pad) + 54px) !important; }
+  .main-content > .ask-trigger ~ .top-header .header-actions, .main-content > .ask-trigger ~ .top-header .forecast-actions { margin-right: 108px !important; }
+}
+@media (pointer: coarse) and (max-width: 768px) {
+  .top-header .header-title { padding-right: 54px !important; }
 }

@@ -1,10 +1,14 @@
 const notificationModel = require('../models/notificationModel');
 const notificationService = require('../services/notificationService');
 const realtimeService = require('../services/realtimeService');
+const { resolveLocationScope } = require('../middleware/roleMiddleware');
+const { toId } = require('../src/utils/ids');
+
+const siteOf = (req) => resolveLocationScope(req).locationId;
 
 exports.list = async (req, res, next) => {
   try {
-    const items = await notificationModel.listActive(50);
+    const items = await notificationModel.listActive(siteOf(req));
     res.json({ success: true, count: items.length, data: items });
   } catch (err) {
     next(err);
@@ -13,18 +17,20 @@ exports.list = async (req, res, next) => {
 
 exports.markRead = async (req, res, next) => {
   try {
-    await notificationModel.markRead(req.params.id);
-    realtimeService.broadcast({ type: 'notification:read', data: { id: Number(req.params.id) } });
-    res.json({ success: true });
+    const id = toId(req.params.id);
+    const read = id && await notificationModel.markRead(siteOf(req), id);
+    if (!read) return res.status(404).json({ success: false, message: 'Alert not found.' });
+    realtimeService.broadcast({ type: 'notification:read', data: { id } }, read.location_id);
+    return res.json({ success: true });
   } catch (err) {
-    next(err);
+    return next(err);
   }
 };
 
 exports.markAllRead = async (req, res, next) => {
   try {
-    await notificationModel.markAllRead();
-    realtimeService.broadcast({ type: 'notification:read-all' });
+    await notificationModel.markAllRead(siteOf(req));
+    realtimeService.broadcast({ type: 'notification:read-all' }, siteOf(req));
     res.json({ success: true });
   } catch (err) {
     next(err);

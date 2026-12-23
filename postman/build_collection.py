@@ -1,9 +1,10 @@
-"""Generate postman/Invex_Collection.json: every Invex endpoint, in run order, with status checks.
+"""Generate postman/Invex_Collection.json: the Invex API in run order, with status checks.
 
 Run: python3 postman/build_collection.py
-The collection creates its own test data (ids saved as environment variables) and deletes it at the end.
-Credentials come from the Postman environment (adminUsername, adminPassword, staffPassword, staffPasswordNew,
-userPassword), never from this file.
+The collection creates its own test data (ids saved as environment variables), deletes it at the end and disables the
+accounts it made. Credentials come from the Postman environment (superAdminUsername, superAdminPassword,
+adminPassword, staffPassword, staffPasswordNew), never from this file.
+Most requests are sent by the admin it creates: the super admin looks after sites and accounts but moves no stock.
 """
 import json
 from pathlib import Path
@@ -40,42 +41,59 @@ def req(folder, name, method, path, status, body=None, token='adminToken', save=
 J = 'pm.response.json()'
 RUN = '{{run}}'
 
+BOSS = 'superAdminToken'
+
 # ── Auth ──
 req('Auth', 'Login (super admin)', 'POST', '/auth/login', 200,
-    {'username': '{{adminUsername}}', 'password': '{{adminPassword}}'}, token=None,
-    save={'adminToken': f'{J}.token'},
+    {'username': '{{superAdminUsername}}', 'password': '{{superAdminPassword}}'}, token=None,
+    save={BOSS: f'{J}.token'},
     script="pm.environment.set('run', String(Date.now()).slice(-8)); "
-           "['staffPassword', 'staffPasswordNew', 'userPassword'].forEach(k => { if (!pm.environment.get(k)) "
+           "['adminPassword', 'staffPassword', 'staffPasswordNew'].forEach(k => { if (!pm.environment.get(k)) "
            "throw new Error('Set ' + k + ' in the Postman environment'); });")
 req('Auth', 'Login – wrong password (401)', 'POST', '/auth/login', 401,
-    {'username': '{{adminUsername}}', 'password': 'not-the-password'}, token=None)
-req('Auth', 'Register a new hire', 'POST', '/auth/register', 201,
-    {'username': f'pm_hire_{RUN}', 'password': '{{staffPassword}}', 'full_name': 'Postman New Hire',
-     'email': f'pm_hire_{RUN}@example.test'}, token=None)
-req('Auth', 'Register as super admin – refused (403)', 'POST', '/auth/register', 403,
-    {'username': f'pm_bad_{RUN}', 'password': '{{staffPassword}}', 'full_name': 'Not Allowed',
-     'email': f'pm_bad_{RUN}@example.test', 'role': 'super_admin'}, token=None)
-req('Auth', 'Login (new hire)', 'POST', '/auth/login', 200,
-    {'username': f'pm_hire_{RUN}', 'password': '{{staffPassword}}'}, token=None, save={'staffToken': f'{J}.token'})
-req('Auth', 'Get me (new hire)', 'GET', '/auth/me', 200, token='staffToken',
-    save={'staffUserId': f'({J}.data || {J}.user).id'})
-req('Auth', 'Change password (new hire)', 'PUT', '/auth/change-password', 200,
-    {'current_password': '{{staffPassword}}', 'new_password': '{{staffPasswordNew}}'}, token='staffToken')
+    {'username': '{{superAdminUsername}}', 'password': 'not-the-password'}, token=None)
 req('Auth', 'Get products – no token (401)', 'GET', '/products', 401, token=None)
+req('Auth', 'New access token (200 in the Postman app, which keeps the session cookie; 401 without it)', 'POST',
+    '/auth/refresh', [200, 401], token=None)
 
-# ── Locations ──
-req('Locations', 'Create location A', 'POST', '/locations', 201,
-    {'name': f'Postman Warehouse {RUN}', 'code': f'PMA{RUN}', 'type': 'warehouse', 'color': '#336699'},
-    save={'locationId': f'{J}.data.id'})
-req('Locations', 'Create location B', 'POST', '/locations', 201,
-    {'name': f'Postman Store {RUN}', 'code': f'PMB{RUN}', 'type': 'store', 'color': '#993366'},
-    save={'locationId2': f'{J}.data.id'})
-req('Locations', 'Get all locations', 'GET', '/locations', 200)
-req('Locations', 'Get location by id', 'GET', '/locations/{{locationId}}', 200)
-req('Locations', 'Update location', 'PUT', '/locations/{{locationId}}', 200,
-    {'name': f'Postman Warehouse {RUN} (edited)', 'code': f'PMA{RUN}', 'type': 'warehouse', 'color': '#336699'})
-req('Locations', 'Location summary', 'GET', '/locations/summary', 200)
-req('Locations', 'Inventory matrix', 'GET', '/locations/inventory-matrix', 200)
+# ── Sites ──
+req('Sites', 'Create site A', 'POST', '/locations', 201, {'name': f'Postman Site A {RUN}', 'code': f'PMA{RUN}'},
+    token=BOSS, save={'locationId': f'{J}.data.id'})
+req('Sites', 'Create site B', 'POST', '/locations', 201, {'name': f'Postman Site B {RUN}', 'code': f'PMB{RUN}'},
+    token=BOSS, save={'locationId2': f'{J}.data.id'})
+req('Sites', 'Get all sites', 'GET', '/locations', 200, token=BOSS)
+req('Sites', 'Get site by id', 'GET', '/locations/{{locationId}}', 200, token=BOSS)
+req('Sites', 'Update site', 'PUT', '/locations/{{locationId}}', 200,
+    {'name': f'Postman Site A {RUN} (edited)', 'code': f'PMA{RUN}', 'type': 'storeroom', 'color': '#336699'}, token=BOSS)
+req('Sites', 'Site summary', 'GET', '/locations/summary', 200, token=BOSS)
+req('Sites', 'Inventory matrix', 'GET', '/locations/inventory-matrix', 200, token=BOSS)
+
+# ── Accounts ──
+req('Accounts', 'Create an admin (super admin)', 'POST', '/users', 201,
+    {'username': f'pm_admin_{RUN}', 'password': '{{adminPassword}}', 'full_name': 'Postman Admin', 'role': 'admin',
+     'email': f'pm_admin_{RUN}@example.test'}, token=BOSS, save={'adminUserId': f'{J}.data.id'})
+req('Accounts', 'Create a super admin – refused (403)', 'POST', '/users', 403,
+    {'username': f'pm_bad_{RUN}', 'password': '{{adminPassword}}', 'full_name': 'Not Allowed', 'role': 'super_admin'}, token=BOSS)
+req('Accounts', 'Login (admin)', 'POST', '/auth/login', 200,
+    {'username': f'pm_admin_{RUN}', 'password': '{{adminPassword}}'}, token=None, save={'adminToken': f'{J}.token'})
+req('Accounts', 'Create a staff account (admin)', 'POST', '/users', 201,
+    {'username': f'pm_staff_{RUN}', 'password': '{{staffPassword}}', 'full_name': 'Postman Staff',
+     'email': f'pm_staff_{RUN}@example.test', 'location_id': '{{locationId}}'}, save={'staffUserId': f'{J}.data.id'})
+req('Accounts', 'Create an admin – admin token (403)', 'POST', '/users', 403,
+    {'username': f'pm_bad_{RUN}', 'password': '{{adminPassword}}', 'full_name': 'Not Allowed', 'role': 'admin'})
+req('Accounts', 'Get all accounts', 'GET', '/users', 200)
+req('Accounts', 'Get account by id', 'GET', '/users/{{staffUserId}}', 200)
+req('Accounts', 'Update account', 'PUT', '/users/{{staffUserId}}', 200, {'full_name': 'Postman Staff (edited)'})
+req('Accounts', 'Login (staff)', 'POST', '/auth/login', 200,
+    {'username': f'pm_staff_{RUN}', 'password': '{{staffPassword}}'}, token=None, save={'staffToken': f'{J}.token'})
+req('Accounts', 'Get me (staff)', 'GET', '/auth/me', 200, token='staffToken')
+req('Accounts', 'Change password (staff)', 'PUT', '/auth/change-password', 200,
+    {'current_password': '{{staffPassword}}', 'new_password': '{{staffPasswordNew}}'}, token='staffToken')
+req('Accounts', 'My signed-in devices', 'GET', '/auth/sessions', 200, token='staffToken')
+req('Accounts', 'Signed-in devices of an account', 'GET', '/users/{{staffUserId}}/sessions', 200)
+req('Accounts', 'Get accounts – staff token (403)', 'GET', '/users', 403, token='staffToken')
+req('Accounts', 'Another site – staff token (403)', 'GET', '/products', 403, token='staffToken',
+    query={'location_id': '{{locationId2}}'})
 
 # ── Categories, suppliers, reason codes ──
 req('Categories', 'Create category', 'POST', '/categories', 201,
@@ -94,18 +112,20 @@ req('Suppliers', 'Get supplier by id', 'GET', '/suppliers/{{supplierId}}', 200)
 req('Suppliers', 'Update supplier', 'PUT', '/suppliers/{{supplierId}}', 200,
     {'name': f'Postman Supplier {RUN} (edited)', 'contact_person': 'Test Contact'})
 req('Reason Codes', 'Create reason code', 'POST', '/reason-codes', 201,
-    {'code': f'PM_{RUN}', 'description': 'Postman test reason', 'adjustment_type': 'BOTH'},
+    {'code': f'PM_{RUN}', 'description': 'Postman test reason', 'adjustment_type': 'BOTH'}, token=BOSS,
     save={'reasonCodeId': f'{J}.data.id'})
 req('Reason Codes', 'Get all reason codes', 'GET', '/reason-codes', 200)
 req('Reason Codes', 'Get reason code by id', 'GET', '/reason-codes/{{reasonCodeId}}', 200)
 
 # ── Products ──
-req('Products', 'Get next SKU', 'GET', '/products/next-sku', 200, query={'location_id': '{{locationId}}'})
-req('Products', 'Create product', 'POST', '/products', 201,
+req('Products', 'Next free code', 'GET', '/products/next-sku', 200)
+req('Products', 'Create product (gets the next code)', 'POST', '/products', 201,
     {'name': f'Postman Product {RUN}', 'location_id': '{{locationId}}', 'category_id': '{{categoryId}}',
      'supplier_id': '{{supplierId}}', 'unit_price': 25.5, 'reorder_level': 5, 'track_expiry': True,
      'expiry_date': '2027-06-30', 'initial_quantity': 50},
     save={'productId': f'{J}.data.id'})
+req('Products', 'Create product – super admin token (403)', 'POST', '/products', 403,
+    {'name': 'Should not exist', 'category_id': '{{categoryId}}', 'unit_price': 1}, token=BOSS)
 req('Products', 'Create product – staff token (403)', 'POST', '/products', 403,
     {'name': 'Should not exist', 'location_id': '{{locationId}}', 'category_id': '{{categoryId}}', 'unit_price': 1},
     token='staffToken')
@@ -116,7 +136,7 @@ req('Products', 'Get product stock', 'GET', '/products/{{productId}}/stock', 200
 req('Products', 'Update product', 'PUT', '/products/{{productId}}', 200,
     {'name': f'Postman Product {RUN} (edited)', 'unit_price': 27.75, 'reorder_level': 100000})  # forces a low-stock alert
 req('Products', 'Set product stock', 'POST', '/products/{{productId}}/set-stock', 200, {'target_quantity': 60})
-req('Products', 'Adjust product stock per location', 'POST', '/products/{{productId}}/adjust-stock', 200,
+req('Products', 'Adjust product stock per site', 'POST', '/products/{{productId}}/adjust-stock', 200,
     {'changes': [{'location_id': '{{locationId}}', 'target_quantity': 70}]})
 req('Products', 'Product history', 'GET', '/products/{{productId}}/history', 200)
 
@@ -170,7 +190,7 @@ req('Adjustments', 'Get all adjustments', 'GET', '/adjustments', 200)
 req('Adjustments', 'Get adjustment by id', 'GET', '/adjustments/{{adjustmentId}}', 200)
 
 # ── Stock import, file import and export ──
-req('Import - Export', 'Import stock into locations', 'POST', '/locations/import-stock', [200, 201],
+req('Import - Export', 'Import stock into sites', 'POST', '/locations/import-stock', [200, 201],
     {'product_id': '{{productId}}', 'allocations': [{'location_id': '{{locationId2}}', 'quantity': 5}],
      'notes': 'Postman import'})
 req('Import - Export', 'Import products (upload CSV)', 'POST', '/import/products', 200,
@@ -197,7 +217,7 @@ req('Forecast', 'Stock forecast', 'GET', '/forecast', 200, query={'horizon': 30}
 req('Forecast', 'Saved forecast summary', 'GET', '/forecast/summary', 200, query={'horizon': 30})
 
 # ── Notifications and activity log ──
-req('Notifications', 'Run notification scan', 'POST', '/notifications/scan', 200)
+req('Notifications', 'Run notification scan', 'POST', '/notifications/scan', 200, token=BOSS)
 req('Notifications', 'Run scan – staff token (403)', 'POST', '/notifications/scan', 403, token='staffToken')
 req('Notifications', 'List notifications', 'GET', '/notifications', 200,
     script=("if (pm.response.code === 200) { const b = pm.response.json(); const list = b.data && (b.data.items || "
@@ -207,34 +227,30 @@ req('Notifications', 'Mark one read', 'POST', '/notifications/{{notificationId}}
 req('Notifications', 'Mark all read', 'POST', '/notifications/read-all', 200)
 req('Activity Logs', 'List activity logs', 'GET', '/activity-logs', 200, query={'page': 1, 'limit': 20})
 req('Activity Logs', 'Activity log facets', 'GET', '/activity-logs/facets', 200)
+req('Activity Logs', 'Audit trail', 'GET', '/audit-logs', 200)
 req('Activity Logs', 'Activity logs – staff token (403)', 'GET', '/activity-logs', 403, token='staffToken')
 
-# ── Users ──
-req('Users', 'Create user (staff)', 'POST', '/users', 201,
-    {'username': f'pm_user_{RUN}', 'password': '{{userPassword}}', 'full_name': 'Postman Staff User',
-     'email': f'pm_user_{RUN}@example.test', 'role': 'staff', 'location_id': '{{locationId}}'},
-    save={'userId': f'{J}.data.id'})
-req('Users', 'Get all users', 'GET', '/users', 200)
-req('Users', 'Get user by id', 'GET', '/users/{{userId}}', 200)
-req('Users', 'Update user', 'PUT', '/users/{{userId}}', 200,
-    {'full_name': 'Postman Staff User (edited)', 'role': 'staff', 'location_id': '{{locationId}}'})
-req('Users', 'Get users – staff token (403)', 'GET', '/users', 403, token='staffToken')
-
-# ── Clean-up (soft deletes, super admin) ──
+# ── Clean-up (soft deletes; accounts are disabled, never deleted) ──
 req('Clean-up', 'Delete product – staff token (403)', 'DELETE', '/products/{{productId}}', 403, token='staffToken')
 req('Clean-up', 'Delete transfer', 'DELETE', '/transfers/{{transferId}}', 200)
 req('Clean-up', 'Delete adjustment', 'DELETE', '/adjustments/{{adjustmentId}}', 200)
 req('Clean-up', 'Delete order', 'DELETE', '/orders/{{orderId}}', 200)
 req('Clean-up', 'Delete batch', 'DELETE', '/batches/{{batchId}}', 200)
 req('Clean-up', 'Delete product', 'DELETE', '/products/{{productId}}', 200)
-req('Clean-up', 'Delete user', 'DELETE', '/users/{{userId}}', 200)
-req('Clean-up', 'Delete new hire', 'DELETE', '/users/{{staffUserId}}', 200)
-req('Clean-up', 'Delete reason code', 'DELETE', '/reason-codes/{{reasonCodeId}}', 200)
+req('Clean-up', 'Delete reason code', 'DELETE', '/reason-codes/{{reasonCodeId}}', 200, token=BOSS)
 req('Clean-up', 'Delete supplier', 'DELETE', '/suppliers/{{supplierId}}', 200)
 req('Clean-up', 'Delete category (409 while products still use it)', 'DELETE', '/categories/{{categoryId}}', [200, 409])
-req('Clean-up', 'Delete location B (409 while it holds stock)', 'DELETE', '/locations/{{locationId2}}', [200, 409])
-req('Clean-up', 'Delete location A (409 while it holds stock)', 'DELETE', '/locations/{{locationId}}', [200, 409])
-req('Auth', 'Log out', 'POST', '/auth/logout', 200)
+req('Clean-up', 'Delete site B (409 while it holds stock)', 'DELETE', '/locations/{{locationId2}}', [200, 409],
+    token=BOSS)
+req('Clean-up', 'Delete site A (409 while it holds stock)', 'DELETE', '/locations/{{locationId}}', [200, 409],
+    token=BOSS)
+req('Clean-up', 'Sign an account out everywhere', 'DELETE', '/users/{{staffUserId}}/sessions', 200)
+req('Clean-up', 'Get me – signed-out staff token (401)', 'GET', '/auth/me', 401, token='staffToken')
+req('Clean-up', 'Disable the staff account', 'PUT', '/users/{{staffUserId}}', 200, {'disabled': True})
+req('Clean-up', 'Login – disabled account (403)', 'POST', '/auth/login', 403,
+    {'username': f'pm_staff_{RUN}', 'password': '{{staffPasswordNew}}'}, token=None)
+req('Clean-up', 'Disable the admin account', 'PUT', '/users/{{adminUserId}}', 200, {'disabled': True}, token=BOSS)
+req('Auth', 'Log out', 'POST', '/auth/logout', 200, token=None)
 
 folders = {}
 for folder, item in ITEMS:
@@ -242,9 +258,9 @@ for folder, item in ITEMS:
 order = list(folders)
 collection = {
     'info': {'name': 'Invex API', 'description': (
-        'Every Invex endpoint in run order. Set adminUsername, adminPassword, staffPassword, staffPasswordNew and userPassword in the '
+        'The Invex API in run order. Set superAdminUsername, superAdminPassword, adminPassword, staffPassword and staffPasswordNew in the '
         'environment (never commit them), run the whole collection on a test copy of the database, and every request checks its status. '
-        'Ids created along the way are saved as environment variables and deleted again in Clean-up.'),
+        'Ids created along the way are saved as environment variables and deleted again in Clean-up; the two accounts it makes are disabled.'),
         'schema': 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'},
     'item': [{'name': f, 'item': [it for fo, it in ITEMS if fo == f]} for f in order],
 }
@@ -259,11 +275,12 @@ collection['item'] = groups
 (HERE / 'Invex_Collection.json').write_text(json.dumps(collection, indent=2, ensure_ascii=False) + '\n')
 env = {'name': 'Invex Local', 'values': [
     {'key': 'baseUrl', 'value': 'http://localhost:3000/api', 'enabled': True},
-    {'key': 'adminUsername', 'value': '', 'enabled': True},
+    {'key': 'superAdminUsername', 'value': '', 'enabled': True},
+    {'key': 'superAdminPassword', 'value': '', 'type': 'secret', 'enabled': True},
     {'key': 'adminPassword', 'value': '', 'type': 'secret', 'enabled': True},
     {'key': 'staffPassword', 'value': '', 'type': 'secret', 'enabled': True},
     {'key': 'staffPasswordNew', 'value': '', 'type': 'secret', 'enabled': True},
-    {'key': 'userPassword', 'value': '', 'type': 'secret', 'enabled': True},
+    {'key': 'superAdminToken', 'value': '', 'enabled': True},
     {'key': 'adminToken', 'value': '', 'enabled': True},
     {'key': 'staffToken', 'value': '', 'enabled': True}]}
 (HERE / 'Invex_Environment.json').write_text(json.dumps(env, indent=2) + '\n')

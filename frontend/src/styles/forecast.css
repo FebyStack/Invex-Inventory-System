@@ -27,6 +27,7 @@
 .forecast-page .list-wrap { overflow-x: auto; padding: 0; }
 .forecast-page .list-table th,
 .forecast-page .list-table td { white-space: nowrap; }
+.forecast-page .list-table td:first-child { white-space: normal; }
 .forecast-header { align-items: flex-start; }
 /* One 32px row on the same line as the Ask and bell icons, like the header buttons on other pages. */
 .forecast-header .forecast-actions { margin-left: auto; display: flex; align-items: center; gap: 16px; flex-wrap: nowrap; margin-right: 84px; min-height: 32px; }

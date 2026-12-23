@@ -3,13 +3,12 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { DB, rebuild, seed, connect } = require('./setup');
+const { DB, rebuild, seed, connect, signIn, addUser } = require('./setup');
 
 Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
   DB_SSL: 'false', NODE_ENV: 'test', SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', NOTIF_SCAN_INTERVAL_MS: '0',
 });
-const jwt = require('jsonwebtoken');
 const { pool } = require('../../backend/src/config/db');
 const config = require('../../backend/src/config/env');
 const app = require('../../backend/src/app');
@@ -22,12 +21,11 @@ let db;
 let ids;
 let server;
 let base;
-const tokenFor = (id) => jwt.sign({ id, username: `u${id}`, role: 'super_admin', location_id: null }, config.jwt.secret);
-const post = async (url, body, key, userId = ids.user) => {
+const post = async (url, body, key, userId = ids.admin) => {
   const res = await fetch(`${base}/api${url}`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json', Authorization: `Bearer ${tokenFor(userId)}`, ...(key ? { 'Idempotency-Key': key } : {}),
+      'Content-Type': 'application/json', Authorization: `Bearer ${await signIn(db, userId)}`, ...(key ? { 'Idempotency-Key': key } : {}),
     },
     body: JSON.stringify(body),
   });
@@ -43,8 +41,7 @@ before(async () => {
   rebuild();
   db = await connect();
   ids = await seed(db);
-  ids.other = (await db.query(`INSERT INTO invex.users (username, password, full_name, role)
-                               VALUES ('other', 'x', 'Other User', 'super_admin') RETURNING id`)).rows[0].id;
+  ids.other = await addUser(db, 'other', 'admin');
   config.supabase.url = '';
   config.supabase.secretKey = '';
   await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });

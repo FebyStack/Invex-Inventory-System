@@ -1,33 +1,33 @@
 const askModel = require('../models/askModel');
 const reportModel = require('../models/reportModel');
 const forecastModel = require('../models/forecastModel');
+const { can } = require('../src/utils/capabilities');
 
-const ALL = ['super_admin', 'sub_admin', 'staff'];
-const ADMINS = ['super_admin', 'sub_admin'];
 const MAX_STRING = 100;
 
 const str = (description) => ({ type: 'string', description });
 const int = (description, min, max, def) => ({ type: 'integer', description, minimum: min, maximum: max, ...(def === undefined ? {} : { default: def }) });
-const location = str('Location name or code. Leave out for the user\'s own location.');
+const location = str('Site name or code. Leave out for the user\'s own site.');
 const col = (key, label) => ({ key, label });
 
+// Each page and each query names the capability it needs, as the routes and the app's menu do.
 const PAGES = [
   ['dashboard', 'Dashboard', '/dashboard'], ['products', 'Products', '/products'],
   ['categories', 'Categories', '/categories'], ['suppliers', 'Suppliers', '/suppliers'],
-  ['locations', 'Locations', '/locations'], ['batches', 'Batches', '/batches'],
+  ['locations', 'Sites', '/locations', 'sites.all'], ['batches', 'Batches', '/batches'],
   ['orders', 'Orders', '/orders'], ['adjustments', 'Adjustments', '/adjustments'],
-  ['reports', 'Reports', '/reports'], ['import-export', 'Import / Export', '/import-export'],
+  ['reports', 'Reports', '/reports', 'analytics.view'], ['import-export', 'Import / Export', '/import-export'],
   ['stock-history', 'Stock History', '/stock-history'], ['profile', 'Profile', '/profile'],
-  ['forecast', 'Forecast', '/forecast'],
-].map(([key, label, route]) => ({ key, label, route, roles: ALL })).concat([
+  ['forecast', 'Forecast', '/forecast', 'analytics.view'], ['users', 'Staff', '/users', 'users.staff'],
   // Activity and the audit trail are two tabs of one Logs page; the old keys stay so saved questions keep working.
-  ['users', 'Users', '/users'], ['logs', 'Logs', '/logs'], ['activity-log', 'Activity Log', '/logs'],
-  ['reason-codes', 'Reason Codes', '/reason-codes'], ['audit-logs', 'Audit Logs', '/logs?tab=audit'],
-].map(([key, label, route]) => ({ key, label, route, roles: ['super_admin'] })));
+  ['logs', 'Logs', '/logs', 'logs.view'], ['activity-log', 'Activity Log', '/logs', 'logs.view'],
+  ['audit-logs', 'Audit Logs', '/logs?tab=audit', 'logs.view'],
+  ['reason-codes', 'Reason Codes', '/reason-codes', 'settings.manage'],
+].map(([key, label, route, needs = 'records.view']) => ({ key, label, route, needs }));
 
-const stockColumns = [col('product_name', 'Product'), col('sku', 'SKU'), col('location_name', 'Location')];
+const stockColumns = [col('product_name', 'Product'), col('sku', 'Code'), col('location_name', 'Site')];
 
-const tool = (t) => ({ private: false, needsProduct: false, migration: null, ...t });
+const tool = (t) => ({ private: false, needsProduct: false, migration: null, needs: 'records.view', ...t });
 
 // The Forecast page's horizons. An integer parameter with an enum snaps any other number to the nearest value.
 const HORIZONS = [7, 14, 30, 60, 90];
@@ -37,8 +37,8 @@ const TOOLS = [
   tool({
     name: 'stock_of_product', label: 'Stock of a product',
     description: 'How much stock of one product is on hand, and its reorder level. Use it for every question about how many of one product are left or whether it is still in stock. English: how many ... left, do we still have, is there any ... left. Tagalog: ilan pa, ilan na lang, meron pa ba, may natitira pa ba. Not for when it will run out or how long it will last (run_out). Bisaya: pila pa ang nabilin, pila nalang, naa pa ba, naa pay stock.',
-    parameters: { product: str('Product name or SKU.'), location },
-    required: ['product'], roles: ALL, needsProduct: true,
+    parameters: { product: str('Product name or code.'), location },
+    required: ['product'], needsProduct: true,
     columns: [...stockColumns, col('on_hand', 'On hand'), col('reorder_level', 'Reorder level')],
     link: ({ product }) => `/products${product ? `?focus=${product.id}` : ''}`,
     run: ({ product, locationId }) => askModel.stockOfProduct(product.id, locationId),
@@ -47,7 +47,6 @@ const TOOLS = [
     name: 'low_stock', label: 'Low stock',
     description: 'Products at or below their reorder level now. Not for when stock will run out, how long it will last or how much to reorder (run_out answers those). Bisaya: hapit na mahurot, kulang og stock, unsay kinahanglan i-order.',
     parameters: { location },
-    roles: ALL,
     columns: [...stockColumns, col('current_stock', 'On hand'), col('reorder_level', 'Reorder level')],
     link: () => '/reports#low-stock',
     run: ({ locationId }) => reportModel.getLowStock({ location_id: locationId }),
@@ -60,7 +59,6 @@ const TOOLS = [
       days: int('Look-ahead in days (expiring), or look-back (expired).', 1, 365, 30),
       location,
     },
-    roles: ALL,
     columns: [...stockColumns.slice(0, 2), col('batch_no', 'Batch'), stockColumns[2], col('quantity', 'Quantity'), col('expiry_date', 'Expiry date'), col('days_until_expiry', 'Days left')],
     link: () => '/batches',
     run: ({ args, locationId }) => askModel.expiringBatches({ days: args.days, locationId, status: args.status }),
@@ -68,17 +66,16 @@ const TOOLS = [
   tool({
     name: 'product_movements', label: 'Product movements',
     description: 'Stock movements of one product over the last days. Bisaya: unsay nahitabo sa stock, lihok sa stock, kinsa nagkuha.',
-    parameters: { product: str('Product name or SKU.'), days: int('Look-back in days.', 1, 365, 30), location },
-    required: ['product'], roles: ALL, needsProduct: true,
+    parameters: { product: str('Product name or code.'), days: int('Look-back in days.', 1, 365, 30), location },
+    required: ['product'], needsProduct: true,
     columns: [col('movement_date', 'Date'), ...stockColumns, col('quantity_change', 'Change'), col('source_type', 'Type')],
     link: ({ product }) => `/stock-history?product_id=${product.id}`,
     run: ({ args, product, locationId }) => askModel.productMovements({ productId: product.id, days: args.days, from: args.from, to: args.to, locationId }),
   }),
   tool({
     name: 'orders', label: 'Orders',
-    description: 'Recent orders, optionally of one type: IN for stock that came in (nisulod, gidawat), OUT for stock that went out (nigawas, gipagawas), TRANSFER for stock moved between locations (gibalhin). Bisaya: unsa nga mga order, pila ka order, mga gi-transfer.',
+    description: 'Recent orders, optionally of one type: IN for stock that came in (nisulod, gidawat), OUT for stock that went out (nigawas, gipagawas), TRANSFER for stock moved between sites (gibalhin). Bisaya: unsa nga mga order, pila ka order, mga gi-transfer.',
     parameters: { type: { type: 'string', enum: ['IN', 'OUT', 'TRANSFER'] }, days: int('Look-back in days.', 1, 365, 30), location },
-    roles: ALL,
     columns: [col('order_date', 'Date'), col('order_type', 'Type'), col('reference_no', 'Reference'), col('source_location_name', 'From'), col('destination_location_name', 'To'), col('item_count', 'Items'), col('total_quantity', 'Total quantity')],
     link: () => '/orders',
     run: ({ args, locationId }) => askModel.orders({ type: args.type, days: args.days, from: args.from, to: args.to, locationId }),
@@ -87,20 +84,20 @@ const TOOLS = [
     name: 'top_movers', label: 'Fast or slow movers',
     description: 'Products that sell out fastest or slowest. Bisaya: kusog mahalin, hinay mahalin, dili mahalin.',
     parameters: { direction: { type: 'string', enum: ['fast', 'slow'] }, days: int('Look-back in days.', 7, 365, 30), location, limit: int('How many rows.', 1, 20, 10) },
-    required: ['direction'], roles: ALL, migration: '011_ask.sql',
+    required: ['direction'], migration: '011_ask.sql',
     columns: [...stockColumns, col('units_out', 'Units out'), col('on_hand', 'On hand')],
     link: () => '/reports#movement-log',
     run: ({ args, locationId }) => askModel.topMovers({ direction: args.direction, days: args.days, locationId, limit: args.limit }),
   }),
   tool({
     name: 'run_out', label: 'Run-out forecast',
-    description: 'When stock will run out at its recent rate of use, how many days it will last, and how much to reorder: the same numbers as the Forecast page. With a product, that product at each location; without one, every product that runs out within the horizon. English: when will ... run out, how long will ... last, what should I reorder, how much to reorder. Tagalog: kailan mauubos, gaano katagal tatagal. Bisaya: kanus-a mahurot, mahurot kanus-a, pila ka adlaw pa, unsay i-reorder.',
+    description: 'When stock will run out at its recent rate of use, how many days it will last, and how much to reorder: the same numbers as the Forecast page. With a product, that product at each site; without one, every product that runs out within the horizon. English: when will ... run out, how long will ... last, what should I reorder, how much to reorder. Tagalog: kailan mauubos, gaano katagal tatagal. Bisaya: kanus-a mahurot, mahurot kanus-a, pila ka adlaw pa, unsay i-reorder.',
     parameters: {
-      product: str('Product name or SKU. Leave out for every product.'),
+      product: str('Product name or code. Leave out for every product.'),
       location,
       horizon: { ...int('Days the suggested reorder should cover.', 7, 90, 30), enum: HORIZONS },
     },
-    roles: ALL, migration: '010_forecast.sql',
+    migration: '010_forecast.sql',
     columns: [...stockColumns, col('on_hand', 'On hand'), col('avg_daily_usage', 'Used per day'), col('days_left', 'Days left'),
       col('runs_out_on', 'Runs out on'), col('suggested_reorder', 'Suggested reorder')],
     link: () => '/forecast',
@@ -114,8 +111,8 @@ const TOOLS = [
     name: 'recent_activity', label: 'Recent activity', private: true,
     description: 'Latest activity log entries: what users did, who logged in. English: what did X do, who logged in, activity of. Tagalog: ano ginawa ng, sino ang gumawa, sino ang nag-login. Bisaya: unsay gibuhat sa, kinsay nag-login, activity sa, kinsa ang nag-usab, unsay gihimo karon, ulahing activity.',
     parameters: { action: str('Activity action, for example STOCK_IN.'), days: int('Look-back in days.', 1, 365, 7), limit: int('How many rows.', 1, 50, 20) },
-    roles: ADMINS,
-    columns: [col('created_at', 'Time'), col('username', 'User'), col('action', 'Action'), col('entity_type', 'Entity'), col('entity_id', 'Entity ID'), col('location_name', 'Location')],
+    needs: 'logs.view',
+    columns: [col('created_at', 'Time'), col('username', 'User'), col('action', 'Action'), col('entity_type', 'Entity'), col('entity_id', 'Entity ID'), col('location_name', 'Site')],
     link: () => '/logs',
     run: ({ args, locationId }) => askModel.recentActivity({ action: args.action, days: args.days, limit: args.limit, locationId }),
   }),
@@ -123,7 +120,7 @@ const TOOLS = [
     name: 'audit_changes', label: 'Audit changes', private: true,
     description: 'Latest row changes from the audit trail. Bisaya: unsay giusab sa database, kinsa ang nag-delete, audit sa kausaban.',
     parameters: { table: str('Table name.'), action: { type: 'string', enum: ['INSERT', 'UPDATE', 'DELETE'] }, days: int('Look-back in days.', 1, 365, 7), limit: int('How many rows.', 1, 50, 20) },
-    roles: ['super_admin'], migration: '005_audit_logs.sql and 009_views.sql',
+    needs: 'logs.view', migration: '005_audit_logs.sql and 009_views.sql',
     columns: [col('changed_at', 'Time'), col('table_name', 'Table'), col('record_id', 'Record ID'), col('action', 'Action'), col('changed_by_name', 'Changed by')],
     link: () => '/logs?tab=audit',
     run: ({ args }) => askModel.auditChanges({ table: args.table, action: args.action, days: args.days, limit: args.limit }),
@@ -132,22 +129,22 @@ const TOOLS = [
     name: 'open_page', label: 'Open a page',
     description: 'Open a page of the app. Bisaya: ablihi ang, ipakita ang page, adto sa.',
     parameters: { page: { type: 'string', enum: PAGES.map((p) => p.key) } },
-    required: ['page'], roles: ALL, columns: [],
+    required: ['page'], columns: [],
   }),
   // Layers 3 and 4 run no fixed query: askService sends them to askSql (an AI-written SELECT over the ask views) and askHelp.
   tool({
     name: 'query_data', label: 'Custom query',
     description: 'ONLY when none of the other tools can answer; never for the stock of one product, low stock, expiry, orders, movements or fast/slow sellers. Other questions about the inventory data: totals, counts, lists, comparisons, categories, products, batches, adjustments, order lines. Bisaya: pila tanan, ilista ang, itandi.',
-    parameters: {}, roles: ALL, columns: [],
+    parameters: {}, columns: [],
   }),
   tool({
     name: 'general_help', label: 'Help',
     description: 'Questions that are not about the inventory data: how to use Invex, inventory advice, greetings. Never for when stock will run out or how much to reorder (run_out). Bisaya: unsaon pag, giunsa, kumusta.',
-    parameters: {}, roles: ALL, columns: [],
+    parameters: {}, columns: [],
   }),
 ];
 
-const toolsForRole = (role) => TOOLS.filter((t) => t.roles.includes(role));
+const toolsForRole = (role) => TOOLS.filter((t) => can(role, t.needs));
 const getTool = (name) => TOOLS.find((t) => t.name === name);
 
 // Optional parameters also accept null: gpt-oss sends null for an argument the question does not give.
@@ -156,7 +153,7 @@ const nullable = (spec) => ({ ...spec, type: [spec.type, 'null'], ...(spec.enum 
 const toGroqTools = (tools, role) => tools.map((t) => {
   const parameters = { ...t.parameters };
   if (t.name === 'open_page') {
-    parameters.page = { type: 'string', enum: PAGES.filter((p) => p.roles.includes(role)).map((p) => p.key) };
+    parameters.page = { type: 'string', enum: PAGES.filter((p) => can(role, p.needs)).map((p) => p.key) };
   }
   const required = t.required || [];
   const properties = Object.fromEntries(Object.entries(parameters).map(([k, spec]) => [k, required.includes(k) ? spec : nullable(spec)]));

@@ -4,6 +4,7 @@
 const { normalizeQuestion, isShorthand } = require('../models/askModel');
 const { PAGES, getTool } = require('./askTools');
 const { readTime } = require('./askTime');
+const { can } = require('../src/utils/capabilities');
 
 const FAST = ['pinakakusog mahalin', 'pinakakusog', 'pinakamabenta', 'kusog mahalin', 'best seller', 'best sellers', 'bestseller', 'fast moving', 'fast movers', 'top selling'];
 const SLOW = ['pinakahinay mahalin', 'hinay mahalin', 'slow moving', 'slow movers', 'dili mahalin'];
@@ -28,7 +29,7 @@ const WRITE_TRANSFER = /(?:^| )transfer (?:ang )?\d/;
 const TIME_UNIT = /(?:^| )(?:week|weeks|month|months|year|years|linggo|semana|semanaha|buwan|bulan|bulana|tuig|taon|adlaw|araw|day|days|tomorrow|bukas|ugma|kagabi)(?: |$)/;
 const TOP_N = /(?:^| )(?:top (\d+)|(\d+) ka pinakakusog)(?: |$)/;
 
-// "Who did what": the activity log (admins only; sub admins see their own location). No location filter exists.
+// "Who did what": the activity log. No location filter exists.
 const ACTIVITY = ['unsay gibuhat sa', 'unsay gibuhat ni', 'ano ginawa ng', 'ano ang ginawa ng', 'anong ginawa ng', 'kinsay nag login',
   'kinsa ang nag login', 'sino ang gumawa', 'sino ang nag login', 'activity sa'];
 const WHAT_DID = /(?:^| )what did (?!we |i |you )\S+(?: \S+)? do(?: |$)/;
@@ -114,13 +115,13 @@ const namedPage = (question) => {
   return null;
 };
 
-// Audit history is super_admin only. Everyone below it is refused these; a sub_admin's plain activity words stay allowed.
+// Audit history is for people who may see the logs. Everyone else is refused these.
 const AUDIT_WORD = /(?:^| )audits?(?: |$)/;
 const AUDIT_WHO = /(?:^| )(?:kinsay? nag (?:usab|delete|edit)|who (?:changed|deleted|edited)|what changed in the (?:database|db))(?: |$)/;
 const asksAuditHistory = (question, role) => {
-  if (role === 'super_admin') return false;
+  if (can(role, 'logs.view')) return false;
   const q = normalizeQuestion(question);
-  return AUDIT_WORD.test(q) || (role === 'staff' && AUDIT_WHO.test(q));
+  return AUDIT_WORD.test(q) || AUDIT_WHO.test(q);
 };
 
 // Location names whose words the text is exactly, else whose shorthand it is ("Store B" never also means "Store A").
@@ -140,7 +141,7 @@ const findLocations = (q, locations) => {
   if (at === -1) return { names, tail: 'none' };
   const tail = words.slice(at + 1);
   let tailOk = tail.length > 0 && readTime(`${words[at]} ${tail.join(' ')}`) !== null;
-  // The longest run of words that names a location wins ("laboratory 1 karon": "laboratory 1", not "laboratory").
+  // The longest run of words that names a location wins ("store 1 karon": "store 1", not "store").
   for (let k = Math.min(3, tail.length); k >= 1; k--) {
     const rest = tail.slice(k).join(' ');
     const found = rest && readTime(rest) === null ? [] : locationsIn(tail.slice(0, k).join(' '), locations);
@@ -155,7 +156,7 @@ const findLocations = (q, locations) => {
 
 /**
  * Every location the question mentions, with the rules' matcher: whole names anywhere, plus the longest run of
- * words (up to 3) right after any "sa/at/in/for" that is a name or a shorthand ("lab 2", "cafe"). askService uses it
+ * words (up to 3) right after any "sa/at/in/for" that is a name or a shorthand ("main 2", "ware"). askService uses it
  * to correct the location of a pick, which the AI often leaves out.
  */
 const mentionedLocations = (question, locations) => {
@@ -192,7 +193,7 @@ const runOutProduct = (question, locations) => {
     const tail = after ? `${SEP}${words(after)}(?:[^\\p{L}\\p{N}]|$)` : '$';
     const text = question.match(new RegExp(`(?:^|[^\\p{L}\\p{N}])${words(before)}${SEP}(.+?)${tail}`, 'iu'))?.[1];
     if (!text) continue;
-    // Leading filler goes ("our stock of"), and stock words anywhere ("hotdog stock"); "sa Cafeteria" stays for cleanProduct.
+    // Leading filler goes ("our stock of"), and stock words anywhere ("hotdog stock"); "sa Main Store" stays for cleanProduct.
     const all = text.trim().split(/\s+/);
     const start = all.findIndex((w) => !LEADING.has(normalizeQuestion(w)));
     const kept = (start === -1 ? [] : all.slice(start)).filter((w) => !STOCK_WORDS.has(normalizeQuestion(w))).join(' ');
@@ -224,14 +225,14 @@ function matchRule(question, { role, locations = [] }) {
 
   // "open X" / "adto sa X": a page the role may open.
   const page = namedPage(question);
-  if (page) return page.roles.includes(role) ? { tool: 'open_page', args: { page: page.key } } : null;
+  if (page) return can(role, page.needs) ? { tool: 'open_page', args: { page: page.key } } : null;
 
   if (has(q, WRITE) || WRITE_TRANSFER.test(q)) return null;
 
   if (has(q, ACTIVITY) || WHAT_DID.test(q)) {
     const words = auditWords(question);
     const audit = words.tables.length > 0 && words.actions.length > 0;
-    if (!getTool('recent_activity').roles.includes(role) || audit || findLocations(q, locations).names.size > 0) return null;
+    if (!can(role, getTool('recent_activity').needs) || audit || findLocations(q, locations).names.size > 0) return null;
     return { tool: 'recent_activity', args: {} };
   }
   if (TIME_UNIT.test(q) && readTime(question) === null) return null;

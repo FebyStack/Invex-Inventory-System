@@ -1,7 +1,7 @@
-import { useState, type CSSProperties, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
 import { useLoad } from '@/lib/useLoad';
-import { isSuperAdmin } from '@/lib/session';
+import { can } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
@@ -16,10 +16,9 @@ type Form = Record<(typeof FIELDS)[number], string>;
 
 const initialsOf = (name: string) => String(name || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 const optional = <span style={{ color: 'var(--fg-4)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span>;
-const twoCols: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
 
 export default function SuppliersPage() {
-  const canEdit = isSuperAdmin(); // the server allows create, edit and delete for super admins only
+  const canEdit = can('products.edit');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Supplier | 'new' | null>(null);
   const [deleting, setDeleting] = useState<Supplier | null>(null);
@@ -44,7 +43,7 @@ export default function SuppliersPage() {
         <div className="header-title">
           <div className="header-eyebrow"><span>Catalog &middot; Vendors</span></div>
           <h1>Suppliers</h1>
-          <p>Vendor records, lead times, and procurement contacts</p>
+          <p>Who you buy from, and how to reach them</p>
         </div>
         <div className="header-actions">
           {canEdit && (
@@ -76,8 +75,8 @@ export default function SuppliersPage() {
 
         <ErrorText message={notice || (suppliers ? error : '')} />
         <div className="list-wrap">
-          <table className="list-table">
-            <thead><tr><th>Supplier</th><th>Contact</th><th>Location</th><th>Phone</th><th className="right" aria-label="Actions" /></tr></thead>
+          <table className="list-table stack-table">
+            <thead><tr><th>Supplier</th><th>Contact</th><th>City</th><th>Phone</th>{canEdit && <th className="right" aria-label="Actions" />}</tr></thead>
             <tbody>
               {!suppliers && !error && <TableSkeletonRows rows={6} cols={[{w:'72%',lines:2,circle:30},{w:'65%',lines:2},{w:'55%'},{w:'45%'},{w:64,right:true}]} />}
               {!suppliers && error && (
@@ -91,14 +90,15 @@ export default function SuppliersPage() {
                       <div><div className="name">{s.name}</div><div className="sub">SUP-{String(s.id).padStart(3, '0')}</div></div>
                     </div>
                   </td>
-                  <td>
-                    <div style={{ color: 'var(--fg-1)', fontSize: 13 }}>{s.contact_person || '—'}</div>
-                    <div style={{ color: 'var(--fg-4)', fontSize: 12 }}>{s.email || ''}</div>
+                  <td data-label="Contact">
+                    <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                      <div style={{ color: 'var(--fg-1)', fontSize: 13 }}>{s.contact_person || '—'}</div>
+                      <div style={{ color: 'var(--fg-4)', fontSize: 12 }}>{s.email || ''}</div>
+                    </div>
                   </td>
-                  <td className="muted">{[s.city, s.province].filter(Boolean).join(', ') || '—'}</td>
-                  <td className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{s.phone || '—'}</td>
-                  <td className="right">
-                    {canEdit && (
+                  <td className="muted" data-label="City">{[s.city, s.province].filter(Boolean).join(', ') || '—'}</td>
+                  <td className="mono" data-label="Phone" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{s.phone || '—'}</td>
+                  {canEdit && <td className="right" data-label="Actions">
                       <div className="row-actions">
                         <button type="button" className="action-btn edit-btn" title="Edit supplier" aria-label={`Edit ${s.name}`} onClick={() => edit(s.id)}>
                           <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
@@ -107,8 +107,7 @@ export default function SuppliersPage() {
                           <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
                         </button>
                       </div>
-                    )}
-                  </td>
+                  </td>}
                 </tr>
               ))}
             </tbody>
@@ -161,9 +160,9 @@ function SupplierDialog({ supplier, onClose, onSaved }: { supplier: Supplier | n
           <ErrorText message={error} />
           <div className="form-group">
             <label htmlFor="sup-name">Company name</label>
-            <input type="text" id="sup-name" className="form-control" required autoFocus placeholder="e.g. Northwind Electronics" value={f.name} onChange={(e) => setF((s) => ({ ...s, name: e.target.value }))} />
+            <input type="text" id="sup-name" className="form-control" required autoFocus placeholder="Company name" value={f.name} onChange={(e) => setF((s) => ({ ...s, name: e.target.value }))} />
           </div>
-          <div style={twoCols}>
+          <div className="form-row">
             <div className="form-group"><label htmlFor="sup-contact">Contact person {optional}</label>{input('contact_person', 'sup-contact', 'Full name')}</div>
             <div className="form-group"><label htmlFor="sup-phone">Phone {optional}</label>{input('phone', 'sup-phone', '+63 912 345 6789')}</div>
           </div>
@@ -175,11 +174,11 @@ function SupplierDialog({ supplier, onClose, onSaved }: { supplier: Supplier | n
             </summary>
             <div style={{ marginTop: 12 }}>
               <div className="form-group"><label htmlFor="sup-address">Street address</label>{input('address_line', 'sup-address', 'Building, street, unit')}</div>
-              <div style={twoCols}>
+              <div className="form-row">
                 <div className="form-group"><label htmlFor="sup-barangay">Barangay</label>{input('barangay', 'sup-barangay', 'Barangay')}</div>
                 <div className="form-group"><label htmlFor="sup-city">City / Municipality</label>{input('city', 'sup-city', 'City')}</div>
               </div>
-              <div style={twoCols}>
+              <div className="form-row">
                 <div className="form-group"><label htmlFor="sup-province">Province</label>{input('province', 'sup-province', 'Province')}</div>
                 <div className="form-group"><label htmlFor="sup-postal">Postal code</label>{input('postal_code', 'sup-postal', 'e.g. 6000')}</div>
               </div>

@@ -1,176 +1,179 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { apiJson } from '@/lib/api';
-import { getUser } from '@/lib/session';
-import { ErrorText, Modal } from '@/components/Modal';
+import { can, getUser } from '@/lib/session';
+import { useLoad } from '@/lib/useLoad';
+import { roleLabel } from '@/lib/format';
+import { fieldError } from '@/lib/formErrors';
+import { isWeakPassword, PASSWORD_RULE } from '@/lib/password';
+import DeviceList from '@/components/DeviceList';
+import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
+import PasswordField from '@/components/PasswordField';
 import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
+import StatusBadge from '@/components/StatusBadge';
 import { TableSkeletonRows } from '@/components/Skeleton';
 
-type User = { id: number; username: string; full_name: string; email: string | null; role: string; location_id: number | null; location_name?: string | null };
-type Location = { id: number; name: string };
-type Form = { username: string; full_name: string; email: string; password: string; role: string; location_id: string };
+type User = {
+  id: number; username: string; full_name: string; email: string | null; role: string;
+  location_id: number | null; location_name: string | null; disabled_at: string | null;
+};
+type Site = { id: number; name: string };
 
-const ROLES = [['staff', 'Staff'], ['sub_admin', 'Sub admin'], ['super_admin', 'Super admin']] as const;
-const roleLabel = (role: string) => ROLES.find(([v]) => v === role)?.[1] ?? role;
-const needsLocation = (u: User) => u.role !== 'super_admin' && u.location_id == null;
-const emptyForm: Form = { username: '', full_name: '', email: '', password: '', role: 'staff', location_id: '' };
-
-/** Super admins create every account here, and assign each staff member or sub-admin a location. */
-const locationCell = (u: User) => u.role === 'super_admin' ? <span className="muted">All locations</span>
-  : needsLocation(u) ? <span className="status-badge tone-warn">No location</span>
+const worksAtOneSite = (role: string) => role === 'staff';
+const needsSite = (u: User) => worksAtOneSite(u.role) && u.location_id == null;
+const siteCell = (u: User) => !worksAtOneSite(u.role) ? <span className="muted">All sites</span>
+  : needsSite(u) ? <StatusBadge tone="warn">No site</StatusBadge>
   : u.location_name;
 
+/** Admins manage staff accounts here; the super admin manages staff and admins. The server sends only the ones each may see. */
 export default function UsersPage() {
   const me = getUser();
-  const [users, setUsers] = useState<User[] | null>(null);
-  const [locations, setLocations] = useState<Location[]>([]);
-  const [error, setError] = useState('');
+  const allAccounts = can('users.admins');
+  const { data, error, reload } = useLoad(
+    () => Promise.all([apiJson<{ data: User[] }>('/users'), apiJson<{ data: Site[] }>('/locations')]).then(([u, s]) => ({ users: u.data, sites: s.data })), []);
   const [editing, setEditing] = useState<User | 'new' | null>(null);
-  const [deleting, setDeleting] = useState<User | null>(null);
-  const [version, setVersion] = useState(0); // bump to reload
-  const reload = () => setVersion((v) => v + 1);
+  const [toggling, setToggling] = useState<User | null>(null);
+  const [devicesOf, setDevicesOf] = useState<User | null>(null);
+  const users = data?.users;
+  const waiting = users?.filter((u) => needsSite(u) && !u.disabled_at).length ?? 0;
 
-  useEffect(() => {
-    let current = true;
-    Promise.all([apiJson<any>('/users'), apiJson<any>('/locations')])
-      .then(([u, l]) => { if (current) { setUsers(u.data); setLocations(l.data ?? []); setError(''); } })
-      .catch((e) => { if (current) setError(e.message || 'Could not load users.'); });
-    return () => { current = false; };
-  }, [version]);
-
-  const waiting = users?.filter(needsLocation).length ?? 0;
+  async function toggle(u: User) {
+    await apiJson(`/users/${u.id}`, { method: 'PUT', body: JSON.stringify({ disabled: !u.disabled_at }) });
+    toast(`${u.full_name} ${u.disabled_at ? 'can sign in again' : 'is disabled'}`);
+    reload();
+  }
 
   return (
     <>
       <header className="top-header">
         <div className="header-title">
           <div className="header-eyebrow"><span>Team &middot; Access</span></div>
-          <h1>Users</h1>
-          <p>Create accounts and assign each person a location. People without one can sign in but can't use the inventory.</p>
+          <h1>{allAccounts ? 'Accounts' : 'Staff accounts'}</h1>
+          <p>Create accounts and give each staff member a site. Without a site they can sign in but can't use the inventory.</p>
         </div>
         <div className="header-actions">
-          <button className="btn btn-accent" onClick={() => setEditing('new')}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>New user</button>
+          <button className="btn btn-accent" onClick={() => setEditing('new')}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>New account</button>
         </div>
       </header>
-      <section className="page-shell" style={{ paddingTop: 24 }}>
+      <section className="page-pad">
         <ErrorText message={error} onRetry={reload} />
         {waiting > 0 && (
           <div role="status" style={{ margin: '0 0 16px', color: 'var(--warning)' }}>
-            {waiting === 1 ? '1 person is' : `${waiting} people are`} waiting for a location.
+            {waiting === 1 ? '1 person is' : `${waiting} people are`} waiting for a site.
           </div>
         )}
-        <div className="list-wrap" style={{ padding: 0 }}>
+        {(users || !error) && (
           <div className="table-container">
-          {!users && !error ? <table className="list-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Location</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead><tbody><TableSkeletonRows rows={6} cols={[{w:'60%',lines:2},{w:'70%'},{w:'45%'},{w:'55%'},{w:90,right:true}]} /></tbody></table>
-          : !users ? <div className="list-loading">{error || 'Could not load users.'}</div> : (
-            <table className="list-table">
-              <thead><tr><th>Name</th><th className="col-wide">Email</th><th className="col-wide">Role</th><th className="col-wide">Location</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+            <table className="list-table stack-table">
+              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Site</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
               <tbody>
-                {users.map((u) => (
+                {!users && <TableSkeletonRows rows={6} cols={[{ w: '60%', lines: 2 }, { w: '70%' }, { w: '45%' }, { w: '55%' }, { w: 90, right: true }]} />}
+                {users?.map((u) => (
                   <tr key={u.id}>
-                    <td><div className="name">{u.full_name}</div><div className="sub">{u.username}</div><div className="sub only-narrow">{roleLabel(u.role)}</div><div className="only-narrow" style={{ margin: '4px 0' }}>{locationCell(u)}</div>{u.email && <div className="sub only-narrow" title={u.email}>{u.email}</div>}</td>
-                    <td className="muted col-wide">{u.email || '—'}</td>
-                    <td className="col-wide">{roleLabel(u.role)}</td>
-                    <td className="col-wide">{locationCell(u)}</td>
-                    <td className="right">
+                    <td>
+                      <div><div className="name">{u.full_name}</div><div className="sub">{u.username}</div></div>
+                      {u.disabled_at && <StatusBadge tone="neutral">Disabled</StatusBadge>}
+                    </td>
+                    <td className="muted" data-label="Email" style={{ overflowWrap: 'anywhere' }}>{u.email || '—'}</td>
+                    <td data-label="Role">{roleLabel(u.role)}</td>
+                    <td data-label="Site">{siteCell(u)}</td>
+                    <td className="right" data-label="Actions">
                       <span className="row-actions">
-                        {needsLocation(u)
-                          ? <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditing(u)}>Assign</button>
-                          : <button type="button" className="action-btn edit-btn" title="Edit user" aria-label={`Edit ${u.full_name || u.username}`} onClick={() => setEditing(u)}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg></button>}
-                        {u.id !== me?.id && <button type="button" className="action-btn delete-btn" title="Delete user" aria-label={`Delete ${u.full_name || u.username}`} onClick={() => setDeleting(u)}><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg></button>}
+                        <button type="button" className="btn btn-sm btn-ghost" aria-label={`Edit ${u.full_name}`} onClick={() => setEditing(u)}>{needsSite(u) ? 'Give a site' : 'Edit'}</button>
+                        {u.id !== me?.id && <>
+                          <button type="button" className="btn btn-sm btn-ghost" aria-label={`Devices of ${u.full_name}`} onClick={() => setDevicesOf(u)}>Devices</button>
+                          <button type="button" className="btn btn-sm btn-ghost" aria-label={`${u.disabled_at ? 'Enable' : 'Disable'} ${u.full_name}`} onClick={() => setToggling(u)}>{u.disabled_at ? 'Enable' : 'Disable'}</button>
+                        </>}
                       </span>
                     </td>
                   </tr>
                 ))}
-                {users.length === 0 && <tr><td colSpan={5}><div className="list-empty"><div className="title">No users yet</div></div></td></tr>}
+                {users?.length === 0 && <tr><td colSpan={5}><div className="list-empty"><div className="title">No staff accounts yet</div><p>Select New account to add the first one.</p></div></td></tr>}
               </tbody>
             </table>
-          )}
           </div>
-        </div>
+        )}
       </section>
-      {editing && <UserDialog user={editing === 'new' ? null : editing} locations={locations} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
-      {deleting && <DeleteDialog user={deleting} onClose={() => setDeleting(null)} onDeleted={() => { setDeleting(null); reload(); }} />}
+      {editing && <UserDialog user={editing === 'new' ? null : editing} sites={data?.sites ?? []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
+      {devicesOf && (
+        <Modal title={`Devices of ${devicesOf.full_name}`} onClose={() => setDevicesOf(null)} width={480}>
+          <div className="modal-body"><DeviceList path={`/users/${devicesOf.id}/sessions`} everywhere /></div>
+          <div className="modal-footer"><button type="button" className="btn btn-ghost" onClick={() => setDevicesOf(null)}>Close</button></div>
+        </Modal>
+      )}
+      {toggling && (
+        <ConfirmDialog
+          title={`${toggling.disabled_at ? 'Enable' : 'Disable'} ${toggling.full_name}`}
+          text={toggling.disabled_at
+            ? 'They can sign in again with their old password.'
+            : 'They are signed out now and can’t sign in until you enable the account again. Their past orders and adjustments stay on record.'}
+          confirmLabel={toggling.disabled_at ? 'Enable' : 'Disable'}
+          danger={!toggling.disabled_at}
+          onConfirm={() => toggle(toggling)}
+          onClose={() => setToggling(null)}
+        />
+      )}
     </>
   );
 }
 
-function UserDialog({ user, locations, onClose, onSaved }: { user: User | null; locations: Location[]; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState<Form>(user
-    ? { username: user.username, full_name: user.full_name, email: user.email ?? '', password: '', role: user.role, location_id: user.location_id ? String(user.location_id) : '' }
-    : emptyForm);
+function UserDialog({ user, sites, onClose, onSaved }: { user: User | null; sites: Site[]; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({
+    username: user?.username ?? '', full_name: user?.full_name ?? '', email: user?.email ?? '', password: '',
+    role: user?.role ?? 'staff', location_id: user?.location_id ? String(user.location_id) : '',
+  });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const set = (k: keyof Form) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
-  const isSuper = f.role === 'super_admin';
+  const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
+  const canSetRole = can('users.admins') && user?.id !== getUser()?.id; // nobody changes their own role
+  const oneSite = worksAtOneSite(f.role);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (f.password && isWeakPassword(f.password)) return fieldError('u-password', PASSWORD_RULE);
     setSaving(true); setError('');
-    const body: Record<string, unknown> = {
-      username: f.username.trim(), full_name: f.full_name.trim(), email: f.email.trim(), role: f.role,
-      location_id: isSuper ? null : Number(f.location_id),
+    const body = {
+      username: f.username.trim(), full_name: f.full_name.trim(), email: f.email.trim(),
+      ...((canSetRole || !user) && { role: f.role }),
+      ...(oneSite && { location_id: Number(f.location_id) }),
+      ...(f.password && { password: f.password }), // blank on edit keeps the current password
     };
-    if (f.password) body.password = f.password; // blank on edit keeps the current password
     try {
       await apiJson(user ? `/users/${user.id}` : '/users', { method: user ? 'PUT' : 'POST', body: JSON.stringify(body) });
-      toast(`User @${body.username} ${user ? 'updated' : 'added'}`);
+      toast(!user ? `Account for ${body.full_name} created` : f.password ? `Password reset. ${body.full_name} is signed out everywhere` : `${body.full_name} saved`);
       onSaved();
-    } catch (err: any) { setError(err.message || 'Could not save.'); }
+    } catch (err: any) { setError(err.message || 'Could not save. Try again.'); }
     finally { setSaving(false); }
   }
 
-  const assigning = !!user && needsLocation(user); // opened from "Assign": start on the location
-
   return (
-    <Modal title={user ? `Edit ${user.full_name}` : 'New user'} onClose={onClose}>
+    <Modal title={user ? `Edit ${user.full_name}` : 'New account'} onClose={onClose}>
       <form onSubmit={submit}>
-        {error && <div role="alert" style={{ marginBottom: 12, color: 'var(--danger)' }}>{error}</div>}
+        <ErrorText message={error} />
         <div className="form-row">
-          <div className="form-group"><label htmlFor="u-username">Username</label><input id="u-username" className="form-control" value={f.username} onChange={set('username')} required autoFocus={!assigning} /></div>
-          <div className="form-group"><label htmlFor="u-name">Full name</label><input id="u-name" className="form-control" value={f.full_name} onChange={set('full_name')} required /></div>
+          <div className="form-group"><label htmlFor="u-name">Full name</label><input id="u-name" className="form-control" value={f.full_name} onChange={(e) => set('full_name')(e.target.value)} required autoFocus={!user} /></div>
+          <div className="form-group"><label htmlFor="u-username">Username</label><input id="u-username" className="form-control" autoCapitalize="none" autoComplete="off" value={f.username} onChange={(e) => set('username')(e.target.value)} required /></div>
         </div>
-        <div className="form-group"><label htmlFor="u-email">Email (used to sign in)</label><input id="u-email" type="email" className="form-control" value={f.email} onChange={set('email')} required /></div>
-        <div className="form-group">
-          <label htmlFor="u-password">{user ? 'New password (leave blank to keep)' : 'Password'}</label>
-          <input id="u-password" type="password" className="form-control" value={f.password} onChange={set('password')} required={!user} autoComplete="new-password" />
-        </div>
+        <div className="form-group"><label htmlFor="u-email">Email</label><input id="u-email" type="email" className="form-control" autoComplete="off" value={f.email} onChange={(e) => set('email')(e.target.value)} required /></div>
+        <PasswordField id="u-password" label={user ? 'New password (leave blank to keep the current one)' : 'Password'} value={f.password} onChange={set('password')}
+          autoComplete="new-password" required={!user} hint={user ? `${PASSWORD_RULE} Changing it signs them out everywhere.` : PASSWORD_RULE} />
         <div className="form-row">
-          <div className="form-group"><label htmlFor="u-role">Role</label>
-            <Select id="u-role" value={f.role} onChange={(v) => setF((s) => ({ ...s, role: v }))} options={ROLES.map(([v, label]) => ({ value: v, label }))} />
-          </div>
-          <div className="form-group"><label htmlFor="u-location">Location</label>
-            <Select id="u-location" value={isSuper ? '' : f.location_id} onChange={(v) => setF((s) => ({ ...s, location_id: v }))} required={!isSuper} disabled={isSuper}
-              options={[{ value: '', label: isSuper ? 'All locations' : 'Choose a location' }, ...locations.map((l) => ({ value: String(l.id), label: l.name }))]} />
-          </div>
+          {canSetRole && (
+            <div className="form-group"><label htmlFor="u-role">Role</label>
+              <Select id="u-role" value={f.role} onChange={set('role')} options={['staff', 'admin'].map((r) => ({ value: r, label: roleLabel(r) }))} />
+            </div>
+          )}
+          {oneSite && (
+            <div className="form-group"><label htmlFor="u-site">Site</label>
+              <Select id="u-site" value={f.location_id} onChange={set('location_id')} required placeholder="Choose a site" options={sites.map((s) => ({ value: String(s.id), label: s.name }))} />
+            </div>
+          )}
         </div>
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
         </div>
       </form>
-    </Modal>
-  );
-}
-
-function DeleteDialog({ user, onClose, onDeleted }: { user: User; onClose: () => void; onDeleted: () => void }) {
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  async function remove() {
-    setBusy(true); setError('');
-    try { await apiJson(`/users/${user.id}`, { method: 'DELETE' }); toast(`User @${user.username} deleted`); onDeleted(); }
-    catch (err: any) { setError(err.message || 'Could not delete.'); setBusy(false); }
-  }
-  return (
-    <Modal title="Delete user" onClose={onClose}>
-      <div className="modal-body">
-        {error && <div role="alert" style={{ marginBottom: 12, color: 'var(--danger)' }}>{error}</div>}
-        <p>Delete {user.full_name} ({user.username})? They can no longer sign in. Their past orders and adjustments stay on record.</p>
-      </div>
-      <div className="modal-footer">
-        <button type="button" className="btn btn-ghost" onClick={onClose} autoFocus>Cancel</button>
-        <button type="button" className="btn btn-danger" onClick={remove} disabled={busy}>{busy ? 'Deleting…' : 'Delete'}</button>
-      </div>
     </Modal>
   );
 }

@@ -40,24 +40,24 @@ pnpm install         # root + frontend/ (pnpm workspace); the project uses pnpm 
 pnpm --dir frontend build   # React app → frontend/dist, which server.js serves
 pnpm start           # node server.js, port 3000 (PORT in backend/.env)
 pnpm --dir frontend dev     # Vite on :5173, proxies /api and /ws to :3000
-INVEX_PASS=<admin password> ./scripts/smoke-test.sh   # needs curl + jq, server running
+INVEX_USER=<admin> INVEX_PASS=<password> ./scripts/smoke-test.sh   # needs curl + jq, server running
 pnpm test            # database tests (node:test); needs local Postgres + psql, no server
 ```
 
 `pnpm test` drops and rebuilds `invex_test` from `database/database.sql` + every migration on each run, seeds its
-own rows (`database/tests/setup.js`), and refuses any non-local host, so it never touches Supabase or `inventory_db`.
+own rows (`database/tests/setup.js`; `TEST_DB_NAME=invex_test_<x>` gives parallel runs their own database), and refuses any non-local host, so it never touches Supabase or `inventory_db`.
 Defaults are macOS (`/tmp` socket, user `postgres`); elsewhere set `TEST_DB_HOST=localhost TEST_DB_PASSWORD=...`.
 
 Safe test run without touching real data (verified 2026-11-25): copy the database
 (`createdb -U postgres invex_smoke && pg_dump -U postgres -d inventory_db --no-owner --no-privileges | psql -U postgres -d invex_smoke`),
 start a second server on it (`PORT=3100 DB_NAME=invex_smoke NOTIF_SCAN_INTERVAL_MS=0 node server.js`; env vars beat
-`backend/.env`), register a user, promote it to `super_admin` in SQL, then
+`backend/.env`), create the super admin with `SETUP_PASSWORD=<pw> node scripts/setup-clinic.js --yes` (same overrides), then
 `INVEX_URL=http://localhost:3100 INVEX_USER=<user> INVEX_PASS=<pw> ./scripts/smoke-test.sh`. Drop `invex_smoke` after.
 Since 2026-11-27 `backend/.env` points at Supabase, so `DB_NAME` alone is NOT enough: start the test server with
 `PORT=3100 DB_HOST=/tmp DB_PORT=5432 DB_NAME=invex_smoke DB_USER=postgres DB_SSL=false DB_SSL_CA= SUPABASE_URL= SUPABASE_SECRET_KEY= NOTIF_SCAN_INTERVAL_MS=0 JWT_SECRET=<random 64 hex> node server.js`
 (`/tmp` is the local Postgres socket, no password needed; the empty `SUPABASE_*` keep the test scripts on JWT sign-in). Three checks to run on it: `scripts/smoke-test.sh` (39),
-`node scripts/run-postman.js` (96, `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
-`INVEX_STAFF_PASS`/`INVEX_STAFF_PASS_NEW`/`INVEX_USER_PASS`, any policy-valid throwaway values; see `.env.example`), and
+`node scripts/run-postman.js` (109, `INVEX_USER` is the super admin here and an admin for the smoke test; `INVEX_URL=http://localhost:3100/api` plus `INVEX_USER`/`INVEX_PASS` and
+`INVEX_STAFF_PASS`/`INVEX_STAFF_PASS_NEW`/`INVEX_ADMIN_PASS`, any policy-valid throwaway values; see `.env.example`), and
 `node scripts/stock-behaviour-check.js` (64 steps; run before and after a change to stock code and diff the output).
 
 Database: PostgreSQL, schema `invex`. From 2026-11-27 the team uses one shared Supabase database (`invex-sg`, see State;
@@ -485,5 +485,15 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   transaction. A repeat answers 200 `{ duplicate: true }`; the same key with different contents answers 409
   `ALREADY_SAVED`. Low-stock and expiry alerts are closed when the problem is gone (`notificationModel.resolveMissing`)
   so they return when it returns. 018 is **not applied on Supabase**; run it before deploying.
+- Clinic 2 of 11 (branch `clinic-2-roles-sites-signin`, migration `019_roles_sites_signin.sql`): roles are `super_admin`
+  (views all, manages accounts and settings, moves no stock), `admin` (was `sub_admin`; all sites, no own site) and
+  `staff` (own site). `backend/src/utils/capabilities.js` is the only file that knows roles; routes use
+  `requireCan('…')`, the app uses `can('…')` from `lib/session.ts`. Sign-in is Invex's own session in both modes
+  (`invex.sessions`; Supabase only checks the password): httpOnly cookie on `/api/auth`, 30 days; the 15-minute access
+  token lives in memory. No sign-up: `scripts/setup-clinic.js` + gitignored `clinic.setup.json` make the sites and the one
+  super admin; the Staff page makes the rest; accounts are disabled, not deleted. Wrong sign-ins are counted in the
+  database (5 per account and address, 30 per address, 15 minutes); `TRUST_PROXY` must match the host. One product
+  code (`products.sku`); `product_stock.location_sku` is gone. Alerts are per site. 019 is **not applied on Supabase**,
+  goes live together with the code (old code reads the dropped column), and no older migration may run after it.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

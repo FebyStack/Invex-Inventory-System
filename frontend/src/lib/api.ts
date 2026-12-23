@@ -1,7 +1,7 @@
 import { API_BASE } from './env';
-import { clearSession, getRefreshToken, getToken, setTokens } from './session';
+import { getToken, getUser, setSession, signOutAllTabs } from './session';
 
-/** Fired when the server says the signed-in user has no location yet; AppLayout shows the blocking pop-up. */
+/** Fired when the server says the signed-in user has no site yet; AppLayout shows the blocking pop-up. */
 export const NO_LOCATION_EVENT = 'invex:no-location';
 
 export class ApiError extends Error {
@@ -27,32 +27,31 @@ export function friendlyError(status: number): string {
 const apiUrl = (path: string) => (path.startsWith('http') ? path : `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`);
 
 function endSession(): never {
-  clearSession();
+  signOutAllTabs();
   window.location.href = '/login?reason=expired';
   throw new ApiError('Session expired', 401);
 }
 
-// Supabase access tokens last about an hour. One refresh at a time: refresh tokens are single-use.
-// 'unavailable' means the sign-in service could not answer: keep the session and let the caller show the error.
-type RefreshOutcome = 'ok' | 'expired' | 'unavailable';
+// Access tokens last 15 minutes; the session cookie gets a new one. One refresh at a time.
+// 'unavailable' means the server could not answer: keep the session and let the caller show the error.
+export type RefreshOutcome = 'ok' | 'expired' | 'unavailable';
 let refreshing: Promise<RefreshOutcome> | null = null;
-async function doRefresh(refresh_token: string): Promise<RefreshOutcome> {
+async function doRefresh(): Promise<RefreshOutcome> {
   try {
-    const res = await fetch(apiUrl('/auth/refresh'), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token }),
-    });
+    const res = await fetch(apiUrl('/auth/refresh'), { method: 'POST', signal: AbortSignal.timeout(15_000) });
+    if (res.status === 401) return 'expired';
     const data = await res.json().catch(() => null);
-    if (res.ok && data?.token) {
-      setTokens(data.token, data.refresh_token);
-      return 'ok';
-    }
-    return res.status === 401 ? 'expired' : 'unavailable';
+    if (!res.ok || !data?.token) return 'unavailable';
+    const current = getUser();
+    // Someone else signed in from another tab, or this person's role or site changed: start over, so nothing is saved
+    // under the wrong name or site.
+    if (current && (current.id !== data.user.id || current.role !== data.user.role || current.location_id !== data.user.location_id)) { window.location.reload(); return 'unavailable'; }
+    setSession(data.token, data.user);
+    return 'ok';
   } catch { return 'unavailable'; }
 }
-function refreshTokens(): Promise<RefreshOutcome> {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) return Promise.resolve('expired');
-  refreshing ||= doRefresh(refreshToken).finally(() => { refreshing = null; });
+export function refreshSession(): Promise<RefreshOutcome> {
+  refreshing ||= doRefresh().finally(() => { refreshing = null; });
   return refreshing;
 }
 
@@ -66,12 +65,11 @@ export async function apiFetch(path: string, init: RequestInit = {}, retried = f
   // Only a request that carried a token can end the session (a failed sign-in must not look like an expiry).
   if (token && (res.status === 401 || res.status === 403)) {
     const code: string = (await res.clone().json().catch(() => null))?.code || '';
-    if (/^(TOKEN_|AUTH_FAILED)/.test(code)) {
-      const outcome = retried ? 'expired' : await refreshTokens();
+    if (!retried && /^(TOKEN_|AUTH_FAILED)/.test(code)) {
+      const outcome = await refreshSession();
       if (outcome === 'ok') return apiFetch(path, init, true);
       if (outcome === 'expired') endSession();
     }
-    if (code === 'NO_PROFILE') endSession();
     if (code === 'NO_LOCATION_ASSIGNMENT') window.dispatchEvent(new Event(NO_LOCATION_EVENT));
   }
   return res;

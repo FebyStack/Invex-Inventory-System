@@ -9,9 +9,9 @@ test('there are twelve tools with unique names', () => {
   assert.deepEqual(TOOLS.map((t) => t.name), NAMES);
 });
 
-test('staff get 10, sub_admin 11, super_admin 12', () => {
+test('staff get 10, admins and the super admin all 12', () => {
   assert.equal(toolsForRole('staff').length, 10);
-  assert.equal(toolsForRole('sub_admin').length, 11);
+  assert.equal(toolsForRole('admin').length, 12);
   assert.equal(toolsForRole('super_admin').length, 12);
   assert.ok(toolsForRole('staff').every((t) => !t.private));
 });
@@ -19,11 +19,10 @@ test('staff get 10, sub_admin 11, super_admin 12', () => {
 test('recent_activity and audit_changes are private', () => {
   assert.equal(getTool('recent_activity').private, true);
   assert.equal(getTool('audit_changes').private, true);
-  assert.ok(!toolsForRole('sub_admin').some((t) => t.name === 'audit_changes'));
 });
 
 test('an unknown role gets none', () => {
-  assert.deepEqual(toolsForRole('admin'), []);
+  assert.deepEqual(toolsForRole('sub_admin'), []);
 });
 
 test('only private tools may show a user name', () => {
@@ -75,9 +74,8 @@ test('query_data is the last resort and stock_of_product lists stock phrasings i
 test('open_page offers staff no admin page', () => {
   const open = toGroqTools(toolsForRole('staff'), 'staff').find((t) => t.function.name === 'open_page');
   const pages = open.function.parameters.properties.page.enum;
-  for (const p of ['users', 'logs', 'activity-log', 'reason-codes', 'audit-logs']) assert.ok(!pages.includes(p), p);
+  for (const p of ['users', 'logs', 'activity-log', 'reason-codes', 'audit-logs', 'reports', 'forecast', 'locations']) assert.ok(!pages.includes(p), p);
   assert.ok(pages.includes('import-export'));
-  assert.ok(pages.includes('forecast'));
   const admin = toGroqTools(toolsForRole('super_admin'), 'super_admin').find((t) => t.function.name === 'open_page');
   assert.ok(admin.function.parameters.properties.page.enum.includes('audit-logs'));
 });
@@ -151,7 +149,7 @@ test('recent_activity lists activity phrasings in three languages', () => {
 
 test('run_out: every role, optional product and location, a horizon snapped to the Forecast page\'s', () => {
   const t = getTool('run_out');
-  assert.deepEqual(t.roles, ['super_admin', 'sub_admin', 'staff']);
+  assert.ok(toolsForRole('staff').includes(t));
   assert.equal(t.link(), '/forecast');
   assert.equal(t.private, false);
   assert.equal(t.needsProduct, false);

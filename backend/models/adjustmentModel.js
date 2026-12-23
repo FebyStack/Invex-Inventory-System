@@ -1,22 +1,7 @@
 const { query } = require('../src/config/db');
 
 /**
- * Create a stock adjustment record.
- * @param {Object} client - DB transaction client
- */
-const createAdjustment = async (client, { product_id, location_id, to_location_id, batch_id, adjustment_type, quantity_change, reason_code_id, notes, user_id }) => {
-  const result = await client.query(
-    `INSERT INTO invex.stock_adjustments
-       (product_id, location_id, to_location_id, batch_id, adjustment_type, quantity_change, reason_code_id, notes, user_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     RETURNING id, product_id, location_id, to_location_id, batch_id, adjustment_type, quantity_change, reason_code_id, notes, user_id, adjustment_date`,
-    [product_id, location_id, to_location_id || null, batch_id || null, adjustment_type, quantity_change, reason_code_id, notes || null, user_id]
-  );
-  return result.rows[0];
-};
-
-/**
- * The adjustment row sp_adjust_stock just wrote, read inside its transaction (same columns as createAdjustment).
+ * The adjustment row sp_adjust_stock just wrote, read inside its transaction.
  */
 const getCreatedAdjustment = async (client, id) => {
   const result = await client.query(
@@ -32,13 +17,10 @@ const getCreatedAdjustment = async (client, id) => {
  * Get all adjustments with optional filters.
  */
 const getAllAdjustments = async ({ product_id, location_id, adjustment_type } = {}) => {
-  // `sku` here is the SKU as the source location knows it, so the list
-  // reads naturally ("DECREASE 5 of WHA-014 at Warehouse A") even after
-  // the product has been transferred and acquired new SKUs elsewhere.
   let sql = `
     SELECT sa.id, sa.adjustment_type, sa.quantity_change, sa.notes, sa.adjustment_date,
            p.name AS product_name,
-           COALESCE(ps.location_sku, p.sku) AS sku,
+           p.sku,
            l.name AS location_name, l.code AS location_code,
            tl.name AS to_location_name, tl.code AS to_location_code,
            rc.code AS reason_code, rc.description AS reason_description,
@@ -47,9 +29,6 @@ const getAllAdjustments = async ({ product_id, location_id, adjustment_type } = 
     JOIN invex.products p ON sa.product_id = p.id
     JOIN invex.locations l ON sa.location_id = l.id
     LEFT JOIN invex.locations tl ON sa.to_location_id = tl.id
-    LEFT JOIN invex.product_stock ps
-      ON ps.product_id = sa.product_id
-     AND ps.location_id = sa.location_id
     JOIN invex.reason_codes rc ON sa.reason_code_id = rc.id
     JOIN invex.users u ON sa.user_id = u.id
     WHERE sa.is_deleted = FALSE
@@ -62,7 +41,7 @@ const getAllAdjustments = async ({ product_id, location_id, adjustment_type } = 
     values.push(product_id);
   }
   if (location_id) {
-    sql += ` AND sa.location_id = $${idx++}`;
+    sql += ` AND $${idx++} IN (sa.location_id, sa.to_location_id)`;
     values.push(location_id);
   }
   if (adjustment_type) {
@@ -82,16 +61,13 @@ const getAllAdjustments = async ({ product_id, location_id, adjustment_type } = 
 const getAdjustmentById = async (id) => {
   const result = await query(
     `SELECT sa.*, p.name AS product_name,
-            COALESCE(ps.location_sku, p.sku) AS sku,
+            p.sku,
             l.name AS location_name, l.code AS location_code,
             rc.code AS reason_code, rc.description AS reason_description,
             u.full_name AS adjusted_by
      FROM invex.stock_adjustments sa
      JOIN invex.products p ON sa.product_id = p.id
      JOIN invex.locations l ON sa.location_id = l.id
-     LEFT JOIN invex.product_stock ps
-       ON ps.product_id = sa.product_id
-      AND ps.location_id = sa.location_id
      JOIN invex.reason_codes rc ON sa.reason_code_id = rc.id
      JOIN invex.users u ON sa.user_id = u.id
      WHERE sa.id = $1 AND sa.is_deleted = FALSE`,
@@ -144,7 +120,6 @@ const getProductHistory = async (productId, locationId) => {
 };
 
 module.exports = {
-  createAdjustment,
   getCreatedAdjustment,
   getAllAdjustments,
   getAdjustmentById,

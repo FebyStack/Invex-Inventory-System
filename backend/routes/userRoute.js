@@ -1,14 +1,14 @@
 const express = require('express');
 const router = express.Router();
 const { authenticate } = require('../middleware/authMiddleware');
-const { authorize } = require('../middleware/roleMiddleware');
+const { requireCan } = require('../src/utils/capabilities');
 const userController = require('../controllers/userController');
 const { asyncHandler } = require('../middleware/errorMiddleware');
 
-// All user routes require authentication AND admin role.
-// Staff manage their own profile via /api/auth/me and /api/auth/change-password.
+// Which accounts a person may see and change depends on the account's role: userController checks it per account.
+// Everyone manages their own profile via /api/auth/me and /api/auth/change-password.
 router.use(authenticate);
-router.use(authorize('super_admin'));
+router.use(requireCan('users.staff'));
 
 // GET    /api/users
 router.get('/', asyncHandler(userController.getAllUsers));
@@ -22,7 +22,9 @@ router.post('/', asyncHandler(userController.createUser));
 // PUT    /api/users/:id
 router.put('/:id', asyncHandler(userController.updateUser));
 
-// DELETE /api/users/:id
-router.delete('/:id', asyncHandler(userController.deleteUser));
+// The devices an account is signed in on
+router.get('/:id/sessions', asyncHandler(userController.getSessions));
+router.delete('/:id/sessions', asyncHandler(userController.endAllSessions));
+router.delete('/:id/sessions/:sessionId', asyncHandler(userController.endSession));
 
 module.exports = router;

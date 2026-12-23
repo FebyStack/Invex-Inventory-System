@@ -32,7 +32,7 @@ const when = (d: string) => new Date(d).toLocaleString('en-US', {
 const state = (data: Audit['old_data'], empty: string) =>
   data && Object.keys(data).length > 0 ? JSON.stringify(data, null, 2) : empty;
 
-/** Super-admin view of the row-level audit trail (`GET /audit-logs`): who changed which row, with before and after. */
+/** The row-level audit trail (`GET /audit-logs`): who changed which row, with before and after. */
 export default function AuditLogsPage() {
   const [draft, setDraft] = useState<Filters>(noFilters);
   const [filters, setFilters] = useState<Filters>(noFilters);
@@ -87,7 +87,7 @@ export default function AuditLogsPage() {
 
         <div className="list-wrap" style={{ padding: 0 }}>
           <div className="table-container">
-            <table className="list-table">
+            <table className="list-table stack-table">
               <thead>
                 <tr>
                   <th style={{ width: 170 }}>Timestamp</th><th style={{ width: 160 }}>Target table</th><th style={{ width: 100 }}>Record ID</th>
@@ -101,14 +101,14 @@ export default function AuditLogsPage() {
                   : rows.map((r) => (
                     <tr key={r.id}>
                       <td className="mono" style={{ color: 'var(--fg-3)', fontSize: 12 }}>{r.changed_at ? when(r.changed_at) : '—'}</td>
-                      <td className="mono" style={{ fontSize: 12 }}>{r.table_name}</td>
-                      <td style={{ color: 'var(--fg-1)' }}>{r.record_id ?? '—'}</td>
-                      <td><span className={`status-badge ${TONE[r.action] ?? 'tone-neutral'}`}>{r.action}</span></td>
-                      <td>
+                      <td className="mono" data-label="Table" style={{ fontSize: 12 }}>{r.table_name}</td>
+                      <td data-label="Record" style={{ color: 'var(--fg-1)' }}>{r.record_id ?? '—'}</td>
+                      <td data-label="Action"><span className={`status-badge ${TONE[r.action] ?? 'tone-neutral'}`}>{r.action}</span></td>
+                      <td data-label="Changed by"><div>
                         <div style={{ fontSize: 13, color: 'var(--fg-1)' }}>{r.changed_by_name || 'System / Batch'}</div>
                         {r.changed_by && <div style={{ fontSize: 12, ...muted }}>User ID: {r.changed_by}</div>}
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
+                      </div></td>
+                      <td style={{ textAlign: 'right' }} data-label="Details">
                         <button className="btn btn-ghost" onClick={() => setInspect(r)}>Inspect diff</button>
                       </td>
                     </tr>

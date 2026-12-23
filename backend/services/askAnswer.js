@@ -27,8 +27,8 @@ const SENTENCES = {
     const total = rows.reduce((sum, row) => sum + int(row.on_hand), 0);
     const [most] = [...rows].sort((a, b) => int(b.on_hand) - int(a.on_hand) || byText(a.location_name, b.location_name));
     const q = int(most.on_hand);
-    return ceb ? `Naa pay ${total} ka ${p} sa ${m} ka location. Pinakadaghan sa ${most.location_name}, ${q}.`
-      : `There are ${total} ${p} across ${m} locations. Most at ${most.location_name}, with ${q}.`;
+    return ceb ? `Naa pay ${total} ka ${p} sa ${m} ka site. Pinakadaghan sa ${most.location_name}, ${q}.`
+      : `There are ${total} ${p} across ${m} sites. Most at ${most.location_name}, with ${q}.`;
   },
 
   low_stock: ({ rows, ceb, m, lead, at }) => {
@@ -39,11 +39,11 @@ const SENTENCES = {
     const names = sorted.filter((r) => int(r.current_stock) === q).slice(0, 2)
       .map((r) => `${r.product_name}${at(r)}`).join(ceb ? ' ug ' : ' and ');
     if (ceb) {
-      const where = m > 1 ? ` sa ${m} ka location` : lead;
+      const where = m > 1 ? ` sa ${m} ka site` : lead;
       return `${n === 1 ? 'Usa' : n} ka produkto ubos na sa reorder level${where}. `
         + `Pinakaubos ang ${names}, ${q === 0 ? 'wala nay nabilin.' : `${q} nalang.`} Order na bay.`;
     }
-    const where = m > 1 ? ` across ${m} locations` : lead;
+    const where = m > 1 ? ` across ${m} sites` : lead;
     return `${n === 1 ? '1 product is' : `${n} products are`} below reorder level${where}. `
       + `Lowest: ${names}, ${q === 0 ? 'with none left.' : `with ${q} left.`} Order na bay.`;
   },
@@ -141,7 +141,7 @@ const SENTENCES = {
     const reorder = (n, what = '') => (ceb ? `Order og ${n}${what && ` ka ${what}`} para sa ${h} ka adlaw.` : `Reorder ${n}${what && ` ${what}`} to cover ${h} days.`);
     if (!args.product) {
       const n = sorted.length;
-      const where = m > 1 ? (ceb ? ` sa ${m} ka location` : ` across ${m} locations`) : lead;
+      const where = m > 1 ? (ceb ? ` sa ${m} ka site` : ` across ${m} sites`) : lead;
       const sr = int(first.suggested_reorder);
       return ceb ? `${n === 1 ? 'Usa' : n} ka produkto ang mahurot sulod sa ${h} ka adlaw${where}. Pinakauna ang ${p}${lead ? '' : own(first)}, ${when(first)}. ${reorder(sr, p)}`
         : `${n === 1 ? '1 product runs' : `${n} products run`} out within ${h} days${where}. First: ${p}${lead ? '' : own(first)}, ${when(first)}. ${reorder(sr, p)}`;
@@ -164,11 +164,11 @@ const SENTENCES = {
     const total = short.reduce((sum, r) => sum + int(r.suggested_reorder), 0);
     const n = short.length;
     if (ceb) {
-      const order = n === 1 ? `Order og ${total} didto para sa ${h} ka adlaw.` : `Order og ${total} sa ${n} ka location para sa ${h} ka adlaw.`;
-      return `Pinakauna mahurot ang ${p}${own(first)}, ${when(first)}. ${n > 0 ? order : `Igo pa sa tanang location para sa ${h} ka adlaw.`}`;
+      const order = n === 1 ? `Order og ${total} didto para sa ${h} ka adlaw.` : `Order og ${total} sa ${n} ka site para sa ${h} ka adlaw.`;
+      return `Pinakauna mahurot ang ${p}${own(first)}, ${when(first)}. ${n > 0 ? order : `Igo pa sa tanang site para sa ${h} ka adlaw.`}`;
     }
-    const order = n === 1 ? `Reorder ${total} there to cover ${h} days.` : `Reorder ${total} across ${n} locations to cover ${h} days.`;
-    return `${p} runs out first${own(first)}, ${when(first)}. ${n > 0 ? order : `Enough at every location for the next ${h} days.`}`;
+    const order = n === 1 ? `Reorder ${total} there to cover ${h} days.` : `Reorder ${total} across ${n} sites to cover ${h} days.`;
+    return `${p} runs out first${own(first)}, ${when(first)}. ${n > 0 ? order : `Enough at every site for the next ${h} days.`}`;
   },
 };
 

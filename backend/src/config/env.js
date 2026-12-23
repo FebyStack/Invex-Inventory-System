@@ -17,13 +17,17 @@ const sslCa = sslCaPath
 // Supabase/hosted Postgres requires SSL. DATABASE_URL users can still override with DB_SSL=false for local URLs.
 const useSsl = parseBoolean(process.env.DB_SSL, Boolean(databaseUrl));
 
-const supabaseConfigured = Boolean(process.env.SUPABASE_URL && (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY));
 const jwtSecret = process.env.JWT_SECRET || '';
-if (!supabaseConfigured && (jwtSecret.length < 32 || /^(change-me|default-secret-change-me)$/i.test(jwtSecret))) {
-  throw new Error('JWT_SECRET must be a securely generated secret of at least 32 characters when Supabase Auth is not configured.');
+if (jwtSecret.length < 32) {
+  throw new Error('JWT_SECRET must be a securely generated secret of at least 32 characters.');
 }
 
+// A wrong number would let anyone fake the address that sign-in tries are counted by.
+const trustProxy = Number(process.env.TRUST_PROXY || 1);
+if (!Number.isInteger(trustProxy) || trustProxy < 0) throw new Error('TRUST_PROXY must be a whole number, 0 or more.');
+
 module.exports = {
+  trustProxy,
   port: process.env.PORT || 3000,
   nodeEnv: process.env.NODE_ENV || 'development',
   corsOrigin: process.env.CORS_ORIGIN || '',
@@ -55,7 +59,6 @@ module.exports = {
 
   jwt: {
     secret: jwtSecret,
-    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
   },
 
   supabase: {

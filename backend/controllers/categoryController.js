@@ -1,5 +1,7 @@
 const categoryModel = require('../models/categoryModel');
+const { scopeLocation } = require('../src/utils/locationScope');
 const { logActivity } = require('../src/utils/logger');
+const { checkText } = require('../src/utils/input');
 
 // Accept either #RGB, #RRGGBB, or #RRGGBBAA hex values.
 const HEX_COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -17,7 +19,7 @@ const normalizeColor = (raw) => {
  */
 exports.getAll = async (req, res, next) => {
   try {
-    const categories = await categoryModel.getAll();
+    const categories = await categoryModel.getAll(scopeLocation(req, res).locationId);
 
     return res.json({
       success: true,
@@ -37,7 +39,7 @@ exports.getAll = async (req, res, next) => {
 exports.getById = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const category = await categoryModel.getById(id);
+    const category = await categoryModel.getById(id, scopeLocation(req, res).locationId);
 
     if (!category) {
       return res.status(404).json({
@@ -62,6 +64,7 @@ exports.getById = async (req, res, next) => {
 exports.create = async (req, res, next) => {
   try {
     const { name, description, color } = req.body;
+    checkText(req.body, { name: 100, description: Infinity });
 
     // Validate required fields
     if (!name || !name.trim()) {
@@ -119,6 +122,7 @@ exports.update = async (req, res, next) => {
   try {
     const { id } = req.params;
     const { name, description, color } = req.body;
+    checkText(req.body, { name: 100, description: Infinity });
 
     // Validate required fields
     if (!name || !name.trim()) {

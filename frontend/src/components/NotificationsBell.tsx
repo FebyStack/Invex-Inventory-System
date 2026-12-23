@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiJson } from '@/lib/api';
+import { apiJson, refreshSession } from '@/lib/api';
 import { WS_BASE } from '@/lib/env';
-import { getToken } from '@/lib/session';
+import { can, getToken } from '@/lib/session';
 import { timeAgo } from '@/lib/format';
 
 type Notification = { id: number; type: string; severity: string | null; title: string; body: string; link: string | null; created_at: string };
@@ -17,8 +17,9 @@ const TYPE_LABEL: Record<string, string> = {
   EXPIRED_BATCH: 'Expired batch',
 };
 
-// Alerts link to the old pages (/reports.html#low-stock); the app's routes drop the extension.
-const toRoute = (link: string) => link.replace(/\.html(?=$|[?#])/, '');
+// Alerts from before the app's own routes still link to /reports.html#low-stock; the extension is dropped.
+// Staff can't open Reports or Sites, so they go to the matching stock list instead.
+const toRoute = (n: Notification) => can('analytics.view') ? n.link!.replace(/\.html(?=$|[?#])/, '') : n.type.endsWith('_BATCH') ? '/batches' : '/products';
 
 /** Header bell with low-stock and expiring-batch alerts, updated live over the /ws socket. */
 export default function NotificationsBell() {
@@ -29,9 +30,8 @@ export default function NotificationsBell() {
   const navigate = useNavigate();
 
   // A failed fetch keeps the last good list.
-  const refresh = useCallback(() => {
-    apiJson<any>('/notifications').then((r) => { setItems(r.data ?? []); setFailed(false); }).catch(() => setFailed(true));
-  }, []);
+  const refresh = useCallback(() =>
+    apiJson<any>('/notifications').then((r) => { setItems(r.data ?? []); setFailed(false); }).catch(() => setFailed(true)), []);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -39,12 +39,19 @@ export default function NotificationsBell() {
     let failed = 0; // connects since the socket was last open: sets the backoff, and means alerts may have been missed
     let stopped = false;
 
-    function reconnect() {
+    function reconnect(e?: CloseEvent) {
       if (stopped || timer) return;
       // Capped exponential backoff (1s, 2s, 4s … 30s) so a downed server isn't hammered.
       const delay = Math.min(1000 * 2 ** failed, 30_000);
       failed += 1;
-      timer = setTimeout(() => { timer = undefined; connect(); }, delay);
+      // 4401: the session ended, or the role or site changed. The API call after it swaps an expired token for a new
+      // one, and signs out when the session was ended.
+      timer = setTimeout(async () => {
+        timer = undefined;
+        if (e?.code === 4401) await refreshSession();
+        await refresh();
+        connect();
+      }, delay);
     }
 
     function connect() {
@@ -94,7 +101,7 @@ export default function NotificationsBell() {
     setOpen(false);
     try { await apiJson(`/notifications/${n.id}/read`, { method: 'POST' }); } catch { /* still navigate */ }
     setItems((list) => list?.filter((x) => x.id !== n.id) ?? list);
-    if (n.link) navigate(toRoute(n.link));
+    if (n.link) navigate(toRoute(n));
   }
 
   const unread = !!items?.length;
@@ -102,7 +109,7 @@ export default function NotificationsBell() {
   return (
     <div className="notif-dock">
       <span className="notif-anchor" ref={anchorRef}>
-        <button type="button" className={`icon-btn ${unread ? 'has-unread' : ''}`} title="Notifications" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <button type="button" className={`icon-btn ${unread ? 'has-unread' : ''}`} title="Notifications" aria-label="Notifications" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
             <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" />
           </svg>

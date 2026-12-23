@@ -1,6 +1,9 @@
 const router = require('express').Router();
 const controller = require('../controllers/forecastController');
 const { asyncHandler } = require('../middleware/errorMiddleware');
+const { requireCan } = require('../src/utils/capabilities');
+
+router.use(requireCan('analytics.view'));
 
 router.get('/', asyncHandler(controller.list));
 router.get('/summary', asyncHandler(controller.getSummary));

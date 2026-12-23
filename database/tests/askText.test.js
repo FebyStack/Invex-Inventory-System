@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { detectLang, line, noRowsLine, chooseSystem } = require('../../backend/services/askText');
 
-const KEYS = ['cant_answer', 'cant_answer_admin', 'cant_answer_sub', 'read_only', 'forbidden_location', 'unknown_location', 'which_location', 'product_not_found', 'which_product', 'no_rows', 'private_activity', 'private_audit', 'navigate', 'needs_migration', 'rate_limited', 'ai_busy', 'ai_unavailable', 'ai_off', 'no_revenue'];
+const KEYS = ['cant_answer', 'cant_answer_admin', 'read_only', 'forbidden_location', 'unknown_location', 'which_location', 'product_not_found', 'which_product', 'no_rows', 'private_activity', 'private_audit', 'navigate', 'needs_migration', 'rate_limited', 'ai_busy', 'ai_unavailable', 'ai_off', 'no_revenue'];
 const VARS = { loc: 'A', text: 't', codes: 'A, B', list: 'x, y', label: 'l', n: 3, page: 'Orders', file: '011_ask.sql', s: 9 };
 
 test('detectLang finds Bisaya and Tagalog', () => {
@@ -30,10 +30,8 @@ test('lines fill placeholders and leave none', () => {
 
 const REFUSALS = {
   en: { cant_answer: "I can't answer that. I can only read stock, low stock, expiry, orders, movers and run-out dates.",
-    cant_answer_sub: "I can't answer that. I can only read stock, low stock, expiry, orders, movers, run-out dates and activity at your location.",
     cant_answer_admin: "I can't answer that. I can only read stock, low stock, expiry, orders, movers, run-out dates, activity and audit." },
   ceb: { cant_answer: 'Dili nako na matubag. Stock, low stock, expiry, orders, movers ug kanus-a mahurot ra akong mabasa.',
-    cant_answer_sub: 'Dili nako na matubag. Stock, low stock, expiry, orders, movers, kanus-a mahurot ug activity sa imong location ra akong mabasa.',
     cant_answer_admin: 'Dili nako na matubag. Stock, low stock, expiry, orders, movers, kanus-a mahurot, activity ug audit ra akong mabasa.' },
 };
 

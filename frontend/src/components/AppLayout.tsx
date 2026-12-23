@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { clearSession, getUser, isSuperAdmin, needsLocation } from '@/lib/session';
-import { apiFetch, NO_LOCATION_EVENT } from '@/lib/api';
+import { can, getUser, needsLocation, signOutAllTabs, type Capability } from '@/lib/session';
+import { apiJson, NO_LOCATION_EVENT } from '@/lib/api';
+import { roleLabel } from '@/lib/format';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmDialog } from '@/components/Modal';
 import NoLocationDialog from '@/components/NoLocationDialog';
@@ -22,6 +23,7 @@ const icons = {
   forecast: <path d="M22 7l-8.5 8.5-5-5L2 17M16 7h6v6"/>,
   importExport: <path d="M21 16l-4 4-4-4M17 20V4M3 8l4-4 4 4M7 4v16"/>,
   users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></>,
+  reasonCodes: <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>,
   logs: <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"/>,
   profile: <><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></>,
   moon: <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>,
@@ -30,15 +32,15 @@ const icons = {
   chevrons: <path d="M7 15l5 5 5-5M7 9l5-5 5 5"/>,
 };
 
-type NavGroup = { label?: string; adminOnly?: boolean; items: [label: string, to: string, icon: keyof typeof icons][] };
-/** Same list for every role; `adminOnly` groups mirror the super_admin-only routes in App.tsx. */
-const groups: NavGroup[] = [
+type NavItem = [label: string, to: string, icon: keyof typeof icons, needs?: Capability];
+/** `needs` mirrors the route guards in App.tsx: nobody sees a link they cannot open. */
+const navGroups = (): { label?: string; items: NavItem[] }[] => [
   { items: [['Dashboard', '/dashboard', 'dashboard']] },
   { label: 'Catalog', items: [['Products', '/products', 'products'], ['Categories', '/categories', 'categories'], ['Batches', '/batches', 'batches']] },
-  { label: 'Operations', items: [['Orders', '/orders', 'orders'], ['Adjustments', '/adjustments', 'adjustments'], ['Suppliers', '/suppliers', 'suppliers'], ['Locations', '/locations', 'locations']] },
-  { label: 'Insights', items: [['Reports', '/reports', 'reports'], ['Forecast', '/forecast', 'forecast']] },
-  { label: 'Data', items: [['Import/Export', '/import-export', 'importExport']] },
-  { label: 'Admin', adminOnly: true, items: [['Users', '/users', 'users'], ['Logs', '/logs', 'logs']] },
+  { label: 'Operations', items: [['Orders', '/orders', 'orders'], ['Adjustments', '/adjustments', 'adjustments'], ['Suppliers', '/suppliers', 'suppliers'], ['Sites', '/locations', 'locations', 'sites.all']] },
+  { label: 'Insights', items: [['Reports', '/reports', 'reports', 'analytics.view'], ['Forecast', '/forecast', 'forecast', 'analytics.view']] },
+  { label: 'Data', items: [[can('products.edit') ? 'Import/Export' : 'Export', '/import-export', 'importExport']] },
+  { label: 'Admin', items: [[can('users.admins') ? 'Accounts' : 'Staff', '/users', 'users', 'users.staff'], ['Reason codes', '/reason-codes', 'reasonCodes', 'settings.manage'], ['Logs', '/logs', 'logs', 'logs.view']] },
 ];
 
 export default function AppLayout() {
@@ -55,7 +57,7 @@ export default function AppLayout() {
   const [askOpen, setAskOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const isAdmin = isSuperAdmin(user);
+  const groups = navGroups().map((g) => ({ ...g, items: g.items.filter(([, , , needs]) => !needs || can(needs)) })).filter((g) => g.items.length);
   const name = user?.full_name || user?.username || 'User';
   const initials = (user?.full_name || user?.username || '--').split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
 
@@ -92,9 +94,10 @@ export default function AppLayout() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [noLocation]);
+  // Only the server can end the session cookie: if it can't be reached the dialog says so and the user stays signed in.
   async function logout() {
-    try { await apiFetch('/auth/logout', { method:'POST' }); } catch {}
-    clearSession();
+    await apiJson('/auth/logout', { method: 'POST' });
+    signOutAllTabs();
     navigate('/login');
   }
 
@@ -115,7 +118,7 @@ export default function AppLayout() {
           <div className="logo-container"><img draggable={false} src="/assets/logo.png" alt="Invex Logo" className="logo-image" /><div className="logo-text-wrapper"><span className="logo-text">Invex</span></div></div>
         </div>
         <nav className="nav-menu" aria-label="Main">
-          {groups.filter((g) => !g.adminOnly || isAdmin).map((g, i) => (
+          {groups.map((g, i) => (
             <div className="nav-group" key={g.label ?? i} role="group" aria-label={g.label}>
               {g.label && <div className="nav-section-label" aria-hidden="true">{g.label}</div>}
               {g.items.map(([label, to, icon]) => (
@@ -139,7 +142,7 @@ export default function AppLayout() {
           )}
           <button className="user-profile-card" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={`Account menu for ${name}`} onClick={() => setMenuOpen((o) => !o)}>
             <div className="user-avatar" aria-hidden="true">{initials}</div>
-            <div className="user-info"><div className="user-name">{name}</div><div className="user-role">{(user?.role || 'staff').replace(/_/g, ' ')}</div></div>
+            <div className="user-info"><div className="user-name">{name}</div><div className="user-role">{roleLabel(user?.role)}</div></div>
             <svg className="user-chevron" viewBox="0 0 24 24" aria-hidden="true">{icons.chevrons}</svg>
           </button>
         </div>

@@ -151,6 +151,11 @@ async function main() {
       console.log('Schema "invex" already exists. Use --force to run anyway. No changes made.');
       return;
     }
+    // From 019 on, the older files no longer fit this database: they would bring back the old roles and site codes.
+    if ((await client.query("SELECT to_regclass('invex.sessions') AS t")).rows[0].t) {
+      console.log('This database already has migration 019. Apply newer migration files one by one with psql. No changes made.');
+      return;
+    }
 
     for (const file of files) {
       const sql = fs.readFileSync(file, 'utf8');

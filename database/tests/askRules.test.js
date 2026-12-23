@@ -53,8 +53,6 @@ const TABLE = [
   ['ablihi ang stock history', { tool: 'open_page', args: { page: 'stock-history' } }],
   ['open import export', { tool: 'open_page', args: { page: 'import-export' } }],
   ['Go to Dashboard', { tool: 'open_page', args: { page: 'dashboard' } }],
-  ['open forecast', { tool: 'open_page', args: { page: 'forecast' } }],
-  ['adto sa forecast page', { tool: 'open_page', args: { page: 'forecast' } }],
   // stock_of_product
   ['pila pay nabilin nga hotdog?', { tool: 'stock_of_product', args: { product: 'hotdog' } }],
   ['Naa pa bay Hotdog sa Laboratory 1?', { tool: 'stock_of_product', args: { product: 'Hotdog', location: 'Laboratory 1' } }],
@@ -92,6 +90,7 @@ const TABLE = [
   ['what runs out this month?', null],
   ['how long will it take to deliver?', null],
   ['what is running low and when will hotdog run out?', null],
+  ['open forecast', null],
   ['open users', null],
   ['adto sa audit logs', null],
 ];
@@ -103,7 +102,11 @@ test('the rule table: Bisaya, Tagalog and English questions', () => {
 
 test('admin pages open by rule only for a role that may open them', () => {
   assert.equal(rule('open users', 'staff'), null);
-  assert.equal(rule('open users', 'sub_admin'), null);
+  assert.equal(rule('open reason codes', 'admin'), null);
+  for (const q of ['open forecast', 'adto sa forecast page']) {
+    assert.deepEqual(rule(q, 'admin'), { tool: 'open_page', args: { page: 'forecast' } }, q);
+  }
+  assert.deepEqual(rule('open users', 'admin'), { tool: 'open_page', args: { page: 'users' } });
   assert.deepEqual(rule('open users', 'super_admin'), { tool: 'open_page', args: { page: 'users' } });
   assert.deepEqual(rule('adto sa audit logs', 'super_admin'), { tool: 'open_page', args: { page: 'audit-logs' } });
   assert.deepEqual(rule('open logs', 'super_admin'), { tool: 'open_page', args: { page: 'logs' } });
@@ -202,7 +205,7 @@ test('activity phrasings pick recent_activity for admins, with days from the tim
   for (const q of ['ano ginawa ng staff kahapon', 'unsay gibuhat sa staff gahapon', 'what did maria do today', 'kinsay nag-login karon',
     'sino ang gumawa nito', 'activity sa mga user']) {
     assert.deepEqual(rule(q, 'super_admin'), { tool: 'recent_activity', args: {} }, q);
-    assert.deepEqual(rule(q, 'sub_admin'), { tool: 'recent_activity', args: {} }, q);
+    assert.deepEqual(rule(q, 'admin'), { tool: 'recent_activity', args: {} }, q);
     assert.equal(rule(q, 'staff'), null, q);
   }
   // A location cannot be filtered by the tool; an audit question (table + change verb) goes to the AI.

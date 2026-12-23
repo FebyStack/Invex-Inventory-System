@@ -49,7 +49,7 @@ export default function Select({ id, name, value, onChange, options, placeholder
         left: r.left,
         width: r.width,
         maxHeight: maxH,
-        ...(openUp ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }),
+        ...(openUp ? { top: 'auto', bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }),
         zIndex: 1100, // above .modal (1000)
       });
     };

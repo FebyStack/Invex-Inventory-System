@@ -1,13 +1,16 @@
 const reportModel = require('../models/reportModel');
 const { scopeLocation } = require('../src/utils/locationScope');
 
-// GET /api/reports/dashboard?days=30
+// GET /api/reports/dashboard?days=30&location_id=
 // Aggregates everything the dashboard needs in a single round-trip:
 // stat tiles + their week-over-week deltas, daily stock-movement series,
 // stock-by-category, and the most recent activity.
 const getDashboardData = async (req, res, next) => {
   try {
     const days = Math.min(parseInt(req.query.days, 10) || 30, 90);
+    const scope = scopeLocation(req, res, req.query.location_id);
+    if (!scope) return;
+    const { locationId } = scope;
 
     const [
       totalProductsRow,
@@ -19,14 +22,14 @@ const getDashboardData = async (req, res, next) => {
       stockByCategory,
       seriesRows,
     ] = await Promise.all([
-      reportModel.getTotalProducts(),
-      reportModel.getStockStatusCounts(),
-      reportModel.getTotalInventoryValue(),
-      reportModel.getActiveLocationsCount(),
-      reportModel.getOrdersWeekComparison(),
-      reportModel.getRecentActivity(8),
-      reportModel.getStockByCategory(),
-      reportModel.getStockMovementSeries(days),
+      reportModel.getTotalProducts(locationId),
+      reportModel.getStockStatusCounts(locationId),
+      reportModel.getTotalInventoryValue(locationId),
+      reportModel.getActiveLocationsCount(locationId),
+      reportModel.getOrdersWeekComparison(locationId),
+      reportModel.getRecentActivity(locationId, 8),
+      reportModel.getStockByCategory(locationId),
+      reportModel.getStockMovementSeries(locationId, days),
     ]);
 
     const stockMovementSeries = seriesRows.map((r) => ({

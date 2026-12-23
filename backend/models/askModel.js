@@ -22,7 +22,7 @@ const editDistance = (a, b) => {
   return prev[b.length];
 };
 
-// "lab 2" / "lab2" / "labratory 2" -> "Laboratory 2"; "caf" -> "Cafeteria". Both sides lose case, spaces and
+// "main 2" / "main2" / "mian2" -> "Main Store 2"; "ware" -> "Warehouse". Both sides lose case, spaces and
 // punctuation; the typed letters (3 or more) must start the name's letters (one typo allowed from 4 letters),
 // and a typed trailing number must equal the name's.
 const compact = (s) => {
@@ -52,72 +52,54 @@ const listLocationNames = async (locationId) => (await rowsOf(
   `SELECT name FROM invex.locations
     WHERE is_deleted = FALSE AND ($1::int IS NULL OR id = $1) ORDER BY name`, [locationId])).map((r) => r.name);
 
-// Products in scope whose name or SKU is a near spelling of the text: edit distance 2, or 1 for 6 characters or fewer.
+// Products someone may ask about: all of them, or those ever stocked at their one site.
+const IN_SCOPE = (param) => `p.is_deleted = FALSE AND (${param}::int IS NULL
+            OR EXISTS (SELECT 1 FROM invex.product_stock ps WHERE ps.product_id = p.id AND ps.location_id = ${param}))`;
+
+// Products in scope whose name or code is a near spelling of the text: edit distance 2, or 1 for 6 characters or fewer.
 const nearProducts = async (text, locationId) => {
   const typed = text.toLowerCase();
-  const all = locationId != null
-    ? await rowsOf(
-      `SELECT p.id, p.name, ps.location_sku AS sku, ARRAY[ps.location_sku] AS skus
-         FROM invex.products p
-         JOIN invex.product_stock ps ON ps.product_id = p.id AND ps.location_id = $1 AND ps.location_sku IS NOT NULL
-        WHERE p.is_deleted = FALSE`, [locationId])
-    : await rowsOf(
-      `SELECT p.id, p.name, p.sku,
-              p.sku || ARRAY(SELECT ps.location_sku FROM invex.product_stock ps
-                              WHERE ps.product_id = p.id AND ps.location_sku IS NOT NULL) AS skus
-         FROM invex.products p WHERE p.is_deleted = FALSE`);
-  const distance = (p) => Math.min(...[p.name, ...p.skus].filter(Boolean).map((c) => {
+  const all = await rowsOf(`SELECT p.id, p.name, p.sku FROM invex.products p WHERE ${IN_SCOPE('$1')}`, [locationId]);
+  const distance = (p) => Math.min(...[p.name, p.sku].map((c) => {
     const d = editDistance(typed, c.toLowerCase());
     return d <= (c.length <= 6 ? 1 : 2) ? d : Infinity;
   }));
   return all.map((p) => ({ p, d: distance(p) })).filter((x) => x.d !== Infinity)
     .sort((a, b) => a.d - b.d || a.p.name.localeCompare(b.p.name))
-    .slice(0, 6).map(({ p: { id, name, sku } }) => ({ id, name, sku }));
+    .slice(0, 6).map(({ p }) => p);
 };
 
 const findProducts = async (text, locationId) => {
   const trimmed = String(text).trim();
   if (!trimmed) return [];
-  const pattern = escapeLike(trimmed);
-  const found = locationId != null
-    ? await rowsOf(
-      `SELECT p.id, p.name, ps.location_sku AS sku
-         FROM invex.products p
-         JOIN invex.product_stock ps ON ps.product_id = p.id AND ps.location_id = $2 AND ps.location_sku IS NOT NULL
-        WHERE p.is_deleted = FALSE
-          AND (p.name ILIKE '%' || $1 || '%' ESCAPE '\\' OR ps.location_sku ILIKE '%' || $1 || '%' ESCAPE '\\')
-        ORDER BY (lower(p.name) = lower($3)) DESC, p.name LIMIT 6`, [pattern, locationId, trimmed])
-    : await rowsOf(
-      `SELECT p.id, p.name, p.sku
-         FROM invex.products p
-        WHERE p.is_deleted = FALSE
-          AND (p.name ILIKE '%' || $1 || '%' ESCAPE '\\' OR p.sku ILIKE '%' || $1 || '%' ESCAPE '\\'
-               OR EXISTS (SELECT 1 FROM invex.product_stock ps
-                           WHERE ps.product_id = p.id AND ps.location_sku ILIKE '%' || $1 || '%' ESCAPE '\\'))
-        ORDER BY (lower(p.name) = lower($2)) DESC, p.name LIMIT 6`, [pattern, trimmed]);
+  const found = await rowsOf(
+    `SELECT p.id, p.name, p.sku
+       FROM invex.products p
+      WHERE ${IN_SCOPE('$2')}
+        AND (p.name ILIKE '%' || $1 || '%' ESCAPE '\\' OR p.sku ILIKE '%' || $1 || '%' ESCAPE '\\')
+      ORDER BY (lower(p.name) = lower($3)) DESC, p.name LIMIT 6`, [escapeLike(trimmed), locationId, trimmed]);
   return found.length > 0 ? found : nearProducts(trimmed, locationId);
 };
 
 const stockOfProduct = (productId, locationId) => rowsOf(
-  `SELECT p.name AS product_name, ps.location_sku AS sku, l.name AS location_name,
+  `SELECT p.name AS product_name, p.sku, l.name AS location_name,
           ps.quantity AS on_hand, p.reorder_level
      FROM invex.product_stock ps
      JOIN invex.products p ON p.id = ps.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = ps.location_id AND l.is_deleted = FALSE
-    WHERE ps.product_id = $1 AND ps.location_sku IS NOT NULL AND ($2::int IS NULL OR ps.location_id = $2)
+    WHERE ps.product_id = $1 AND ($2::int IS NULL OR ps.location_id = $2)
     ORDER BY l.name LIMIT ${MAX_ROWS}`, [productId, locationId]);
 
 // expiring: expiry from today to today + days, any recorded quantity (batch quantities are often left at 0).
 // expired: past expiry and still holding stock, newest expiry first; days (or null for no limit) looks back.
 const expiringBatches = ({ days, locationId, status = 'expiring' }) => rowsOf(
   `WITH t AS (SELECT (now() AT TIME ZONE 'Asia/Manila')::date AS today)
-   SELECT p.name AS product_name, COALESCE(ps.location_sku, p.sku) AS sku, pb.batch_no, l.name AS location_name, pb.quantity,
+   SELECT p.name AS product_name, p.sku, pb.batch_no, l.name AS location_name, pb.quantity,
           to_char(pb.expiry_date, 'YYYY-MM-DD') AS expiry_date,
           (pb.expiry_date - t.today)::int AS days_until_expiry
      FROM t, invex.product_batches pb
      JOIN invex.products p ON p.id = pb.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = pb.location_id AND l.is_deleted = FALSE
-     LEFT JOIN invex.product_stock ps ON ps.product_id = pb.product_id AND ps.location_id = pb.location_id
     WHERE pb.is_deleted = FALSE
       AND CASE WHEN $3::text = 'expired'
                THEN pb.expiry_date < t.today AND pb.quantity > 0 AND ($1::int IS NULL OR pb.expiry_date >= t.today - $1::int)
@@ -131,12 +113,11 @@ const manilaDate = (col) => `((${col} AT TIME ZONE current_setting('TimeZone')) 
 
 // from/to ('YYYY-MM-DD', inclusive, Manila) replace the days window when given.
 const productMovements = ({ productId, days, from = null, to = null, locationId }) => rowsOf(
-  `SELECT m.movement_date, p.name AS product_name, COALESCE(ps.location_sku, p.sku) AS sku, l.name AS location_name,
+  `SELECT m.movement_date, p.name AS product_name, p.sku, l.name AS location_name,
           m.quantity_change::int AS quantity_change, m.source_type
      FROM invex.stock_movements m
      JOIN invex.products p ON p.id = m.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = m.location_id AND l.is_deleted = FALSE
-     LEFT JOIN invex.product_stock ps ON ps.product_id = m.product_id AND ps.location_id = m.location_id
     WHERE m.product_id = $1
       AND CASE WHEN $4::date IS NULL THEN m.movement_date > now() - make_interval(days => $2::int)
                ELSE ${manilaDate('m.movement_date')} BETWEEN $4::date AND $5::date END

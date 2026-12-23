@@ -1,4 +1,6 @@
 // OpenAPI describes the HTTP routes. Controllers and middleware still validate and authorize every request.
+const { rolesWith } = require('./utils/capabilities');
+
 const text = { type: 'string' };
 const date = { type: 'string', format: 'date' };
 const count = { type: 'integer', minimum: 0 };
@@ -21,7 +23,7 @@ const body = (schema, options = {}) => ({
   content: json(schema, options.examples && { examples: options.examples }),
 });
 const query = (name, schema = text, required = false) => ({ name, in: 'query', schema, required });
-const location = query('location_id', id);
+const location = query('location_id', id); // without `sites.all`: only the person's own site
 const days = query('days', { ...id, default: 30 });
 const pagination = [query('limit', id), query('offset', count)];
 const orderType = choice('IN', 'OUT', 'TRANSFER');
@@ -34,22 +36,20 @@ const errorSchema = object({ success: boolean, message: text, code: text }, ['su
 const errors = {
   400: 'Invalid request or a stock rule rejected the operation.',
   401: 'Missing, invalid or expired access token.',
-  403: 'The account lacks the required role, profile or location access.',
+  403: 'The account may not do this, or not at this site.',
   404: 'The requested record was not found.',
   409: 'The request conflicts with existing inventory data.',
-  429: 'Too many requests or the summary is still in its cooldown window.',
+  429: 'Too many tries or questions, or the summary is still in its cooldown window.',
   503: 'The service or database feature is unavailable.',
 };
 
 const paths = {};
 function add(tag, path, method, summary, options = {}) {
   const {
-    publicRoute = false, role, description, parameters = [], requestBody,
+    publicRoute = false, needs, description, parameters = [], requestBody,
     status = 200, response, failures = [],
   } = options;
-  const pathParameters = path.includes('{id}')
-    ? [{ name: 'id', in: 'path', required: true, schema: id }]
-    : [];
+  const pathParameters = [...path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({ name, in: 'path', required: true, schema: id }));
   const responses = { [status]: response ?? { description: status === 201 ? 'Created.' : 'Successful response.' } };
   for (const code of new Set([...(publicRoute ? [] : [401, 403]), ...failures])) {
     responses[code] = { description: errors[code], content: json(errorSchema) };
@@ -59,8 +59,8 @@ function add(tag, path, method, summary, options = {}) {
   paths[path][method] = {
     tags: [tag],
     summary,
-    ...(role || description ? { description: [
-      role && `Required role: ${role}.`,
+    ...(needs || description ? { description: [
+      needs && `Needs ${needs}: ${rolesWith(needs).join(', ')}.`,
       description,
     ].filter(Boolean).join(' ') } : {}),
     ...(publicRoute && { security: [] }),
@@ -70,88 +70,87 @@ function add(tag, path, method, summary, options = {}) {
   };
 }
 
-const health = { publicRoute: true, response: {
-  description: 'API status and database connectivity.',
-  content: json(object({ status: text, database: choice('ok', 'error', 'not_configured'), timestamp: {
-    type: 'string', format: 'date-time',
-  }, name: text, version: text })),
-} };
-add('Health', '/health', 'get', 'Check the API and database connection', health);
+add('Health', '/health', 'get', 'Is the API up and its database reachable?', {
+  publicRoute: true, failures: [503],
+  response: { description: 'Both work.', content: json(object({ ok: boolean }, ['ok'])) },
+});
 
-const identity = { username: text, full_name: text, email };
-const tokens = { success: boolean, token: text, refresh_token: text, expires_at: count };
-const loginResponse = {
-  description: 'Use the token field in Authorize to test protected operations.',
-  content: json(object({ ...tokens, message: text, user: { type: 'object' } }, ['success', 'token'])),
+const role = choice('staff', 'admin', 'super_admin');
+const person = object({
+  id, username: text, full_name: text, email, role, location_id: { ...id, nullable: true }, location_name: { ...text, nullable: true },
+  capabilities: { type: 'array', items: text },
+});
+const signedIn = {
+  description: 'Use the token field in Authorize to test protected operations. It lasts 15 minutes; the session cookie renews it.',
+  content: json(object({ success: boolean, token: text, expires_in: count, user: person }, ['success', 'token', 'expires_in', 'user'])),
 };
-add('Auth', '/auth/login', 'post', 'Sign in and get an access token', {
+add('Auth', '/auth/login', 'post', 'Sign in', {
   publicRoute: true,
-  description: 'Supply a username and password. Email can be used in place of username when Supabase Auth is configured.',
+  description: 'Username or email. Opens a session (cookie invex_session). After 5 wrong tries in 15 minutes from one address: 429 with retry_after in seconds.',
   requestBody: body(object({ username: text, email, password }, ['password']), { examples: {
     username: { summary: 'Sign in by username', value: { username: 'your-test-username', password: 'your-test-password' } },
-    email: { summary: 'Sign in by email (Supabase Auth)', value: { email: 'tester@example.test', password: 'your-test-password' } },
+    email: { summary: 'Sign in by email', value: { email: 'tester@example.test', password: 'your-test-password' } },
   } }),
-  response: loginResponse,
-  failures: [400, 401, 403, 503],
+  response: signedIn,
+  failures: [400, 401, 403, 429, 503],
 });
-add('Auth', '/auth/register', 'post', 'Register a staff account', {
-  publicRoute: true, status: 201,
-  description: 'A super admin must assign the account to a location before it can use inventory endpoints.',
-  requestBody: body(object({ ...identity, password: newPassword, role: choice('staff') },
-    ['username', 'full_name', 'email', 'password'])),
-  failures: [400, 403, 503],
+add('Auth', '/auth/refresh', 'post', 'Get a new access token for the session in the cookie', {
+  publicRoute: true, response: signedIn, failures: [401],
 });
-add('Auth', '/auth/refresh', 'post', 'Refresh a Supabase access token', {
-  publicRoute: true, requestBody: body(object({ refresh_token: password }, ['refresh_token'])),
-  response: { description: 'New session tokens.', content: json(object(tokens, ['success', 'token'])) },
-  failures: [400, 401, 503],
-});
-add('Auth', '/auth/logout', 'post', 'Sign out');
+add('Auth', '/auth/logout', 'post', 'Sign out: end the session in the cookie', { publicRoute: true });
 add('Auth', '/auth/me', 'get', 'Get the signed-in account');
 add('Auth', '/auth/change-password', 'put', 'Change the signed-in account password', {
   requestBody: body(object({ current_password: password, new_password: newPassword }, ['current_password', 'new_password'])),
-  failures: [400, 503],
+  description: 'Signs out the other devices. A wrong current password counts as a wrong sign-in try: 429 after 5.',
+  failures: [400, 429, 503],
 });
-
-const superAdmin = 'super_admin';
+const devices = { response: { description: 'Open sessions, last used first.', content: json(object({
+  success: boolean,
+  data: { type: 'array', items: object({
+    id, device: { ...text, example: 'Safari on iPhone' }, created_at: text, last_used_at: text, current: boolean,
+  }) },
+})) } };
+add('Auth', '/auth/sessions', 'get', 'List the devices I am signed in on', devices);
+add('Auth', '/auth/sessions/{id}', 'delete', 'Sign out one of my devices', { failures: [404] });
 
 // The standard resources all have list, detail, create and delete routes. Some also have an update route.
-function resource(tag, path, label, { fields, required, updateFields, listParameters, readRole, createRole = superAdmin }) {
-  add(tag, path, 'get', `List ${tag.toLowerCase()}`, { role: readRole, parameters: listParameters });
-  add(tag, `${path}/{id}`, 'get', `Get a ${label}`, { role: readRole, failures: [404] });
+function resource(tag, path, label, { needs, fields, required, updateFields, listParameters }) {
+  add(tag, path, 'get', `List ${tag.toLowerCase()}`, { parameters: listParameters });
+  add(tag, `${path}/{id}`, 'get', `Get a ${label}`, { failures: [404] });
   add(tag, path, 'post', `Create a ${label}`, {
-    role: createRole, status: 201, requestBody: body(object(fields, required)), failures: [400],
+    needs, status: 201, requestBody: body(object(fields, required)), failures: [400, 409],
   });
   if (updateFields) {
     add(tag, `${path}/{id}`, 'put', `Update a ${label}`, {
-      role: superAdmin, requestBody: body(object(updateFields)), failures: [400, 404],
+      needs, requestBody: body(object(updateFields)), failures: [400, 404, 409],
     });
   }
-  add(tag, `${path}/{id}`, 'delete', `Delete a ${label}`, { role: superAdmin, failures: [404] });
+  add(tag, `${path}/{id}`, 'delete', `Delete a ${label}`, { needs, failures: [404] });
 }
 
 const category = { name: text, description: text, color: { ...text, example: '#336699' } };
-resource('Categories', '/categories', 'category', { fields: category, required: ['name'], updateFields: category });
+resource('Categories', '/categories', 'category', { needs: 'products.edit', fields: category, required: ['name'], updateFields: category });
 
 const address = { address_line: text, barangay: text, city: text, province: text, postal_code: text };
 const supplier = { name: text, contact_person: text, phone: text, email, ...address };
-resource('Suppliers', '/suppliers', 'supplier', { fields: supplier, required: ['name'], updateFields: supplier });
+resource('Suppliers', '/suppliers', 'supplier', { needs: 'products.edit', fields: supplier, required: ['name'], updateFields: supplier });
 
 const reasonType = choice('INCREASE', 'DECREASE', 'BOTH');
 resource('Reason codes', '/reason-codes', 'reason code', {
+  needs: 'settings.manage',
   fields: { code: text, description: text, adjustment_type: reasonType },
   required: ['code', 'description', 'adjustment_type'],
   listParameters: [query('type', reasonType)],
 });
 
 const locationFields = { name: text, code: text, type: choice('warehouse', 'store', 'storeroom'), color: category.color, ...address };
-resource('Locations', '/locations', 'location', {
-  fields: locationFields, required: ['name', 'type'], updateFields: locationFields,
+resource('Sites', '/locations', 'site', {
+  needs: 'settings.manage', fields: locationFields, required: ['name'], updateFields: locationFields,
 });
-add('Locations', '/locations/summary', 'get', 'Get location stock totals');
-add('Locations', '/locations/inventory-matrix', 'get', 'Get the inventory matrix by location');
-add('Locations', '/locations/import-stock', 'post', 'Receive stock into selected locations', {
-  role: superAdmin, status: 201, failures: [400, 404],
+add('Sites', '/locations/summary', 'get', 'Get stock totals per site');
+add('Sites', '/locations/inventory-matrix', 'get', 'Get every product with its stock per site');
+add('Sites', '/locations/import-stock', 'post', 'Receive stock at selected sites', {
+  needs: 'stock.move', status: 201, failures: [400, 404],
   requestBody: body(object({
     product_id: id, notes: text, allocations: list(object({ location_id: id, quantity: id }, ['location_id', 'quantity'])),
   }, ['product_id', 'allocations'])),
@@ -161,24 +160,25 @@ const productDetails = {
   name: text, category_id: id, supplier_id: { ...id, nullable: true }, unit_price: amount,
   unit_of_measure: { ...text, example: 'pcs' }, reorder_level: count, expiry_date: date,
 };
+const productCode = { ...text, maxLength: 50, example: 'P-00001' };
 const stockedProduct = { ...productDetails, location_id: id, initial_quantity: count };
 const productOptions = { track_expiry: boolean, notes: { ...text, nullable: true } };
 resource('Products', '/products', 'product', {
-  fields: { ...stockedProduct, ...productOptions }, required: ['name', 'location_id', 'category_id', 'unit_price'],
-  updateFields: { ...productDetails, ...productOptions, sku: text },
+  needs: 'products.edit',
+  fields: { ...stockedProduct, ...productOptions, sku: productCode }, required: ['name', 'category_id', 'unit_price'],
+  updateFields: { ...productDetails, ...productOptions, sku: productCode },
   listParameters: [query('search'), query('category_id', id), query('supplier_id', id), location],
-  createRole: 'super_admin or sub_admin',
 });
-add('Products', '/products/next-sku', 'get', 'Get the next SKU for a location', {
-  parameters: [query('location_id', id, true)], failures: [400, 404],
-});
+add('Products', '/products/next-sku', 'get', 'Preview the next free product code');
 add('Products', '/products/{id}/stock', 'get', 'Get stock for a product');
 add('Products', '/products/{id}/history', 'get', 'Get stock movement history for a product', { parameters: [location] });
 add('Products', '/products/{id}/set-stock', 'post', 'Set a product’s total stock', {
+  needs: 'stock.move',
   requestBody: body(object({ target_quantity: count, location_id: id }, ['target_quantity'])),
   failures: [400, 404, 409],
 });
-add('Products', '/products/{id}/adjust-stock', 'post', 'Set a product’s stock at specific locations', {
+add('Products', '/products/{id}/adjust-stock', 'post', 'Set a product’s stock at specific sites', {
+  needs: 'stock.move',
   requestBody: body(object({
     changes: list(object({ location_id: id, target_quantity: count }, ['location_id', 'target_quantity'])),
   }, ['changes'])),
@@ -188,9 +188,9 @@ add('Products', '/products/{id}/adjust-stock', 'post', 'Set a product’s stock 
 const batch = { batch_no: text, quantity: count, expiry_date: date };
 const batchCreate = { product_id: id, location_id: id, ...batch };
 resource('Batches', '/batches', 'batch', {
-  fields: batchCreate, required: Object.keys(batchCreate), updateFields: batch,
+  needs: 'products.edit', listParameters: [location], fields: batchCreate, required: Object.keys(batchCreate), updateFields: batch,
 });
-add('Batches', '/batches/expiring', 'get', 'List expiring batches', { parameters: [days] });
+add('Batches', '/batches/expiring', 'get', 'List expiring batches', { parameters: [location, days] });
 
 const dates = [query('date_from', date), query('date_to', date)];
 const orderLine = object({
@@ -201,6 +201,7 @@ add('Orders', '/orders', 'get', 'List orders', {
 });
 add('Orders', '/orders/{id}', 'get', 'Get an order', { failures: [404] });
 add('Orders', '/orders', 'post', 'Create a stock-in, stock-out or transfer order', {
+  needs: 'stock.move',
   status: 201, failures: [400, 404, 409],
   description: 'Stock-in requires a destination. Stock-out requires a source. Transfers require both. Replace example IDs with records in your test database.',
   requestBody: body(object({
@@ -213,27 +214,29 @@ add('Orders', '/orders', 'post', 'Create a stock-in, stock-out or transfer order
   } }),
 });
 add('Orders', '/orders/{id}', 'put', 'Update order reference and notes', {
-  role: superAdmin, requestBody: body(object({ reference_no: text, notes: text })), failures: [404],
+  needs: 'records.undo', requestBody: body(object({ reference_no: text, notes: text })), failures: [404],
 });
-add('Orders', '/orders/{id}', 'delete', 'Reverse and delete an order', { role: superAdmin, failures: [400, 404, 409] });
+add('Orders', '/orders/{id}', 'delete', 'Reverse and delete an order', { needs: 'records.undo', failures: [400, 404, 409] });
 
-add('Transfers', '/transfers', 'get', 'List inter-location transfers', {
+add('Transfers', '/transfers', 'get', 'List between-site transfers', {
   parameters: ['product_id', 'from_location_id', 'to_location_id', 'transferred_by'].map(name => query(name, id)).concat(dates),
 });
-add('Transfers', '/transfers/{id}', 'get', 'Get an inter-location transfer', { failures: [404] });
-add('Transfers', '/transfers', 'post', 'Transfer stock between locations', {
+add('Transfers', '/transfers/{id}', 'get', 'Get an between-site transfer', { failures: [404] });
+add('Transfers', '/transfers', 'post', 'Transfer stock between sites', {
+  needs: 'stock.move',
   status: 201, failures: [400, 404, 409],
   requestBody: body(object({
     product_id: id, from_location_id: id, to_location_id: id, batch_id: id, quantity: id, notes: text,
   }, ['product_id', 'from_location_id', 'to_location_id', 'quantity'])),
 });
-add('Transfers', '/transfers/{id}', 'delete', 'Reverse and delete a transfer', { role: superAdmin, failures: [400, 404, 409] });
+add('Transfers', '/transfers/{id}', 'delete', 'Delete a transfer log entry (stock is not reversed)', { needs: 'records.undo', failures: [400, 404, 409] });
 
 add('Adjustments', '/adjustments', 'get', 'List stock adjustments', {
   parameters: [location, query('product_id', id), query('adjustment_type', adjustmentType)],
 });
 add('Adjustments', '/adjustments/{id}', 'get', 'Get a stock adjustment', { failures: [404] });
 add('Adjustments', '/adjustments', 'post', 'Increase, decrease or transfer stock', {
+  needs: 'stock.move',
   description: 'TRANSFER requires to_location_id. Use a reason code valid for the adjustment type.',
   status: 201, failures: [400, 404, 409],
   requestBody: body(object({
@@ -241,36 +244,51 @@ add('Adjustments', '/adjustments', 'post', 'Increase, decrease or transfer stock
     adjustment_type: adjustmentType, quantity_change: id, reason_code_id: id, notes: text,
   }, ['product_id', 'location_id', 'adjustment_type', 'quantity_change', 'reason_code_id'])),
 });
-add('Adjustments', '/adjustments/{id}', 'delete', 'Reverse and delete an adjustment', { role: superAdmin, failures: [400, 404, 409] });
+add('Adjustments', '/adjustments/{id}', 'delete', 'Reverse and delete an adjustment', { needs: 'records.undo', failures: [400, 404, 409] });
 
-const user = { ...identity, password: newPassword, role: choice('staff', 'sub_admin', 'super_admin'), location_id: { ...id, nullable: true } };
-resource('Users', '/users', 'user', {
-  fields: user, required: ['username', 'full_name', 'password', 'role'],
-  updateFields: user, readRole: superAdmin,
+const account = {
+  username: text, full_name: text, email, password: newPassword, role: choice('staff', 'admin'), location_id: { ...id, nullable: true },
+};
+const accounts = {
+  needs: 'users.staff',
+  description: 'Staff need location_id. The email is required when Supabase checks the passwords. Admin accounts, and changing a role, need users.admins. The super admin role cannot be given here.',
+};
+add('Accounts', '/users', 'get', 'List the accounts I may manage', accounts);
+add('Accounts', '/users/{id}', 'get', 'Get an account', { ...accounts, failures: [404] });
+add('Accounts', '/users', 'post', 'Create an account', {
+  ...accounts, status: 201, failures: [400, 409, 503],
+  requestBody: body(object(account, ['username', 'full_name', 'password'])),
 });
+add('Accounts', '/users/{id}', 'put', 'Update, disable or enable an account', {
+  ...accounts, failures: [400, 404, 409, 503], requestBody: body(object({ ...account, disabled: boolean })),
+});
+add('Accounts', '/users/{id}/sessions', 'get', 'List the devices an account is signed in on', { ...accounts, ...devices, failures: [404] });
+add('Accounts', '/users/{id}/sessions', 'delete', 'Sign an account out everywhere', { ...accounts, failures: [404] });
+add('Accounts', '/users/{id}/sessions/{sessionId}', 'delete', 'Sign an account out on one device', { ...accounts, failures: [404] });
 
-add('Reports', '/reports/dashboard', 'get', 'Get dashboard data', { parameters: [days] });
+add('Reports', '/reports/dashboard', 'get', 'Get dashboard data', { parameters: [location, days] });
 add('Reports', '/reports/low-stock', 'get', 'List low-stock products', { parameters: [location] });
-add('Reports', '/reports/expiring', 'get', 'Get the expiring batches report', { parameters: [location, days] });
-add('Reports', '/reports/stock-summary', 'get', 'Get the stock summary');
-add('Reports', '/reports/movement-log', 'get', 'List stock movements', { parameters: [location, ...pagination] });
+add('Reports', '/reports/expiring', 'get', 'Get the expiring batches report', { needs: 'analytics.view', parameters: [location, days] });
+add('Reports', '/reports/stock-summary', 'get', 'Get the stock summary', { needs: 'analytics.view' });
+add('Reports', '/reports/movement-log', 'get', 'List stock movements', { needs: 'analytics.view', parameters: [location, ...pagination] });
 add('Reports', '/dashboard/urgent-batches', 'get', 'List urgent batches for the dashboard', { parameters: [days] });
 
-add('Forecast', '/forecast', 'get', 'Get stock run-out and reorder estimates', { parameters: forecastQuery, failures: [400, 503] });
-add('Forecast', '/forecast/summary', 'get', 'Get a saved forecast summary', { parameters: forecastQuery, failures: [400, 503] });
+add('Forecast', '/forecast', 'get', 'Get stock run-out and reorder estimates', { needs: 'analytics.view', parameters: forecastQuery, failures: [400, 503] });
+add('Forecast', '/forecast/summary', 'get', 'Get a saved forecast summary', { needs: 'analytics.view', parameters: forecastQuery, failures: [400, 503] });
 add('Forecast', '/forecast/summary', 'post', 'Generate a forecast summary', {
+  needs: 'analytics.view',
   requestBody: body(object({ location_id: id, horizon }), { required: false }), failures: [400, 429, 503],
 });
 
 add('Import and export', '/import/products', 'post', 'Upload a CSV or Excel file for preview', {
-  role: superAdmin, requestBody: {
+  needs: 'products.edit', requestBody: {
     required: true,
     content: { 'multipart/form-data': { schema: object({ file: binary }, ['file']) } },
   },
   failures: [400],
 });
 add('Import and export', '/import/products/commit', 'post', 'Commit the reviewed product import rows', {
-  role: superAdmin, status: 201, failures: [400, 409],
+  needs: 'products.edit', status: 201, failures: [400, 409],
   requestBody: body(object({ rows: list(object(stockedProduct, ['name', 'location_id', 'category_id', 'unit_price'])) }, ['rows'])),
 });
 const download = {
@@ -284,24 +302,25 @@ for (const [path, label] of Object.entries({
   products: 'products', 'stock-report': 'the stock report', 'movement-log': 'the movement log', forecast: 'the forecast',
 })) {
   add('Import and export', `/export/${path}`, 'get', `Export ${label}`, {
+    ...(path === 'forecast' && { needs: 'analytics.view' }),
     parameters: [query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), ...(path === 'forecast' ? forecastQuery : [location])],
     response: download,
   });
 }
 
 add('Notifications', '/notifications', 'get', 'List active notifications');
-add('Notifications', '/notifications/{id}/read', 'post', 'Mark a notification as read');
+add('Notifications', '/notifications/{id}/read', 'post', 'Mark a notification as read', { failures: [404] });
 add('Notifications', '/notifications/read-all', 'post', 'Mark all notifications as read');
-add('Notifications', '/notifications/scan', 'post', 'Scan inventory for alerts', { role: superAdmin });
+add('Notifications', '/notifications/scan', 'post', 'Scan inventory for alerts', { needs: 'settings.manage' });
 
 const logDates = [query('start_date', date), query('end_date', date)];
 add('Logs', '/activity-logs', 'get', 'Filter activity logs', {
-  role: superAdmin,
+  needs: 'logs.view',
   parameters: [query('user_id', id), query('action'), query('entity_type'), location, query('search'), ...logDates, ...pagination],
 });
-add('Logs', '/activity-logs/facets', 'get', 'List available activity log filters', { role: superAdmin });
+add('Logs', '/activity-logs/facets', 'get', 'List available activity log filters', { needs: 'logs.view' });
 add('Logs', '/audit-logs', 'get', 'Filter database audit records', {
-  role: superAdmin, failures: [400],
+  needs: 'logs.view', failures: [400],
   parameters: [query('table_name'), query('action', choice('INSERT', 'UPDATE', 'DELETE')), query('changed_by', count), ...logDates, ...pagination],
 });
 

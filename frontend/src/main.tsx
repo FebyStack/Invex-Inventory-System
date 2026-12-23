@@ -7,6 +7,9 @@ import { installFormErrors } from '@/lib/formErrors';
 
 installFormErrors();
 
+// Before the first paint, so the loading and sign-in screens use the chosen theme too.
+try { document.body.classList.toggle('light', localStorage.getItem('invex_theme') === 'light'); } catch { /* storage blocked: dark */ }
+
 document.addEventListener('dragstart', (event) => {
   if (event.target instanceof HTMLImageElement) event.preventDefault();
 });

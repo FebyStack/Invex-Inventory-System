@@ -1,9 +1,9 @@
 const { query } = require('../src/config/db');
 
 /**
- * List transfers from the transfer_log_details view, with optional filters.
+ * List transfers from the transfer_log_details view, with optional filters. `location_id` matches either side.
  */
-const listTransfers = async ({ product_id, from_location_id, to_location_id, transferred_by, date_from, date_to } = {}) => {
+const listTransfers = async ({ product_id, from_location_id, to_location_id, location_id, transferred_by, date_from, date_to } = {}) => {
   let sql = `SELECT * FROM invex.transfer_log_details WHERE 1 = 1`;
   const values = [];
   let idx = 1;
@@ -19,6 +19,10 @@ const listTransfers = async ({ product_id, from_location_id, to_location_id, tra
   if (to_location_id) {
     sql += ` AND to_location_id = $${idx++}`;
     values.push(to_location_id);
+  }
+  if (location_id) {
+    sql += ` AND $${idx++} IN (from_location_id, to_location_id)`;
+    values.push(location_id);
   }
   if (transferred_by) {
     sql += ` AND transferred_by_id = $${idx++}`;

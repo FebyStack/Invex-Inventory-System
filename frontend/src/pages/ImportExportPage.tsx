@@ -1,7 +1,8 @@
 import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
-import { isSuperAdmin } from '@/lib/session';
+import { humanize } from '@/lib/format';
+import { can } from '@/lib/session';
 import { ErrorText, DiscardBar } from '@/components/Modal';
 import Select from '@/components/Select';
 import { toast } from '@/components/Toast';
@@ -19,14 +20,14 @@ type Result = { ok: true; message: string } | { ok: false; message: string; erro
 const TEMPLATE_FIELDS = ['name', 'initial_quantity', 'unit_of_measure', 'reorder_level', 'unit_price', 'expiry_date'];
 const TEMPLATE_ROWS = [
   ['Sample Product', '50', 'pcs', '10', '25.50', ''],
-  ['Expiry Tracked Item', '20', 'box', '5', '150.00', '2026-12-31'],
+  ['Expiry Tracked Item', '20', 'box', '5', '150.00', '2030-12-31'],
 ];
 const EXPORTS = [
   ['products', 'Products catalog', 'All active products with categories and suppliers'],
-  ['stock-report', 'Stock report', 'Current stock levels by product and location'],
+  ['stock-report', 'Stock report', 'Current stock by product and site'],
   ['movement-log', 'Movement log', 'Stock in / out · last 30 days'],
 ] as const;
-const PICKS = [['location_id', 'Location…', 'locations'], ['category_id', 'Category…', 'categories'], ['supplier_id', 'Supplier (optional)…', 'suppliers']] as const;
+const PICKS = [['location_id', 'Site', 'locations'], ['category_id', 'Category', 'categories'], ['supplier_id', 'Supplier', 'suppliers']] as const;
 
 const int = (v: number | string) => (v === '' ? 0 : parseInt(String(v), 10));
 const float = (v: number | string) => (v === '' ? 0 : parseFloat(String(v)));
@@ -47,9 +48,9 @@ function downloadTemplate(e: MouseEvent) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Two-step product import (upload  review  commit; super admins only) and bulk exports. */
+/** Two-step product import (upload, review, commit) and bulk exports. */
 export default function ImportExportPage() {
-  const canImport = isSuperAdmin();
+  const canImport = can('products.edit');
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState('');
@@ -62,8 +63,8 @@ export default function ImportExportPage() {
   function selectFile(f: File) {
     setFileError('');
     const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
-    if (!['csv', 'xlsx'].includes(ext)) return setFileError('Only .csv and .xlsx files are accepted.');
-    if (f.size > 5 * 1024 * 1024) return setFileError('File exceeds 5MB limit.');
+    if (!['csv', 'xlsx'].includes(ext)) return setFileError('Choose a .csv or .xlsx file.');
+    if (f.size > 5 * 1024 * 1024) return setFileError('That file is over 5 MB. Split it and try again.');
     setFile(f);
     setResult(null);
   }
@@ -91,7 +92,7 @@ export default function ImportExportPage() {
       const rows: Row[] = (parsed.data ?? []).map((r: Row) => ({ ...r, location_id: '', category_id: '', supplier_id: '' }));
       setReview({ rows, refs: { locations: l.data ?? [], categories: c.data ?? [], suppliers: s.data ?? [] } });
     } catch (e: any) {
-      setResult({ ok: false, message: e.message || 'Network error — could not connect.', errors: e.data?.errors });
+      setResult({ ok: false, message: e.message || 'Could not read the file. Try again.', errors: e.data?.errors });
       toast(e.message || 'Could not read the file.', 'error');
     } finally {
       setParsing(false);
@@ -100,7 +101,7 @@ export default function ImportExportPage() {
 
   function exportData(type: string) {
     setExportError('');
-    downloadFile(`/export/${type}?format=csv`, `${type}.csv`).catch((e) => setExportError(e.message || 'Export failed. Please try again.'));
+    downloadFile(`/export/${type}?format=csv`, `${type}.csv`).catch((e) => setExportError(e.message || 'Could not export. Try again.'));
   }
 
   return (
@@ -108,75 +109,67 @@ export default function ImportExportPage() {
       <header className="top-header">
         <div className="header-title">
           <div className="header-eyebrow"><span>Data &middot; Bulk transfer</span></div>
-          <h1>Import / Export</h1>
-          <p>Move catalog, stock, and movement data in bulk</p>
+          <h1>{canImport ? 'Import / Export' : 'Export'}</h1>
+          <p>{canImport ? 'Add products from a file, or download your data' : 'Download products, stock and movements'}</p>
         </div>
       </header>
 
-      <section className="page-shell" style={{ padding: 32, width: '100%', boxSizing: 'border-box' }}>
+      <section className="page-pad">
         <div className="ie-row">
+          {canImport && (
           <div>
             <div className="section-head" style={{ padding: 0 }}>
-              <div><div className="title">Import data</div><div className="sub">Upload a CSV to add or update products in bulk</div></div>
+              <div><div className="title">Import data</div><div className="sub">Upload a CSV to add products in bulk</div></div>
             </div>
+            <div className={`ie-drop ${dragOver ? 'dragover' : ''}`} role="button" tabIndex={0}
+              onClick={() => inputRef.current?.click()}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.click(); } }}
+              onDragEnter={(e) => onDrag(e, true)} onDragOver={(e) => onDrag(e, true)} onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => { onDrag(e, false); if (e.dataTransfer.files.length) selectFile(e.dataTransfer.files[0]); }}>
+              <div className="ie-drop-icon">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
+              </div>
+              <div className="ie-drop-title">Drop CSV file here</div>
+              <div className="ie-drop-sub">or click to browse · max 5MB</div>
+              <button type="button" className="btn btn-secondary btn-sm" tabIndex={-1}>Choose file</button>
+            </div>
+            {/* Outside the drop zone so its click doesn't bubble back into the zone's handler. */}
+            <input ref={inputRef} type="file" accept=".csv,.xlsx" style={{ display: 'none' }}
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) selectFile(f); }} />
 
-            {canImport ? (
+            <div className="ie-template-link">
+              <span style={{ color: 'var(--fg-2)' }}>Need a template?</span>{' '}
+              <a href="#" onClick={downloadTemplate}>products.csv</a>
+            </div>
+            {fileError && <div style={{ marginTop: 12 }}><ErrorText message={fileError} /></div>}
+
+            {file && (
               <>
-                <div className={`ie-drop ${dragOver ? 'dragover' : ''}`} role="button" tabIndex={0}
-                  onClick={() => inputRef.current?.click()}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.click(); } }}
-                  onDragEnter={(e) => onDrag(e, true)} onDragOver={(e) => onDrag(e, true)} onDragLeave={() => setDragOver(false)}
-                  onDrop={(e) => { onDrag(e, false); if (e.dataTransfer.files.length) selectFile(e.dataTransfer.files[0]); }}>
-                  <div className="ie-drop-icon">
-                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
-                  </div>
-                  <div className="ie-drop-title">Drop CSV file here</div>
-                  <div className="ie-drop-sub">or click to browse · max 5MB</div>
-                  <button type="button" className="btn btn-secondary btn-sm" tabIndex={-1}>Choose file</button>
+                <div className="ie-file-preview">
+                  <div className="file-name">{file.name}</div>
+                  <button className="btn btn-ghost btn-sm" onClick={clearFile} aria-label="Remove file">X</button>
                 </div>
-                {/* Outside the drop zone so its click doesn't bubble back into the zone's handler. */}
-                <input ref={inputRef} type="file" accept=".csv,.xlsx" style={{ display: 'none' }}
-                  onChange={(e) => { const f = e.target.files?.[0]; if (f) selectFile(f); }} />
+                <button className="btn btn-primary" style={{ width: '100%', marginTop: 12 }} disabled={parsing} onClick={upload}>
+                  {parsing ? 'Reading…' : 'Upload and review'}
+                </button>
+              </>
+            )}
 
-                <div className="ie-template-link">
-                  <span style={{ color: 'var(--fg-2)' }}>Need a template?</span>{' '}
-                  <a href="#" onClick={downloadTemplate}>products.csv</a>
-                </div>
-                {fileError && <div style={{ marginTop: 12 }}><ErrorText message={fileError} /></div>}
-
-                {file && (
-                  <>
-                    <div className="ie-file-preview">
-                      <div className="file-name">{file.name}</div>
-                      <button className="btn btn-ghost btn-sm" onClick={clearFile} aria-label="Remove file">X</button>
-                    </div>
-                    <button className="btn btn-primary" style={{ width: '100%', marginTop: 12 }} disabled={parsing} onClick={upload}>
-                      {parsing ? 'Parsing…' : 'Upload & import'}
-                    </button>
-                  </>
-                )}
-
-                {result && (
-                  <div style={{ marginTop: 16 }}>
-                    {result.ok ? <div className="import-success">{result.message}</div> : (
-                      <div className="import-errors">
-                        <h4>Import failed</h4>
-                        <p style={{ color: 'var(--fg-2)', fontSize: 12, marginBottom: 8 }}>{result.message}</p>
-                        {!!result.errors?.length && (
-                          <ul>{result.errors.map((e) => <li key={e.row}>Row {e.row}: {(e.errors ?? []).join(', ')}</li>)}</ul>
-                        )}
-                      </div>
+            {result && (
+              <div style={{ marginTop: 16 }}>
+                {result.ok ? <div className="import-success">{result.message}</div> : (
+                  <div className="import-errors">
+                    <h4>Import failed</h4>
+                    <p style={{ color: 'var(--fg-2)', fontSize: 12, marginBottom: 8 }}>{result.message}</p>
+                    {!!result.errors?.length && (
+                      <ul>{result.errors.map((e) => <li key={e.row}>Row {e.row}: {(e.errors ?? []).join(', ')}</li>)}</ul>
                     )}
                   </div>
                 )}
-              </>
-            ) : (
-              <div className="ie-drop" style={{ cursor: 'default' }}>
-                <div className="ie-drop-title">Super admins only</div>
-                <div className="ie-drop-sub" style={{ marginBottom: 0 }}>Importing products is restricted to super administrators. You can still export from this page.</div>
               </div>
             )}
           </div>
+          )}
 
           <div>
             <div className="section-head" style={{ padding: 0 }}>
@@ -233,7 +226,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
   async function confirm() {
     const missing = rows.flatMap((r, i) => (!r.location_id || !r.category_id ? [i] : []));
     if (missing.length) {
-      setRowErrors((prev) => ({ ...prev, ...Object.fromEntries(missing.map((i) => [i, 'Location and category are required'])) }));
+      setRowErrors((prev) => ({ ...prev, ...Object.fromEntries(missing.map((i) => [i, 'Choose a site and a category'])) }));
       return;
     }
     setSaving(true);
@@ -259,7 +252,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
 
   const options = (items: Ref[]) => [{ value: '', label: '—' }, ...items.map((o) => ({ value: String(o.id), label: o.name }))];
   const input = (i: number, field: keyof Row, props: { type?: string; min?: string; step?: string } = {}) => (
-    <input className="form-control" {...props} value={rows[i][field] ?? ''} onChange={(e) => edit(i, field, e.target.value)} aria-label={field} />
+    <input className="form-control" {...props} value={rows[i][field] ?? ''} onChange={(e) => edit(i, field, e.target.value)} aria-label={humanize(field)} />
   );
 
   return (
@@ -269,7 +262,7 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
         <div className="modal-header">
           <h2>Review imported products</h2>
           <p style={{ fontSize: 12, color: 'var(--fg-3)', marginTop: 4 }}>
-            Pick a location, category, and (optionally) supplier for each row. SKUs are auto-generated on save.
+            Pick a site and a category for each row. The supplier is optional. Codes are filled in when you import.
           </p>
         </div>
         {asking && <DiscardBar onKeep={() => setAsking(false)} onDiscard={onClose} />}
@@ -277,10 +270,10 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
           <div className="bulk-apply">
             <div className="bulk-title">Apply to all</div>
             <div className="bulk-controls">
-              {PICKS.map(([field, placeholder, list]) => (
-                <Select key={field} ariaLabel={placeholder} value={bulk[field]}
+              {PICKS.map(([field, label, list]) => (
+                <Select key={field} ariaLabel={`${label} for all rows`} value={bulk[field]}
                   onChange={(v) => setBulk((b) => ({ ...b, [field]: v }))}
-                  options={[{ value: '', label: placeholder }, ...refs[list].map((o) => ({ value: String(o.id), label: o.name }))]} />
+                  options={[{ value: '', label: `${label}…` }, ...refs[list].map((o) => ({ value: String(o.id), label: o.name }))]} />
               ))}
               <button type="button" className="btn btn-secondary btn-sm" onClick={applyBulk}>Apply</button>
             </div>
@@ -290,8 +283,8 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
             <table className="review-table">
               <thead>
                 <tr>
-                  <th>Name</th><th className="num">Qty</th><th>UoM</th><th className="num">Reorder</th><th className="num">Unit price</th>
-                  <th>Expiry</th><th>Location</th><th>Category</th><th>Supplier</th>
+                  <th>Name</th><th className="num">Qty</th><th>Unit</th><th className="num">Reorder</th><th className="num">Unit price</th>
+                  <th>Expiry</th>{PICKS.map(([, label]) => <th key={label}>{label}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -306,9 +299,9 @@ function ReviewDialog({ initial, refs, onClose, onImported }: {
                     <td className="num num-cell">{input(i, 'reorder_level', { type: 'number', min: '0' })}</td>
                     <td className="num num-cell">{input(i, 'unit_price', { type: 'number', min: '0', step: '0.01' })}</td>
                     <td className="date-cell">{input(i, 'expiry_date', { type: 'date' })}</td>
-                    {PICKS.map(([field, , list]) => (
+                    {PICKS.map(([field, label, list]) => (
                       <td key={field} className="pick-cell">
-                        <Select ariaLabel={field} value={r[field]} onChange={(v) => edit(i, field, v)} options={options(refs[list])} />
+                        <Select ariaLabel={label} value={r[field]} onChange={(v) => edit(i, field, v)} options={options(refs[list])} />
                       </td>
                     ))}
                   </tr>

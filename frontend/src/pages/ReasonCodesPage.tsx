@@ -7,8 +7,7 @@ import { toast } from '@/components/Toast';
 import Select from '@/components/Select';
 import { TableSkeletonRows } from '@/components/Skeleton';
 
-// Field names follow GET /api/reason-codes (same as frontend-legacy/js/reason-codes.js).
-// Super admins only: the route is wrapped in ProtectedRoute adminOnly, and the API allows create/delete to super_admin.
+// Field names follow GET /api/reason-codes.
 type Allows = 'INCREASE' | 'DECREASE' | 'BOTH';
 type ReasonCode = { id: number; code: string; description: string; adjustment_type: Allows; created_at: string | null };
 
@@ -39,10 +38,10 @@ export default function ReasonCodesPage() {
         </div>
       </header>
 
-      <section className="reason-codes-page" style={{ padding: '0 32px' }}>
+      <section className="reason-codes-page page-pad">
         {data && <ErrorText message={error} />}
         <div className="table-container">
-        <table>
+        <table className="stack-table">
           <thead>
             <tr><th>Code</th><th>Description</th><th>Allows</th><th>Created</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
           </thead>
@@ -52,10 +51,10 @@ export default function ReasonCodesPage() {
               return (
                 <tr key={item.id}>
                   <td><span className="code-mono">{item.code}</span></td>
-                  <td style={{ color: 'var(--fg-1)' }}>{item.description}</td>
-                  <td><span className={`status-badge ${klass}`}>{label}</span></td>
-                  <td style={{ color: 'var(--fg-3)' }}>{fmtDate(item.created_at)}</td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td data-label="Description" style={{ color: 'var(--fg-1)' }}>{item.description}</td>
+                  <td data-label="Allows"><span className={`status-badge ${klass}`}>{label}</span></td>
+                  <td data-label="Created" style={{ color: 'var(--fg-3)' }}>{fmtDate(item.created_at)}</td>
+                  <td style={{ textAlign: 'right' }} data-label="Actions">
                     <button className="action-btn delete-btn" title="Delete" aria-label={`Delete ${item.code}`} onClick={() => setDeleting(item)}>
                       <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
                     </button>
@@ -75,7 +74,7 @@ export default function ReasonCodesPage() {
       {deleting && (
         <ConfirmDialog
           title="Delete reason code" danger confirmLabel="Delete"
-          text={`Delete ${deleting.code}? This might fail if the code is in use.`}
+          text={`Delete ${deleting.code}? A code that was already used can’t be deleted.`}
           onConfirm={async () => { await apiJson(`/reason-codes/${deleting.id}`, { method: 'DELETE' }); toast(`Reason code ${deleting.code} deleted`); reload(); }}
           onClose={() => setDeleting(null)}
         />

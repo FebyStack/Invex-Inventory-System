@@ -1,31 +1,19 @@
 const { WebSocketServer } = require('ws');
 const url = require('url');
 const { resolveToken } = require('../middleware/authMiddleware');
+const { can } = require('../src/utils/capabilities');
 
 // Heartbeat keeps idle proxies from killing the socket and lets the server
 // notice half-open connections (no PONG within the interval => terminate).
 const HEARTBEAT_MS = 30_000;
 
+const SIGNED_OUT = 4401; // close code: the session ended, or the person's role or site changed
+
 let wss = null;
 
 /**
- * Verify the token supplied in the WebSocket upgrade URL (same rules as the HTTP API).
- * Resolves to the user, or null if invalid/missing.
- */
-async function authFromRequest(req) {
-  try {
-    const { query } = url.parse(req.url, true);
-    const raw = query && query.token;
-    if (!raw) return null;
-    return await resolveToken(raw);
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Attach a WebSocket server to the existing HTTP server at path /ws.
- * Clients must connect with a valid JWT in the `?token=` query param.
+ * Clients must connect with a valid access token in the `?token=` query param (same rules as the HTTP API).
  */
 function init(httpServer) {
   if (wss) return wss;
@@ -46,33 +34,32 @@ function init(httpServer) {
   // Hook into HTTP upgrade so we can authenticate before completing the
   // WebSocket handshake. Anything other than /ws is left alone.
   httpServer.on('upgrade', (req, socket, head) => {
-    const { pathname } = url.parse(req.url);
+    const { pathname, query } = url.parse(req.url, true);
     if (pathname !== '/ws') return;
 
     // The token check is async: a client that drops the connection meanwhile must not crash the process.
     const onSocketError = () => socket.destroy();
     socket.on('error', onSocketError);
+    const refuse = (status) => {
+      socket.write(`HTTP/1.1 ${status}\r\n\r\n`);
+      socket.destroy();
+    };
 
-    authFromRequest(req).then((user) => {
+    resolveToken(query.token).then(({ user, sessionId }) => {
       if (socket.destroyed) return;
-      if (!user) {
-        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      // Same rule as the HTTP API: no location, no inventory notifications.
-      if (user.role !== 'super_admin' && user.location_id == null) {
-        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-        socket.destroy();
-        return;
-      }
+      // Same rule as the HTTP API: no site, no inventory notifications.
+      if (!can(user.role, 'sites.all') && user.location_id == null) return refuse('403 Forbidden');
 
       socket.removeListener('error', onSocketError); // ws attaches its own handlers from here on
       wss.handleUpgrade(req, socket, head, (ws) => {
-        ws.user = { id: user.id, username: user.username, role: user.role };
+        ws.user = user;
+        ws.sessionId = sessionId;
         ws.isAlive = true;
         wss.emit('connection', ws, req);
       });
+    }).catch((err) => {
+      if (!err.isAuthError) console.error('[realtime] handshake failed:', err.message);
+      refuse(err.isAuthError ? '401 Unauthorized' : '503 Service Unavailable');
     });
   });
 
@@ -107,23 +94,25 @@ function init(httpServer) {
 }
 
 /**
- * Broadcast a JSON message to every authed client.
- * No-op if the service hasn't been initialized.
+ * Send a JSON message to every signed-in client that may see it: with `locationId`, only people of that site and those
+ * who see every site. No-op if the service hasn't been initialized.
  */
-function broadcast(message) {
+function broadcast(message, locationId = null) {
   if (!wss) return;
   const payload = JSON.stringify(message);
   wss.clients.forEach((ws) => {
     if (ws.readyState !== ws.OPEN) return;
+    if (locationId !== null && ws.user.location_id !== locationId && !can(ws.user.role, 'sites.all')) return;
     try { ws.send(payload); } catch { /* ignore */ }
   });
 }
 
-/**
- * Number of currently-connected clients. Useful for diagnostics.
- */
-function clientCount() {
-  return wss ? wss.clients.size : 0;
-}
+const closeWhere = (matches) => wss?.clients.forEach((ws) => { if (matches(ws)) ws.close(SIGNED_OUT); });
 
-module.exports = { init, broadcast, clientCount };
+/** Cuts off the sockets of sessions that just ended. Call it after the change is committed. */
+const closeSessions = (ids) => closeWhere((ws) => ids.includes(ws.sessionId));
+
+/** Makes a person's sockets reconnect, because their role or site changed. */
+const closeUser = (userId) => closeWhere((ws) => ws.user.id === userId);
+
+module.exports = { init, broadcast, closeSessions, closeUser };

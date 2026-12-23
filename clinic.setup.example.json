@@ -1,0 +1,11 @@
+{
+  "sites": [
+    { "name": "Site A", "code": "SITE-A" },
+    { "name": "Site B", "code": "SITE-B" }
+  ],
+  "super_admin": {
+    "username": "owner",
+    "full_name": "Full Name",
+    "email": "owner@example.com"
+  }
+}

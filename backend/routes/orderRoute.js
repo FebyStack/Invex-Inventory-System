@@ -1,12 +1,13 @@
 const express = require('express');
 const router = express.Router();
 const { authenticate } = require('../middleware/authMiddleware');
-const { authorize } = require('../middleware/roleMiddleware');
+const { requireCan } = require('../src/utils/capabilities');
 const orderController = require('../controllers/orderController');
 const { asyncHandler } = require('../middleware/errorMiddleware');
 
 // All order routes require authentication
 router.use(authenticate);
+router.use(requireCan('records.view'));
 
 // GET    /api/orders              (with filters)
 router.get('/', asyncHandler(orderController.getAllOrders));
@@ -14,19 +15,13 @@ router.get('/', asyncHandler(orderController.getAllOrders));
 // GET    /api/orders/:id
 router.get('/:id', asyncHandler(orderController.getOrderById));
 
-// POST   /api/orders              — staff may file orders involving their
-// assigned location (e.g. receiving an IN order at their warehouse). The
-// controller's location guard rejects any order that doesn't touch the
-// caller's location, so staff can't move stock between strangers' sites.
-router.post('/', authorize('super_admin', 'sub_admin', 'staff'), asyncHandler(orderController.createOrder));
+// POST   /api/orders              (the controller holds staff to their own site)
+router.post('/', requireCan('stock.move'), asyncHandler(orderController.createOrder));
 
-// PUT    /api/orders/:id          (admin only — back-dating refs / notes
-//                                  on completed orders is an audit-trail
-//                                  concern, kept off-limits for staff)
-// super_admin only: these handlers do not check the record's location yet (see PROJECT.md).
-router.put('/:id', authorize('super_admin'), asyncHandler(orderController.updateOrder));
+// PUT    /api/orders/:id          (reference and notes of a saved order: the same right as undoing it)
+router.put('/:id', requireCan('records.undo'), asyncHandler(orderController.updateOrder));
 
-// DELETE /api/orders/:id          (admin only — reversing stock is risky)
-router.delete('/:id', authorize('super_admin'), asyncHandler(orderController.deleteOrder));
+// DELETE /api/orders/:id
+router.delete('/:id', requireCan('records.undo'), asyncHandler(orderController.deleteOrder));
 
 module.exports = router;

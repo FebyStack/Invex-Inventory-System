@@ -47,7 +47,7 @@ const ACCEPTED = [
   ['staff', 'select lower(product) from invex.ask_v_stock order by 1'],
   ['staff', 'SELECT a.product FROM invex.ask_v_stock a, invex.ask_v_products b WHERE a.product = b.product ORDER BY 1'],
   ['staff', 'SELECT product FROM invex.ask_v_order_lines WHERE quantity IS DISTINCT FROM 0 ORDER BY 1'],
-  ['super_admin', 'SELECT sum(stock_value) FROM invex.ask_v_stock_value'],
+  ['admin', 'SELECT sum(stock_value) FROM invex.ask_v_stock_value'],
   ['super_admin', 'SELECT supplier, count(*) FROM invex.ask_v_suppliers GROUP BY supplier ORDER BY 2 DESC LIMIT 5'],
 ];
 
@@ -71,7 +71,7 @@ const REJECTED = [
   ['staff', 'SELECT * FROM invex.ask_v_stock s JOIN invex.users u ON true'],
   ['staff', 'SELECT * FROM invex.ask_v_stock s, invex.users u'],
   ['staff', 'SELECT * FROM invex.ask_v_stock_value'],
-  ['sub_admin', 'SELECT * FROM invex.ask_v_stock_value'],
+  ['nobody', 'SELECT * FROM invex.ask_v_stock_value'],
   ['staff', 'SELECT * FROM invex.ask_v_stock, invex.ask_v_order_value'],
   ['staff', 'SELECT * FROM invex.ask_v_stock WHERE product IN (SELECT product FROM invex.ask_v_suppliers)'],
   ['staff', "SELECT query_to_xml('select 1', true, true, '')"],
@@ -114,8 +114,8 @@ test(`validateSql rejects ${REJECTED.length} attack and edge strings`, () => {
 });
 
 test('schemaFor lists money views only for super admins', () => {
-  for (const role of ['staff', 'sub_admin']) for (const v of MONEY) assert.ok(!schemaFor(role).includes(v), `${role} ${v}`);
-  for (const v of Object.keys(VIEWS)) assert.ok(schemaFor('super_admin').includes(`invex.${v}`), v);
+  for (const role of ['staff', 'nobody']) for (const v of MONEY) assert.ok(!schemaFor(role).includes(v), `${role} ${v}`);
+  for (const role of ['admin', 'super_admin']) for (const v of Object.keys(VIEWS)) assert.ok(schemaFor(role).includes(`invex.${v}`), v);
   for (const s of ['username', 'email', 'password', 'notes', 'full_name']) assert.ok(!schemaFor('super_admin').includes(s), s);
 });
 
@@ -168,7 +168,7 @@ test('a condition that fails on another location\'s rows cannot leak them throug
   // Without security_barrier Postgres ran the asker's WHERE before the view's location filter, so 1/0 on a Store B row
   // turned "error" vs "answer" into a yes/no about Store B. Staff at Store A must get a plain answer either way.
   const probes = [
-    "SELECT count(*) AS n FROM invex.ask_v_stock WHERE 1/(CASE WHEN sku = 'W-B' THEN 0 ELSE 1 END) = 1",
+    "SELECT count(*) AS n FROM invex.ask_v_stock WHERE 1/(CASE WHEN sku = 'WP-1' THEN 0 ELSE 1 END) = 1",
     "SELECT count(*) AS n FROM invex.ask_v_stock WHERE 1/(CASE WHEN location = 'Store B' THEN 0 ELSE 1 END) = 1",
     "SELECT count(*) AS n FROM invex.ask_v_batches WHERE 1/(CASE WHEN location = 'Store B' THEN 0 ELSE 1 END) = 1",
   ];
@@ -182,8 +182,8 @@ test('a condition that fails on another location\'s rows cannot leak them throug
   assert.equal(rows[0].n, Object.keys(VIEWS).length);
 });
 
-test('money views are empty for staff and sub admins even when queried directly', async () => {
-  for (const role of ['staff', 'sub_admin']) {
+test('money views are empty for staff even when queried directly', async () => {
+  for (const role of ['staff', 'nobody']) {
     for (const v of MONEY) {
       assert.deepEqual((await runSql(`SELECT * FROM invex.${v}`, { locationId: ids.storeA, role })).rows, [], `${role} ${v}`);
     }

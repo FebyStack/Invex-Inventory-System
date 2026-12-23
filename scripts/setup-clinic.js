@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+/**
+ * Sets up the clinic on a database that has every migration: its sites, the reason codes Invex records itself, and the
+ * one super admin. Safe to run again: it updates names and never makes a second super admin.
+ *
+ *   cp clinic.setup.example.json clinic.setup.json    # then fill it in; git ignores it
+ *   node scripts/setup-clinic.js [file]               # shows which database it would write to, changes nothing
+ *   node scripts/setup-clinic.js [file] --yes         # does it
+ *
+ * It asks for the super admin's password without showing it. Scripts and tests may put it in SETUP_PASSWORD instead;
+ * it is never read from the file or the command line, and never printed. Reads backend/.env for the database.
+ */
+const fs = require('fs');
+const path = require('path');
+const readline = require('readline');
+const { Writable } = require('stream');
+process.env.NODE_ENV = 'production'; // no query log between the questions
+const config = require('../backend/src/config/env');
+const { query, pool } = require('../backend/src/config/db');
+const { createAccount } = require('../backend/services/accountService');
+const { emailTaken } = require('../backend/models/userModel');
+const reasonCodeModel = require('../backend/models/reasonCodeModel');
+const { validatePassword } = require('../backend/src/utils/passwordPolicy');
+const { withTransaction } = require('../backend/src/utils/transaction');
+
+function readSetup(file) {
+  if (!fs.existsSync(file)) throw new Error(`${file} not found. Copy clinic.setup.example.json to clinic.setup.json and fill it in.`);
+  const setup = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const field = (value, label, max) => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!text || text.length > max) throw new Error(`${label} in ${path.basename(file)} must have 1 to ${max} characters.`);
+    return text;
+  };
+  if (!Array.isArray(setup.sites) || !setup.sites.length) throw new Error('List at least one site.');
+  const sites = setup.sites.map((site, i) => ({
+    name: field(site.name, `The name of site ${i + 1}`, 100), code: field(site.code, `The code of site ${i + 1}`, 20).toUpperCase(),
+  }));
+  if (new Set(sites.map((site) => site.code)).size < sites.length) throw new Error('Two sites have the same code.');
+  const owner = {
+    username: field(setup.super_admin?.username, 'super_admin.username', 50),
+    full_name: field(setup.super_admin?.full_name, 'super_admin.full_name', 100),
+    email: field(setup.super_admin?.email, 'super_admin.email', 100),
+  };
+  if (!/^\S+@\S+$/.test(owner.email)) throw new Error('super_admin.email must be a full email address.');
+  return { sites, owner };
+}
+
+const askHidden = (question) => new Promise((resolve) => {
+  const silent = new Writable({ write: (chunk, encoding, done) => done() });
+  const input = readline.createInterface({ input: process.stdin, output: silent, terminal: true });
+  input.on('SIGINT', () => process.exit(130));
+  process.stdout.write(question);
+  input.question('', (answer) => { input.close(); process.stdout.write('\n'); resolve(answer); });
+});
+
+async function newPassword(username) {
+  let password = process.env.SETUP_PASSWORD;
+  if (!password) {
+    if (!process.stdin.isTTY) throw new Error('Run this in a terminal, so it can ask for the password.');
+    password = await askHidden(`Password for ${username} (not shown): `);
+    if (password !== await askHidden('The same password again: ')) throw new Error('The two passwords differ. Nothing was changed.');
+  }
+  const { ok, message } = validatePassword(password);
+  if (!ok) throw new Error(message);
+  return password;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const files = args.filter((arg) => arg !== '--yes');
+  if (files.length > 1 || files[0]?.startsWith('-')) throw new Error('Usage: node scripts/setup-clinic.js [file] [--yes]');
+  const { sites, owner } = readSetup(path.resolve(files[0] ?? path.join(__dirname, '../clinic.setup.json')));
+
+  const { connectionString, host, database } = config.db;
+  const target = connectionString ? new URL(connectionString) : { hostname: host, pathname: `/${database}` };
+  console.log(`Database: ${target.pathname.slice(1)} on ${target.hostname}`);
+  console.log(`Sites: ${sites.map((site) => `${site.name} (${site.code})`).join(', ')}\nSuper admin: ${owner.username}`);
+  if (!args.includes('--yes')) return console.log('Nothing was changed. Is that the right database? Run it again with --yes.');
+
+  if (!(await query("SELECT to_regclass('invex.sessions') AS found")).rows[0].found) {
+    throw new Error('This database is missing migrations. Apply database/migrations up to 019 first.');
+  }
+  const { rows: [existing] } = await query(
+    "SELECT id, username FROM invex.users WHERE role = 'super_admin' AND is_deleted = FALSE ORDER BY username = $1 DESC, id LIMIT 1",
+    [owner.username]);
+  if (!existing && await emailTaken(owner.email)) throw new Error('Another account already uses that email.');
+  const password = existing ? null : await newPassword(owner.username);
+
+  await withTransaction(async (client) => {
+    for (const { name, code } of sites) {
+      await client.query(
+        `INSERT INTO invex.locations (name, code, type) VALUES ($1, $2, 'storeroom')
+         ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name`, [name, code]);
+    }
+    if (existing?.username === owner.username) {
+      await client.query('UPDATE invex.users SET full_name = $2 WHERE id = $1', [existing.id, owner.full_name]);
+    }
+  });
+  for (const code of Object.keys(reasonCodeModel.SYSTEM_CODES)) await reasonCodeModel.ensure(code);
+  if (!existing) await createAccount({ ...owner, password, role: 'super_admin', location_id: null });
+
+  console.log(existing ? `Done. The super admin is still ${existing.username}; the password was not changed.`
+    : `Done. ${owner.username} can sign in now and add the other accounts.`);
+}
+
+main()
+  .catch((err) => { console.error(`Set-up failed: ${err.message}`); process.exitCode = 1; })
+  .finally(() => pool.end());

@@ -1,5 +1,10 @@
 const supplierModel = require('../models/supplierModel');
 const { logActivity } = require('../src/utils/logger');
+const { checkText } = require('../src/utils/input');
+
+const LIMITS = {
+  name: 100, contact_person: 100, phone: 20, email: 100, address_line: 255, barangay: 100, city: 100, province: 100, postal_code: 10,
+};
 
 /**
  * GET /api/suppliers
@@ -52,6 +57,7 @@ exports.getById = async (req, res, next) => {
 exports.create = async (req, res, next) => {
   try {
     const { name, contact_person, phone, email, address_line, barangay, city, province, postal_code } = req.body;
+    checkText(req.body, LIMITS);
 
     // Validate required fields
     if (!name || !name.trim()) {
@@ -98,6 +104,7 @@ exports.update = async (req, res, next) => {
   try {
     const { id } = req.params;
     const { name, contact_person, phone, email, address_line, barangay, city, province, postal_code } = req.body;
+    checkText(req.body, LIMITS);
 
     // Validate required fields
     if (!name || !name.trim()) {

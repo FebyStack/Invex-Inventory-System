@@ -1,41 +1,36 @@
-export type InvexUser = { id?: number; username?: string; full_name?: string; email?: string; role?: string; location_id?: number | null };
-const TOKEN_KEY = 'token';
-const REFRESH_KEY = 'refresh_token';
-const USER_KEY = 'user';
+/** Mirrors backend/src/utils/capabilities.js. The server decides what each role can do and sends the list with the user. */
+export type Capability = 'stock.move' | 'records.view' | 'records.undo' | 'products.edit' | 'users.staff' | 'users.admins'
+  | 'settings.manage' | 'sites.all' | 'analytics.view' | 'logs.view';
+export type InvexUser = {
+  id: number; username: string; full_name: string | null; email: string | null; role: string;
+  location_id: number | null; location_name: string | null; capabilities: Capability[];
+};
 
-export const getToken = () => sessionStorage.getItem(TOKEN_KEY);
-export const getRefreshToken = () => sessionStorage.getItem(REFRESH_KEY);
-export const getUser = (): InvexUser | null => {
-  try { return JSON.parse(sessionStorage.getItem(USER_KEY) || 'null'); } catch { return null; }
-};
-export const setUser = (user: InvexUser) => sessionStorage.setItem(USER_KEY, JSON.stringify(user));
-/** Stores new tokens; a refresh token is only issued in Supabase sign-in mode. */
-export const setTokens = (token: string, refreshToken?: string) => {
-  sessionStorage.setItem(TOKEN_KEY, token);
-  if (refreshToken) sessionStorage.setItem(REFRESH_KEY, refreshToken);
-};
-export const setSession = (token: string, user: InvexUser, refreshToken?: string) => {
-  setTokens(token, refreshToken);
-  setUser(user);
-};
+// Memory only: a reload or a new tab gets both back from the HttpOnly session cookie (refreshSession in api.ts).
+let token: string | null = null;
+let user: InvexUser | null = null;
+
+export const getToken = () => token;
+export const getUser = () => user;
+export const setSession = (newToken: string, newUser: InvexUser) => { token = newToken; user = newUser; };
 export const clearSession = () => {
-  const user = getUser();
-  [TOKEN_KEY, REFRESH_KEY, USER_KEY].forEach((k) => sessionStorage.removeItem(k));
-  try {
-    const prefix = 'invex_ask_thread_';
-    if (user?.id !== undefined && user?.id !== null) localStorage.removeItem(`${prefix}${user.id}`);
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith(prefix)) localStorage.removeItem(k);
-    }
-  } catch { /* ignore */ }
+  token = null;
+  user = null;
   window.dispatchEvent(new Event('invex:session-cleared'));
 };
 
-/** Roles (same rules as backend/middleware/roleMiddleware.js): super_admin sees every location; sub_admin and staff
- *  are scoped to their own location. "Admin tier" = super_admin or sub_admin. */
-export const isSuperAdmin = (user: InvexUser | null = getUser()) => user?.role === 'super_admin';
-export const isAdminTier = (user: InvexUser | null = getUser()) => user?.role === 'super_admin' || user?.role === 'sub_admin';
+// All tabs share one session, so signing out in one signs out the others.
+const tabs = new BroadcastChannel('invex_session');
+tabs.onmessage = () => {
+  if (!token) return;
+  clearSession();
+  window.location.replace('/login');
+};
+export const signOutAllTabs = () => { clearSession(); tabs.postMessage('signed-out'); };
 
-/** Staff and sub-admins can use the inventory only once a super admin assigns them a location. */
-export const needsLocation = (user: InvexUser | null) => !!user && user.role !== 'super_admin' && user.location_id == null;
+export const can = (capability: Capability) => !!user?.capabilities.includes(capability);
+/** Whether the signed-in user may work with stock at this site. */
+export const canAtSite = (siteId: number | null) => can('sites.all') || (siteId != null && siteId === user?.location_id);
+
+/** Someone who works at one site can use the inventory only once an admin gives them that site. */
+export const needsLocation = (u: InvexUser | null) => !!u && !u.capabilities.includes('sites.all') && u.location_id == null;

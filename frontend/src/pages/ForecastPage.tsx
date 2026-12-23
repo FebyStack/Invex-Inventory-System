@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ApiError, apiJson } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
-import { getUser, isSuperAdmin } from '@/lib/session';
+import { useLoad } from '@/lib/useLoad';
+import { can, getUser } from '@/lib/session';
 import Select from '@/components/Select';
 import { Skeleton } from '@/components/Skeleton';
 import { ErrorText } from '@/components/Modal';
@@ -39,7 +40,7 @@ function stockStatus(row: ForecastRow) {
   return { label: 'OK', tone: 'ok' };
 }
 
-function ForecastResults({ query, horizon, showLocation }: { query: string; horizon: number; showLocation: boolean }) {
+function ForecastResults({ query, horizon, showSite }: { query: string; horizon: number; showSite: boolean }) {
   const [data, setData] = useState<Forecast | null>(null);
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -119,7 +120,7 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
       )}
       <ErrorText message={actionError} />
       <div className="list-wrap" aria-busy={!data} style={{ padding: 0 }}>
-        <table className="list-table">
+        <table className="list-table stack-table">
           <thead><tr><th>Product</th><th className="num">On hand</th><th className="num">Used/day</th><th>Runs out</th><th className="num">Reorder</th><th>Status</th></tr></thead>
           <tbody>
             {!data && Array.from({length:6}).map((_,row) => (
@@ -132,17 +133,17 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
                 <td><Skeleton width={110} height={24} radius={999} /></td>
               </tr>
             ))}
-            {data?.rows.length === 0 && <tr><td colSpan={6}>No stock records for this location.</td></tr>}
+            {data?.rows.length === 0 && <tr><td colSpan={6}>No stock at this site yet.</td></tr>}
             {data?.rows.map(row => {
               const { label, tone } = stockStatus(row);
               return (
                 <tr key={`${row.product_id}-${row.location_id}`}>
-                  <td><strong>{row.product_name}</strong><small>{showLocation ? `${row.sku} · ${row.location_name}` : row.sku}</small></td>
-                  <td className="num">{row.on_hand} {row.unit_of_measure}</td>
-                  <td className="num">{row.avg_daily_usage ?? '—'}</td>
-                  <td>{row.runs_out_on && row.days_left !== null ? <>{row.days_left === 0 ? 'Today' : `In ${row.days_left} days`}<small>{dateFormat.format(new Date(row.runs_out_on))}</small></> : '—'}</td>
-                  <td className="num">{row.suggested_reorder ?? '—'}</td>
-                  <td><StatusBadge tone={FORECAST_TONE[tone]}>{label}</StatusBadge></td>
+                  <td><div><strong>{row.product_name}</strong><small>{showSite ? `${row.sku} · ${row.location_name}` : row.sku}</small></div></td>
+                  <td className="num" data-label="On hand">{row.on_hand} {row.unit_of_measure}</td>
+                  <td className="num" data-label="Used/day">{row.avg_daily_usage ?? '—'}</td>
+                  <td data-label="Runs out">{row.runs_out_on && row.days_left !== null ? <div>{row.days_left === 0 ? 'Today' : `In ${row.days_left} days`}<small>{dateFormat.format(new Date(row.runs_out_on))}</small></div> : '—'}</td>
+                  <td className="num" data-label="Reorder">{row.suggested_reorder ?? '—'}</td>
+                  <td data-label="Status"><StatusBadge tone={FORECAST_TONE[tone]}>{label}</StatusBadge></td>
                 </tr>
               );
             })}
@@ -163,22 +164,10 @@ function ForecastResults({ query, horizon, showLocation }: { query: string; hori
 }
 
 export default function ForecastPage() {
-  const [user] = useState(getUser);
-  const allLocations = isSuperAdmin(user);
+  const allSites = can('sites.all');
   const [locationId, setLocationId] = useState('');
   const [horizon, setHorizon] = useState(30);
-  const [locations, setLocations] = useState<Location[]>([]);
-  const [locationName, setLocationName] = useState('');
-  const [locationError, setLocationError] = useState('');
-
-  useEffect(() => {
-    let current = true;
-    const load = allLocations
-      ? apiJson<{ data: Location[] }>('/locations').then(result => { if (current) setLocations(result.data); })
-      : apiJson<{ user: { location_name?: string } }>('/auth/me').then(result => { if (current) setLocationName(result.user.location_name ?? ''); });
-    load.catch((error: Error) => { if (current) setLocationError(error.message); });
-    return () => { current = false; };
-  }, [allLocations]);
+  const sites = useLoad(() => (allSites ? apiJson<{ data: Location[] }>('/locations').then((r) => r.data) : Promise.resolve([])), []);
 
   const query = new URLSearchParams({ horizon: String(horizon), location_id: locationId }).toString();
   return (
@@ -190,13 +179,13 @@ export default function ForecastPage() {
           <p>Stock outlook and reorder suggestions</p>
         </div>
         <div className="forecast-actions">
-          <label className="forecast-control">Location
+          <label className="forecast-control">Site
             <Select
               value={locationId}
-              disabled={!allLocations}
+              disabled={!allSites}
               onChange={setLocationId}
-              options={[{ value: '', label: allLocations ? 'All locations' : (locationName || 'Assigned location') }, ...locations.map((location) => ({ value: String(location.id), label: location.name }))]}
-              ariaLabel="Location"
+              options={[{ value: '', label: allSites ? 'All sites' : (getUser()?.location_name || 'Your site') }, ...(sites.data ?? []).map((location) => ({ value: String(location.id), label: location.name }))]}
+              ariaLabel="Site"
             />
           </label>
           <label className="forecast-control">Horizon
@@ -210,8 +199,8 @@ export default function ForecastPage() {
         </div>
       </header>
       <section className="page-shell forecast-page">
-        <ErrorText message={locationError} />
-        <ForecastResults key={query} query={query} horizon={horizon} showLocation={allLocations && !locationId} />
+        <ErrorText message={sites.error} onRetry={sites.reload} />
+        <ForecastResults key={query} query={query} horizon={horizon} showSite={allSites && !locationId} />
       </section>
     </>
   );

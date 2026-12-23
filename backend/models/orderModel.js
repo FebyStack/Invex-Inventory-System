@@ -44,30 +44,12 @@ const getCreatedOrder = async (client, id) => {
 };
 
 const updateOrderReference = async (client, id, reference_no) => {
-  const result = await client.query(
+  await client.query(
     `UPDATE invex.orders
      SET reference_no = $2
-     WHERE id = $1 AND is_deleted = FALSE
-     RETURNING id, reference_no`,
+     WHERE id = $1`,
     [id, reference_no]
   );
-  return result.rows[0] || null;
-};
-
-/**
- * Create or update a product batch (UPSERT) for IN orders. Its quantity stays as it is: the stock movement's
- * batch sync adds the delivered quantity (stockModel.syncBatches).
- */
-const createBatch = async (client, { product_id, location_id, batch_no, expiry_date }) => {
-  const result = await client.query(
-    `INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
-     VALUES ($1, $2, $3, 0, $4)
-     ON CONFLICT (product_id, location_id, batch_no)
-     DO UPDATE SET expiry_date = EXCLUDED.expiry_date
-     RETURNING id, batch_no, expiry_date`,
-    [product_id, location_id, batch_no, expiry_date]
-  );
-  return result.rows[0];
 };
 
 /**
@@ -142,24 +124,9 @@ const getOrderById = async (id) => {
 
   // Get items
   const itemsRes = await query(
-    `SELECT oi.*, p.name AS product_name, p.sku,
-            COALESCE(
-              CASE
-                WHEN o.order_type = 'IN' THEN ps_dest.location_sku
-                WHEN o.order_type = 'OUT' THEN ps_source.location_sku
-                ELSE ps_dest.location_sku
-              END,
-              p.sku
-            ) AS location_sku
+    `SELECT oi.*, p.name AS product_name, p.sku
      FROM invex.order_items oi
-     JOIN invex.orders o ON o.id = oi.order_id
      JOIN invex.products p ON oi.product_id = p.id
-     LEFT JOIN invex.product_stock ps_source
-       ON ps_source.product_id = oi.product_id
-      AND ps_source.location_id = o.source_location_id
-     LEFT JOIN invex.product_stock ps_dest
-       ON ps_dest.product_id = oi.product_id
-      AND ps_dest.location_id = o.destination_location_id
      WHERE oi.order_id = $1 AND oi.is_deleted = FALSE`,
     [id]
   );
@@ -208,26 +175,13 @@ const softDeleteOrder = async (id, client) => {
   return result.rows[0];
 };
 
-/**
- * Get all active items for an order.
- */
-const getOrderItems = async (orderId) => {
-  const result = await query(
-    `SELECT * FROM invex.order_items WHERE order_id = $1 AND is_deleted = FALSE`,
-    [orderId]
-  );
-  return result.rows;
-};
-
 module.exports = {
   createOrder,
   getCreatedOrder,
   createOrderItem,
   updateOrderReference,
-  createBatch,
   getAllOrders,
   getOrderById,
   updateOrder,
   softDeleteOrder,
-  getOrderItems,
 };

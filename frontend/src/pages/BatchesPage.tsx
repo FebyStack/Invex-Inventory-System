@@ -70,7 +70,7 @@ export default function BatchesPage() {
               ))}
               <div style={{ flex: 1 }} />
               <div className="search">
-                <input type="text" placeholder="Search product or SKU…" aria-label="Search batches" value={search} onChange={(e) => setSearch(e.target.value)} />
+                <input type="text" placeholder="Search product or code…" aria-label="Search batches" value={search} onChange={(e) => setSearch(e.target.value)} />
                 <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
               </div>
             </div>
@@ -90,7 +90,7 @@ export default function BatchesPage() {
                       <td data-label="Qty" className="num">{b.quantity ?? 0}</td>
                       <td data-label="Made" className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
                       <td data-label="Expires" className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
-                      <td data-label="Location" className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{b.location_name ? b.location_name.slice(0, 6).toUpperCase() : '—'}</td>
+                      <td data-label="Site" className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{b.location_name || '—'}</td>
                       <td data-label="Status"><StatusBadge tone={b.status === 'expired' ? 'danger' : b.status === 'expiring' ? 'warn' : 'ok'}>{b.status}</StatusBadge></td>
                     </tr>
                   ))}

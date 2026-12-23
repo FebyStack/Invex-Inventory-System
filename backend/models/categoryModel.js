@@ -10,14 +10,14 @@ const DEFAULT_COLOR = '#7C7CFF';
 /**
  * Get all active (non-deleted) categories WITH their per-category aggregates:
  *   product_count — number of active products in the category
- *   total_value   — Σ(unit_price × on-hand quantity across all locations)
+ *   total_value   — Σ(unit_price × on-hand quantity), at one site with `locationId`
  *
  * Returned in a single round-trip so the frontend doesn't need to fetch
  * /api/products separately just to compute card stats.
  *
  * @returns {Promise<Array>} List of categories
  */
-const getAll = async () => {
+const getAll = async (locationId) => {
   const result = await query(
     `SELECT
         c.id,
@@ -37,13 +37,15 @@ const getAll = async () => {
        LEFT JOIN (
          SELECT product_id, SUM(quantity) AS on_hand
          FROM invex.product_stock
+         WHERE $1::int IS NULL OR location_id = $1
          GROUP BY product_id
        ) stock ON stock.product_id = p.id
        WHERE p.is_deleted = FALSE
        GROUP BY p.category_id
      ) stats ON stats.category_id = c.id
      WHERE c.is_deleted = FALSE
-     ORDER BY c.name ASC`
+     ORDER BY c.name ASC`,
+    [locationId]
   );
   return result.rows;
 };
@@ -53,7 +55,7 @@ const getAll = async () => {
  * @param {number} id - Category ID
  * @returns {Promise<Object|null>} Category object or null
  */
-const getById = async (id) => {
+const getById = async (id, locationId = null) => {
   const result = await query(
     `SELECT
         c.id,
@@ -73,6 +75,7 @@ const getById = async (id) => {
        LEFT JOIN (
          SELECT product_id, SUM(quantity) AS on_hand
          FROM invex.product_stock
+         WHERE $2::int IS NULL OR location_id = $2
          GROUP BY product_id
        ) stock ON stock.product_id = p.id
        WHERE p.is_deleted = FALSE
@@ -80,7 +83,7 @@ const getById = async (id) => {
      ) stats ON stats.category_id = c.id
      WHERE c.id = $1 AND c.is_deleted = FALSE
      LIMIT 1`,
-    [id]
+    [id, locationId]
   );
   return result.rows[0] || null;
 };

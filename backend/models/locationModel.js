@@ -107,7 +107,7 @@ const updateLocation = async (
 };
 
 /**
- * Get aggregated stock summary for every active location plus a global row.
+ * Get aggregated stock summary for every active location plus a global row. `locationId` keeps both to one site.
  * Returns: [{ id, name, code, color, city, region, type, units, skus, low, out, value }]
  *
  * The first row is the "all" aggregate. `units` sums quantity across every
@@ -117,13 +117,12 @@ const updateLocation = async (
  * location (or distinct active products for the global row).
  * `value` is sum of qty * unit_price.
  */
-const getLocationSummary = async () => {
+const getLocationSummary = async (locationId) => {
   const perLocResult = await query(
     `WITH stock AS (
        SELECT ps.location_id,
               ps.product_id,
               ps.quantity,
-              ps.location_sku,
               p.unit_price,
               p.reorder_level
        FROM invex.product_stock ps
@@ -134,13 +133,14 @@ const getLocationSummary = async () => {
             COALESCE(SUM(s.quantity), 0)::bigint AS units,
             COUNT(DISTINCT CASE WHEN s.quantity > 0 THEN s.product_id END)::int AS skus,
             COUNT(CASE WHEN s.quantity > 0 AND s.quantity <= s.reorder_level THEN 1 END)::int AS low,
-            COUNT(CASE WHEN s.quantity = 0 AND s.location_sku IS NOT NULL THEN 1 END)::int AS out_of_stock,
+            COUNT(CASE WHEN s.quantity = 0 THEN 1 END)::int AS out_of_stock,
             COALESCE(SUM(s.quantity * s.unit_price), 0)::numeric AS value
      FROM invex.locations l
      LEFT JOIN stock s ON s.location_id = l.id
-     WHERE l.is_deleted = FALSE
+     WHERE l.is_deleted = FALSE AND ($1::int IS NULL OR l.id = $1)
      GROUP BY l.id
-     ORDER BY l.created_at DESC`
+     ORDER BY l.created_at DESC`,
+    [locationId]
   );
 
   const globalResult = await query(
@@ -149,7 +149,7 @@ const getLocationSummary = async () => {
               COALESCE(SUM(ps.quantity), 0)::bigint AS qty
        FROM invex.products p
        LEFT JOIN invex.product_stock ps ON ps.product_id = p.id
-       WHERE p.is_deleted = FALSE
+       WHERE p.is_deleted = FALSE AND ($1::int IS NULL OR ps.location_id = $1)
        GROUP BY p.id
      )
      SELECT COALESCE(SUM(qty), 0)::bigint AS units,
@@ -157,7 +157,8 @@ const getLocationSummary = async () => {
             COUNT(CASE WHEN qty > 0 AND qty <= reorder_level THEN 1 END)::int AS low,
             COUNT(CASE WHEN qty = 0 THEN 1 END)::int AS out_of_stock,
             COALESCE(SUM(qty * unit_price), 0)::numeric AS value
-     FROM per_product`
+     FROM per_product`,
+    [locationId]
   );
 
   const g = globalResult.rows[0];
@@ -179,7 +180,7 @@ const getLocationSummary = async () => {
   return {
     global: {
       id: 'all',
-      name: 'All locations',
+      name: 'All sites',
       code: 'GLOBAL',
       color: '#5EEAD4',
       city: 'Global view',
@@ -195,45 +196,34 @@ const getLocationSummary = async () => {
 };
 
 /**
- * Get all products with their per-location stock (matrix) plus a total.
+ * Get all products with their per-location stock (matrix) plus a total. `locationId` counts one site only.
  * Returns: [{ id, name, sku, category_name, reorder_level, unit_price,
- *             total, by_location: { [location_id]: quantity },
- *             by_location_sku: { [location_id]: sku } }]
+ *             total, by_location: { [location_id]: quantity } }]
  */
-const getInventoryMatrix = async () => {
+const getInventoryMatrix = async (locationId) => {
   const result = await query(
     `SELECT p.id, p.name, p.sku, p.reorder_level, p.unit_price,
             c.name AS category_name,
             COALESCE(json_object_agg(ps.location_id, ps.quantity)
                      FILTER (WHERE ps.location_id IS NOT NULL), '{}') AS by_location,
-            COALESCE(json_object_agg(ps.location_id, ps.location_sku)
-                     FILTER (WHERE ps.location_id IS NOT NULL AND ps.location_sku IS NOT NULL), '{}') AS by_location_sku,
-            COALESCE(SUM(ps.quantity), 0)::bigint AS total,
-            (SELECT ps2.location_sku
-               FROM invex.product_stock ps2
-              WHERE ps2.product_id = p.id
-                AND ps2.quantity > 0
-                AND ps2.location_sku IS NOT NULL
-              ORDER BY ps2.quantity DESC, ps2.location_id ASC
-              LIMIT 1) AS current_sku
+            COALESCE(SUM(ps.quantity), 0)::bigint AS total
      FROM invex.products p
      LEFT JOIN invex.categories c ON p.category_id = c.id
-     LEFT JOIN invex.product_stock ps ON ps.product_id = p.id
+     LEFT JOIN invex.product_stock ps ON ps.product_id = p.id AND ($1::int IS NULL OR ps.location_id = $1)
      WHERE p.is_deleted = FALSE
      GROUP BY p.id, c.name
-     ORDER BY p.name`
+     ORDER BY p.name`,
+    [locationId]
   );
   return result.rows.map((r) => ({
     id: r.id,
     name: r.name,
     sku: r.sku,
-    current_sku: r.current_sku || r.sku,
     category_name: r.category_name,
     reorder_level: r.reorder_level,
     unit_price: Number(r.unit_price),
     total: Number(r.total),
     by_location: r.by_location,
-    by_location_sku: r.by_location_sku,
   }));
 };
 

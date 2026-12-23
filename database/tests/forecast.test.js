@@ -1,7 +1,6 @@
 const { before, after, test, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const jwt = require('jsonwebtoken');
-const { DB, rebuild, seed, connect } = require('./setup');
+const { DB, rebuild, seed, setStock, signIn, addUser, connect } = require('./setup');
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
@@ -18,12 +17,9 @@ const { GROQ_URL, TIMEOUT_MS } = require('../../backend/services/groqClient');
 const ai = require('../../backend/services/forecastAiService');
 const { assertLocal, seedDemo, clearDemo } = require('../../scripts/seed-demo-history');
 
-let db, ids, server, base;
-const auth = (role = 'super_admin', location_id = null) => jwt.sign(
-  { id: ids.user, username: 'tester', role, location_id }, config.jwt.secret,
-);
+let db, ids, server, base, tokens;
 
-function request(path, { token = auth(), body } = {}) {
+function request(path, { token = tokens.admin, body } = {}) {
   return fetch(base + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { ...(token && { Authorization: `Bearer ${token}` }), 'Content-Type': 'application/json' },
@@ -66,14 +62,14 @@ before(async () => {
   rebuild();
   db = await connect();
   ids = await seed(db);
-  await db.query(`
-    UPDATE invex.product_stock SET location_sku = CASE
-      WHEN product_id = $3 AND location_id = $1 THEN 'W-A'
-      WHEN product_id = $3 AND location_id = $2 THEN 'W-B'
-      WHEN product_id = $4 AND location_id = $1 THEN 'G-A'
-      WHEN product_id = $5 AND location_id = $1 THEN 'E-A'
-    END
-  `, [ids.storeA, ids.storeB, ids.widget, ids.gadget, ids.empty]);
+  await db.query("UPDATE invex.products SET sku = CASE id WHEN $1 THEN 'W-1' WHEN $2 THEN 'G-1' WHEN $3 THEN 'E-1' END",
+    [ids.widget, ids.gadget, ids.empty]);
+  await setStock(db, ids.widget, ids.storeB, 0);
+  await setStock(db, ids.empty, ids.storeA, 0);
+  tokens = {
+    admin: await signIn(db, ids.admin),
+    staff: await signIn(db, await addUser(db, 'staff-a', 'staff', ids.storeA)),
+  };
   await addOrder(ids.storeA, ids.widget, 28, 13);
   await addOrder(ids.storeA, ids.widget, 99, 3, 'IN');
   await addOrder(ids.storeB, ids.widget, 14, 13);
@@ -97,32 +93,33 @@ test('forecast calculates by location and handles zero stock and missing history
   assert.equal(count, 4);
   assert.equal(horizon, 30);
   assert.equal(ai_configured, false);
-  assert.equal(data[0].sku, 'E-A');
+  assert.equal(data[0].sku, 'E-1');
   assert.equal(data[0].days_left, 0);
   assert.equal(data[0].suggested_reorder, 60);
   assert.equal(data.at(-1).avg_daily_usage, null);
-  const widget = data.find(row => row.sku === 'W-A');
+  const widget = data.find(row => row.sku === 'W-1' && row.location_id === ids.storeA);
   assert.equal(widget.avg_daily_usage, 2);
   assert.equal(widget.days_left, 5);
   assert.equal(widget.suggested_reorder, 50);
   assert.match(widget.runs_out_on, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(data.find(row => row.sku === 'W-B').avg_daily_usage, 1);
+  assert.equal(data.find(row => row.sku === 'W-1' && row.location_id === ids.storeB).avg_daily_usage, 1);
 });
 
-test('API and exports enforce location scope and validate the horizon', async () => {
-  const staff = auth('staff', ids.storeA);
+test('API and exports need analytics.view, keep to the chosen site and validate the horizon', async () => {
   assert.equal((await request('/forecast', { token: null })).status, 401);
-  assert.equal((await request('/forecast', { token: auth('staff') })).status, 403);
-  assert.equal((await request(`/forecast?location_id=${ids.storeB}`, { token: staff })).status, 403);
+  // Staff do not see forecasts, not even their own site's.
+  for (const path of ['/forecast', `/forecast?location_id=${ids.storeA}`, '/export/forecast?format=csv']) {
+    assert.equal((await request(path, { token: tokens.staff })).status, 403, path);
+  }
   for (const horizon of ['31', '30abc', '7&horizon=30']) {
     assert.equal((await request(`/forecast?horizon=${horizon}`)).status, 400);
   }
-  const csv = await request('/export/forecast?format=csv', { token: staff });
+  const csv = await request(`/export/forecast?format=csv&location_id=${ids.storeA}`);
   assert.equal(csv.status, 200);
   assert.match(csv.headers.get('content-disposition'), /forecast-Store-A\.csv/);
   const body = await csv.text();
-  assert.match(body, /W-A/);
-  assert.doesNotMatch(body, /W-B/);
+  assert.match(body, /W-1/);
+  assert.doesNotMatch(body, /Store B/);
   const xlsx = await request('/export/forecast?format=xlsx');
   assert.equal(xlsx.status, 200);
   assert.match(xlsx.headers.get('content-type'), /spreadsheetml/);
@@ -142,8 +139,8 @@ test('AI summary is optional, validates responses, saves once and enforces coold
     calls++;
     const { messages } = JSON.parse(init.body);
     const { products } = JSON.parse(messages[1].content);
-    assert.equal(products[0].sku, 'E-A');
-    assert.equal(products.some(row => row.sku === 'G-A'), false);
+    assert.equal(products[0].sku, 'E-1');
+    assert.equal(products.some(row => row.sku === 'G-1'), false);
     assert.equal(JSON.parse(messages[1].content).today, today);
     assert.equal('unit_price' in products[0], false);
     return Promise.resolve(Response.json({ choices: [{ message: { content } }] }));
@@ -151,7 +148,7 @@ test('AI summary is optional, validates responses, saves once and enforces coold
 
   try {
     const body = { location_id: ids.storeA, horizon: 30 };
-    const denied = await request('/forecast/summary', { token: auth('staff', ids.storeA), body: { location_id: ids.storeB } });
+    const denied = await request('/forecast/summary', { token: tokens.staff, body: { location_id: ids.storeA } });
     assert.equal(denied.status, 403);
     assert.equal(calls, 0);
     const blank = await request('/forecast/summary', { body });

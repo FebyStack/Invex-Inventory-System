@@ -4,42 +4,22 @@ const stockModel = require('../src/models/stockModel');
 const { logActivity } = require('../src/utils/logger');
 const { callProcedure } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
-const { scopeLocation } = require('../src/utils/locationScope');
+const { scopeLocation, seesSite } = require('../src/utils/locationScope');
+const { siteId } = require('../src/utils/ids');
+const { requireId, optionalId, wholeNumber } = require('../src/utils/input');
 
 /**
  * GET /api/transfers
  */
 exports.getAllTransfers = async (req, res, next) => {
   try {
-    const { product_id, from_location_id, to_location_id, transferred_by, date_from, date_to } = req.query;
-    // For sub_admin/staff, force at least one of the location filters to
-    // their own location so they can't list cross-location transfers.
-    if (req.user.role !== 'super_admin') {
-      const ownLoc = req.user.location_id;
-      if (ownLoc == null) {
-        return res.status(403).json({ success: false, code: 'NO_LOCATION_ASSIGNMENT', message: 'Your account has no location assigned yet.' });
-      }
-      const fromInt = from_location_id != null ? parseInt(from_location_id, 10) : null;
-      const toInt = to_location_id != null ? parseInt(to_location_id, 10) : null;
-      if ((fromInt != null && fromInt !== ownLoc) || (toInt != null && toInt !== ownLoc)) {
-        return res.status(403).json({ success: false, code: 'LOCATION_FORBIDDEN', message: 'You can only view transfers for your assigned location.' });
-      }
-      // Fall back to listing transfers where ownLoc is either side.
-      if (fromInt == null && toInt == null) {
-        const both = await transferModel.listTransfers({ product_id, from_location_id: ownLoc, transferred_by, date_from, date_to });
-        const dest = await transferModel.listTransfers({ product_id, to_location_id: ownLoc, transferred_by, date_from, date_to });
-        const merged = [...both, ...dest].reduce((acc, row) => {
-          if (!acc.has(row.id)) acc.set(row.id, row);
-          return acc;
-        }, new Map());
-        const rows = Array.from(merged.values()).sort((a, b) => new Date(b.transferred_at) - new Date(a.transferred_at));
-        return res.json({ success: true, count: rows.length, data: rows });
-      }
-    }
+    const { product_id, transferred_by, date_from, date_to } = req.query;
     const rows = await transferModel.listTransfers({
       product_id,
-      from_location_id,
-      to_location_id,
+      from_location_id: siteId(req.query.from_location_id),
+      to_location_id: siteId(req.query.to_location_id),
+      // Without `sites.all` only transfers with the person's own site on either side.
+      location_id: scopeLocation(req, res).locationId,
       transferred_by,
       date_from,
       date_to,
@@ -56,7 +36,7 @@ exports.getAllTransfers = async (req, res, next) => {
 exports.getTransferById = async (req, res, next) => {
   try {
     const transfer = await transferModel.getTransferById(req.params.id);
-    if (!transfer) {
+    if (!transfer || !seesSite(req.user, transfer.from_location_id, transfer.to_location_id)) {
       return res.status(404).json({ success: false, message: 'Transfer not found.' });
     }
     const scope = scopeLocation(req, res);
@@ -76,62 +56,44 @@ exports.getTransferById = async (req, res, next) => {
  */
 exports.createTransfer = async (req, res, next) => {
   try {
-    const { from_location_id, to_location_id, product_id, batch_id, quantity, notes } = req.body;
-    const transferQuantity = Number(quantity);
+    const { product_id: rawProduct, batch_id: rawBatch, quantity, notes } = req.body;
+    const from_location_id = siteId(req.body.from_location_id);
+    const to_location_id = siteId(req.body.to_location_id);
 
-    if (!from_location_id || !to_location_id || !product_id || quantity === undefined || quantity === null) {
+    if (!from_location_id || !to_location_id || !rawProduct || quantity === undefined || quantity === null) {
       return res.status(400).json({
         success: false,
         message: 'from_location_id, to_location_id, product_id, and quantity are required.',
       });
     }
 
-    if (String(from_location_id) === String(to_location_id)) {
+    if (from_location_id === to_location_id) {
       return res.status(400).json({
         success: false,
         message: 'from_location_id and to_location_id must not be equal.',
       });
     }
 
-    if (Number.isNaN(transferQuantity) || transferQuantity <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'quantity must be greater than 0.',
-      });
-    }
+    const product_id = requireId(rawProduct, 'product');
+    const batch_id = optionalId(rawBatch, 'batch');
+    const transferQuantity = wholeNumber(quantity, 'The quantity', 1);
 
-    // Non-super-admins can only send stock out of their own location (to any location). Pulling from another
-    // location takes someone there, or a super admin.
-    if (req.user.role !== 'super_admin') {
-      const ownLoc = req.user.location_id;
-      if (ownLoc == null) {
-        return res.status(403).json({ success: false, code: 'NO_LOCATION_ASSIGNMENT', message: 'Your account has no location assigned yet.' });
-      }
-      if (parseInt(from_location_id, 10) !== ownLoc) {
-        return res.status(403).json({
-          success: false,
-          code: 'LOCATION_FORBIDDEN',
-          message: 'You can only send stock out of your assigned location.',
-        });
-      }
-    }
+    // Without `sites.all` people send stock out of their own site (to any site). Pulling from another one takes
+    // someone there, or an admin.
+    if (!scopeLocation(req, res, from_location_id)) return;
 
     // sp_transfer_stock checks the source (and the chosen batch), moves the stock and its batches, and writes the
-    // transfer log. The location SKUs are made first and the activity row after, all in one transaction.
-    let sourceLocationSku;
-    let destinationLocationSku;
+    // transfer log. The activity row follows in the same transaction.
     const transfer = await callProcedure(
       'sp_transfer_stock',
-      [product_id, from_location_id, to_location_id, transferQuantity, batch_id || null, req.user.id, notes || null, null],
+      [product_id, from_location_id, to_location_id, transferQuantity, batch_id, req.user.id, notes || null, null],
       {
         before: async (client) => {
-          sourceLocationSku = await stockModel.ensureLocationSku(product_id, from_location_id, client);
-          destinationLocationSku = await stockModel.ensureLocationSku(product_id, to_location_id, client);
+          await stockModel.lockStock(client, [product_id], [from_location_id, to_location_id]);
+          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, from_location_id);
         },
         after: async (client, { p_transfer_id }) => {
           const created = await transferModel.getTransferLog(client, p_transfer_id);
-          created.source_location_sku = sourceLocationSku;
-          created.destination_location_sku = destinationLocationSku;
           await activityLogModel.insertLog(client, {
             user_id: req.user.id,
             action: 'TRANSFER',

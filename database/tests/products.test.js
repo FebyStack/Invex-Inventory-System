@@ -2,6 +2,7 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const { Client } = require('pg');
 const { addUser, signIn, setStock } = require('./setup');
 const { start } = require('./api');
 const { jpeg, side, photos } = require('./photos');
@@ -591,6 +592,43 @@ test('a wide file, one of long texts and one of many rows are refused without wo
   assert.match((await upload(`name,unit_price\n${'a,1\n'.repeat(60_000)}`)).message, /The file has 60000 rows/);
   const { user, system } = process.cpuUsage(started);
   assert.ok(user + system < 3e6, `${user + system} µs of work`);
+});
+
+test('a long file asks the database no more often than a short one', async () => {
+  const { query } = Client.prototype;
+  const asked = async (rows) => {
+    let n = 0;
+    Client.prototype.query = function count(...args) { n += 1; return query.apply(this, args); };
+    try { const r = await commit(rows); assert.equal(r.status, 201, r.text); } finally { Client.prototype.query = query; }
+    return n;
+  };
+  await made({ name: 'Longish 4' });
+  const rows = (from, to) => Array.from({ length: to - from }, (_, i) => ({ name: `Longish ${from + i}`, unit_price: 1, initial_quantity: 2, low_level: 1, fill_level: 2, expiry_date: '2030-01-31' }));
+  const short = await asked(rows(0, 8));
+  assert.ok(await asked(rows(5, 300)) <= short + 5, 'the scan for alerts may fall in between');
+  const { rows: [{ n, codes, pieces }] } = await t.db.query(`SELECT count(*)::int AS n, count(DISTINCT sku)::int AS codes, (SELECT sum(b.quantity)::int FROM invex.product_batches b JOIN invex.active_products p ON p.id = b.product_id WHERE p.name LIKE 'Longish %') AS pieces
+    FROM invex.active_products WHERE name LIKE 'Longish %'`);
+  assert.deepEqual([n, codes, pieces], [300, 300, 606]);
+});
+
+test('a product that is in a file more than once takes its rows one after the other', async () => {
+  const { id } = await made({ name: 'Orderly', track_expiry: false, unit_price: 9 });
+  const row = (more) => ({ name: 'Orderly', unit_price: 1, initial_quantity: 5, ...more });
+  const rows = [row(), row({ unit_price: 2, initial_quantity: 3, expiry_date: '2030-01-31', low_level: 2, fill_level: 4 }), row({ name: 'ORDERLY', unit_price: 3, initial_quantity: 0, expiry_date: '2031-01-31' }),
+    row({ name: 'Later', initial_quantity: 1 }), row({ name: 'later ', initial_quantity: 2, unit_price: 7, expiry_date: '2030-01-31' }), row({ location_id: t.ids.storeB, unit_price: 4, expiry_date: '2030-01-31' })];
+  const done = await commit(rows);
+  assert.equal(done.status, 201, done.text);
+  assert.deepEqual(done.body.data.map((p) => p.id === id), [true, true, true, false, false, true]);
+  const lots = (product) => t.db.query(`SELECT location_id = $2 AS here, expiry_date::text AS date, quantity::int AS n FROM invex.product_batches WHERE product_id = $1 ORDER BY 1 DESC, 2 NULLS FIRST`, [product, t.ids.storeA]).then((r) => r.rows.map(Object.values));
+  assert.deepEqual(await lots(id), [[true, null, 5], [true, '2030-01-31', 3], [true, '2031-01-31', 0], [false, '2030-01-31', 5]]);
+  assert.deepEqual(await lots(done.body.data[3].id), [[true, null, 1], [true, '2030-01-31', 2]]);
+  const { rows: prices } = await t.db.query('SELECT unit_price::int AS price, track_expiry FROM invex.products WHERE id = ANY($1) ORDER BY id', [[id, done.body.data[3].id]]);
+  assert.deepEqual(prices, [{ price: 4, track_expiry: true }, { price: 7, track_expiry: true }]);
+  const { rows: [level] } = await t.db.query('SELECT low_level, fill_level FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [id, t.ids.storeA]);
+  assert.deepEqual(level, { low_level: 2, fill_level: 4 });
+  const back = await commit([row({ name: 'Later', expiry_date: '2030-01-31' }), row({ name: 'Later' })]);
+  assert.match(back.body.message, /Later needs an expiry date/);
+  assert.equal((await t.db.query('SELECT count(*)::int AS n FROM invex.vw_batch_drift')).rows[0].n, 0);
 });
 
 test('a file that is downloaded can be opened, whatever characters a name has', async () => {

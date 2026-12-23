@@ -200,7 +200,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Suggested levels** divide what was used by the days the item is in use at that site, at most 28; under 14 days there is none.
 - **Import.** At most 2,000 rows. An Excel file is read in a thread of its own, with a limit on what it unpacks to. The upload
   saves nothing and names what it cannot read (row and column) and what looks wrong. Text cells stay text, dates are YYYY-MM-DD or
-  date cells. What looks wrong (`warnings`) is saved only when the person ticked it. The levels go to the site of the row.
+  date cells. What looks wrong (`warnings`) is saved only when the person ticked it. The levels go to the site of the row. The commit saves all rows with one statement per step
+  (`backend/models/importModel.js`), because every other save of a product waits for it.
 - **The hourly message** (`backend/services/restockService.js`, looked at every minute): whoever inserts the row of a site and hour in
   `restock_sends` sends it, so two servers send once, and a server that stops half way does not repeat it.
 - **Push** names no site: the message is read on a locked screen. It (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address

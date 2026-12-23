@@ -2,7 +2,7 @@ const { query } = require('../src/config/db');
 const photoModel = require('./productPhotoModel');
 const barcodeModel = require('./productBarcodeModel');
 const { parseCode } = require('../src/utils/barcode');
-const { sameStrength, normaliseStrength, normaliseName } = require('../src/utils/strength');
+const { normaliseStrength, normaliseName } = require('../src/utils/strength');
 const { escapeLike, MAX_INT } = require('../src/utils/input');
 
 const DETAILS = `p.strength, p.form, p.maker, p.is_controlled, COALESCE(photo.has_both, FALSE) AS has_photos, photo.version AS photo_version`;
@@ -113,14 +113,15 @@ const getProductById = async (id, locationId = null) => {
 const lockCatalog = (client) => client.query("SELECT pg_advisory_xact_lock(hashtext('invex.products.sku'))");
 
 /**
- * The next free code: P-00001, P-00002, … (deleted products keep theirs).
- * To save a product with it, call lockCatalog first.
+ * The next `n` free codes: P-00001, P-00002, … (deleted products keep theirs).
+ * To save a product with one, call lockCatalog first.
  */
-const getNextCode = async (client) => {
-  const { rows } = await (client || { query }).query(
+const getNextCodes = async (n, client = { query }) => {
+  const { rows } = await client.query(
     `SELECT COALESCE(MAX(substring(UPPER(sku) FROM '^P-([0-9]{1,9})$')::int), 0) + 1 AS n FROM invex.products`);
-  return `P-${String(rows[0].n).padStart(5, '0')}`;
+  return Array.from({ length: n }, (_, i) => `P-${String(rows[0].n + i).padStart(5, '0')}`);
 };
+const getNextCode = async (client) => (await getNextCodes(1, client))[0];
 
 /**
  * True when another product (deleted ones keep theirs) has this code, whatever the capitals. A product that already has
@@ -170,30 +171,9 @@ const findSame = async (client, product, exceptId = null) => (await client.query
 const getProductName = async (id, client) =>
   (await client.query('SELECT invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = $1', [id])).rows[0]?.name;
 
-/** The active products an imported row can mean: the same name, and certainly the same strength. */
-const findForImport = async (client, { name, strength }) => (await client.query(
-  'SELECT id, name, strength, sku, track_expiry FROM invex.active_products WHERE TRIM(LOWER(name)) = TRIM(LOWER($1)) ORDER BY id', [name])).rows
-  .filter((p) => sameStrength(p.strength, strength));
-
-/**
- * Update the writable subset of fields used by the import flow when an
- * incoming row matches an existing product. Existing values are preserved
- * if the corresponding parameter is null/undefined.
- */
-const applyImportUpdate = async (client, id, { unit_price, unit_of_measure, track_expiry }) => {
-  await client.query(
-    `UPDATE invex.products
-     SET unit_price = COALESCE($1, unit_price),
-         unit_of_measure = COALESCE($2, unit_of_measure),
-         track_expiry = CASE WHEN $3 = TRUE THEN TRUE ELSE track_expiry END
-     WHERE id = $4`,
-    [unit_price, unit_of_measure, track_expiry, id]
-  );
-};
-
 /**
  * Insert a product_batches row for an initial expiry tracker. Used by
- * product creation/import when track_expiry is on: the lot of this date (fn_lot_for), so another date is another lot.
+ * product creation when track_expiry is on: the lot of this date (fn_lot_for), so another date is another lot.
  * Returns { id }. The caller holds the stock row.
  */
 const insertInitialBatch = async (client, { product_id, location_id, sku, expiry_date }) => {
@@ -229,6 +209,7 @@ module.exports = {
   getProductById,
   lockCatalog,
   getNextCode,
+  getNextCodes,
   codeTaken,
   createProduct,
   updateProduct,
@@ -236,8 +217,6 @@ module.exports = {
   isSame,
   findSame,
   getProductName,
-  findForImport,
-  applyImportUpdate,
   insertInitialBatch,
   getActiveImportReferenceIds,
 };

@@ -3,7 +3,7 @@ const { createHash } = require('crypto');
 const csvHelper = require('../src/utils/csvHelper');
 const excelHelper = require('../src/utils/excelHelper');
 const productModel = require('../models/productModel');
-const stockModel = require('../src/models/stockModel');
+const importModel = require('../models/importModel');
 const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
 const activityLogModel = require('../models/activityLogModel');
@@ -238,66 +238,24 @@ const commitImportedProducts = async (req, res, next) => {
       await productModel.lockCatalog(client);
       const warnings = doubtsAbout(cleaned, file && await activityLogModel.fileImportedOn(file, client));
       if (warnings.some((w) => !checked.includes(w))) throw new HttpError(409, 'Nothing is imported yet. Look at these, and tick that they are right.', { code: 'CHECK_ROWS', warnings });
-      const imported = [];
+      const productsFor = await importModel.findProducts(client, cleaned);
+      const codes = await productModel.getNextCodes(cleaned.length, client);
       for (const r of cleaned) {
-        // 1. Check for an existing product with this name and strength
-        const [existing, another] = await productModel.findForImport(client, r);
+        const same = productsFor(r);
+        const [existing, another] = same;
         if (another) {
           throw new HttpError(409, `Nothing was imported: there is more than one ${fullName(existing)}. Take that row out and receive it as stock.`);
         }
-
-        let productId, productSku;
-        const trackExpiry = !!r.expiry_date;
         // Pieces of a product that tracks expiry belong to a lot; without a date there is none to put them in.
-        if (existing?.track_expiry && r.initial_quantity > 0 && !trackExpiry) {
+        if (existing?.track_expiry && r.initial_quantity > 0 && !r.expiry_date) {
           throw new HttpError(409, `Nothing was imported: ${fullName(existing)} needs an expiry date. Add it to that row, or use Stock in.`);
         }
-
-        if (existing) {
-          // MATCH FOUND: Use existing product
-          productId = existing.id;
-          productSku = existing.sku;
-
-          // Optionally update price/unit of measure if they were provided in the CSV
-          await productModel.applyImportUpdate(client, productId, {
-            unit_price: r.unit_price,
-            unit_of_measure: r.unit_of_measure,
-            track_expiry: trackExpiry,
-          });
-          if (trackExpiry) await stockModel.undatedLots(client, productId);
-        } else {
-          // NO MATCH: Create new product
-          productSku = await productModel.getNextCode(client);
-
-          // It has no photos yet; an admin adds them later.
-          const inserted = await productModel.createProduct(client, {
-            name: r.name,
-            strength: r.strength,
-            sku: productSku,
-            category_id: r.category_id,
-            supplier_id: r.supplier_id,
-            unit_price: r.unit_price,
-            unit_of_measure: r.unit_of_measure,
-            track_expiry: trackExpiry || r.initial_quantity === 0,
-          });
-          productId = inserted.id;
-        }
-
-        // Also at 0: the product then shows at this site, as out of stock.
-        await stockModel.incrementStock(client, productId, r.location_id, r.initial_quantity);
-        const first = trackExpiry && await productModel.insertInitialBatch(client, {
-          product_id: productId,
-          location_id: r.location_id,
-          sku: productSku,
-          expiry_date: r.expiry_date,
-        });
-        await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity, first);
-        if (r.low_level !== null) {
-          await stockModel.setLevels(client, productId, [r]);
-        }
-
-        imported.push({ id: productId, sku: productSku, name: r.name });
+        if (!existing) same.push({ name: r.name, strength: r.strength, sku: codes.shift(), track_expiry: r.initial_quantity === 0 });
+        [r.product] = same;
+        r.product.track_expiry ||= !!r.expiry_date;
       }
+      await importModel.saveRows(client, cleaned);
+      const imported = cleaned.map(({ product, name }) => ({ id: product.id, sku: product.sku, name }));
       // In the same transaction: the next import of this file asks first.
       await activityLogModel.insertLog(client, {
         user_id: req.user.id, action: 'IMPORT_PRODUCTS', entity_type: 'products',

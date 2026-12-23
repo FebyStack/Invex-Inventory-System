@@ -4,14 +4,16 @@ const { query } = require('../src/config/db');
 //   write_off  pieces reported damaged or expired, still in stock: approve takes them out, refuse leaves them
 //   held       a record that could not be saved: apply tries again, refuse drops it
 //   separate_delivery  a stock in of a product that was also on its way here: accept keeps it, refuse undoes it
-//   short, expired_lot, lot_changed, clock, person, no_barcode, other_product, label_used, transfer_difference   already saved, with
-//              something odd: checked
+//   count_difference   a count that is far off: approve corrects the stock by the difference, refuse leaves it (countService)
+//   short, expired_lot, lot_changed, clock, person, no_barcode, other_product, label_used, transfer_difference, count_changed   already
+//              saved, with something odd: checked
 //   pack_size  staff said how many are inside a barcode: checked, with another number when it was wrong
 // The record of a review can be undone (recordService): then what still waits becomes `undone`, except a pack_size: that number stays.
 const ACTIONS = {
   write_off: { approve: 'approved', refuse: 'refused' },
   held: { apply: 'approved', refuse: 'refused' },
   separate_delivery: { accept: 'approved', refuse: 'refused' },
+  count_difference: { approve: 'approved', refuse: 'refused' },
 };
 /** The status `action` gives a review of this kind, or undefined when it does not fit. */
 const statusAfter = (kind, action) => new Map(Object.entries(ACTIONS[kind] || { checked: 'checked' })).get(action);
@@ -26,11 +28,30 @@ const insert = async (client, review) => {
   return row;
 };
 
-/** Locks a review until the transaction ends; the order it is about first, as undo does. */
+/** Locks a review until the transaction ends; the order it is about first, as undo does, and the stock of a count, as countService does. */
 const lock = async (client, id) => {
   await client.query('SELECT 1 FROM invex.orders WHERE id = (SELECT order_id FROM invex.stock_reviews WHERE id = $1) FOR UPDATE', [id]);
+  await client.query(
+    `SELECT 1 FROM invex.product_stock WHERE (product_id, location_id) = (SELECT product_id, location_id FROM invex.stock_reviews WHERE id = $1 AND kind = 'count_difference') FOR UPDATE`, [id]);
   return (await client.query('SELECT * FROM invex.stock_reviews WHERE id = $1 FOR UPDATE', [id])).rows[0];
 };
+
+/** A review that waits says something else now. */
+const change = (client, id, quantity, details) => client.query(
+  'UPDATE invex.stock_reviews SET quantity = $2, details = details || $3::jsonb WHERE id = $1', [id, quantity, JSON.stringify(details)]);
+
+/** Tells an admin that a count was corrected in another way, once per count until somebody looked: `was` stays what it was at first. */
+async function countChanged(client, count, details) {
+  const quantity = Math.abs(details.difference) || null;
+  const { rows: [waiting] } = await client.query(
+    `SELECT id FROM invex.stock_reviews WHERE kind = 'count_changed' AND status = 'waiting' AND details ->> 'count_id' = $1::text FOR UPDATE`, [count.id]);
+  const { was, ...now } = details;
+  if (waiting) return void await change(client, waiting.id, quantity, now);
+  await insert(client, {
+    kind: 'count_changed', location_id: count.location_id, product_id: count.product_id, submission_id: count.submission_id, quantity,
+    user_id: count.counted_by, device_id: count.device_id, made_at: count.made_at, details,
+  });
+}
 
 /** `back`: the names of deleted products that this brought back (productModel.bringBack). */
 const decide = (client, id, { status, user_id, note = null, adjustment_id = null, order_id = null, transfer_id = null, back }) => client.query(
@@ -101,4 +122,4 @@ const leftBy = async ({ id, device }, records) => (await query(
             WHERE s.request_hash IS DISTINCT FROM r.hash AND (s.key IS NULL OR o.request_hash IS DISTINCT FROM r.hash)) AS new`,
   [id == null ? null : String(id), device?.name ?? null, ...['key', 'other', 'hash'].map((k) => records.map((r) => r[k]))])).rows[0];
 
-module.exports = { statusAfter, insert, lock, decide, get, count, list, refuseHeld, leftBy };
+module.exports = { statusAfter, insert, lock, change, countChanged, decide, get, count, list, refuseHeld, leftBy };

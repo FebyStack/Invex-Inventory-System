@@ -139,7 +139,7 @@ const ADJUSTMENTS = {
 };
 
 /**
- * What a record did to the stock of its site: [{ type, product_id, batch_id, quantity, lots }], for services/recordService.
+ * What a record did to the stock of its site: [{ type, product_id, batch_id, quantity, lots }], for services/putBack.
  * `lots`: [{ batch_id, quantity }], with its sign; null when nobody noted it (records from before migrations 020 and 022).
  */
 const movesOf = async (client, { source, row_id, id }) => (await client.query(source === 'orders'
@@ -155,10 +155,12 @@ const movesOf = async (client, { source, row_id, id }) => (await client.query(so
   : `SELECT adjustment_type AS type, product_id, batch_id, quantity_change AS quantity, lots FROM invex.stock_adjustments
       WHERE ${ADJUSTMENTS[source]} ORDER BY id`, [source === 'stock_reviews' ? id : row_id])).rows;
 
-/** The boxes a record moved pieces of: [{ id, quantity }]. */
+/** The boxes a record moved pieces of: [{ id, quantity }]; those of a correction are in its count. */
 const boxesOf = async (client, { source, row_id, id }) => (await client.query(source === 'stock_reviews'
   ? `SELECT label_id AS id, quantity FROM invex.stock_reviews WHERE submission_id = $1 AND kind = 'write_off' AND status = 'approved' AND label_id IS NOT NULL`
-  : `SELECT label_id AS id, quantity FROM invex.order_items WHERE $1 = 'orders' AND order_id = $2 AND label_id IS NOT NULL`,
+  : `SELECT label_id AS id, quantity FROM invex.order_items WHERE $1 = 'orders' AND order_id = $2 AND label_id IS NOT NULL
+     UNION ALL SELECT b.id, b.quantity FROM invex.counts c, jsonb_to_recordset(c.boxes) AS b(id int, quantity int)
+      WHERE $2 = CASE $1 WHEN 'orders' THEN c.order_id WHEN 'stock_adjustments' THEN c.adjustment_id END`,
 source === 'stock_reviews' ? [id] : [source, row_id])).rows;
 
 /** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more, those of its rest too. */

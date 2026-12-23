@@ -9,7 +9,7 @@
 //               'later': it already happened, so do what can be done and ask for reviews; throw only if nothing can be.
 //     approver  the id of the admin whose save this is, or null: their write-offs need no second look
 //     override_reason  why the admin who applies a held record lets one person send and receive
-//     returns   { result: { id, items }, order: { id, reference_no } or null, or transfer: { id }, log?: the activity log's action for it,
+//     returns   { result: { id, items, undo? }, order: { id, reference_no } or null, or transfer: { id }, log?: the activity log's action for it,
 //                 reviews: [{ kind, product_id, batch_id, quantity, reason, details }] }
 // syncService decides everything else: who, where, once, held, the clock.
 const kinds = new Map();
@@ -19,5 +19,6 @@ register('stock_out', require('./stockOut'));
 register('stock_in', require('./stockIn'));
 register('transfer_send', require('./transferSend'));
 register('transfer_receive', require('./transferReceive'));
+register('count', require('./count'));
 
 module.exports = { register, find: (kind) => kinds.get(kind) };

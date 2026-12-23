@@ -206,10 +206,6 @@ const bringBack = async (client, lines, locationId, userId, leaving = new Map())
   return back.map((p) => p.label);
 };
 
-/** Just a product's name with its strength, where loading the full row would be wasteful (activity log). */
-const getProductName = async (id, client) =>
-  (await client.query('SELECT invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = $1', [id])).rows[0]?.name;
-
 /**
  * Insert a product_batches row for an initial expiry tracker. Used by
  * product creation when track_expiry is on: the lot of this date (fn_lot_for), so another date is another lot.
@@ -257,7 +253,6 @@ module.exports = {
   findSame,
   lockIfDeleted,
   bringBack,
-  getProductName,
   insertInitialBatch,
   getActiveImportReferenceIds,
 };

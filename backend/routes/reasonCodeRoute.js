@@ -14,10 +14,4 @@ router.get('/', asyncHandler(reasonCodeController.getAll));
 // GET    /api/reason-codes/:id
 router.get('/:id', asyncHandler(reasonCodeController.getById));
 
-// POST   /api/reason-codes
-router.post('/', requireCan('settings.manage'), asyncHandler(reasonCodeController.create));
-
-// DELETE /api/reason-codes/:id
-router.delete('/:id', requireCan('settings.manage'), asyncHandler(reasonCodeController.remove));
-
 module.exports = router;

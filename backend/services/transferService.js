@@ -10,7 +10,7 @@ const { seesSite } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('./notificationService');
-const { putBack, used } = require('./recordService');
+const { putBack, used } = require('./putBack');
 const { readItems, readText, invalid } = require('./records/stock');
 
 const DAY = 24 * 60 * 60_000;

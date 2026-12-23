@@ -175,4 +175,4 @@ async function apply(client, { user, record, mode, now, approver }) {
   };
 }
 
-module.exports = { capability: 'stock.move', validate, apply, readLines, pickPieces };
+module.exports = { capability: 'stock.move', validate, apply, readLines, take, leaveOutReported, pickPieces };

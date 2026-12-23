@@ -120,7 +120,7 @@ function History() {
       </div>
       <ErrorText message={error} onRetry={reload} />
       {(data || !error) && !(data && !data.data.length) && (
-        <table className="list-table stack-table record-list">
+        <table className="list-table stack-table">
           <thead><tr><th>Product</th><th>Counted</th><th>By</th><th>Result</th></tr></thead>
           <tbody>
             {!data && <TableSkeletonRows rows={7} cols={[{ w: '70%', lines: 2 }, { w: '50%' }, { w: '70%', lines: 2 }, { w: 72, pill: 72 }]} />}

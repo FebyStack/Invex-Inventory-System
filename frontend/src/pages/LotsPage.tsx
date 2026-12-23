@@ -68,7 +68,7 @@ export default function LotsPage() {
               <div style={{ flex: 1 }} />
               <div className="search"><Skeleton width={280} height={36} radius={6} /></div>
             </div>
-            <div className="list-wrap"><table className="list-table"><thead><tr><th>Lot</th><th>Product</th><th className="num">Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:'65%',lines:2},{w:'70%',lines:2},{w:36,right:true},{w:'60%'},{w:'60%'},{w:52},{w:72,pill:72}]} /></tbody></table></div>
+            <div className="list-wrap"><table className="list-table"><thead><tr><th>Lot</th><th>Product</th><th className="num">Qty</th><th>Made</th><th>Expires</th><th>Site</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:'65%',lines:2},{w:'70%',lines:2},{w:36,right:true},{w:'60%'},{w:'60%'},{w:52},{w:72,pill:72}]} /></tbody></table></div>
           </>
         ) : (
           <>
@@ -88,7 +88,7 @@ export default function LotsPage() {
             <div className="list-wrap">
               <table className="list-table stack-table">
                 <thead>
-                  <tr><th>Lot</th><th>Product</th><th className="num">Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr>
+                  <tr><th>Lot</th><th>Product</th><th className="num">Qty</th><th>Made</th><th>Expires</th><th>Site</th><th>Status</th></tr>
                 </thead>
                 <tbody>
                   {!data && error && <tr><td colSpan={7}><ErrorText message={error} onRetry={reload} /></td></tr>}
@@ -96,7 +96,7 @@ export default function LotsPage() {
                   {shown.map((b) => (
                     <tr key={b.id}>
                       <td data-label="Lot" className="mono" style={{ fontSize: 12, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
-                      <td data-label="Product"><div><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></div></td>
+                      <td data-label="Product"><div className="lot-product"><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></div></td>
                       <td data-label="Qty" className="num">{b.quantity ?? <CountFirst id={b.product_id} />}</td>
                       <td data-label="Made" className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
                       <td data-label="Expires" className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>

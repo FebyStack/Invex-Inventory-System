@@ -275,7 +275,7 @@ add('Scan', '/scan/photo', 'post', 'Find the product on a photo', {
 
 add('Records', '/records', 'get', 'List every record that moved stock, newest first', {
   needs: 'records.view',
-  description: 'by is null when nobody confirmed the record with a PIN: picked_by is then who was chosen. sent_by handed it over for them.',
+  description: 'by is null when nobody confirmed the record with a PIN: picked_by is then who was chosen. sent_by handed it over for them. not_saved: items of the record that wait for an admin. saved_later: records an admin made of such items; undoing this record leaves them.',
   parameters: [location, query('kind', recordKind), query('user_id', id), query('from', date), query('to', date), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
   failures: [400],
 });

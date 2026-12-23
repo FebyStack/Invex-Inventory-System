@@ -210,6 +210,19 @@ test('the rest of a write-off joins the same write-off, and is undone with it', 
   assert.deepEqual([await stock(a), await stock(gone)], [10, 10]);
 });
 
+test('what is held because it was too much, or came without an id, can still be applied', async () => {
+  const id = await product(0);
+  const box = (lot) => ({ product_id: id, quantity: 60_000, lot, expiry: day(80) });
+  const many = later('stock_in', [box('M1'), box('M2')]);
+  assert.deepEqual((await send(many)).left_out.map((l) => l.code), ['TOO_MANY_PIECES']);
+  assert.equal((await decide((await reviewsOf(many.id))[0].id, 'apply')).status, 200);
+  const { id: _, ...nameless } = later('stock_in', [{ ...box('M3'), quantity: 1 }]);
+  assert.deepEqual(await send(nameless).then((r) => [r.status, r.code]), ['held', 'INVALID_ID']);
+  const { id: held } = await one(`SELECT id FROM invex.stock_reviews WHERE reason = 'invalid_id'`);
+  assert.equal((await decide(held, 'apply')).status, 200);
+  assert.equal(await stock(id), 120_001);
+});
+
 // ---- a product that has pieces at a site is not deleted
 
 const name = async (id) => (await one('SELECT name FROM invex.products WHERE id = $1', [id])).name;
@@ -293,4 +306,52 @@ test('undoing a stock out brings its deleted product back, or is refused when th
   await remove(twin);
   const done = await undo('stock_out', record.id, staff);
   assert.deepEqual([done.status, done.body.data.status, done.body.data.back, await stock(gone), await isGone(gone)], [200, 'undone', [await name(gone)], 3, false], done.text);
+});
+
+// ---- what the list of records says about the rest
+
+const line = async (kind, id, token = staff) => (await t.call(token, 'GET', '/records?limit=200')).body.data.find((r) => r.kind === kind && r.id === String(id));
+
+test('the list of records names the items that were not saved, until an admin decided about them', async () => {
+  const [a, b, gone] = [await product(10), await product(10), await product(0)];
+  assert.equal((await erase(gone)).status, 200);
+  const items = [{ product_id: a, quantity: 2 }, { product_id: gone, quantity: 3, lot: 'Z1' }, { product_id: b, quantity: 1 }];
+  const missing = [{ name: await name(gone), quantity: 3, lot: 'Z1', label_code: null }];
+  for (const reason of ['used', 'damaged']) {
+    const rec = later('stock_out', items, { reason });
+    const { record: { undo: what } } = await send(rec);
+    const row = await line(what.kind, what.id);
+    assert.deepEqual([row.not_saved, row.saved_later], [missing, []], reason);
+    const held = (await reviewsOf(rec.id)).find((r) => r.kind === 'held');
+    assert.equal((await decide(held.id, 'refuse', { note: 'Never there' })).status, 200);
+    assert.deepEqual((await line(what.kind, what.id)).not_saved, []);
+  }
+  const whole = await send(later('stock_out', [{ product_id: a, quantity: 1 }]));
+  assert.deepEqual((await line('stock_out', whole.record.id)).not_saved, []);
+});
+
+test('undoing a record says what an admin saved of it later: that stays, and has a line of its own', async () => {
+  const [a, b, c] = [await product(0), await product(0), await product(0)];
+  const box = (product_id, quantity, expiry) => ({ product_id, quantity, lot: 'R1', expiry });
+  const rec = later('stock_in', [box(a, 5, day(80)), box(b, 7), box(c, 2)]);
+  const { record: first } = await send(rec);
+  const [held] = await reviewsOf(rec.id);
+  await remove(c);
+  const { id: category } = await one(`INSERT INTO invex.categories (name) VALUES ('Older') RETURNING id`);
+  await t.db.query('UPDATE invex.products SET category_id = $2, is_deleted = FALSE WHERE id = $1', [c, category]);
+  await remove(c);
+  await t.db.query('UPDATE invex.categories SET is_deleted = TRUE WHERE id = $1', [category]);
+  const { body: { result: second } } = await decide(held.id, 'apply', { items: [{ item: 0, expiry: day(80) }, { item: 1, expiry: day(80) }] });
+  assert.equal(second.left_out.length, 1);
+
+  const reference = (await line('stock_in', second.record.id)).reference_no;
+  const rest = [{ kind: 'stock_in', id: String(second.record.id), reference_no: reference, items: [{ name: await name(b), quantity: 7 }] }];
+  const row = await line('stock_in', first.id);
+  assert.deepEqual([row.saved_later, row.not_saved.map((i) => i.name)], [rest, [await name(c)]]);
+  assert.deepEqual((await line('stock_in', second.record.id)).saved_later, []);
+
+  const done = await undo('stock_in', first.id, staff);
+  assert.deepEqual([done.status, done.body.data.saved_later, await stock(a), await stock(b)], [200, rest, 0, 7], done.text);
+  assert.equal((await undo('stock_in', second.record.id)).status, 200);
+  assert.deepEqual([(await line('stock_in', first.id)).saved_later, await stock(b)], [[], 0]);
 });

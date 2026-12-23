@@ -469,7 +469,7 @@ test('a lot that is expired when the record arrives is always looked at, whateve
 test('the pieces of one record together are at most 100,000', async () => {
   const id = await product([]);
   const some = (extra) => received(Array.from({ length: 3 }, (_, i) => ({ product_id: id, quantity: 40_000, lot: `T${i}`, expiry: day(90) })), extra);
-  const r = await refused(some(), 'INVALID_RECORD');
+  const r = await refused(some(), 'TOO_MANY_PIECES');
   assert.equal(r.item, 2);
   assert.match(r.message, /100,000/);
   const rec = some(later);

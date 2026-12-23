@@ -122,9 +122,10 @@ async function leaveOut(client, raw, live, work) {
 /**
  * Saves a record with the reviews it needs. `user` made it; `who` has the rights: the same person, or the admin who
  * applies a held record (`held`; `picked`: who was chosen for it, not confirmed). Returns { status, record, reviews, left_out?, back? }, and `after`: { order_id, log } for the caller only.
- * `back`: the names of deleted products that are in Products again, because this left pieces of them.
+ * `back`: the names of deleted products that are in Products again, because this left pieces of them. `rest_of`: the order
+ * this is the rest of, when it is one that was partly saved before.
  */
-async function apply(client, { user, who, raw, key, live, held, now, made_at, clock, unconfirmed, sent_by, picked }) {
+async function apply(client, { user, who, raw, key, live, held, now, made_at, clock, unconfirmed, sent_by, picked, rest_of }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
   const mode = held ? 'held' : live ? 'live' : 'later';
   const { record, done, back, left_out } = await leaveOut(client, raw, live, async (some) => {
@@ -147,7 +148,7 @@ async function apply(client, { user, who, raw, key, live, held, now, made_at, cl
   if (left_out.length) {
     const rest = { ...raw, data: { ...raw.data, items: left_out.map(({ item }) => raw.data.items[item]) } };
     await hold(client, { user, sent: rest, raw: rest, key, made_at, unconfirmed: unconfirmed ?? picked },
-      { ...left_out[0], sent_by, order_id: done.order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
+      { ...left_out[0], sent_by, order_id: done.order?.id, rest_of: rest_of ?? done.order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
     waiting.add('held');
   }
   return {
@@ -170,8 +171,8 @@ async function apply(client, { user, who, raw, key, live, held, now, made_at, cl
 
 const word = (value) => (typeof value === 'string' && /^[a-z_]{1,30}$/.test(value) ? value : null);
 
-/** Keeps a record that is not saved, or the items of it that are not (`partly`; `order_id`: what was saved), for an admin to look at. */
-async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, partly, left_out = [] }) {
+/** Keeps a record that is not saved, or the items of it that are not (`partly`; `order_id`: what was saved, `rest_of`: what was saved first), for an admin to look at. */
+async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, rest_of, partly, left_out = [] }) {
   const list = Array.isArray(raw.data?.items) ? raw.data.items.slice(0, 100) : [];
   const { rows } = await client.query('SELECT id, invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = ANY($1::int[])',
     [list.map((item) => toId(item?.product_id)).filter(Boolean)]);
@@ -191,7 +192,7 @@ async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed 
     kind: 'held', location_id: toId(raw.location_id), submission_id: key, order_id, reason: code.toLowerCase(),
     user_id: user.id, device_id: user.device?.id, made_at,
     details: {
-      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }), ...unconfirmed,
+      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }), ...(rest_of && { rest_of }), ...unconfirmed,
       ...(clock && { clock: { reason: clock.reason, ...clock.details } }), ...(sent_by && { sent_by: sent_by.id, sent_by_name: sent_by.full_name || sent_by.username || sent_by.device?.name }),
     },
   });
@@ -265,7 +266,7 @@ const isGone = (err) => /^(FATAL|PANIC)$/.test(err.severity || '') || /^(08|53|5
 // or it was busy, or stopped this query:
 const isPassing = (err) => isGone(err) || /^(40|55)...$|^57014$/.test(err.code || '');
 
-const noId = () => new HttpError(400, 'This record has no valid id.', { code: 'INVALID_RECORD' });
+const noId = () => new HttpError(400, 'This record has no valid id.', { code: 'INVALID_ID' });
 const refusal = (record, err) => ({ id: record.id, status: 'refused', code: 'INVALID_RECORD', message: err.message, ...err.extra });
 
 /** Who was picked on a shared device when that is not certain: { picked, picked_name }, or nothing on someone's own device. */
@@ -395,6 +396,7 @@ async function decide(id, { action, note, pack_size, dates }, user) {
       applied = await apply(client, {
         user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, now: review.created_at, made_at: review.made_at,
         picked: 'picked' in review.details && { picked: review.details.picked, picked_name: review.details.picked_name },
+        rest_of: review.details.rest_of,
         sent_by: review.details.sent_by && { id: review.details.sent_by, full_name: review.details.sent_by_name },
       });
       applied.sent_by = review.details.sent_by_name;

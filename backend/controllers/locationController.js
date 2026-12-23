@@ -1,4 +1,5 @@
 const locationModel = require('../models/locationModel');
+const transferModel = require('../models/transferModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
@@ -192,6 +193,10 @@ exports.deleteLocation = async (req, res, next) => {
         success: false,
         message: `Cannot delete: ${productsHere} product${productsHere === 1 ? '' : 's'} still hold stock at this site. Transfer or adjust the stock to zero first.`,
       });
+    }
+
+    if (await transferModel.countOpen({ locationId: id })) {
+      return res.status(409).json({ success: false, message: 'Cannot delete: a transfer from or to this site is not finished. Finish or cancel it first.' });
     }
 
     const deleted = await locationModel.softDeleteLocation(id);

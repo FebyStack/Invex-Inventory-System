@@ -53,7 +53,7 @@ test('making labels: each box its own code, and nothing in stock yet', async () 
   assert.equal(new Set(labels.map((l) => l.code)).size, 100);
   for (const { code } of labels) assert.match(code, /^IVX-[A-Z2-7]{16}$/);
   const { id: _, code, created_at, ...rest } = labels[0];
-  assert.deepEqual(rest, { product_id: id, pieces: 30, pieces_left: 30, lot: 'L1', expiry: GOOD, status: 'printed', location_id: null, location_name: null, received_at: null });
+  assert.deepEqual(rest, { product_id: id, pieces: 30, pieces_left: 30, lot: 'L1', expiry: GOOD, status: 'printed', location_id: null, location_name: null, received_at: null, going_to: null, going_to_id: null });
   assert.equal(await stock(id), 0);
   assert.equal((await t.call(token.admin, 'GET', `/labels?product_id=${id}`)).body.data.length, 100);
 

@@ -128,20 +128,25 @@ const productMovements = ({ productId, days, from = null, to = null, locationId 
       AND ($3::int IS NULL OR m.location_id = $3)
     ORDER BY m.movement_date DESC LIMIT ${MAX_ROWS}`, [productId, from ? null : days, locationId, from, to]);
 
+/** Orders and transfers. How much is on its way to `locationId` is not said: it is counted there first. */
 const orders = ({ type, days, from = null, to = null, locationId }) => rowsOf(
-  `SELECT o.order_date, o.order_type, o.reference_no,
-          sl.name AS source_location_name, dl.name AS destination_location_name,
-          COUNT(oi.id)::int AS item_count, COALESCE(SUM(oi.quantity), 0)::int AS total_quantity
-     FROM invex.orders o
+  `SELECT o.order_date, o.order_type, o.reference_no, sl.name AS source_location_name, dl.name AS destination_location_name, o.item_count, o.total_quantity
+     FROM (SELECT o.id, o.order_date, o.order_type, o.reference_no, o.source_location_id, o.destination_location_id,
+                  (SELECT count(*)::int FROM invex.order_items i WHERE i.order_id = o.id AND NOT i.is_deleted) AS item_count,
+                  (SELECT COALESCE(sum(i.quantity), 0)::int FROM invex.order_items i WHERE i.order_id = o.id AND NOT i.is_deleted) AS total_quantity
+             FROM invex.orders o WHERE NOT o.is_deleted
+           UNION ALL
+           SELECT t.id, t.sent_at::timestamp, 'TRANSFER', 'TRANSFER-' || t.id, t.from_location_id, t.to_location_id,
+                  (SELECT count(*)::int FROM invex.transfer_items i WHERE i.transfer_id = t.id AND i.sent IS NOT NULL),
+                  CASE WHEN t.received_at IS NOT NULL OR t.to_location_id IS DISTINCT FROM $3
+                       THEN (SELECT COALESCE(sum(i.sent), 0)::int FROM invex.transfer_items i WHERE i.transfer_id = t.id) END
+             FROM invex.transfers t WHERE t.sent_at IS NOT NULL AND t.status <> 'cancelled') o
      LEFT JOIN invex.locations sl ON sl.id = o.source_location_id
      LEFT JOIN invex.locations dl ON dl.id = o.destination_location_id
-     LEFT JOIN invex.order_items oi ON oi.order_id = o.id AND oi.is_deleted = FALSE
-    WHERE o.is_deleted = FALSE
-      AND CASE WHEN $4::date IS NULL THEN o.order_date > now() - make_interval(days => $2::int)
+    WHERE CASE WHEN $4::date IS NULL THEN o.order_date > now() - make_interval(days => $2::int)
                ELSE ${manilaDate('o.order_date')} BETWEEN $4::date AND $5::date END
       AND ($1::text IS NULL OR o.order_type = $1)
       AND ($3::int IS NULL OR o.source_location_id = $3 OR o.destination_location_id = $3)
-    GROUP BY o.id, sl.name, dl.name
     ORDER BY o.order_date DESC, o.id DESC LIMIT ${MAX_ROWS}`, [type ?? null, from ? null : days, locationId, from, to]);
 
 // Fast movers leave out products that sold nothing; slow movers keep them.

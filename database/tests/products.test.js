@@ -326,7 +326,7 @@ test('where only a name is shown, two strengths can be told apart', async () => 
   const { results: [{ record }] } = (await ok('POST', '/sync', { device_time: new Date().toISOString(), records: [{ id: randomUUID(), kind: 'stock_in', location_id: storeA,
     made_at: new Date().toISOString(), live: true, data: { items: [{ product_id: p.id, quantity: 5, lot: 'L1', expiry: soon }] } }] })).body;
   assert.equal(record.items[0].name, label);
-  await ok('POST', '/transfers', { product_id: p.id, from_location_id: storeA, to_location_id: storeB, quantity: 2 });
+  await ok('POST', '/transfers/request', { from_location_id: storeA, to_location_id: storeB, items: [{ product_id: p.id, quantity: 2 }] });
   const { id: reason } = (await t.db.query(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`)).rows[0];
   await ok('POST', '/adjustments', { product_id: p.id, location_id: storeA, adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: reason });
   await t.db.query(`INSERT INTO invex.stock_reviews (kind, location_id, product_id, user_id) VALUES ('write_off', $1, $2, $3)`, [storeA, p.id, t.ids.admin]);

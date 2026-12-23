@@ -15,7 +15,7 @@ const where = async (condition, values) => (await query(
 
 const ofUser = (userId) => where('o.user_id = $1', [userId]);
 
-/** Who gets the restock notification of a site: its people and shared devices, and who works at every site. */
+/** Who gets the restock and transfer notifications of a site: its people and shared devices, and who works at every site. */
 const forRestock = (locationId) => where('o.role = ANY($2) AND (o.location_id = $1 OR o.role = ANY($3))',
   [locationId, rolesWith('restock.alerts'), rolesWith('sites.all')]);
 

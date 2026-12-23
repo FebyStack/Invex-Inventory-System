@@ -1,0 +1,306 @@
+// Transfers: what somebody may see and do, and every step that needs a connection. Sending and receiving are records
+// (services/records/transferSend, transferReceive). Between the two the pieces are at neither site: `bring` puts them in one.
+const transferModel = require('../models/transferModel');
+const labelModel = require('../models/labelModel');
+const activityLogModel = require('../models/activityLogModel');
+const stockModel = require('../src/models/stockModel');
+const { can, everySite } = require('../src/utils/capabilities');
+const { seesSite } = require('../src/utils/locationScope');
+const { toId } = require('../src/utils/ids');
+const { withTransaction, HttpError } = require('../src/utils/transaction');
+const notificationService = require('./notificationService');
+const { putBack, used } = require('./recordService');
+const { openStock, lotFor, readItems, readText, invalid } = require('./records/stock');
+
+const DAY = 24 * 60 * 60_000;
+const OUTCOMES = ['found', 'returned', 'lost'];
+const ON_THE_WAY = ['in_transit', 'cancelling'];
+
+// Why a transfer in this state cannot take the step somebody asked for.
+const WHY_NOT = {
+  requested: ['NOT_SENT', 'This transfer is only asked for. Nothing was sent yet.'],
+  declined: ['TRANSFER_DECLINED', 'This request was declined.'],
+  in_transit: ['ALREADY_SENT', 'This transfer is already on its way.'],
+  short: ['ALREADY_RECEIVED', 'Someone already received this transfer.'],
+  received: ['ALREADY_RECEIVED', 'Someone already received this transfer.'],
+  cancelling: ['TRANSFER_CANCELLED', 'This transfer was cancelled.'],
+  cancelled: ['TRANSFER_CANCELLED', 'This transfer was cancelled.'],
+  reversed: ['ALREADY_REVERSED', 'This transfer was already taken back.'],
+};
+const wrongState = ({ status }) => new HttpError(409, WHY_NOT[status][1], { code: WHY_NOT[status][0] });
+const notFound = () => new HttpError(404, 'Transfer not found.', { code: 'TRANSFER_NOT_FOUND' });
+
+// ---------------------------------------------------------------- reading
+
+/**
+ * What this person may do now, for the buttons. On a shared device nobody is known yet: what any of its people could do. The
+ * steps themselves check it again.
+ */
+function actionsOf(user, t) {
+  const device = Boolean(user.device);
+  const manage = device || can(user.role, 'transfers.manage');
+  if (!can(user.role, 'transfers.move')) return [];
+  const [from, to] = [seesSite(user, t.from.id), seesSite(user, t.to.id)];
+  const is = (id) => !device && user.id === id;
+  return Object.entries({
+    send: t.status === 'requested' && from && !is(t.requested_by_id),
+    decline: t.status === 'requested' && from,
+    withdraw: t.status === 'requested' && (manage || is(t.requested_by_id)),
+    receive: t.status === 'in_transit' && to && !is(t.sent_by_id),
+    override: t.status === 'in_transit' && to && is(t.sent_by_id) && manage,
+    cancel: t.status === 'in_transit' && manage,
+    confirm_back: t.status === 'cancelling' && from,
+    resolve: t.status === 'short' && manage,
+    reverse: t.status === 'received' && manage && !t.reversal_of && t.items.some((i) => i.received > 0 || i.outcome === 'found'),
+  }).filter(([, may]) => may).map(([action]) => action);
+}
+
+/** What happened to it, oldest first. */
+function timelineOf(t) {
+  const step = (what, at, by, on = null, reason = null, product_name = null) => at && { what, by, at, device: on, reason, product_name };
+  const stopped = t.status === 'declined' ? 'declined' : t.sent_at ? 'cancelled' : 'withdrawn';
+  return [
+    step('requested', t.requested_at, t.requested_by, t.requested_device),
+    step('sent', t.sent_at, t.sent_by, t.sent_device),
+    step(stopped, t.stopped_at, t.stopped_by, t.stopped_device, t.stop_reason),
+    step('confirmed_back', t.back_at, t.back_by, t.back_device),
+    step('received', t.received_at, t.received_by, t.received_device, t.override_reason),
+    ...t.items.map((i) => step(i.outcome, i.resolved_at && new Date(i.resolved_at), i.resolved_by, null, null, i.product_name)),
+    step('reversed', t.reversed_at, t.reversed_name, t.reversed_device, t.reverse_reason),
+  ].filter(Boolean).sort((a, b) => a.at - b.at);
+}
+
+/** May this person know how much was sent? The receiving side only once it has counted. */
+const seesNumbers = (user, t) => everySite(user) || user.location_id === t.from.id || Boolean(t.received_at);
+
+/** A transfer as the API shows it. */
+function show(user, t) {
+  const hidden = Boolean(t.sent_at) && !seesNumbers(user, t);
+  // Asked for but not sent: nothing to count, so it is not on the list of who receives (nor in the snapshot).
+  const items = t.items.filter((i) => !hidden || i.sent !== null).map(({ resolved_by, resolved_at, ...i }) => ({
+    ...i, requested: hidden ? null : i.requested, sent: hidden ? null : i.sent, missing: i.received === null ? null : i.sent - i.received,
+  }));
+  const away = (i) => (ON_THE_WAY.includes(t.status) ? i.sent : t.status === 'short' && !i.outcome ? i.sent - i.received : 0);
+  return {
+    id: t.id, status: t.status, from: t.from, to: t.to, note: t.note,
+    requested_by: t.requested_by, requested_by_id: t.requested_by_id, requested_at: t.requested_at,
+    sent_by: t.sent_by, sent_by_id: t.sent_by_id, sent_at: t.sent_at,
+    received_by: t.received_by, received_by_id: t.received_by_id, received_at: t.received_at,
+    reversal_of: t.reversal_of, reversed_by: t.reversed_by,
+    late: t.status === 'in_transit' && Date.now() - t.sent_at >= DAY,
+    on_the_way: hidden ? null : t.items.reduce((sum, i) => sum + away(i), 0),
+    items, actions: actionsOf(user, t),
+  };
+}
+
+const list = async (user, filter, page) => {
+  const { total, data } = await transferModel.list(filter, page);
+  return { total, data: data.map((t) => show(user, t)) };
+};
+
+async function get(user, rawId) {
+  const id = toId(rawId);
+  const t = id && await transferModel.get(id);
+  if (!t || !seesSite(user, t.from.id, t.to.id)) throw notFound();
+  return { ...show(user, t), timeline: timelineOf(t) };
+}
+
+/** How many wait for this person. Who works at every site has only the ones that nobody else can decide. */
+const toDo = (user, locationId) => (everySite(user) ? transferModel.waitingForAdmin(locationId) : transferModel.waitingAt(locationId));
+
+// ---------------------------------------------------------------- moving the pieces
+
+const moved = (type, row, batch_id, quantity) => ({
+  type, product_id: row.product_id, quantity,
+  // Pieces that were in no lot: a product that tracks expiry has rules for them (fn_sync_batches), another one no lots at all.
+  lots: batch_id ? [{ batch_id, quantity: type === 'IN' ? quantity : -quantity }] : row.track_expiry ? null : [],
+});
+
+/**
+ * Puts pieces of a transfer in the stock of its receiving site: the same lots there, made when they are new. `parts`:
+ * [{ row (transferModel.lots), pieces }]; notes the lot in `row.to_batch_id`. The caller holds the transfer.
+ */
+async function bring(client, t, parts, stock) {
+  for (const { row } of parts) {
+    if (row.lot && !row.to_batch_id) {
+      row.to_batch_id = (await lotFor(client, stock.get(row.product_id), t.to_location_id, { name: row.lot, expiry: row.expiry })).id;
+    }
+  }
+  await putBack(client, t.to_location_id, parts.map(({ row, pieces }) => moved('OUT', row, row.to_batch_id, pieces)));
+}
+
+/** Puts pieces back in the lots of the sending site they came from. */
+const bringBack = (client, t, parts) =>
+  putBack(client, t.from_location_id, parts.map(({ row, pieces }) => moved('OUT', row, row.batch_id, pieces)));
+
+const boxes = (parts, lot) => parts.filter(({ row }) => row.label_id).map(({ row, pieces }) => ({ id: row.label_id, batch_id: row[lot], pieces }));
+
+// ---------------------------------------------------------------- the steps
+
+/** A reason somebody has to give. */
+function requireReason(value, message) {
+  const reason = readText(value, 500, 'The reason');
+  if (!reason) throw new HttpError(400, message, { code: 'REASON_REQUIRED' });
+  return reason;
+}
+
+const log = (client, user, action, id, locationId, details) => activityLogModel.insertLog(client, {
+  user_id: user.id, action, entity_type: 'transfers', entity_id: id, location_id: locationId, details: details && JSON.stringify(details) });
+
+/** Runs one step on a transfer that this person can see, while nobody else can change it, and answers how it is then. */
+async function change(user, rawId, action, work) {
+  const id = toId(rawId);
+  const shown = await withTransaction(async (client) => {
+    const t = id ? await transferModel.lock(client, id) : undefined;
+    if (!t || !seesSite(user, t.from_location_id, t.to_location_id)) throw notFound();
+    const other = await work(client, t);
+    await log(client, user, action, id, t.from_location_id, other?.details);
+    return other?.id ?? id;
+  });
+  notificationService.requestScan();
+  return get(user, shown);
+}
+
+const requireSender = (user, t) => {
+  if (!seesSite(user, t.from_location_id)) {
+    throw new HttpError(403, 'Only someone at the site it comes from can do this.', { code: 'LOCATION_FORBIDDEN' });
+  }
+};
+const stopped = (user, reason) => ({ stopped_by: user.id, stopped_device_id: user.device?.id ?? null, stopped_at: new Date(), stop_reason: reason });
+
+async function request(user, body, toSite) {
+  const from = toId(body.from_location_id);
+  const note = readText(body.note, 500, 'The note');
+  const quantities = new Map();
+  for (const { product_id, quantity } of readItems(body)) quantities.set(product_id, (quantities.get(product_id) ?? 0) + quantity);
+  const id = await withTransaction(async (client) => {
+    await requireSites(client, from, toSite);
+    const { rows: [{ known }] } = await client.query('SELECT count(*)::int AS known FROM invex.active_products WHERE id = ANY($1::int[])', [[...quantities.keys()]]);
+    if (known < quantities.size) throw new HttpError(409, 'A product on this list was deleted. Take it off the list.', { code: 'PRODUCT_NOT_FOUND' });
+    const added = await transferModel.insert(client, {
+      from_location_id: from, to_location_id: toSite, status: 'requested', note, requested_by: user.id, requested_device_id: user.device?.id ?? null, requested_at: new Date() });
+    await transferModel.saveItems(client, added, 'requested', [...quantities].map(([product_id, quantity]) => ({ product_id, quantity })));
+    await log(client, user, 'REQUEST_TRANSFER', added, toSite, { itemCount: quantities.size });
+    return added;
+  });
+  return get(user, id);
+}
+
+/** Refuses a transfer that is not between two different sites that are in use. */
+async function requireSites(client, from, to) {
+  const { rowCount } = await client.query('SELECT 1 FROM invex.active_locations WHERE id IN ($1, $2)', [from, to]);
+  if (rowCount !== 2) throw new HttpError(400, 'Choose two different sites.', { code: 'INVALID_SITE' });
+}
+
+const decline = (user, id, body) => {
+  const reason = readText(body.reason, 500, 'The reason');
+  return change(user, id, 'DECLINE_TRANSFER', async (client, t) => {
+    requireSender(user, t);
+    if (t.status !== 'requested') throw wrongState(t);
+    await transferModel.update(client, t.id, { status: 'declined', ...stopped(user, reason) });
+  });
+};
+
+const withdraw = (user, id, body) => {
+  const reason = readText(body.reason, 500, 'The reason');
+  return change(user, id, 'WITHDRAW_TRANSFER', async (client, t) => {
+    if (user.id !== t.requested_by && !can(user.role, 'transfers.manage')) {
+      throw new HttpError(403, 'Only the person who asked, or an admin, can take this back.', { code: 'NOT_YOURS' });
+    }
+    if (t.status !== 'requested') throw wrongState(t);
+    await transferModel.update(client, t.id, { status: 'cancelled', ...stopped(user, reason) });
+  });
+};
+
+const cancel = async (user, id, body) => {
+  const reason = requireReason(body.reason, 'Say why you cancel this transfer.');
+  return change(user, id, 'CANCEL_TRANSFER', async (client, t) => {
+    if (t.status !== 'in_transit') throw wrongState(t);
+    await transferModel.update(client, t.id, { status: 'cancelling', ...stopped(user, reason) });
+    return { details: { reason } };
+  });
+};
+
+/** Someone at the sending site has the stock of a cancelled transfer in front of them. */
+const confirmBack = (user, id) => change(user, id, 'CONFIRM_TRANSFER_BACK', async (client, t) => {
+  requireSender(user, t);
+  if (t.status === 'cancelled') throw wrongState(t);
+  if (t.status !== 'cancelling') throw new HttpError(409, 'This transfer is not being cancelled.', { code: 'NOT_CANCELLING' });
+  const parts = (await transferModel.lots(client, t.id)).map((row) => ({ row, pieces: row.sent }));
+  await bringBack(client, t, parts);
+  await labelModel.arrive(client, boxes(parts, 'batch_id'), t.from_location_id);
+  await transferModel.update(client, t.id, { status: 'cancelled', back_by: user.id, back_device_id: user.device?.id ?? null, back_at: new Date() });
+});
+
+/** Says what became of missing pieces: `items` [{ product_id, outcome }]. The last one closes the transfer. */
+async function resolve(user, id, { items }) {
+  if (!Array.isArray(items) || !items.length || items.length > 100) throw invalid('Say what happened to at least one product.');
+  const outcomes = new Map();
+  items.forEach((raw, item) => {
+    const product_id = toId(raw?.product_id);
+    if (!product_id || !OUTCOMES.includes(raw.outcome) || outcomes.has(product_id)) throw invalid('Choose found, returned or lost, once for each product.', item);
+    outcomes.set(product_id, raw.outcome);
+  });
+  return change(user, id, 'RESOLVE_TRANSFER', async (client, t) => {
+    const done = (name) => new HttpError(409, `Nothing of ${name} is missing any more.`, { code: 'ALREADY_RESOLVED' });
+    if (t.status === 'received') throw done('this transfer');
+    if (t.status !== 'short') throw wrongState(t);
+    const all = await transferModel.sentItems(client, t.id);
+    const open = all.filter((i) => i.received < i.sent && !i.missing_outcome);
+    for (const product_id of outcomes.keys()) {
+      if (!open.some((i) => i.product_id === product_id)) throw done(all.find((i) => i.product_id === product_id)?.name ?? 'this product');
+    }
+    await stockModel.lockStock(client, [...outcomes.keys()], [t.from_location_id, t.to_location_id]);
+    const parts = (await transferModel.lots(client, t.id)).filter((row) => outcomes.has(row.product_id) && row.received < row.sent)
+      .map((row) => ({ row, pieces: row.sent - row.received }));
+    const [found, returned, lost] = OUTCOMES.map((outcome) => parts.filter(({ row }) => outcomes.get(row.product_id) === outcome));
+    // A box of which something arrived is at the receiving site already; one of which nothing did goes where its pieces go.
+    const closed = (some) => some.filter(({ row }) => !row.received);
+    if (found.length) {
+      await bring(client, t, found, await openStock(client, t.to_location_id, found.map(({ row }) => row)));
+      await transferModel.noteArrived(client, found.map(({ row }) => row));
+      await labelModel.arrive(client, boxes(closed(found), 'to_batch_id'), t.to_location_id);
+      await labelModel.putBack(client, found.filter(({ row }) => row.received && row.label_id).map(({ row, pieces }) => ({ id: row.label_id, quantity: pieces })), t.to_location_id);
+    }
+    await bringBack(client, t, returned);
+    await labelModel.arrive(client, [...boxes(closed(returned), 'batch_id'), ...boxes(closed(lost), 'batch_id').map((box) => ({ ...box, pieces: 0 }))], t.from_location_id);
+    for (const i of open) if (outcomes.has(i.product_id)) await transferModel.resolveItem(client, i.id, outcomes.get(i.product_id), user.id);
+    if (outcomes.size === open.length) await transferModel.update(client, t.id, { status: 'received' });
+    return { details: { items: Object.fromEntries(outcomes) } };
+  });
+}
+
+/** Takes a received transfer back, as a transfer of its own: what arrived goes to the lots it came from. */
+async function reverse(user, id, body) {
+  const reason = requireReason(body.reason, 'Say why you take this transfer back.');
+  return change(user, id, 'REVERSE_TRANSFER', async (client, t) => {
+    if (t.reversal_of) throw new HttpError(409, 'This transfer took another one back. Send the stock again instead.', { code: 'CANNOT_REVERSE' });
+    if (t.status !== 'received') throw wrongState(t);
+    const outcomes = new Map((await transferModel.sentItems(client, t.id)).map((i) => [i.product_id, i.missing_outcome]));
+    const parts = (await transferModel.lots(client, t.id))
+      .map((row) => ({ row, pieces: outcomes.get(row.product_id) === 'found' ? row.sent : row.received })).filter((part) => part.pieces);
+    if (!parts.length) throw new HttpError(409, 'Nothing of this transfer arrived.', { code: 'CANNOT_REVERSE' });
+    await stockModel.lockStock(client, [...new Set(parts.map(({ row }) => row.product_id))], [t.from_location_id, t.to_location_id]);
+    await putBack(client, t.to_location_id, parts.map(({ row, pieces }) => moved('IN', row, row.to_batch_id, pieces)));
+    await bringBack(client, t, parts);
+    const back = boxes(parts, 'batch_id');
+    if (!await labelModel.allThere(client, back, t.to_location_id)) throw used();
+    await labelModel.arrive(client, back, t.from_location_id);
+
+    const [now, device] = [new Date(), user.device?.id ?? null];
+    const added = await transferModel.insert(client, {
+      from_location_id: t.to_location_id, to_location_id: t.from_location_id, status: 'received', reversal_of: t.id, override_by: user.id, override_reason: reason,
+      sent_by: user.id, sent_device_id: device, sent_at: now, received_by: user.id, received_device_id: device, received_at: now });
+    const sums = new Map();
+    for (const { row, pieces } of parts) sums.set(row.product_id, (sums.get(row.product_id) ?? 0) + pieces);
+    const items = [...sums].map(([product_id, quantity]) => ({ product_id, quantity }));
+    await transferModel.saveItems(client, added, 'sent', items);
+    await transferModel.saveReceived(client, added, items);
+    await transferModel.saveLots(client, added, parts.map(({ row, pieces }) => (
+      { ...row, batch_id: row.to_batch_id, to_batch_id: row.batch_id, sent: pieces, received: pieces })));
+    await transferModel.update(client, t.id, { status: 'reversed' });
+    return { id: added, details: { reason, reversal: added } };
+  });
+}
+
+module.exports = { list, get, toDo, request, decline, withdraw, cancel, confirmBack, resolve, reverse, bring, boxes, requireSites, wrongState, notFound };

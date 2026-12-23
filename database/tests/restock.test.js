@@ -53,7 +53,7 @@ test('on the list: at or under the low level, up to the fill level', async () =>
   assert.deepEqual(r, {
     product: { id: ids.widget, name: 'WIDGET', strength: null, sku: 'WIDGET', unit_of_measure: r.product.unit_of_measure, photo_version: null },
     location_id: ids.storeA, location_name: 'Store A', low_level: 5, fill_level: 20, on_hand: 4, expired: 0, on_order: 0, amount: 16,
-    state: 'to_order', order_id: null, expected_date: null, ordered_by: null, ordered_at: null,
+    state: 'to_order', order_id: null, expected_date: null, ordered_by: null, ordered_at: null, transfers: [],
   });
   await setStock(db, ids.widget, ids.storeA, 5);
   assert.deepEqual(await state(), ['to_order', 5, 0, 15]);

@@ -5,6 +5,7 @@ const restockModel = require('../models/restockModel');
 const notificationModel = require('../models/notificationModel');
 const pushModel = require('../models/pushModel');
 const pushService = require('./pushService');
+const transferReminder = require('./transferReminder');
 const realtimeService = require('./realtimeService');
 const { manilaToday } = require('./askTime');
 const { withTransaction } = require('../src/utils/transaction');
@@ -47,14 +48,16 @@ async function tick(now = new Date()) {
 }
 
 let timer = null;
-/** Looks once a minute, and at once: a check that takes longer than that is not joined by a second one. */
+/** Looks once a minute, and at once, for these messages and the reminders of transfers: a check that takes longer than that is not joined by a second one. */
 function start() {
   if (timer || !hasDbConfig()) return;
   let running = false;
   const check = async () => {
     if (running) return;
     running = true;
-    try { await tick(); } catch (err) { console.error('[restock] check failed:', err.message); } finally { running = false; }
+    try { await tick(); } catch (err) { console.error('[restock] check failed:', err.message); }
+    try { await transferReminder.remind(); } catch (err) { console.error('[transfer] check failed:', err.message); }
+    running = false;
   };
   timer = setInterval(check, MINUTE);
   void check();

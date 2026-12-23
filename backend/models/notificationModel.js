@@ -44,22 +44,25 @@ const retitle = (key, title) => query('UPDATE invex.notifications SET title = $2
 /**
  * Close every alert whose problem is gone (`activeKeys` = the dedup keys the scan just found): it leaves the bell, the
  * row stays as history, and its dedup_key is freed so the same problem coming back is a new alert. Returns their ids.
- * A restock alert is not found by the scan: it stays as long as its site has something to order.
+ * Two kinds are not found by the scan: a restock alert stays as long as its site has something to order, one of a transfer
+ * until that is received or cancelled.
  */
 async function resolveMissing(activeKeys) {
   const result = await query(
     `UPDATE invex.notifications SET dedup_key = 'resolved:' || id, updated_at = CURRENT_TIMESTAMP
       WHERE dedup_key <> ALL($1::text[]) AND dedup_key NOT LIKE 'resolved:%'
         AND (type <> 'RESTOCK' OR NOT EXISTS (SELECT 1 FROM invex.fn_restock(location_id) r WHERE r.state <> 'ordered'))
+        AND (type <> 'TRANSFER' OR NOT EXISTS (
+          SELECT 1 FROM invex.transfers t WHERE t.status = 'in_transit' AND dedup_key = 'TRANSFER:' || t.id || ':' || location_id))
       RETURNING id`,
     [activeKeys]
   );
   return result.rows.map((r) => r.id);
 }
 
-// What `$1` (a person's id) has not read yet. `$2` keeps to one site's alerts, null means every site; the restock ones are
-// only for who gets them ($3).
-const UNREAD = `n.dedup_key NOT LIKE 'resolved:%' AND ($2::int IS NULL OR n.location_id = $2) AND (n.type <> 'RESTOCK' OR $3)
+// What `$1` (a person's id) has not read yet. `$2` keeps to one site's alerts, null means every site; the restock and
+// transfer ones are only for who gets them ($3).
+const UNREAD = `n.dedup_key NOT LIKE 'resolved:%' AND ($2::int IS NULL OR n.location_id = $2) AND (n.type NOT IN ('RESTOCK', 'TRANSFER') OR $3)
      AND NOT EXISTS (SELECT 1 FROM invex.notification_reads r WHERE r.notification_id = n.id AND r.user_id = $1)`;
 const reader = (user, locationId) => [user.id, locationId, can(user.role, 'restock.alerts')];
 

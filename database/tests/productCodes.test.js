@@ -2,7 +2,7 @@
 // Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { signIn } = require('./setup');
+const { setStock, signIn } = require('./setup');
 const { start } = require('./api');
 const { photos } = require('./photos');
 
@@ -46,8 +46,7 @@ test('a typed code is kept; a used one is refused and leaves nothing behind', as
 
 test('the code is the same at every site and search finds it', async () => {
   const { id, sku } = (await create({ name: 'Syringe', location_id: t.ids.storeA, initial_quantity: 3 })).body.data;
-  const moved = await t.call(admin, 'POST', '/transfers', { product_id: id, from_location_id: t.ids.storeA, to_location_id: t.ids.storeB, quantity: 1 });
-  assert.equal(moved.status, 201, moved.text);
+  await setStock(t.db, id, t.ids.storeB, 1);
   for (const site of ['', `&location_id=${t.ids.storeA}`, `&location_id=${t.ids.storeB}`]) {
     const { body } = await t.call(admin, 'GET', `/products?search=${sku.toLowerCase()}${site}`);
     assert.deepEqual(body.data.map((p) => [p.id, p.sku]), [[id, sku]], site);

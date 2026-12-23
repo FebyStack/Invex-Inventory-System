@@ -87,12 +87,12 @@ const requireBatch = async (client, batchId, productId, locationId) => {
   if (!rowCount) throw new HttpError(400, 'That batch is not of this product at this site. Choose another one.');
 };
 
-const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE', 'TRANSFER'];
+const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE'];
 
 /**
  * Batches of a tracked product (track_expiry) follow its stock: after every movement the non-deleted batches at a
  * location add up to product_stock.quantity there. The rules live in the database (migration 015:
- * invex.fn_sync_batches / fn_move_batches), shared with the stored procedures; this is the app's way in.
+ * invex.fn_sync_batches), shared with the stored procedures; this is the app's way in.
  * Called inside the movement's transaction, after the stock UPDATE (which holds the product_stock row lock).
  * Never throws on a shortfall: a removal stops at 0.
  *

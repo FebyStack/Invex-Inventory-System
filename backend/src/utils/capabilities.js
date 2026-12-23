@@ -7,13 +7,15 @@ const SUPER_ADMIN = 'super_admin'; // accounts and settings; sees every site, mo
 const CAPABILITIES = {
   'stock.move': [STAFF, ADMIN],
   'stock.correct': [ADMIN], // straight into the stock, without the second look a write-off gets
+  'transfers.move': [STAFF, ADMIN], // ask, send, decline, receive and confirm that it is back, each at their own site
+  'transfers.manage': [ADMIN], // cancel, decide about missing pieces, take back, and receive what they sent themselves
   'records.view': [STAFF, ADMIN, SUPER_ADMIN],
   'records.undo.own': [STAFF], // what they made themselves, for five minutes
   'records.undo': [ADMIN, SUPER_ADMIN], // anyone's, at any time
   'reviews.decide': [ADMIN], // their own write-offs need no second look
   'products.edit': [ADMIN],
   'restock.order': [ADMIN], // mark as ordered; everyone sees the list
-  'restock.alerts': [STAFF, ADMIN], // gets the hourly restock notification of the sites they see
+  'restock.alerts': [STAFF, ADMIN], // gets the hourly restock notification of the sites they see, and the reminders of transfers
   'users.staff': [ADMIN, SUPER_ADMIN],
   'users.admins': [SUPER_ADMIN],
   'settings.manage': [SUPER_ADMIN],

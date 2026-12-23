@@ -7,10 +7,16 @@ const PRODUCT = `json_build_object('id', p.id, 'name', p.name, 'strength', p.str
                                    'unit_of_measure', p.unit_of_measure, 'photo_version', photo.version) AS product`;
 const NAME = `COALESCE(NULLIF(u.full_name, ''), u.username)`;
 
-/** The restock list of one site, or of all of them: by site, late orders first. */
+/**
+ * The restock list of one site, or of all of them: by site, late orders first. `transfers` are on their way there with this product;
+ * how much is in them is not said, and not counted in `amount`.
+ */
 const list = async (locationId) => (await query(
   `SELECT ${PRODUCT}, r.location_id, l.name AS location_name, r.low_level, r.fill_level, r.on_hand, r.expired, r.on_order, r.amount,
-          r.state, r.order_id, r.expected_date::text AS expected_date, ${NAME} AS ordered_by, r.ordered_at
+          r.state, r.order_id, r.expected_date::text AS expected_date, ${NAME} AS ordered_by, r.ordered_at,
+          (SELECT COALESCE(json_agg(json_build_object('id', t.id, 'from', json_build_object('id', f.id, 'name', f.name), 'sent_at', t.sent_at) ORDER BY t.id), '[]')
+             FROM invex.transfers t JOIN invex.transfer_items i ON i.transfer_id = t.id JOIN invex.locations f ON f.id = t.from_location_id
+            WHERE t.status = 'in_transit' AND t.to_location_id = r.location_id AND i.product_id = r.product_id AND i.sent IS NOT NULL) AS transfers
      FROM invex.fn_restock($1) r
      JOIN invex.products p ON p.id = r.product_id
      JOIN invex.locations l ON l.id = r.location_id

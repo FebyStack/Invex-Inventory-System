@@ -27,8 +27,12 @@ function check(user, record) {
   if (!anyones && approved(record)) throw new HttpError(409, 'An admin already approved this one. Ask an admin to undo it.', { code: 'ALREADY_DECIDED' });
 }
 
+/** What people of the receiving site may know of a transfer before they counted it: which products, never how many. */
+const withoutNumbers = (items) => [...new Map(items.map((i) => [i.product_id, { ...i, quantity: null, lot: null, expiry: null, label_code: null }])).values()];
+
 /** A record as the API shows it. On a shared device nobody is known yet: `can_undo` is what any of its people could do. */
-function show(user, { source, row_id, ...record }) {
+function show(user, { source, row_id, uncounted, ...record }) {
+  if (uncounted && !seesSite(user, record.location_id)) record.items = withoutNumbers(record.items);
   const asked = user.id ? user : { ...user, id: record.by_id };
   try {
     check(asked, record);
@@ -97,33 +101,35 @@ async function putBack(client, locationId, moves) {
   }
 }
 
+/** Undoes a record inside the caller's transaction and returns it. `why` may be null for who moves stock. */
+async function undoIn(client, user, kind, id, why) {
+  const found = await recordModel.get(kind, id, client);
+  if (!found || !seesSite(user, found.location_id, found.to_location_id)) throw new HttpError(404, 'Record not found.');
+  await recordModel.lock(client, found);
+  check(user, await recordModel.get(kind, id, client)); // as it is now that nobody else can change it
+  if (!why && !can(user.role, 'stock.move')) throw new HttpError(400, 'Say why you undo this.', { code: 'REASON_REQUIRED' });
+  const moves = await recordModel.movesOf(client, found);
+  const boxes = await recordModel.boxesOf(client, found);
+  await recordModel.markUndone(client, found, user.id, why);
+  await putBack(client, found.location_id, moves);
+  if (kind === 'stock_in') await restockModel.giveBack(client, found.row_id);
+  if (boxes.length && kind !== 'stock_in') await labelModel.putBack(client, boxes, found.location_id);
+  else if (boxes.length && !await labelModel.sendBack(client, boxes.map((box) => box.id), found.location_id)) throw used();
+  await activityLogModel.insertLog(client, {
+    user_id: user.id, action: 'UNDO_RECORD', entity_type: found.source, entity_id: found.row_id, location_id: found.location_id,
+    details: JSON.stringify({ kind, reference_no: found.reference_no, reason: why }),
+  });
+  return recordModel.get(kind, id, client);
+}
+
 /** Undoes a record and returns it. */
 async function undo(user, kind, id, reason) {
   if (reason !== undefined && reason !== null && (typeof reason !== 'string' || reason.length > 500)) {
     throw new HttpError(400, 'The reason can have at most 500 characters.', { code: 'INVALID_REASON' });
   }
-  const why = reason?.trim() || null;
-  const record = await withTransaction(async (client) => {
-    const found = await recordModel.get(kind, id, client);
-    if (!found || !seesSite(user, found.location_id, found.to_location_id)) throw new HttpError(404, 'Record not found.');
-    await recordModel.lock(client, found);
-    check(user, await recordModel.get(kind, id, client)); // as it is now that nobody else can change it
-    if (!why && !can(user.role, 'stock.move')) throw new HttpError(400, 'Say why you undo this.', { code: 'REASON_REQUIRED' });
-    const moves = await recordModel.movesOf(client, found);
-    const boxes = await recordModel.boxesOf(client, found);
-    await recordModel.markUndone(client, found, user.id, why);
-    await putBack(client, found.location_id, moves);
-    if (kind === 'stock_in') await restockModel.giveBack(client, found.row_id);
-    if (boxes.length && kind !== 'stock_in') await labelModel.putBack(client, boxes);
-    else if (boxes.length && !await labelModel.sendBack(client, boxes.map((box) => box.id))) throw used();
-    await activityLogModel.insertLog(client, {
-      user_id: user.id, action: 'UNDO_RECORD', entity_type: found.source, entity_id: found.row_id, location_id: found.location_id,
-      details: JSON.stringify({ kind, reference_no: found.reference_no, reason: why }),
-    });
-    return recordModel.get(kind, id, client);
-  });
+  const record = await withTransaction((client) => undoIn(client, user, kind, id, reason?.trim() || null));
   notificationService.requestScan();
   return show(user, record);
 }
 
-module.exports = { show, undo };
+module.exports = { show, undo, undoIn, putBack, used };

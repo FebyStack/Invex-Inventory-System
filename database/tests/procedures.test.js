@@ -35,63 +35,12 @@ const refused = async (sql, params, message) => {
   await db.query('ROLLBACK TO SAVEPOINT before_call');
 };
 
-const TRANSFER = 'CALL invex.sp_transfer_stock($1, $2, $3, $4, $5, $6, $7, NULL)';
-
-it('sp_transfer_stock moves stock between locations and logs it', async () => {
-  const [{ p_transfer_id }] = await rows(TRANSFER, [ids.widget, ids.storeA, ids.storeB, 3, null, ids.user, 'test']);
-
-  assert.equal(await stockAt(ids.widget, ids.storeA), 7);
-  assert.equal(await stockAt(ids.widget, ids.storeB), 3);
-  const [log] = await rows('SELECT product_id, from_location_id, to_location_id, quantity FROM invex.location_transfer_logs WHERE id = $1', [p_transfer_id]);
-  assert.deepEqual(log, { product_id: ids.widget, from_location_id: ids.storeA, to_location_id: ids.storeB, quantity: 3 });
-});
-
-it('sp_transfer_stock refuses more than the source holds and changes nothing', async () => {
-  await refused(TRANSFER, [ids.widget, ids.storeA, ids.storeB, 11, null, ids.user, null],
-    'Insufficient stock at source location. Available: 10, requested: 11.');
-
-  assert.equal(await stockAt(ids.widget, ids.storeA), 10);
-  assert.equal(await stockAt(ids.widget, ids.storeB), 0);
-  assert.equal((await rows('SELECT count(*)::int AS n FROM invex.location_transfer_logs'))[0].n, 0);
-});
-
-it('sp_transfer_stock refuses a quantity of 0', async () => {
-  await refused(TRANSFER, [ids.widget, ids.storeA, ids.storeB, 0, null, ids.user, null],
-    'Quantity must be greater than 0.');
-});
-
-it('sp_transfer_stock refuses the same source and destination', async () => {
-  await refused(TRANSFER, [ids.widget, ids.storeA, ids.storeA, 1, null, ids.user, null],
-    'Source and destination locations must be different.');
-});
-
-it('sp_transfer_stock moves the batch with the stock', async () => {
-  await rows(TRANSFER, [ids.widget, ids.storeA, ids.storeB, 3, ids.batch, ids.user, null]);
-
-  const batches = await rows(`SELECT location_id, batch_no, quantity, expiry_date::text AS expiry
-                                FROM invex.product_batches WHERE product_id = $1 ORDER BY location_id`, [ids.widget]);
-  assert.deepEqual(batches, [
-    { location_id: ids.storeA, batch_no: 'LOT-1', quantity: 1, expiry: '2027-01-31' },
-    { location_id: ids.storeB, batch_no: 'LOT-1', quantity: 3, expiry: '2027-01-31' },
-  ]);
-});
-
-it('sp_transfer_stock refuses more than the batch holds', async () => {
-  await refused(TRANSFER, [ids.widget, ids.storeA, ids.storeB, 5, ids.batch, ids.user, null],
-    'Insufficient stock in batch LOT-1.');
-});
-
-it('sp_transfer_stock refuses a batch that is not at the source', async () => {
-  await refused(TRANSFER, [ids.gadget, ids.storeA, ids.storeB, 1, ids.batch, ids.user, null],
-    'Batch not found at source location.');
-});
-
-const ADJUST = 'CALL invex.sp_adjust_stock($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL)';
+const ADJUST = 'CALL invex.sp_adjust_stock($1, $2, $3, $4, $5, $6, $7, $8, NULL)';
 const reason = async (code) => (await rows('SELECT id FROM invex.reason_codes WHERE code = $1', [code]))[0].id;
 
 it('sp_adjust_stock INCREASE adds stock and saves the adjustment', async () => {
   const [{ p_adjustment_id }] = await rows(ADJUST,
-    [ids.widget, ids.storeA, 'INCREASE', 2, await reason('FOUND'), ids.user, 'found two', null, null]);
+    [ids.widget, ids.storeA, 'INCREASE', 2, await reason('FOUND'), ids.user, 'found two', null]);
 
   assert.equal(await stockAt(ids.widget, ids.storeA), 12);
   const [saved] = await rows('SELECT adjustment_type, quantity_change, user_id FROM invex.stock_adjustments WHERE id = $1', [p_adjustment_id]);
@@ -99,29 +48,17 @@ it('sp_adjust_stock INCREASE adds stock and saves the adjustment', async () => {
 });
 
 it('sp_adjust_stock DECREASE removes stock', async () => {
-  await rows(ADJUST, [ids.widget, ids.storeA, 'DECREASE', 2, await reason('DAMAGED'), ids.user, null, null, null]);
+  await rows(ADJUST, [ids.widget, ids.storeA, 'DECREASE', 2, await reason('DAMAGED'), ids.user, null, null]);
 
   assert.equal(await stockAt(ids.widget, ids.storeA), 8);
 });
 
 it('sp_adjust_stock DECREASE refuses more than the location holds and changes nothing', async () => {
-  await refused(ADJUST, [ids.widget, ids.storeA, 'DECREASE', 11, await reason('DAMAGED'), ids.user, null, null, null],
+  await refused(ADJUST, [ids.widget, ids.storeA, 'DECREASE', 11, await reason('DAMAGED'), ids.user, null, null],
     'Insufficient stock at location. Available: 10, requested: 11.');
 
   assert.equal(await stockAt(ids.widget, ids.storeA), 10);
   assert.equal((await rows('SELECT count(*)::int AS n FROM invex.stock_adjustments'))[0].n, 0);
-});
-
-it('sp_adjust_stock TRANSFER moves stock to the destination', async () => {
-  await rows(ADJUST, [ids.widget, ids.storeA, 'TRANSFER', 4, await reason('TRANSFER'), ids.user, null, null, ids.storeB]);
-
-  assert.equal(await stockAt(ids.widget, ids.storeA), 6);
-  assert.equal(await stockAt(ids.widget, ids.storeB), 4);
-});
-
-it('sp_adjust_stock TRANSFER refuses a missing destination', async () => {
-  await refused(ADJUST, [ids.widget, ids.storeA, 'TRANSFER', 1, await reason('TRANSFER'), ids.user, null, null, null],
-    'A transfer needs a destination location.');
 });
 
 const DELETE_PRODUCT = 'CALL invex.sp_soft_delete_product($1, $2)';
@@ -159,7 +96,7 @@ it('fn_validate_stock_out refuses a quantity that is not positive', async () => 
 });
 
 it('the procedures record their user as the author of the audit rows', async () => {
-  await rows(TRANSFER, [ids.widget, ids.storeA, ids.storeB, 1, null, ids.user, null]);
+  await rows(ADJUST, [ids.widget, ids.storeA, 'DECREASE', 1, await reason('DAMAGED'), ids.user, null, null]);
 
   const authors = await rows(`SELECT DISTINCT changed_by FROM invex.audit_logs
                                WHERE table_name = 'product_stock' AND action = 'UPDATE' AND record_id IS NOT NULL
@@ -173,7 +110,7 @@ it('only the app\'s login may run the stock functions; the Ask login and Supabas
                                 CROSS JOIN pg_roles r
                                 WHERE n.nspname = 'invex'
                                   AND p.proname IN ('fn_batches_add', 'fn_batches_take', 'fn_sync_batches',
-                                                    'fn_move_batches', 'fn_validate_stock_out')
+                                                    'fn_validate_stock_out', 'sp_adjust_stock')
                                   AND r.rolname IN ('invex_ask_reader', 'anon', 'authenticated')
                                   AND has_function_privilege(r.oid, p.oid, 'EXECUTE')`);
   assert.deepEqual(callable, []);

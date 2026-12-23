@@ -18,14 +18,14 @@ exports.list = async (req, res) => {
 exports.count = async (req, res) =>
   res.json({ success: true, data: { waiting: await reviewModel.count({ ...visible(req.user), status: 'waiting' }) } });
 
-/** POST /api/reviews/:id/decide { action, note?, who? } */
+/** POST /api/reviews/:id/decide { action, note?, override_reason?, who? } */
 exports.decide = async (req, res) => {
-  const { action, note } = req.body;
+  const { action, note, override_reason } = req.body;
   const id = toId(req.params.id);
   if (!id) return res.status(404).json({ success: false, message: 'Review not found.' });
-  if (note != null && (typeof note !== 'string' || note.length > 500)) {
-    return res.status(400).json({ success: false, code: 'INVALID_NOTE', message: 'The note can have at most 500 characters.' });
+  if ([note, override_reason].some((text) => text != null && (typeof text !== 'string' || text.length > 500))) {
+    return res.status(400).json({ success: false, code: 'INVALID_NOTE', message: 'A note or reason can have at most 500 characters.' });
   }
-  const result = await syncService.decide(id, action, note?.trim() || null, req.user);
+  const result = await syncService.decide(id, action, { note: note?.trim() || null, override_reason: override_reason?.trim() || null }, req.user);
   return res.json({ success: true, data: await reviewModel.get(id), ...(result && { result }) });
 };

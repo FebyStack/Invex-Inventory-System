@@ -15,13 +15,15 @@ function validate(data) {
   return { transfer_id, send_id: transfer_id ? null : send_id, items: readItems(data, undefined, { none: true }), override_reason: readText(data.override_reason, 500, 'The reason') };
 }
 
-/** Who allows that the sender receives it as well: { override_by, override_reason }, or an error. Nothing when it is somebody else. */
+/** Who allows that one person sends and receives, or that nobody knows for sure: { override_by, override_reason }, or an error. Nothing when it is somebody else. */
 function requireTwoPeople(t, { user, who, record, mode, override_reason }) {
-  if (user.id === null || t.sent_by !== user.id) return {};
+  const unknown = user.id === null || t.sent_by === null;
+  if (!unknown && t.sent_by !== user.id) return {};
   // On a held record the reason of the admin who decides counts, never the one that came with it.
   const reason = mode === 'held' ? override_reason : record.data.override_reason;
-  if (reason && can(who.role, 'transfers.manage')) return { override_by: who.id, override_reason: reason };
-  throw new HttpError(403, 'The person who sent a transfer cannot receive it too. Ask a colleague, or an admin.', { code: 'SAME_PERSON' });
+  if (reason && who.id !== null && can(who.role, 'transfers.manage')) return { override_by: who.id, override_reason: reason };
+  throw new HttpError(403, unknown ? 'Invex does not know who sent or who received this, so it can be one person. An admin has to allow it and say why.'
+    : 'The person who sent a transfer cannot receive it too. Ask a colleague, or an admin.', { code: 'SAME_PERSON' });
 }
 
 /**

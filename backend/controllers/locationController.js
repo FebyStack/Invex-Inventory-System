@@ -1,5 +1,4 @@
 const locationModel = require('../models/locationModel');
-const transferModel = require('../models/transferModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
@@ -187,15 +186,13 @@ const IN_USE = {
   devices: ['shared iPad', 'shared iPads', 'Remove the shared iPads on the Shared iPads page.'],
   products: ['product in stock', 'products in stock', 'Ask an admin to transfer the stock or adjust it to 0.'],
   orders: ['open order', 'open orders', 'Ask an admin to cancel the open orders on the Restock page.'],
+  transfers: ['transfer that is not finished', 'transfers that are not finished', 'Ask an admin to finish or cancel the transfers on the Transfers page.'],
   reviews: ['record to review', 'records to review', 'Ask an admin to decide the records on the To review page.'],
 };
 
 exports.deleteLocation = async (req, res, next) => {
   try {
     const id = siteId(req.params.id);
-    if (await transferModel.countOpen({ locationId: id })) {
-      return res.status(409).json({ success: false, message: 'Cannot delete: a transfer from or to this site is not finished. Finish or cancel it first.' });
-    }
     await withTransaction(async (client) => {
       const counts = await locationModel.countInUse(client, id);
       if (!counts) throw new HttpError(404, 'Site not found.');

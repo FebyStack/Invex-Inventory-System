@@ -105,12 +105,6 @@ const comingTo = async (client, locationId, productIds, at) => (await client.que
     WHERE t.status = 'in_transit' AND t.to_location_id = $1 AND t.sent_at <= $3 AND i.product_id = ANY($2::int[]) AND i.sent IS NOT NULL ORDER BY t.id`,
   [locationId, productIds, at])).rows;
 
-/** How many transfers with this product, or this site, are not finished. */
-const countOpen = async ({ productId = null, locationId = null }) => (await query(
-  `SELECT count(*)::int AS n FROM invex.transfers t
-    WHERE t.status IN ('requested', 'in_transit', 'short', 'cancelling') AND ($2::int IS NULL OR $2 IN (t.from_location_id, t.to_location_id))
-      AND ($1::int IS NULL OR EXISTS (SELECT 1 FROM invex.transfer_items i WHERE i.transfer_id = t.id AND i.product_id = $1))`, [productId, locationId])).rows[0].n;
-
 /**
  * Claims the transfers that were sent a day or more before `now` and are not received, and that nobody was reminded of for a
  * day: [{ id, from, to }]. Two servers never get the same one.
@@ -122,5 +116,5 @@ const claimLate = async (client, now) => (await client.query(
 
 module.exports = {
   STATUSES, get, list, waitingAt, waitingForAdmin, lock, idFor, insert, update, saveItems, saveReceived, sentItems, lots, saveLots, noteArrived, resolveItem,
-  comingTo, countOpen, claimLate,
+  comingTo, claimLate,
 };

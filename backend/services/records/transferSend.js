@@ -16,21 +16,24 @@ function validate(data) {
 
 /**
  * The request this answers, locked, or null. An admin who applies a held record sends it without its request when that
- * one was answered already, or was asked by the same person: the parcel did leave.
+ * one was answered already, or was (or can be) asked by the same person: the parcel did leave.
  */
 async function openRequest(client, { user, who, record, mode }) {
   const { request_id, to_location_id } = record.data;
   if (!request_id) return null;
   const t = await transferModel.lock(client, request_id);
   if (!t || t.from_location_id !== record.location_id) throw transferService.notFound();
-  const own = user.id !== null && t.requested_by === user.id;
+  const unknown = user.id === null || t.requested_by === null;
+  const own = unknown || t.requested_by === user.id;
   if (mode === 'held' && t.status !== 'requested') return null;
   if (t.status !== 'requested') throw transferService.wrongState(t);
   if (mode === 'held' && own) {
     await transferModel.update(client, t.id, { status: 'cancelled', stopped_by: who.id, stopped_at: new Date(), stop_reason: 'Sent without this request.' });
     return null;
   }
-  if (own) throw new HttpError(403, 'You asked for this yourself. Someone else has to send it.', { code: 'OWN_REQUEST' });
+  if (own) {
+    throw new HttpError(403, unknown ? 'Invex does not know who sent this, so it can be the person who asked for it.' : 'You asked for this yourself. Someone else has to send it.', { code: 'OWN_REQUEST' });
+  }
   if (t.to_location_id !== to_location_id) throw new HttpError(400, 'This request came from another site.', { code: 'INVALID_SITE' });
   return t;
 }

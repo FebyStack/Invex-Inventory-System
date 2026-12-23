@@ -10,6 +10,7 @@
 --   4. stock_reviews.transfer_id and the kinds transfer_difference and separate_delivery; the label status in_transit; the
 --      notification type TRANSFER.
 --   5. A box never holds more than its lot, whatever took the pieces (a correction, an undo, a stock out without its label).
+--   6. sp_soft_delete_product refuses a product that is in a transfer that is not finished.
 -- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
 -- Run it together with deploying the code that uses it: the older code calls the procedure this one removes.
 -- Tests: database/tests/migration025.test.js, transfers.test.js, transferBlind.test.js, transferReminder.test.js (pnpm test).
@@ -49,8 +50,9 @@ CREATE TABLE IF NOT EXISTS invex.transfers (
     created_at          TIMESTAMPTZ  NOT NULL DEFAULT now(),
     CONSTRAINT transfers_status_check CHECK (status IN ('requested', 'declined', 'in_transit', 'received', 'short', 'cancelling', 'cancelled', 'reversed')),
     CONSTRAINT transfers_sites_check CHECK (from_location_id <> to_location_id),
-    CONSTRAINT transfers_own_request_check CHECK (requested_by <> sent_by),
-    CONSTRAINT transfers_same_person_check CHECK (received_by <> sent_by OR (override_by IS NOT NULL AND COALESCE(btrim(override_reason), '') <> '')),
+    -- Somebody unknown can be the same person.
+    CONSTRAINT transfers_own_request_check CHECK (requested_at IS NULL OR sent_at IS NULL OR COALESCE(requested_by <> sent_by, FALSE)),
+    CONSTRAINT transfers_same_person_check CHECK (received_at IS NULL OR COALESCE(received_by <> sent_by, FALSE) OR (override_by IS NOT NULL AND COALESCE(btrim(override_reason), '') <> '')),
     CONSTRAINT transfers_sent_check CHECK (CASE status WHEN 'requested' THEN sent_at IS NULL WHEN 'declined' THEN sent_at IS NULL
         WHEN 'cancelled' THEN (sent_at IS NULL) = (back_at IS NULL) ELSE sent_at IS NOT NULL END),
     CONSTRAINT transfers_received_check CHECK ((received_at IS NOT NULL) = (status IN ('received', 'short', 'reversed')))
@@ -339,6 +341,66 @@ BEGIN
     VALUES (p_product_id, p_location_id, p_batch_id, p_adjustment_type, p_quantity, p_reason_code_id, p_notes, p_user_id,
             NULLIF(current_setting('app.device_id', true), '')::INTEGER, v_lots)
     RETURNING id INTO p_adjustment_id;
+END;
+$$;
+
+-- ---------------------------------------------------------------- deleting a product
+
+-- As in 024, and not while a transfer with it is open.
+CREATE OR REPLACE PROCEDURE invex.sp_soft_delete_product(
+    p_product_id INTEGER,
+    p_user_id    INTEGER
+)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_pieces    TEXT;
+    v_orders    TEXT;
+    v_transfers TEXT;
+    v_reviews   TEXT;
+BEGIN
+    PERFORM set_config('app.user_id', p_user_id::TEXT, true);
+
+    -- The stock rows first, as every movement does, so the two never wait on each other.
+    PERFORM 1 FROM invex.product_stock WHERE product_id = p_product_id ORDER BY location_id FOR UPDATE;
+    PERFORM 1 FROM invex.products WHERE id = p_product_id AND is_deleted = FALSE FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Product not found.' USING ERRCODE = 'P0002';
+    END IF;
+
+    SELECT ' ' || string_agg(format('%s %s at %s', ps.quantity, CASE ps.quantity WHEN 1 THEN 'piece' ELSE 'pieces' END, l.name), ', ' ORDER BY l.name)
+           || ': take them out first.'
+      INTO v_pieces
+      FROM invex.product_stock ps JOIN invex.active_locations l ON l.id = ps.location_id
+     WHERE ps.product_id = p_product_id AND ps.quantity > 0;
+
+    SELECT ' ' || string_agg(format('%s on the way to %s', o.coming, o.name), ', ' ORDER BY o.name) || ': close the order on the Restock page.'
+      INTO v_orders
+      FROM (SELECT l.name, SUM(r.quantity - r.received) AS coming
+              FROM invex.open_restock_orders r JOIN invex.active_locations l ON l.id = r.location_id
+             WHERE r.product_id = p_product_id GROUP BY l.id, l.name) o;
+
+    -- Never how many: the receiving site has not counted them yet.
+    SELECT ' ' || string_agg(DISTINCT format('a transfer from %s to %s', f.name, l.name), ', ') || ': finish or cancel it on the Transfers page.'
+      INTO v_transfers
+      FROM invex.transfers t JOIN invex.locations f ON f.id = t.from_location_id JOIN invex.locations l ON l.id = t.to_location_id
+     WHERE t.status IN ('requested', 'in_transit', 'short', 'cancelling')
+       AND EXISTS (SELECT 1 FROM invex.transfer_items i WHERE i.transfer_id = t.id AND i.product_id = p_product_id);
+
+    -- A record that is kept whole ('held') has its products inside details.
+    SELECT ' ' || string_agg(format('%s to review%s', r.n, ' at ' || r.name), ', ' ORDER BY r.name) || ': decide them first.'
+      INTO v_reviews
+      FROM (SELECT l.name, COUNT(*) AS n
+              FROM invex.stock_reviews s LEFT JOIN invex.locations l ON l.id = s.location_id
+             WHERE s.status = 'waiting'
+               AND (s.product_id = p_product_id
+                    OR s.details @> jsonb_build_object('items', jsonb_build_array(jsonb_build_object('product_id', p_product_id))))
+             GROUP BY l.id, l.name) r;
+
+    IF v_pieces IS NOT NULL OR v_orders IS NOT NULL OR v_transfers IS NOT NULL OR v_reviews IS NOT NULL THEN
+        RAISE EXCEPTION '%', concat('This product cannot be deleted yet.', v_pieces, v_orders, v_transfers, v_reviews) USING ERRCODE = '55006';
+    END IF;
+
+    UPDATE invex.products SET is_deleted = TRUE WHERE id = p_product_id;
 END;
 $$;
 

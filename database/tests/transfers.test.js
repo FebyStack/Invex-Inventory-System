@@ -122,6 +122,11 @@ test('the database itself says no to it', async () => {
   await assert.rejects(insert({ ...got, override_reason: 'No admin' }), /transfers_same_person_check/);
   for (const nobody of [a, b, boss]) await assert.rejects(insert({ ...got, override_by: nobody, override_reason: 'x' }), /Only an admin/);
   await assert.rejects(insert({ status: 'in_transit', requested_by: a, requested_at: now, sent_by: a, sent_at: now }), /transfers_own_request_check/);
+  // Somebody unknown can be the same person.
+  for (const one of [{ sent_by: null }, { received_by: null }, { sent_by: null, received_by: null }]) await assert.rejects(insert({ ...got, received_by: b, ...one }), /transfers_same_person_check/);
+  for (const one of [{ sent_by: null }, { requested_by: null }]) {
+    await assert.rejects(insert({ status: 'in_transit', requested_by: a, requested_at: now, sent_by: b, sent_at: now, ...one }), /transfers_own_request_check/);
+  }
   await assert.rejects(insert({ status: 'requested', requested_by: a, requested_at: now, to_location_id: storeA }), /transfers_sites_check/);
   await assert.rejects(insert({ status: 'in_transit' }), /transfers_sent_check/);
   await assert.rejects(insert({ status: 'received', sent_by: a, sent_at: now }), /transfers_received_check/);
@@ -577,17 +582,62 @@ test('what is on its way is not on hand: restock list, low stock and forecast', 
   assert.deepEqual((await k.rows('SELECT avg_daily_usage::float AS used FROM invex.vw_stock_forecast WHERE product_id = $1', [p])).map((x) => x.used), [null, null]);
 });
 
+test('nobody knows who sent or who counted: it can be one person, so an admin allows it, with a reason', async () => {
+  const p = await k.product({ L1: [20, GOOD] });
+  const [front, back] = [await shareDevice(k.t, { name: 'Sends' }), await shareDevice(k.t, { name: 'Counts', site: k.ids.storeB })];
+  const reviewOf = async (r) => (await k.reviews(r))[0];
+  const waits = async (r, code) => { assert.deepEqual([r.status, r.code], ['held', code], JSON.stringify(r)); return (await reviewOf(r)).id; };
+  // Who counted.
+  const known = k.saved(await k.send([[p, 4]]));
+  const counted = await waits(await k.receive(known.id, [[p, 4]], { by: null, on: back, override_reason: 'Trust me', ...later }), 'SAME_PERSON');
+  assert.equal(await statusOf(known.id), 'in_transit');
+  k.no(await k.decide(counted, { action: 'apply' }), 403, 'SAME_PERSON');
+  assert.equal((await k.decide(counted, { action: 'apply', override_reason: 'It was B' })).status, 200);
+  const saved = async (id) => (await k.rows('SELECT status, sent_by, received_by, override_by, override_reason FROM invex.transfers WHERE id = $1', [id]))[0];
+  assert.deepEqual(await saved(known.id), { status: 'received', sent_by: k.people.a, received_by: null, override_by: k.people.admin, override_reason: 'It was B' });
+  // Who sent.
+  const parcel = await k.send([[p, 3]], { by: null, on: front, ...later });
+  assert.deepEqual([parcel.status, parcel.reviews], ['review', ['person']]);
+  const { id } = parcel.record;
+  assert.deepEqual([(await k.details('b', id)).actions, (await k.details('admin', id)).actions, (await k.details(back.token, id)).actions], [[], ['override', 'cancel'], ['override', 'cancel']]);
+  k.refused(await k.receive(id, [[p, 3]]), 'SAME_PERSON');
+  k.refused(await k.receive(id, [[p, 3]], { by: 'admin' }), 'SAME_PERSON');
+  k.saved(await k.receive(id, [[p, 3]], { by: 'admin', override_reason: 'Staff A sent it' }));
+  assert.deepEqual(await saved(id), { status: 'received', sent_by: null, received_by: k.people.admin, override_by: k.people.admin, override_reason: 'Staff A sent it' });
+  // Who sent what somebody asked for: the parcel did leave, but it is not the answer to that request.
+  const asked = await k.request([[p, 2]]);
+  const answer = await waits(await k.send([[p, 2]], { by: null, on: front, request_id: asked.id, ...later }), 'OWN_REQUEST');
+  assert.deepEqual([await statusOf(asked.id), await k.stock(p)], ['requested', 13]);
+  assert.equal((await k.decide(answer, { action: 'apply' })).status, 200);
+  assert.deepEqual([await statusOf(asked.id), await k.stock(p)], ['cancelled', 11]);
+  await k.whole(p);
+});
+
 test('a product or a site cannot be deleted while a transfer with it is open', async () => {
   const p = await k.product(4);
   const [{ id: site }] = await k.rows(`INSERT INTO invex.locations (name, code, type) VALUES ('Store D', 'D', 'store') RETURNING id`);
-  const { id } = k.saved(await k.send([[p, 4]], { to: site }));
-  assert.equal((await k.t.call(k.token.admin, 'DELETE', `/products/${p}`)).status, 409);
-  assert.equal((await k.t.call(k.token.boss, 'DELETE', `/locations/${site}`)).status, 409);
+  const deleted = (what, who, id) => k.t.call(k.token[who], 'DELETE', `/${what}/${id}`);
+  const stays = async (status) => {
+    const product = k.no(await deleted('products', 'admin', p), 409, 'PRODUCT_IN_USE');
+    assert.match(product.message, /a transfer from Store A to Store D: finish or cancel it on the Transfers page\.$/, status);
+    const place = k.no(await deleted('locations', 'boss', site), 409, 'SITE_IN_USE');
+    assert.deepEqual([place.transfers, place.message], [1, 'This site is still in use: 1 transfer that is not finished. Ask an admin to finish or cancel the transfers on the Transfers page.'], status);
+  };
+  const [{ id: asked }] = [await k.request([[p, 4]], { by: 'admin', to: site })];
+  await stays('requested');
+  const { id } = k.saved(await k.send([[p, 4]], { to: site, request_id: asked }));
+  await stays('on its way');
   await k.step('admin', id, 'cancel', { reason: 'x' });
+  await stays('coming back');
   await k.step('a', id, 'confirm-back');
   assert.equal((await k.t.call(k.token.boss, 'DELETE', `/locations/${site}`)).status, 200);
   k.saved(await k.sync('stock_out', { reason: 'used', items: [{ product_id: p, quantity: 4 }] }, { by: 'a', site: k.ids.storeA }));
-  assert.equal((await k.t.call(k.token.admin, 'DELETE', `/products/${p}`)).status, 200);
+  assert.equal((await deleted('products', 'admin', p)).status, 200);
+  // Asked for at the moment it is deleted.
+  const q = await k.product(1);
+  const r = await k.t.during('UPDATE invex.products SET is_deleted = TRUE WHERE id = $1', [q],
+    () => k.t.call(k.token.b, 'POST', '/transfers/request', { from_location_id: k.ids.storeA, to_location_id: k.ids.storeB, items: [{ product_id: q, quantity: 1 }] }));
+  k.no(r, 409, 'PRODUCT_NOT_FOUND');
 });
 
 test('a shared device: the person whose PIN comes with it sends, receives and decides', async () => {
@@ -597,16 +647,21 @@ test('a shared device: the person whose PIN comes with it sends, receives and de
   const sent = k.saved(await k.send([[p, 5]], { by: 'a', on: front }));
   k.refused(await k.receive(sent.id, [[p, 5]], { by: null, on: back }), 'WHO_REQUIRED');
   assert.deepEqual((await k.details(back.token, sent.id)).actions, ['receive', 'cancel']);
-  // Nobody knows who: kept, and an admin looks at it.
-  const got = await k.receive(sent.id, [[p, 5]], { by: null, on: back, ...later });
-  assert.deepEqual([got.status, got.reviews], ['review', ['person']]);
+  k.saved(await k.receive(sent.id, [[p, 5]], { by: 'b', on: back }));
   const row = await k.details('admin', sent.id);
-  assert.deepEqual([row.received_by, row.timeline.map((e) => [e.what, e.by, e.device])], [null, [['sent', 'staff-a', 'Front'], ['received', null, 'Back']]]);
+  assert.deepEqual(row.timeline.map((e) => [e.what, e.by, e.device]), [['sent', 'staff-a', 'Front'], ['received', 'staff-b', 'Back']]);
 
+  // The PIN for a request counts for that one: its key is part of what it was given for.
   const items = [{ product_id: p, quantity: 1 }];
-  const ask = await k.t.call(back.token, 'POST', '/transfers/request', { from_location_id: k.ids.storeA, items, who: await back.who(k.people.b, 'transfer:request', PIN, [k.ids.storeA, items, undefined]) });
-  assert.deepEqual([ask.status, ask.body.data.requested_by, ask.body.data.to.id], [201, 'staff-b', k.ids.storeB], ask.text);
-  const { id } = ask.body.data;
+  const ask = async (key, about = key, headers = { 'Idempotency-Key': key }) => k.t.call(back.token, 'POST', '/transfers/request',
+    { from_location_id: k.ids.storeA, items, who: await back.who(k.people.b, `transfer:request:${about}`, PIN, [back.id, k.ids.storeA, items, undefined]) }, headers);
+  const [key, other] = [randomUUID(), randomUUID()];
+  const first = await ask(key);
+  assert.deepEqual([first.status, first.body.data?.requested_by, first.body.data?.to.id], [201, 'staff-b', k.ids.storeB], first.text);
+  k.no(await ask(other, key), 400, 'PIN_UNREADABLE');
+  for (const about of [key, 'undefined']) k.no(await ask(null, about, {}), 400, 'INVALID_REQUEST');
+  assert.deepEqual([(await ask(key)).body.duplicate, (await k.rows('SELECT count(*)::int AS n FROM invex.transfers WHERE requested_device_id = $1', [back.id]))[0].n], [true, 1]);
+  const { id } = first.body.data;
   k.no(await k.stepOn(front, 'a', id, 'decline', {}, 'transfer:1:decline'), 400, 'PIN_UNREADABLE');
   assert.equal((await k.stepOn(front, 'a', id, 'decline')).body.data.status, 'declined');
   assert.equal((await k.stepOn(front, 'a', id, 'cancel', { reason: 'x' })).status, 403);

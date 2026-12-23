@@ -46,8 +46,8 @@ function actionsOf(user, t) {
     send: t.status === 'requested' && from && !is(t.requested_by_id),
     decline: t.status === 'requested' && from,
     withdraw: t.status === 'requested' && (manage || is(t.requested_by_id)),
-    receive: t.status === 'in_transit' && to && !is(t.sent_by_id),
-    override: t.status === 'in_transit' && to && is(t.sent_by_id) && manage,
+    receive: t.status === 'in_transit' && to && t.sent_by_id !== null && !is(t.sent_by_id),
+    override: t.status === 'in_transit' && to && (t.sent_by_id === null || is(t.sent_by_id)) && manage,
     cancel: t.status === 'in_transit' && manage,
     confirm_back: t.status === 'cancelling' && from,
     resolve: t.status === 'short' && manage,
@@ -172,8 +172,8 @@ async function request(user, body, toSite) {
   for (const { product_id, quantity } of readItems(body)) quantities.set(product_id, (quantities.get(product_id) ?? 0) + quantity);
   const id = await withTransaction(async (client) => {
     await requireSites(client, from, toSite);
-    const { rows: [{ known }] } = await client.query('SELECT count(*)::int AS known FROM invex.active_products WHERE id = ANY($1::int[])', [[...quantities.keys()]]);
-    if (known < quantities.size) throw new HttpError(409, 'A product on this list was deleted. Take it off the list.', { code: 'PRODUCT_NOT_FOUND' });
+    const { rowCount } = await client.query('SELECT 1 FROM invex.products WHERE id = ANY($1::int[]) AND NOT is_deleted ORDER BY id FOR SHARE', [[...quantities.keys()]]);
+    if (rowCount < quantities.size) throw new HttpError(409, 'A product on this list was deleted. Take it off the list.', { code: 'PRODUCT_NOT_FOUND' });
     const added = await transferModel.insert(client, {
       from_location_id: from, to_location_id: toSite, status: 'requested', note, requested_by: user.id, requested_device_id: user.device?.id ?? null, requested_at: new Date() });
     await transferModel.saveItems(client, added, 'requested', [...quantities].map(([product_id, quantity]) => ({ product_id, quantity })));

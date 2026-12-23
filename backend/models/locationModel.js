@@ -251,6 +251,7 @@ const countInUse = async (client, id) => {
             (SELECT COUNT(*)::int FROM invex.devices WHERE location_id = $1 AND revoked_at IS NULL) AS devices,
             (SELECT COUNT(DISTINCT product_id)::int FROM invex.product_stock WHERE location_id = $1 AND quantity > 0) AS products,
             (SELECT COUNT(*)::int FROM invex.restock_orders WHERE location_id = $1 AND status = 'open') AS orders,
+            (SELECT COUNT(*)::int FROM invex.transfers WHERE $1 IN (from_location_id, to_location_id) AND status IN ('requested', 'in_transit', 'short', 'cancelling')) AS transfers,
             (SELECT COUNT(*)::int FROM invex.stock_reviews WHERE location_id = $1 AND status = 'waiting') AS reviews`, [id])).rows[0];
 };
 

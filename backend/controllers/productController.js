@@ -1,11 +1,9 @@
 const productModel = require('../models/productModel');
 const stockModel = require('../src/models/stockModel');
 const locationModel = require('../models/locationModel');
-const transferModel = require('../models/transferModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { can } = require('../src/utils/capabilities');
-const { toId } = require('../src/utils/ids');
 const { requireId, wholeNumber } = require('../src/utils/input');
 const { SIDES, readFields, readLevels, readPhotos, readBarcodes, packSize } = require('../src/utils/productInput');
 const { readPhoto } = require('../src/utils/jpeg');
@@ -285,11 +283,8 @@ exports.setPackSize = async (req, res) => {
  */
 exports.deleteProduct = async (req, res, next) => {
   try {
-    if (await transferModel.countOpen({ productId: toId(req.params.id) })) {
-      return res.status(409).json({ success: false, message: 'Cannot delete: this product is in a transfer that is not finished. Finish or cancel that transfer first.' });
-    }
     // sp_soft_delete_product answers 404 (through the error handler) when the product is missing or already deleted, and 409
-    // while a site has pieces of it, an order is open or something waits to be reviewed.
+    // while a site has pieces of it, an order or a transfer is open or something waits to be reviewed.
     await callProcedure('sp_soft_delete_product', [req.params.id, req.user.id]);
 
     // Log activity (fire-and-forget)

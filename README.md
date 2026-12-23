@@ -195,9 +195,11 @@ A site asks for stock (optional), the other one sends it, and the first one coun
   answer of Ask Invex says it. `database/tests/transferBlind.test.js` walks all of them.
 - **Two people.** Who sent it does not receive it, and nobody sends what they asked for. An admin may receive with a reason. The database refuses it too.
 - **Missing pieces** keep the transfer open until an admin says found, returned or lost. After 24 hours on the way both sites get a reminder every day.
-- **Cancel** (admin): the pieces are back in stock only when the sending site says they are there. **Take back** (admin): a received transfer
+- **Cancel** (admin): the pieces are back in stock only when the sending site says they are there. **Reverse** (admin): a received transfer
   returns to the lots it came from, as a transfer of its own.
 - **A delivery of a product that is on its way** is asked about: receive the transfer, or a separate delivery, which an admin looks at.
+- **In the app.** Send (`/scan/send`) and Receive (`/scan/receive`) use the scanner of stock in and out and work without a connection; asking,
+  declining, cancelling and the decisions of an admin (`/transfers`) need one. The page shows only the steps the server lists in `actions`.
 
 ## Finding a product, undo and shared iPads
 

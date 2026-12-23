@@ -556,5 +556,8 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   (`transferReminder.js`). A labelled box travels whole and works nowhere meanwhile. The one-step transfer is gone
   (`POST /api/transfers`, `sp_transfer_stock`, adjustments of type TRANSFER); its rows stay readable. 025 is **not applied on
   Supabase** and goes live together with the code: older code calls the procedure it drops.
+  - **The app half** (branch `clinic-7-app`): Send and Receive in the + sheet, the Transfers page, the question at stock in, To review and
+    Records. The rules are in `frontend/src/lib/transfers.ts`, the list form both pages share in `components/transfers/useListForm.ts`
+    (it repeats a part of `ScanPage.tsx`; join them when that file is quiet). The device database is version 4: `db.ts` cannot go back.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

@@ -280,6 +280,21 @@ test('pieces an admin adds go to the lot the admin says, one that is there or a 
   ok(await add(await product([], { tracked: false }), 3), 201);
 });
 
+test('pieces an admin takes off by hand come from the lot the admin says, and no other', async () => {
+  const id = await product([['OLD', 10, 5], ['NEW', 200, 20]]);
+  const take = (quantity_change, more) => t.call(admin, 'POST', '/adjustments', { product_id: id, location_id: ids.storeA, adjustment_type: 'DECREASE', quantity_change,
+    reason_code_id: reason.DAMAGED, ...more });
+  const batch_id = await lotId(id, 'NEW');
+  ok(await take(4, { batch_id }), 201);
+  assert.deepEqual(await lots(id), { OLD: [day(10), 5], NEW: [day(200), 16] });
+  const r = await take(17, { batch_id });
+  refused(r, 409, /Lot NEW has only 16 /);
+  assert.equal(r.body.code, 'NOT_ENOUGH');
+  assert.deepEqual(await lots(id), { OLD: [day(10), 5], NEW: [day(200), 16] });
+  ok(await take(2), 201); // the app of before names no lot: what expires first
+  assert.deepEqual(await lots(id), { OLD: [day(10), 3], NEW: [day(200), 16] });
+});
+
 // ---- switching tracking on ----
 
 test('switching tracking on puts the pieces of each site in a lot without a date, and that can be finished', async () => {

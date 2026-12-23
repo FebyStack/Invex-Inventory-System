@@ -137,8 +137,12 @@ exports.createAdjustment = async (req, res, next) => {
       {
         before: async (client) => {
           await stockModel.lockStock(client, [product_id], [location_id, toLocation].filter(Boolean));
-          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, location_id);
-          else if (adjustment_type === 'INCREASE') params[7] = await lotToFill(client, product_id, location_id, req.body.lot?.trim(), expiry);
+          const chosen = batch_id && await stockModel.requireBatch(client, batch_id, product_id, location_id);
+          if (chosen && adjustment_type === 'DECREASE' && chosen.quantity < qty) {
+            throw new HttpError(409, `Lot ${chosen.batch_no} has only ${chosen.quantity} here. Take those off, then the rest from another lot.`,
+              { code: 'NOT_ENOUGH', left: chosen.quantity });
+          }
+          if (!chosen && adjustment_type === 'INCREASE') params[7] = await lotToFill(client, product_id, location_id, req.body.lot?.trim(), expiry);
         },
         after: async (client, { p_adjustment_id }) => ({
           adjustment: await adjustmentModel.getCreatedAdjustment(client, p_adjustment_id),

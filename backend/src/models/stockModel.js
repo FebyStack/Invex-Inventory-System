@@ -69,10 +69,11 @@ const lockStock = async (client, productIds, locationIds) => {
 
 /** Refuses a chosen batch that is not this product's at this site. */
 const requireBatch = async (client, batchId, productId, locationId) => {
-  const { rowCount } = await client.query(
-    'SELECT 1 FROM invex.product_batches WHERE id = $1 AND product_id = $2 AND location_id = $3 AND is_deleted = FALSE',
+  const { rows: [batch] } = await client.query(
+    'SELECT batch_no, quantity FROM invex.product_batches WHERE id = $1 AND product_id = $2 AND location_id = $3 AND is_deleted = FALSE',
     [batchId, productId, locationId]);
-  if (!rowCount) throw new HttpError(400, 'That batch is not of this product at this site. Choose another one.');
+  if (!batch) throw new HttpError(400, 'That batch is not of this product at this site. Choose another one.');
+  return batch;
 };
 
 const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE', 'TRANSFER'];

@@ -1,14 +1,14 @@
 // Reading a box by AI: what is sent, what is believed of the answer, what every failure says, the daily limit, and that
-// neither the photos nor the answer are kept anywhere. The AI is a small server in this file, never Groq itself.
+// neither the photos nor the answer are kept anywhere. The AI is a small server (ai.js), never Groq itself.
 // Run: pnpm test
 const { test, before, after, beforeEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const http = require('node:http');
 const path = require('node:path');
 const { addUser, signIn } = require('./setup');
 const { start } = require('./api');
 const { jpeg } = require('./photos');
+const { fakeAi, says, saysBox, everyShape, findInDatabase } = require('./ai');
 const config = require('../../backend/src/config/env');
 
 const EMPTY = { name: null, strength: null, form: null, maker: null, barcode: null, lot: null, expiry: null, front_text: null, back_text: null };
@@ -18,13 +18,8 @@ const BOX = {
 };
 let t;
 let tokens;
-let ai; // { answer(req, res, body), seen: [body] }
+let ai;
 
-const says = (content, status = 200) => (res) => {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(status === 200 ? { choices: [{ message: { content } }] } : { error: { message: content } }));
-};
-const saysBox = (box) => says(JSON.stringify(box));
 const photo = (options) => jpeg(options).toString('base64');
 const read = (body = { front: photo(), back: photo() }, token = tokens.admin) => t.call(token, 'POST', '/products/read-photos', body);
 const outcomes = async () => (await t.db.query('SELECT purpose, outcome FROM invex.photo_reads ORDER BY id')).rows.map((r) => r.outcome);
@@ -35,19 +30,10 @@ before(async () => {
     admin: await signIn(t.db, t.ids.admin), super_admin: await signIn(t.db, t.ids.user),
     staff: await signIn(t.db, await addUser(t.db, 'staff-a', 'staff', t.ids.storeA)),
   };
-  ai = { seen: [] };
-  ai.server = http.createServer(async (req, res) => {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    ai.seen.push(JSON.parse(Buffer.concat(chunks)));
-    ai.answer(res);
-  });
-  await new Promise((resolve) => ai.server.listen(0, '127.0.0.1', resolve));
-  Object.assign(config.groq, { apiKey: 'fake', url: `http://127.0.0.1:${ai.server.address().port}/v1` });
+  ai = await fakeAi();
 });
 after(async () => {
-  ai.server.closeAllConnections();
-  ai.server.close();
+  ai.stop();
   await t.stop();
 });
 beforeEach(async () => {
@@ -182,12 +168,7 @@ test('only people who may add products can read photos, and only they may send t
 
 test('photos and answers leave no trace: not in the database, not in a file, not in the console, not in an error', async () => {
   const marks = { image: 'IMAGE-MARK-7f3a9c51d2', meta: 'META-MARK-55e0b1c7aa', answer: 'ANSWER-MARK-c81d4e70f6' };
-  // The same bytes inside base64 look different at each of three positions.
-  const shapes = Object.values(marks).flatMap((mark) => [mark, ...[0, 1, 2].map((skip) => {
-    const from = (3 - skip) % 3;
-    const inner = Buffer.from(mark).subarray(from);
-    return inner.subarray(0, inner.length - (inner.length % 3)).toString('base64');
-  })]);
+  const shapes = everyShape(Object.values(marks));
   const lines = [];
   for (const method of ['log', 'info', 'warn', 'error', 'debug']) mock.method(console, method, (...args) => { lines.push(args.map(String).join(' ')); });
   const saved = [config.nodeEnv, process.env.NODE_ENV];
@@ -219,23 +200,6 @@ test('photos and answers leave no trace: not in the database, not in a file, not
     if (file.isFile()) for (const shape of shapes) assert.equal(fs.readFileSync(path.join(file.parentPath, file.name)).includes(shape), false, file.name);
   }
 });
-
-/** Every table.column of the whole database that holds one of the texts, as text or as bytes. */
-async function findInDatabase(db, texts) {
-  const { rows: columns } = await db.query(
-    `SELECT format('%I.%I', c.table_schema, c.table_name) AS name, c.column_name, c.udt_name
-       FROM information_schema.columns c JOIN information_schema.tables USING (table_schema, table_name)
-      WHERE table_type = 'BASE TABLE' AND c.table_schema NOT IN ('pg_catalog', 'information_schema')
-        AND c.udt_name ~ '(text|char|json|bytea)'`);
-  assert.ok(columns.some((c) => c.udt_name === 'bytea') && columns.length > 40);
-  const found = [];
-  for (const { name, column_name, udt_name } of columns) {
-    const has = udt_name === 'bytea' ? `position(convert_to(m, 'UTF8') IN "${column_name}") > 0` : `position(m IN "${column_name}"::text) > 0`;
-    const { rows } = await db.query(`SELECT DISTINCT m FROM ${name}, unnest($1::text[]) m WHERE ${has}`, [texts]);
-    found.push(...rows.map((r) => `${name}.${column_name}: ${r.m}`));
-  }
-  return found;
-}
 
 test('the search used above finds what is there', async () => {
   await t.db.query(`INSERT INTO invex.product_photos (product_id, side, image, thumb) VALUES ($1, 'front', 'xx-FINDME-xx', 'y')`, [t.ids.widget]);

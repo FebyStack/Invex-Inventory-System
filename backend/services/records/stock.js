@@ -1,6 +1,7 @@
 // What stock in and stock out share: reading the items, the stock of one site by lot, and saving the order.
 const { HttpError } = require('../../src/utils/transaction');
 const { toId } = require('../../src/utils/ids');
+const { parseCode } = require('../../src/utils/barcode');
 const stockModel = require('../../src/models/stockModel');
 
 const MAX_ITEMS = 100;
@@ -27,7 +28,13 @@ function readItems(data, more) {
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) {
       throw invalid('Quantity must be a whole number from 1 to 100,000.', item);
     }
-    const line = { product_id, lot: readText(raw.lot, 50, 'The lot', item), ...more(raw, item) };
+    const pack_size = raw.pack_size ?? null;
+    if (pack_size !== null && !(raw.code && Number.isInteger(pack_size) && pack_size > 0 && pack_size <= MAX_QUANTITY)) {
+      throw invalid('How many are in the pack must be a whole number from 1 to 100,000, with the code of the pack.', item);
+    }
+    const line = {
+      product_id, lot: readText(raw.lot, 50, 'The lot', item), code: readText(raw.code, 500, 'The code', item), pack_size, ...more(raw, item),
+    };
     const key = JSON.stringify({ ...line, lot: line.lot?.toLowerCase() });
     if (items.has(key)) items.get(key).quantity += quantity;
     else items.set(key, { ...line, item, quantity });
@@ -36,7 +43,7 @@ function readItems(data, more) {
 }
 
 /**
- * Locks the stock of these items at one site and reads it: a Map of product id → { id, name, sku, track_expiry, on_hand,
+ * Locks the stock of these items at one site and reads it: a Map of product id → { id, name, sku, track_expiry, is_controlled, on_hand,
  * taken: 0, reported: 0, lots }. `lots` is first-expiring first and ends with the pieces that are in no lot (id null).
  * In a `held` record that an admin applies, a product may be deleted: what was moved then still counts.
  */
@@ -44,7 +51,7 @@ async function openStock(client, locationId, items, mode) {
   const ids = [...new Set(items.map((line) => line.product_id))];
   const read = async () => {
     const { rows: products } = await client.query(
-      `SELECT id, invex.fn_product_label(name, strength) AS name, sku, track_expiry, is_deleted FROM invex.products
+      `SELECT id, invex.fn_product_label(name, strength) AS name, sku, track_expiry, is_controlled, is_deleted FROM invex.products
         WHERE id = ANY($1::int[]) AND (NOT is_deleted OR $2)`, [ids, mode === 'held']);
     const gone = items.find((line) => !products.some((p) => p.id === line.product_id));
     if (gone) {
@@ -68,6 +75,28 @@ async function openStock(client, locationId, items, mode) {
   return stock;
 }
 
+/**
+ * What the scanned codes say about these items. A controlled product needs one of its own: `live` it is refused without,
+ * later it is asked about (the reviews returned). And how many are in a pack is saved, if nobody had said so yet.
+ */
+async function readCodes(client, items, stock, live) {
+  const codes = new Map(items.filter((line) => line.code).map((line) => [line, parseCode(line.code).code]));
+  const { rows } = codes.size ? await client.query(
+    'SELECT id, code, product_id, pack_size FROM invex.product_barcodes WHERE code = ANY($1::text[]) ORDER BY id', [[...codes.values()]]) : { rows: [] };
+  const own = (line) => rows.find((b) => b.code === codes.get(line) && b.product_id === line.product_id);
+
+  const missing = items.filter((line) => stock.get(line.product_id).is_controlled && !own(line));
+  if (live && missing.length) {
+    const [{ item, product_id }] = missing;
+    throw new HttpError(409, `Scan the barcode of ${stock.get(product_id).name}.`, { code: 'BARCODE_REQUIRED', item, product_id });
+  }
+  for (const barcode of rows) {
+    const size = barcode.pack_size === null && items.find((line) => line.pack_size && own(line) === barcode)?.pack_size;
+    if (size) await client.query('UPDATE invex.product_barcodes SET pack_size = $2 WHERE id = $1 AND pack_size IS NULL', [barcode.id, size]);
+  }
+  return missing.map(({ product_id, quantity }) => ({ kind: 'no_barcode', product_id, quantity }));
+}
+
 const pieces = (lots) => lots.reduce((sum, lot) => sum + lot.quantity, 0);
 
 /** The lots of that name, whatever the capitals; the exact spelling first. */
@@ -86,10 +115,10 @@ async function saveOrder(client, type, { user, record, mode, stock, lines }) {
   const code = stock.get(lines[0].product_id).sku.replace(/[^A-Z0-9-]/gi, '').toUpperCase();
   const reference_no = `${type}-${code}${products.size > 1 ? `+${products.size - 1}` : ''}-${String(id).padStart(5, '0')}`.slice(0, 50);
   await client.query(
-    `INSERT INTO invex.orders (id, order_type, source_location_id, destination_location_id, user_id, reference_no, reason, notes,
+    `INSERT INTO invex.orders (id, order_type, source_location_id, destination_location_id, user_id, device_id, reference_no, reason, notes,
                                order_date, made_at, saved_offline)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz::timestamp, $9::timestamptz, $10)`,
-    [id, type, ...sites, user.id, reference_no, record.data.reason, record.data.note, record.made_at, mode !== 'live']);
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz::timestamp, $10::timestamptz, $11)`,
+    [id, type, ...sites, user.id, user.device?.id, reference_no, record.data.reason, record.data.note, record.made_at, mode !== 'live']);
 
   const json = JSON.stringify(lines);
   await client.query(
@@ -118,4 +147,4 @@ const showDate = (ymd) => new Date(`${ymd}T00:00:00Z`)
 
 const shown = ({ lot, expiry, quantity }) => ({ lot, expiry, quantity });
 
-module.exports = { invalid, readText, readItems, openStock, pieces, lotsNamed, saveOrder, showDate, shown };
+module.exports = { invalid, readText, readItems, openStock, readCodes, pieces, lotsNamed, saveOrder, showDate, shown };

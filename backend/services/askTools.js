@@ -15,7 +15,7 @@ const PAGES = [
   ['dashboard', 'Dashboard', '/dashboard'], ['products', 'Products', '/products'],
   ['categories', 'Categories', '/categories'], ['suppliers', 'Suppliers', '/suppliers'],
   ['locations', 'Sites', '/locations', 'sites.all'], ['batches', 'Batches', '/batches'],
-  ['orders', 'Orders', '/orders'], ['adjustments', 'Adjustments', '/adjustments'],
+  ['orders', 'Records', '/records'], ['adjustments', 'Adjustments', '/adjustments'],
   ['reports', 'Reports', '/reports', 'analytics.view'], ['import-export', 'Import / Export', '/import-export'],
   ['stock-history', 'Stock History', '/stock-history'], ['profile', 'Profile', '/profile'],
   ['forecast', 'Forecast', '/forecast', 'analytics.view'], ['users', 'Staff', '/users', 'users.staff'],
@@ -77,7 +77,7 @@ const TOOLS = [
     description: 'Recent orders, optionally of one type: IN for stock that came in (nisulod, gidawat), OUT for stock that went out (nigawas, gipagawas), TRANSFER for stock moved between sites (gibalhin). Bisaya: unsa nga mga order, pila ka order, mga gi-transfer.',
     parameters: { type: { type: 'string', enum: ['IN', 'OUT', 'TRANSFER'] }, days: int('Look-back in days.', 1, 365, 30), location },
     columns: [col('order_date', 'Date'), col('order_type', 'Type'), col('reference_no', 'Reference'), col('source_location_name', 'From'), col('destination_location_name', 'To'), col('item_count', 'Items'), col('total_quantity', 'Total quantity')],
-    link: () => '/orders',
+    link: () => '/records',
     run: ({ args, locationId }) => askModel.orders({ type: args.type, days: args.days, from: args.from, to: args.to, locationId }),
   }),
   tool({

@@ -1,7 +1,7 @@
 const { WebSocketServer } = require('ws');
 const url = require('url');
 const { resolveToken } = require('../middleware/authMiddleware');
-const { can } = require('../src/utils/capabilities');
+const { everySite } = require('../src/utils/capabilities');
 
 // Heartbeat keeps idle proxies from killing the socket and lets the server
 // notice half-open connections (no PONG within the interval => terminate).
@@ -48,7 +48,7 @@ function init(httpServer) {
     resolveToken(query.token).then(({ user, sessionId }) => {
       if (socket.destroyed) return;
       // Same rule as the HTTP API: no site, no inventory notifications.
-      if (!can(user.role, 'sites.all') && user.location_id == null) return refuse('403 Forbidden');
+      if (!everySite(user) && user.location_id == null) return refuse('403 Forbidden');
 
       socket.removeListener('error', onSocketError); // ws attaches its own handlers from here on
       wss.handleUpgrade(req, socket, head, (ws) => {
@@ -102,7 +102,7 @@ function broadcast(message, locationId = null) {
   const payload = JSON.stringify(message);
   wss.clients.forEach((ws) => {
     if (ws.readyState !== ws.OPEN) return;
-    if (locationId !== null && ws.user.location_id !== locationId && !can(ws.user.role, 'sites.all')) return;
+    if (locationId !== null && ws.user.location_id !== locationId && !everySite(ws.user)) return;
     try { ws.send(payload); } catch { /* ignore */ }
   });
 }

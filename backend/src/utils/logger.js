@@ -1,8 +1,9 @@
-const { pool } = require('../config/db');
+const { pool, actor } = require('../config/db');
 
 /**
- * Asynchronously logs an activity to the database without blocking the main request.
- * @param {number} userId - The ID of the user performing the action.
+ * Asynchronously logs an activity to the database without blocking the main request. The shared device it came from, if any,
+ * is noted with it.
+ * @param {number|null} userId - The ID of the user performing the action; null when a shared device does not know who.
  * @param {string} action - The action performed (e.g., 'LOGIN', 'LOGOUT', 'CREATE_PRODUCT').
  * @param {string} [entityType] - The type of entity affected (e.g., 'products', 'users').
  * @param {number} [entityId] - The ID of the affected entity.
@@ -15,9 +16,9 @@ const logActivity = async (userId, action, entityType = null, entityId = null, d
 
   return pool
     .query(
-      `INSERT INTO invex.activity_logs (user_id, action, entity_type, entity_id, details, location_id)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [userId, action, entityType, entityId, serializedDetails, locationId]
+      `INSERT INTO invex.activity_logs (user_id, action, entity_type, entity_id, details, location_id, device_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [userId, action, entityType, entityId, serializedDetails, locationId, actor.getStore()?.device_id ?? null]
     )
     .catch((err) => {
       console.error('❌ Failed to log activity:', err.message);

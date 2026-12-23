@@ -5,8 +5,9 @@ const barcodeModel = require('./productBarcodeModel');
 /**
  * What a device keeps to work without a connection: { site, products, sites }, or null when the site is gone. One
  * statement, so stock and lots belong together. Never prices, suppliers, people, or how much another site has.
+ * With `productId` only that product.
  */
-const read = async (locationId) => {
+const read = async (locationId, productId = null) => {
   const { rows: [{ site, products, sites }] } = await query(
     `SELECT (SELECT json_build_object('id', id, 'name', name) FROM invex.active_locations WHERE id = $1) AS site,
             (SELECT COALESCE(json_agg(json_build_object('id', id, 'name', name) ORDER BY name, id), '[]') FROM invex.active_locations) AS sites,
@@ -21,7 +22,8 @@ const read = async (locationId) => {
                LEFT JOIN (SELECT product_id, json_agg(json_build_object('id', id, 'lot', batch_no, 'expiry', expiry_date, 'quantity', quantity)
                                                       ORDER BY expiry_date, id) AS lots
                             FROM invex.product_batches WHERE location_id = $1 AND NOT is_deleted AND quantity > 0
-                           GROUP BY product_id) b ON b.product_id = p.id) AS products`, [locationId]);
+                           GROUP BY product_id) b ON b.product_id = p.id
+              WHERE $2::int IS NULL OR p.id = $2) AS products`, [locationId, productId]);
   return site && { site, products, sites };
 };
 

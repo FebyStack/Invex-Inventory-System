@@ -69,7 +69,7 @@ export default function StockHistoryPage() {
             onChange={setType}
             options={[
               { value: '', label: 'All types' },
-              { value: 'ORDER', label: 'Orders' },
+              { value: 'ORDER', label: 'Stock in and out' },
               { value: 'ADJUSTMENT', label: 'Adjustments' },
               { value: 'TRANSFER', label: 'Transfers' },
             ]}

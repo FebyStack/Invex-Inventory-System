@@ -38,8 +38,8 @@ did what.
    `LOCATION_FORBIDDEN`. A single record of another site is 404 (`seesSite`).
 5. The model runs the SQL. A write that touches several tables runs inside `withTransaction`, the only place that
    says BEGIN and COMMIT.
-6. Bodies are at most 100 KB. `/api/sync` and `/api/products` are mounted before the shared parser and sign the person in
-   first: 500 KB for records, 6 MB for the three routes that take photos.
+6. Bodies are at most 100 KB. `/api/sync`, `/api/products` and `/api/scan` are mounted before the shared parser and sign the
+   person in first: 500 KB for records, 6 MB for the three product routes that take photos, 3 MB for the photo of a scan.
 7. The answer is `{ success, data }` or `{ success: false, message, code? }`. Throw `HttpError(status, message)` for an
    expected failure.
 
@@ -49,14 +49,17 @@ did what.
 
 | Capability | staff | admin | super_admin |
 | --- | --- | --- | --- |
-| `stock.move`: stock in, stock out, adjustments, transfers, stock edits, saying how many are in a pack | own site | yes | no |
+| `stock.move`: stock in, stock out, transfers, scanning, their own PIN, saying how many are in a pack | own site | yes | no |
+| `stock.correct`: adjustments | no | yes | no |
 | `records.view` | own site | yes | yes |
-| `records.undo`: edit or delete an order, delete an adjustment or a transfer | no | yes | yes |
+| `records.undo.own`: undo what they made themselves, for 5 minutes | yes | no | no |
+| `records.undo`: undo any record, at any time; delete a transfer log entry | no | yes | yes, with a reason |
 | `reviews.decide`: write-offs, held records and the rest of the review list | no | yes | no |
 | `products.edit`: products with their photos and barcodes, reading photos, categories, suppliers, batches, product import | no | yes | no |
 | `users.staff`: staff accounts | no | yes | yes |
 | `users.admins`: admin accounts, changing a role | no | no | yes |
 | `settings.manage`: sites, reason codes, the alert scan | no | no | yes |
+| `devices.manage`: shared iPads | no | yes | yes |
 | `sites.all` | no | yes | yes |
 | `analytics.view`: reports, forecast, money in Ask Invex | no | yes | yes |
 | `logs.view`: activity log and audit trail | no | yes | yes |
@@ -76,6 +79,12 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
   accounts from one address. Then 429 `TOO_MANY_TRIES` for 15 minutes. The address is right only when `TRUST_PROXY`
   matches the number of proxies in front of the server.
 - There is no sign-up. Accounts are disabled (`users.disabled_at`), never deleted.
+- **Shared devices.** `POST /api/devices` ends the admin's session in that browser and starts one of the device (`sessions.device_id`,
+  no person). `req.user` then has `id: null`, `device`, one site and what staff may do, and only the routes listed in
+  `authMiddleware.js` answer. Ask `everySite(user)`, never `can(role, 'sites.all')`: a device never sees another site.
+- **Who did it** comes as `who`: a person and their PIN in an envelope that fits one request (`pinBox.js`). `pinService.check`
+  opens it, counts wrong tries on `users` outside the transaction of the save (a refused save keeps the count) and gives back the
+  person; `asPerson` does this for the routes, `syncService` for records. A PIN is never returned, logged or saved in clear.
 - Passwords need 12 characters or more, with upper case, lower case and a number.
 
 ## 6. Database
@@ -83,6 +92,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one.
 | Table | Holds |
 | --- | --- |
 | `users`, `sessions`, `sign_in_tries` | accounts, signed-in devices, wrong passwords |
+| `devices` | shared devices, each of one site. A person's PIN is on `users`: `pin_hash` (bcrypt), `pin_failed`, `pin_locked_until` |
 | `locations` | the sites: `name`, `code` (unique) |
 | `categories`, `suppliers`, `reason_codes` | lists that products, orders and adjustments point at |
 | `products` | `name`, `strength`, `form`, `maker` (together unique), `sku` (unique; the app calls it Code), `unit_price`, `reorder_level`, `track_expiry`, `is_controlled` (scan the barcode to take it out), `front_text` and `back_text` (what was read from the photos) |
@@ -113,6 +123,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Barcodes** go through `parseCode` (`backend/src/utils/barcode.js`), when saved and when looked up. Deleting a product frees its codes.
 - **What the AI reads is a suggestion.** `readBox` (`backend/services/photoReadService.js`) checks every field, saves nothing
   but the count, and answers within 8 seconds or says why not. It never stops anyone.
+- **What a photo matches** is decided by `matchService`: one product only when name and strength are certainly the same and no
+  other fits. When unsure it lets the person choose, or says it does not know. Controlled products need their barcode.
 - **Batches follow the stock.** Stock out takes the lot that expires first and never an expired one, unless the record was
   made offline: then it is saved and an admin looks at it. A product that does not track expiry is never blocked by a date.
 - **Stock in and stock out** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,
@@ -125,8 +137,10 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   Every page that saves a list does it through `useSaveList.ts`.
 - **Transfers** happen two ways: `POST /api/transfers` and an adjustment of type TRANSFER.
   Staff can send only from their own site.
-- **Adjustments** need a reason code whose type is `BOTH` or equals the adjustment type.
-- **Soft delete.** `DELETE` sets `is_deleted`; undoing an order, a transfer or an adjustment puts the stock back.
+- **Adjustments** are for admins, and need a reason code whose type is `BOTH` or equals the adjustment type.
+- **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
+  record, stock, lots. Refused when the pieces were used since, and for transfers. The record stays in the list as undone.
+- **Soft delete.** `DELETE` sets `is_deleted`. Deleting a transfer log entry does not move stock.
 - **Alerts.** A scan runs every 15 minutes and after each stock write. It compares each product at each site with its
   `reorder_level`, and finds batches that expire within 7 days. Staff get the alerts of their own site.
 

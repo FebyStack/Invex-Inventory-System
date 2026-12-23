@@ -1,5 +1,5 @@
 import { apiJson, ApiError } from './api';
-import { getUser } from './session';
+import { ownerId } from './session';
 
 export type AskSource = { tool: string; label: string; private: boolean; params: Record<string, unknown>; link: string | null };
 export type AskChoice = { label: string; tool: string; params: Record<string, unknown> };
@@ -50,7 +50,7 @@ export const askQuestion = (question: string, history: Exchange[], extra: AskExt
 type AskState = { exchanges: Exchange[]; asking: boolean; threadStart: number };
 
 function clearAskSession() {
-  owner = undefined;
+  owner = 0;
   state = { exchanges: [], asking: false, threadStart: 0 };
   listeners.forEach((l) => l());
 }
@@ -58,7 +58,7 @@ function clearAskSession() {
 // Conversations kept by earlier versions.
 try { Object.keys(localStorage).filter((k) => k.startsWith('invex_ask_thread_') || k === 'invex.adjustments.lastLocation').forEach((k) => localStorage.removeItem(k)); } catch { /* storage blocked */ }
 
-let owner: number | undefined; // set by startThread: nobody is signed in yet when this file loads
+let owner = 0; // set by startThread: nobody is signed in yet when this file loads
 let state: AskState = { exchanges: [], asking: false, threadStart: 0 };
 const listeners = new Set<() => void>();
 const set = (next: Partial<AskState>) => {
@@ -76,7 +76,7 @@ export const askStore = {
 
 /** Called on each opening of the overlay: a new thread starts after the exchanges so far. */
 export function startThread() {
-  const id = getUser()?.id;
+  const id = ownerId();
   if (id !== owner) {
     owner = id;
     set({ exchanges: [], asking: false, threadStart: 0 });

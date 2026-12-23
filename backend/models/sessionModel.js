@@ -3,59 +3,81 @@ const { pool } = require('../src/config/db');
 const { capabilitiesOf } = require('../src/utils/capabilities');
 const { deviceLabel } = require('../src/utils/deviceLabel');
 
-// One row per signed-in device (migration 019). The browser's cookie holds a random token; only its sha256 is stored.
+// One row per browser that is signed in (migration 019), as a person or as a shared device (022). The browser's cookie
+// holds a random token; only its sha256 is stored.
 const hash = (token) => createHash('sha256').update(token).digest('hex');
 
-// An open session of someone who may still sign in, with the person as they are in the database right now.
+// An open session of someone who may still sign in, or of a shared device nobody removed, as the database has it now.
 const OPEN = 's.ended_at IS NULL AND s.expires_at > now()';
-const PERSON = `invex.users u LEFT JOIN invex.locations l ON l.id = u.location_id`;
-const ACTIVE = 'u.id = s.user_id AND u.is_deleted = FALSE AND u.disabled_at IS NULL';
-const COLUMNS = 'u.id, u.username, u.full_name, u.email, u.role, u.location_id, l.name AS location_name';
+const FROM = `FROM invex.sessions s
+   LEFT JOIN invex.users u ON u.id = s.user_id AND u.is_deleted = FALSE AND u.disabled_at IS NULL
+   LEFT JOIN invex.devices d ON d.id = s.device_id AND d.revoked_at IS NULL
+   LEFT JOIN invex.locations l ON l.id = COALESCE(d.location_id, u.location_id)
+  WHERE num_nonnulls(u.id, d.id) = 1 AND ${OPEN}`;
 
 /** The signed-in person as the API and the app know them. */
-const toUser = ({ id, username, full_name, email, role, location_id, location_name }) => ({
-  id, username, full_name, email, role, location_id, location_name, capabilities: capabilitiesOf(role),
+const toUser = ({ id, username, full_name, email, role, location_id, location_name, has_pin }) => ({
+  id, username, full_name, email, role, location_id, location_name, has_pin, capabilities: capabilitiesOf(role),
+});
+/** The same for a shared device: what staff of its site may do, and nobody yet. */
+const toDevice = ({ device_id, device_name, location_id, location_name }) => ({
+  id: null, username: null, full_name: null, email: null, role: 'staff', location_id, location_name,
+  device: { id: device_id, name: device_name }, capabilities: capabilitiesOf('staff'),
 });
 
-/** Opens a session. Returns { id, token }; the token is given out this once. */
-async function create(userId, userAgent) {
+/** The open session where `condition` holds for $1: { id, user }, or null. */
+async function find(condition, value) {
+  const { rows: [row] } = await pool.query(
+    `SELECT s.id AS session_id, u.id, u.username, u.full_name, u.email, u.role, u.pin_hash IS NOT NULL AS has_pin,
+            d.id AS device_id, d.name AS device_name, l.id AS location_id, l.name AS location_name ${FROM} AND ${condition}`, [value]);
+  return row ? { id: row.session_id, user: row.device_id ? toDevice(row) : toUser(row) } : null;
+}
+
+/** Opens a session of a person, or of a shared device: that one lasts until it is removed. Returns { id, token }; the token is given out this once. */
+async function create({ userId = null, deviceId = null }, userAgent, db = pool) {
   const token = randomBytes(32).toString('hex');
-  const { rows: [{ id }] } = await pool.query(
-    'INSERT INTO invex.sessions (user_id, token_hash, user_agent) VALUES ($1, $2, $3) RETURNING id',
-    [userId, hash(token), userAgent?.slice(0, 200) ?? null]);
+  const { rows: [{ id }] } = await db.query(
+    `INSERT INTO invex.sessions (user_id, device_id, token_hash, user_agent, expires_at)
+     VALUES ($1, $2, $3, $4, CASE WHEN $2::int IS NULL THEN now() + INTERVAL '30 days' ELSE 'infinity' END) RETURNING id`,
+    [userId, deviceId, hash(token), userAgent?.slice(0, 200) ?? null]);
   return { id, token };
 }
 
-/** The person behind session `id`, or null when it ended, expired or the account was disabled. */
-async function findUser(id) {
-  const { rows } = await pool.query(
-    `SELECT ${COLUMNS} FROM invex.sessions s JOIN (${PERSON}) ON ${ACTIVE} WHERE s.id = $1 AND ${OPEN}`, [id]);
-  return rows[0] ? toUser(rows[0]) : null;
-}
+/** The person or shared device behind session `id`, or null when it ended, expired, or they may not use it any more. */
+const findUser = async (id) => (await find('s.id = $1', id))?.user ?? null;
 
-/** The session behind a cookie token, marked as used now: { id, user }, or null as above. */
+/** The session behind a cookie token: { id, user }, or null as above. */
+const findByToken = (token) => find('s.token_hash = $1', hash(token));
+
+/** The same, marked as used now. */
 async function use(token) {
-  const { rows: [row] } = await pool.query(
-    `UPDATE invex.sessions s SET last_used_at = now() FROM ${PERSON}
-      WHERE s.token_hash = $1 AND ${OPEN} AND ${ACTIVE} RETURNING s.id AS session_id, ${COLUMNS}`, [hash(token)]);
-  return row ? { id: row.session_id, user: toUser(row) } : null;
+  const session = await findByToken(token);
+  if (session) {
+    await pool.query('UPDATE invex.sessions SET last_used_at = now() WHERE id = $1', [session.id]);
+    await seen(session.user.device?.id);
+  }
+  return session;
 }
+const seen = async (deviceId) => deviceId && pool.query('UPDATE invex.devices SET last_seen_at = now() WHERE id = $1', [deviceId]);
 
-/** Why the session behind a cookie token is not open: { code, userId? }. `code` is null when it is open after all. */
+/** Why the session behind a cookie token is not open: { code, userId?, deviceId? }. `code` is null when it is open after all. */
 async function whyClosed(token) {
   const { rows: [row] } = token ? await pool.query(
-    `SELECT s.user_id, s.ended_at IS NOT NULL OR u.is_deleted OR u.disabled_at IS NOT NULL AS ended, s.expires_at <= now() AS expired
-       FROM invex.sessions s JOIN invex.users u ON u.id = s.user_id WHERE s.token_hash = $1`, [hash(token)]) : { rows: [] };
+    `SELECT s.user_id, s.device_id, s.expires_at <= now() AS expired,
+            s.ended_at IS NOT NULL OR COALESCE(u.is_deleted OR u.disabled_at IS NOT NULL, d.revoked_at IS NOT NULL) AS ended
+       FROM invex.sessions s LEFT JOIN invex.users u ON u.id = s.user_id LEFT JOIN invex.devices d ON d.id = s.device_id
+      WHERE s.token_hash = $1`, [hash(token)]) : { rows: [] };
   if (!row) return { code: 'NO_SESSION' };
   if (row.expired) return { code: 'SESSION_EXPIRED' };
-  return row.ended ? { code: 'SESSION_ENDED', userId: row.user_id } : { code: null };
+  return row.ended ? { code: 'SESSION_ENDED', userId: row.user_id, deviceId: row.device_id } : { code: null };
 }
 
-/** Notes that a device synced now and how many records it still holds, when it says so. */
-async function synced(id, waiting) {
+/** Notes that a browser synced now and how many records it still holds, when it says so. */
+async function synced(id, waiting, deviceId) {
   const count = typeof waiting === 'string' && /^\d+$/.test(waiting) ? Number(waiting) : waiting;
   await pool.query('UPDATE invex.sessions SET last_sync_at = now(), waiting = COALESCE($2, waiting) WHERE id = $1',
     [id, Number.isInteger(count) && count >= 0 && count <= 1_000_000 ? count : null]);
+  await seen(deviceId);
 }
 
 /** The devices someone is signed in on, last used first. `currentId` is the session that is asking. */
@@ -78,6 +100,12 @@ async function end(userId, { id = null, exceptId = null } = {}, db = pool) {
   return rows.map((row) => row.id);
 }
 
+/** Ends the session of a shared device. Returns the ids, as above. */
+async function endDevice(deviceId, db = pool) {
+  const { rows } = await db.query(`UPDATE invex.sessions s SET ended_at = now() WHERE s.device_id = $1 AND ${OPEN} RETURNING s.id`, [deviceId]);
+  return rows.map((row) => row.id);
+}
+
 /** Someone signs out: ends and expires the session behind a cookie token, so a copy of the cookie is worth nothing. Returns { id, user_id }, or undefined when it was not open. */
 async function endByToken(token) {
   const { rows } = await pool.query(
@@ -85,4 +113,4 @@ async function endByToken(token) {
   return rows[0];
 }
 
-module.exports = { toUser, create, findUser, use, whyClosed, synced, list, end, endByToken };
+module.exports = { toUser, create, findUser, findByToken, use, whyClosed, synced, list, end, endDevice, endByToken };

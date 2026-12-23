@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { count, getSync, signOut, syncNow, useSync } from '@/lib/offline/sync';
 import { useOnline } from '@/lib/online';
-import { getUser } from '@/lib/session';
+import { ownerId } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 
-const mine = () => getSync().waiting.filter((e) => e.user_id === getUser()?.id);
+const mine = () => getSync().waiting.filter((e) => e.user_id === ownerId());
 
 /** Signing out clears this device, so records that were not sent yet come first. */
 export default function SignOutDialog({ onClose }: { onClose: () => void }) {

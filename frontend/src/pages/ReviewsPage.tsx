@@ -12,7 +12,7 @@ import { toast } from '@/components/Toast';
 // Field names follow GET /api/reviews.
 type LotPart = { lot: string | null; expiry: string | null; quantity: number };
 type Review = {
-  id: number; kind: string; status: 'waiting' | 'approved' | 'refused' | 'checked'; location_name: string | null;
+  id: number; kind: string; status: 'waiting' | 'approved' | 'refused' | 'checked' | 'undone'; location_name: string | null; device: string | null;
   product_name: string | null; sku: string | null; lot: string | null; expiry: string | null; quantity: number | null;
   reason: string | null; note: string | null; made_by: string | null; made_at: string | null; created_at: string;
   decided_by_name: string | null; decided_at: string | null; decision_note: string | null; details: any;
@@ -22,16 +22,21 @@ type Action = 'approve' | 'apply' | 'checked' | 'refuse';
 
 const PAGE = 50;
 const TABS = [['waiting', 'Waiting'], ['', 'All']] as const;
-const KIND: Record<string, string> = { short: 'Not enough', expired_lot: 'Expired lot', lot_changed: 'Lot changed', clock: 'Date to check', write_off: 'Write-off', held: 'Not applied' };
-const TONE: Record<Review['status'], Tone> = { waiting: 'warn', approved: 'ok', checked: 'ok', refused: 'neutral' };
+const KIND: Record<string, string> = { short: 'Not enough', expired_lot: 'Expired lot', lot_changed: 'Lot changed', clock: 'Date to check', write_off: 'Write-off', held: 'Not applied', person: 'Person not confirmed', no_barcode: 'No barcode' };
+const TONE: Record<Review['status'], Tone> = { waiting: 'warn', approved: 'ok', checked: 'ok', refused: 'neutral', undone: 'neutral' };
 const DONE: Record<Action, string> = { approve: 'Written off', apply: 'Applied', checked: 'Marked as checked', refuse: 'Refused' };
 
 const pieces = (n: number | null) => `${n} piece${n === 1 ? '' : 's'}`;
 const lotParts = (lots?: LotPart[]) => (lots ?? []).map((l) => `${l.quantity} from ${l.lot ? `lot ${l.lot}` : 'stock without a lot'}${l.expiry ? ` (expires ${fmtDay(l.expiry)})` : ''}`).join(', ');
 
+/** Why Invex does not know who made a record on a shared device. */
+const UNSURE: Record<string, string> = {
+  wrong: 'but the PIN was wrong', locked: 'but the PIN was locked after too many wrong tries', unreadable: 'but the PIN could not be read', unknown: 'but cannot use this device',
+};
+
 /** What happened and what to do about it, in one or two plain sentences. */
 function sentence(r: Review) {
-  const who = r.made_by ?? 'Someone';
+  const who = r.made_by ?? (r.device ? `Someone on ${r.device}` : 'Someone');
   const d = r.details ?? {};
   switch (r.kind) {
     case 'short': return `${who} took ${d.asked}, Invex had ${d.had}. Count this item.`;
@@ -43,6 +48,8 @@ function sentence(r: Review) {
       : r.reason === 'clock_off' ? `The clock on the device of ${who} was wrong: it said ${fmtDateTime(d.device_time)} at ${fmtDateTime(d.arrived_at)}. Set the clock of that device.`
       : `The date on this record of ${who} cannot be right: ${fmtDateTime(d.made_at)}. It arrived on ${fmtDateTime(d.arrived_at)}.`;
     case 'write_off': return `${who} wants to write off ${pieces(r.quantity)} as ${r.reason}${r.lot ? `, from lot ${r.lot}${r.expiry ? ` (expires ${fmtDay(r.expiry)})` : ''}` : ''}.`;
+    case 'person': return `${d.picked_name ? `${d.picked_name} was chosen on ${r.device}, ${UNSURE[d.why] ?? 'without a PIN'}` : `A record came from ${r.device} without a name`}. The stock has changed. Ask who made this record.`;
+    case 'no_barcode': return `${who} recorded ${pieces(r.quantity)} of this controlled product without scanning its barcode. Check the shelf.`;
     case 'held': return `${d.partly ? `These items of a record of ${who} are not saved yet` : `A record of ${who} was not applied`}${d.sent_by_name ? `, sent by ${d.sent_by_name}` : ''}. ${d.partly ? 'The rest is saved.' : d.items?.some((i: any) => i.code) ? '' : d.message ?? ''}`;
     default: return `${who} made a record that needs a look.`;
   }
@@ -122,7 +129,7 @@ export default function ReviewsPage() {
                   })}
                 </ul>
               )}
-              <p className="sub">{[r.location_name, r.sku, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>
+              <p className="sub">{[r.location_name, r.device, r.sku, `Made ${fmtDateTime(r.made_at ?? r.created_at)}`].filter(Boolean).join(' · ')}</p>
               {r.status !== 'waiting' && <p className="sub">{humanize(r.status)} by {r.decided_by_name ?? 'someone'} on {fmtDateTime(r.decided_at)}{r.decision_note && `: ${r.decision_note}`}</p>}
               {failed?.id === r.id && <ErrorText message={failed.text} />}
               {r.status === 'waiting' && can('reviews.decide') && (

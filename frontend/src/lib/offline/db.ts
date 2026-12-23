@@ -1,4 +1,5 @@
-import type { InvexUser } from '@/lib/session';
+import type { Who } from '@/lib/pin';
+import { ownerId, type InvexUser } from '@/lib/session';
 
 // Everything Invex keeps on the device (IndexedDB `invex`), and nothing else: the signed-in person, the last contact
 // with the server, the chosen site with that one site's stock and small photos of its products, and the records still
@@ -13,11 +14,14 @@ export type StockProduct = {
   unit_of_measure: string | null; track_expiry: boolean; is_controlled: boolean; photo_version: string | null;
   barcodes: Barcode[]; low: number | null; on_hand: number; lots: Lot[];
 };
-export type Snapshot = { site: Site; products: StockProduct[]; sites: Site[]; etag: string | null };
+/** `people`: who can enter a PIN here, and `pin_key`: what it is encrypted with (lib/pin.ts). Both only on a shared device. */
+export type Snapshot = { site: Site; products: StockProduct[]; sites: Site[]; people?: Person[]; pin_key?: string; etag: string | null };
+export type Person = { id: number; full_name: string };
 
-export type OfflineRecord = { id: string; kind: string; location_id: number; made_at: string; v: number; data: any };
+export type OfflineRecord = { id: string; kind: string; location_id: number; made_at: string; v: number; data: any; who?: Who };
 export type Entry = {
   seq: number;
+  /** Whose it is: see ownerId in lib/session.ts. */
   user_id: number;
   /** Sent exactly as it was saved, whatever version of the app made it. */
   record: OfflineRecord;
@@ -110,7 +114,7 @@ export const readDevice = (): Promise<Kept> => tx('readonly', async (store) => {
 /** The server confirmed who is signed in here. Another person, role or site: the stock kept for the old one goes. */
 export const keepUser = (user: InvexUser) => tx('readwrite', async (store) => {
   const before: InvexUser | undefined = await ask(store('meta').get('user'));
-  if (before && (before.id !== user.id || before.role !== user.role || before.location_id !== user.location_id)) {
+  if (before && (ownerId(before) !== ownerId(user) || before.role !== user.role || before.location_id !== user.location_id)) {
     store('meta').clear();
     store('snapshot').clear();
     store('photos').clear();

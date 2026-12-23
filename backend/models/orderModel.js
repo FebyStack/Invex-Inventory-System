@@ -43,31 +43,4 @@ const getOrderById = async (id) => {
   return order ? withTotals(order) : null;
 };
 
-/**
- * Update order notes and reference_no.
- */
-const updateOrder = async (id, { reference_no, notes }) => {
-  const result = await query(
-    `UPDATE invex.orders
-     SET reference_no = COALESCE($1, reference_no),
-         notes = COALESCE($2, notes)
-     WHERE id = $3 AND is_deleted = FALSE
-     RETURNING id, reference_no, notes`,
-    [reference_no || null, notes || null, id]
-  );
-  return result.rows[0] || null;
-};
-
-/** Deletes an order that is not deleted yet and returns it with its lines, for undoing its stock; else null. */
-const softDeleteOrder = async (client, id) => {
-  const { rows: [order] } = await client.query(
-    `UPDATE invex.orders SET is_deleted = TRUE WHERE id = $1 AND is_deleted = FALSE
-     RETURNING id, order_type, source_location_id, destination_location_id`, [id]);
-  if (!order) return null;
-  const { rows: items } = await client.query(
-    `UPDATE invex.order_items SET is_deleted = TRUE WHERE order_id = $1 AND is_deleted = FALSE
-     RETURNING product_id, batch_id, quantity`, [id]);
-  return { ...order, items };
-};
-
-module.exports = { getAllOrders, getOrderById, updateOrder, softDeleteOrder };
+module.exports = { getAllOrders, getOrderById };

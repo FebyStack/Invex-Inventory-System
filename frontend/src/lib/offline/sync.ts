@@ -4,15 +4,16 @@ import { ApiError, apiFetch, apiJson, friendlyError, newSubmitKey, refreshSessio
 import { fmtDateTime } from '@/lib/format';
 import { needsHomeScreen } from '@/lib/homeScreen';
 import { isOnline } from '@/lib/online';
-import { can, canAtSite, getToken, getUser, needsLocation, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
+import { sealPin, type Pin } from '@/lib/pin';
+import { can, canAtSite, getToken, getUser, isShared, LEAVING_EVENT, needsLocation, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
 import {
-  addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, readDevice, settle, takeBatch,
+  addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, readDevice, removeUnsent, settle, takeBatch,
   type Entry, type Kept, type OfflineRecord, type Snapshot,
 } from './db';
 import { openDrafts } from './drafts';
 import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
-import { forget, isKept, keepList, maybeSame, outcomeNote, unansweredOf, type SentList } from './unanswered';
+import { forget, isKept, keepList, maybeSame, outcomeNote, unansweredOf, type Sent, type SentList } from './unanswered';
 import { addNote, notesOf, type Note } from './waiting';
 
 // Every daily action is a record: kept on the device first (db.ts), then sent from here, online or not. A record leaves
@@ -88,8 +89,10 @@ const inTurn = <T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> => 
 type Lots = { lot: string | null; expiry: string | null; quantity: number }[];
 /** What the server saved, in the order it was sent. `short` is the part Invex did not have. */
 export type SavedItem = { product_id: number; name: string; quantity: number; short: number; on_hand: number; lots: Lots };
+/** What POST /records/:kind/:id/undo needs. */
+export type Undo = { kind: string; id: string | number };
 type Result =
-  | { id: string; status: 'saved' | 'review'; record: { items: SavedItem[] }; reviews: string[] }
+  | { id: string; status: 'saved' | 'review'; record: { items: SavedItem[]; undo: Undo | null }; reviews: string[] }
   | { id: string; status: 'held'; message: string }
   | Refused;
 export type Refused = { id: string; status: 'refused'; code: string; message: string; item?: number };
@@ -105,7 +108,7 @@ async function post(path: string, body: object, signal = AbortSignal.timeout(SEN
 }
 
 /** Gives records to an admin to look at. They leave the device once the server has them. */
-async function handOver(entries: Entry[], whose: { from_user_id: number } | { more: boolean }) {
+async function handOver(entries: Entry[], whose: { from_user_id: number } | { from_device_id: number } | { more: boolean }) {
   const { results } = await post('/sync/handover', { ...whose, records: entries.map((e) => e.record) });
   const kept = entries.filter((e) => results.some((r: Result) => r.id === e.record.id && r.status !== 'refused'));
   await settle(kept.map((e) => e.seq));
@@ -114,13 +117,13 @@ async function handOver(entries: Entry[], whose: { from_user_id: number } | { mo
 }
 
 /** Records another person left on this device, never sent under the name of whoever is signed in now. */
-async function handOverOthers(userId: number) {
+async function handOverOthers() {
   for (;;) {
-    const others = (await readDevice()).entries.filter((e) => e.user_id !== userId);
+    const others = (await readDevice()).entries.filter((e) => e.user_id !== ownerId());
     if (!others.length) return;
-    const from_user_id = others[0].user_id;
-    const batch = others.filter((e) => e.user_id === from_user_id).slice(0, BATCH);
-    await handOver(batch, { from_user_id });
+    const from = others[0].user_id;
+    const batch = others.filter((e) => e.user_id === from).slice(0, BATCH);
+    await handOver(batch, from < 0 ? { from_device_id: -from } : { from_user_id: from });
     toast(`${count(batch.length)} left here by someone else ${batch.length === 1 ? 'was' : 'were'} sent to an admin`);
   }
 }
@@ -197,7 +200,7 @@ async function fetchStock(siteId: number, etag: string | null): Promise<Snapshot
   if (res.status === 304) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.site) throw new ApiError(data?.message || friendlyError(res.status), res.status, data?.code);
-  return { site: data.site, products: data.products, sites: data.sites, etag: res.headers.get('ETag') };
+  return { site: data.site, products: data.products, sites: data.sites, people: data.people, pin_key: data.pin_key, etag: res.headers.get('ETag') };
 }
 
 async function keepStock(snapshot: Snapshot) {
@@ -221,8 +224,8 @@ async function run(live?: Live) {
     if (!isOnline() || !getToken()) await apiFetch('/health', { signal: live?.signal ?? AbortSignal.timeout(SEND_MS) });
     let trouble: unknown;
     if (!sending) await settleLists().catch((e) => { trouble = e; });
-    if (!live) await handOverOthers(me.id).catch((e) => { trouble = e; });
-    await drain(me.id, live);
+    if (!live) await handOverOthers().catch((e) => { trouble = e; });
+    await drain(ownerId(me), live);
     const siteId = can('sites.all') ? state.siteId : me.location_id;
     if (siteId) {
       const fresh = await fetchStock(siteId, state.snapshot?.site.id === siteId ? state.snapshot.etag : null);
@@ -254,12 +257,13 @@ export function syncNow(): Promise<void> {
 
 /** The id of the list that is on its way to Invex. */
 let sending = '';
+const retry = () => (isShared() ? 'enter your PIN again' : 'press Done again');
 
 /** It was not saved under its first number. Another tab may have said so already, and somebody entered it there. */
-const UNLESS_AGAIN = 'If you did not enter it again since, press Done again.';
+const unlessAgain = () => `If you did not enter it again since, ${retry()}.`;
 /** Nobody knows whether Invex has `list`, the one on the screen. */
 const noAnswer = (list: SentList) => Object.assign(new Error(
-  'Invex did not answer, so this list may be saved already. Keep this page open and press Done again when there is a connection: it is never counted twice.'), { list });
+  `Invex did not answer, so this list may be saved already. Keep this page open and ${retry()} when there is a connection: it is never counted twice.`), { list });
 
 /** A message with what became of `list`, which is not on the screen any more as it was sent. */
 export function tell(list: SentList, result: Result) {
@@ -277,7 +281,7 @@ async function settleLists(onScreen?: SentList) {
   for (const list of lists.filter((l) => !state.sent[l.id])) { // else the page is about to say it
     const { record } = await apiJson<{ record: Result | null }>('/sync/settle', { method: 'POST', body: JSON.stringify({ id: list.id }), signal: AbortSignal.timeout(LIVE_MS) });
     const result: Result = record ?? { id: list.id, status: 'refused', code: 'NOT_SAVED', message: '' };
-    const shown = openDrafts().some((draft) => (draft as { sent?: SentList }).sent?.id === list.id);
+    const shown = openDrafts().some(([, draft]) => (draft as { sent?: SentList }).sent?.id === list.id);
     if (!shown && isKept(list.id)) tell(list, result); // else another tab did
     set({ sent: { ...state.sent, [list.id]: result } });
   }
@@ -288,22 +292,23 @@ async function settleLists(onScreen?: SentList) {
  * without an answer. 'known': then Invex has it. A message: a list of this person is saved, and may be the same one.
  * Throws when Invex cannot be asked: nothing may be saved then.
  */
-export async function beforeSaving(kind: string, site: number, sent?: SentList): Promise<'known' | Note | null> {
+export async function beforeSaving(kind: string, site: number, who?: number, sent?: SentList): Promise<'known' | Note | null> {
   const elsewhere = sent && !state.sent[sent.id] && !isKept(sent.id); // another tab asked, and said it there
   await settleLists(sent).catch(() => {
     if (sent) throw noAnswer(sent);
-    throw new Error('Not saved. Invex did not answer for the list before this one, and has to say first whether it is saved. Keep this page open and press Done again when there is a connection.');
+    throw new Error(`Not saved. Invex did not answer for the list before this one, and has to say first whether it is saved. Keep this page open and ${retry()} when there is a connection.`);
   });
   if (sent && state.sent[sent.id]?.status !== 'refused') return 'known';
-  if (elsewhere) throw new Error(`This list was not saved. ${UNLESS_AGAIN}`);
-  return maybeSame(notesOf(ownerId()), kind, site);
+  if (elsewhere) throw new Error(`This list was not saved. ${unlessAgain()}`);
+  return maybeSame(notesOf(ownerId()), kind, site, who);
 }
 
 /** In Invex now, or an error that says what to do. `beforeSaving` comes first. */
-async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | 'data'>, label: Entry['label'], left: AbortSignal): Promise<Saved> {
+async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | 'data'>, label: Entry['label'], left: AbortSignal, pin?: Pin): Promise<Saved> {
   const id = newSubmitKey();
   const made_at = new Date().toISOString();
-  const list: SentList = { id, owner: ownerId(), kind: record.kind, site: record.location_id, made_at, ...label };
+  const name = state.snapshot?.people?.find((p) => p.id === pin?.user_id)?.full_name ?? '';
+  const list: SentList = { id, owner: ownerId(), kind: record.kind, site: record.location_id, who: pin ? { id: pin.user_id, name } : null, made_at, ...label };
   /** It is known what became of it: the page says it, or a message when they left the page. */
   const known = (result: Result) => {
     if (left.aborted && isKept(id)) tell(list, result);
@@ -312,11 +317,17 @@ async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | '
   keepList(list);
   sending = id;
   try {
-    await apiJson('/health', { signal: AbortSignal.timeout(LIVE_MS) }).catch(() => {
+    let who: OfflineRecord['who'];
+    try {
+      await apiJson('/health', { signal: AbortSignal.timeout(LIVE_MS) }).catch(() => {
+        throw new Error(`Not saved: in this browser Invex saves only with a connection, and there is none. Open Invex from the Home Screen and enter it there, or ${retry()} when the connection is back.`);
+      });
+      who = pin && await sealPin(state.snapshot?.pin_key, pin, id);
+    } catch (e) {
       known({ id, status: 'refused', code: 'NOT_SENT', message: '' });
-      throw new Error('Not saved: in this browser Invex saves only with a connection, and there is none. Open Invex from the Home Screen and enter it there, or press Done again when the connection is back.');
-    });
-    const { results } = await post('/sync', { waiting: state.waiting.length, records: [{ ...record, id, made_at, v: 1, live: true }] })
+      throw e;
+    }
+    const { results } = await post('/sync', { waiting: state.waiting.length, records: [{ ...record, id, made_at, v: 1, who, live: true }] })
       .catch((e) => {
         if (!(e instanceof ApiError && e.status >= 400 && e.status < 500)) throw noAnswer(list);
         known({ id, status: 'refused', code: e.code ?? '', message: e.message }); // that is an answer: nothing was saved
@@ -324,7 +335,7 @@ async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | '
       });
     const result = results.find((r) => r.id === id);
     if (!result) throw noAnswer(list);
-    if (result.status === 'refused' && result.code === 'ID_TAKEN') result.message = `Another tab of Invex asked about this list before it arrived. ${UNLESS_AGAIN}`;
+    if (result.status === 'refused' && result.code === 'ID_TAKEN') result.message = `Another tab of Invex asked about this list before it arrived. ${unlessAgain()}`;
     known(result);
     return result;
   } finally {
@@ -337,15 +348,16 @@ async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | '
  * Saves one daily action. Resolves with the server's answer when it comes within a few seconds, else with `waiting`: it
  * is on the device and is sent by itself. `refused` was saved nowhere. Throws StorageError when the device could not
  * keep it; then nothing was saved either. `left`: the person went to another page, so nobody would see a refusal; the
- * record then stays and is sent like one made earlier.
+ * record then stays and is sent like one made earlier. `pin`: on a shared device, who made it.
  */
-export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal): Promise<Saved> {
-  if (needsHomeScreen()) return saveOnline({ kind, location_id, data }, label, left);
+export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal, pin?: Pin): Promise<Saved> {
+  if (needsHomeScreen()) return saveOnline({ kind, location_id, data }, label, left, pin);
   void navigator.storage?.persist?.(); // so the browser does not clear records to free space
   const id = newSubmitKey();
+  const who = pin && await sealPin(state.snapshot?.pin_key, pin, id);
   const online = isOnline();
   const seq = await addEntry({
-    user_id: getUser()!.id, record: { id, kind, location_id, made_at: new Date().toISOString(), v: 1, data }, label,
+    user_id: ownerId(), record: { id, kind, location_id, made_at: new Date().toISOString(), v: 1, data, who }, label,
     tries: 0, message: null, live_until: online ? Date.now() + LIVE_MS : 0,
   });
   await deviceChanged();
@@ -367,6 +379,29 @@ export async function saveRecord(kind: string, location_id: number, data: object
       void syncNow();
     });
   });
+}
+
+/**
+ * Undo for a record made on this device a moment ago. Null: it was never sent, and is off the device now. Else what to
+ * undo in Invex, as soon as the server answered for it.
+ */
+export async function takeBack(id: string): Promise<Undo | null> {
+  const waiting = () => state.waiting.find((e) => e.record.id === id);
+  const entry = waiting();
+  // In turn: a sending that is under way finishes first.
+  if (entry && await inTurn(() => removeUnsent(entry.seq, ownerId()))) { await deviceChanged(); return null; }
+  if (waiting()) await syncNow();
+  const result = state.sent[id];
+  if (result && 'record' in result && result.record.undo) return result.record.undo;
+  throw new Error(waiting() ? 'Invex may have this record already. Undo it when there is a connection.' : 'An admin will look at this record. It cannot be undone here.');
+}
+
+/** `pin`: on a shared device, who undoes it. */
+export async function undoRecord({ kind, id }: Undo, { reason, pin }: { reason?: string; pin?: Pin }) {
+  const who = pin && await sealPin(state.snapshot?.pin_key, pin, `undo:${kind}:${id}`);
+  await apiJson(`/records/${kind}/${id}/undo`, { method: 'POST', body: JSON.stringify({ reason, who }) })
+    .catch((e) => { if (e.code !== 'ALREADY_UNDONE') throw e; }); // the answer to an earlier try got lost, or somebody was first
+  void syncNow();
 }
 
 /** An admin picks the site this device works for. The old one stays until the new one's stock is here. */
@@ -412,7 +447,7 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
   const kept = await readAgain();
   if (!kept) return;
   if (kept.user) signOutAllTabs();
-  const userId = kept.user?.id ?? kept.endedUserId;
+  const userId = kept.user ? ownerId(kept.user) : kept.endedUserId;
   const theirs = () => (ended ? state.waiting.filter((e) => e.user_id === userId) : []);
   const before = theirs().length;
   try {
@@ -426,10 +461,10 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
   const sent = before - left;
   await clearDevice([], left ? userId : null).catch(() => {});
   await deviceChanged();
-  if (ended) set({ notice: ['You were signed out on this device.',
+  if (ended) set({ notice: [userId !== null && userId < 0 ? 'This is no longer a shared device. Sign in with your own account.' : 'You were signed out on this device.',
     sent > 0 && `${count(sent, 'waiting record')} ${sent === 1 ? 'was' : 'were'} sent to an admin.`,
     left > 0 && `${count(left)} ${left === 1 ? 'is' : 'are'} still on this device and will be sent to an admin when there is a connection.`,
-    notesOf(userId ?? 0).length + unansweredOf(userId ?? 0).length > 0 && 'There is a message about your records. Sign in on this device to read it.',
+    notesOf(userId ?? 0).length + unansweredOf(userId ?? 0).length > 0 && (userId! < 0 ? 'Some records of this iPad may be missing. Check its last ones in Records.' : 'There is a message about your records. Sign in on this device to read it.'),
   ].filter(Boolean).join(' ') });
   else set({ notice: [kept.user && 'Your session ended. Please sign in again.',
     kept.entries.length > 0 && `${count(kept.entries.length)} ${kept.entries.length === 1 ? 'is' : 'are'} safe on this device. Sign in to send ${kept.entries.length === 1 ? 'it' : 'them'}.`,
@@ -448,6 +483,24 @@ export async function signOut(deleting: Entry[] = []) {
     window.location.replace('/login');
   });
 }
+
+/** The lists on the screen are gone when the app starts again. `moved`: they are for the site this person belonged to until now. */
+function tellListsGone(moved: boolean) {
+  const { site, products } = state.snapshot ?? {};
+  for (const [key, draft] of openDrafts()) {
+    const { rows = [], expired = [], sent } = draft as { rows?: { product_id: number; quantity: string }[]; expired?: { product_id: number; quantity: string }[]; sent?: Sent };
+    const lost = [...(sent ? [] : rows), ...expired]; // one that was sent: Invex says what became of it (settleLists)
+    if (!site || !lost.length) continue;
+    addNote({
+      owner: ownerId(),
+      title: `Your ${key.startsWith('stock_in') ? 'stock in' : 'stock out'} list was not saved`,
+      lines: lost.map((r) => `${products!.find((p) => p.id === r.product_id)?.name ?? 'A product'}: ${r.quantity || 'no amount'}`),
+      text: moved ? `You belong to another site now, and this list was for ${site.name}. If these pieces really moved there, ask an admin to record it.`
+        : `You were signed out before this list for ${site.name} was saved. Enter it again, or ask an admin to record it.`,
+    });
+  }
+}
+window.addEventListener(LEAVING_EVENT, (e) => tellListsGone((e as CustomEvent<boolean>).detail));
 
 function tick() {
   if (state.phase === 'opening') return;

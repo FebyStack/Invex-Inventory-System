@@ -253,7 +253,13 @@ const getActiveImportReferenceIds = async () => {
   };
 };
 
+/** Every product as matchService compares it with a photo. */
+const listForMatching = async () => (await query(
+  `SELECT p.id, p.name, p.strength, p.form, p.maker, p.is_controlled, p.front_text, p.back_text,
+          ARRAY(SELECT code FROM invex.product_barcodes b WHERE b.product_id = p.id) AS barcodes FROM invex.active_products p`)).rows;
+
 module.exports = {
+  listForMatching,
   getAllProducts,
   getProductById,
   lockCatalog,

@@ -1,14 +1,19 @@
 // Records made on a device (POST /api/sync), saved one by one: who may, where, when, once, and what happens to one that
 // cannot be saved. What each kind does to the stock is in ./records.
+// A user here is req.user, or as much of it as is known: { id, device? }. On a shared device `id` is null until a PIN says
+// who made the record (pinService).
 const { createHash } = require('node:crypto');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const { call } = require('../src/utils/callProcedure');
-const { can } = require('../src/utils/capabilities');
+const { query, actor } = require('../src/config/db');
+const { can, everySite } = require('../src/utils/capabilities');
+const { seesSite } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
 const { logActivity } = require('../src/utils/logger');
 const stockModel = require('../src/models/stockModel');
 const reviewModel = require('../models/reviewModel');
 const notificationService = require('./notificationService');
+const { confirm } = require('./pinService');
 const records = require('./records');
 
 const MINUTE = 60_000;
@@ -48,7 +53,7 @@ async function check(client, who, raw) {
   if (!handler) throw new HttpError(400, 'This version of Invex does not know this kind of record.', { code: 'UNKNOWN_KIND' });
   if (!can(who.role, handler.capability)) throw new HttpError(403, 'Your account cannot do this. Ask an admin.', { code: 'NOT_ALLOWED' });
   const location_id = toId(raw.location_id);
-  if (location_id && !can(who.role, 'sites.all') && location_id !== who.location_id) {
+  if (location_id && !everySite(who) && location_id !== who.location_id) {
     throw new HttpError(403, 'You can only work at your own site.', { code: 'LOCATION_FORBIDDEN' });
   }
   const { rowCount } = await client.query('SELECT 1 FROM invex.active_locations WHERE id = $1', [location_id]);
@@ -107,7 +112,7 @@ async function leaveOut(client, raw, live, work) {
  * Saves a record with the reviews it needs. `user` made it; `who` has the rights: the same person, or the admin who
  * applies a held record (`held`). Returns { status, record, reviews, left_out? }, and `after`: { order_id, log } for the caller only.
  */
-async function apply(client, { user, who, raw, key, live, held, now, made_at, clock, sent_by }) {
+async function apply(client, { user, who, raw, key, live, held, now, made_at, clock, unconfirmed, sent_by }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
   const mode = held ? 'held' : live ? 'live' : 'later';
   const { record, done, left_out } = await leaveOut(client, raw, live, async (some) => {
@@ -115,23 +120,30 @@ async function apply(client, { user, who, raw, key, live, held, now, made_at, cl
     return { record: checked, done: await handler.apply(client, { user, record: { ...checked, id: key, made_at }, mode, now, approver }) };
   });
   const waiting = new Set();
-  for (const review of [...done.reviews, ...(clock ? [{ kind: 'clock', ...clock }] : [])]) {
+  const odd = [...(unconfirmed ? [{ kind: 'person', details: unconfirmed }] : []), ...(clock ? [{ kind: 'clock', ...clock }] : [])];
+  for (const review of [...done.reviews, ...odd]) {
     const row = await reviewModel.insert(client, {
-      note: record.data.note, ...review, order_id: done.order?.id, submission_id: key, location_id: record.location_id, user_id: user.id, made_at,
+      note: record.data.note, ...review, order_id: done.order?.id, submission_id: key, location_id: record.location_id,
+      user_id: user.id, device_id: user.device?.id, made_at,
     });
     if (approver && review.kind === 'write_off') await writeOff(client, row, approver);
     else waiting.add(review.kind);
   }
   if (left_out.length) {
     const rest = { ...raw, data: { ...raw.data, items: left_out.map(({ item }) => raw.data.items[item]) } };
-    await hold(client, { user, sent: rest, raw: rest, key, made_at },
+    await hold(client, { user, sent: rest, raw: rest, key, made_at, unconfirmed },
       { ...left_out[0], sent_by, order_id: done.order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
     waiting.add('held');
   }
   return {
     status: waiting.size ? 'review' : 'saved',
     ...(left_out.length && { left_out }),
-    record: { kind: record.kind, ...done.result },
+    record: {
+      kind: record.kind, ...done.result,
+      // What POST /api/records/:kind/:id/undo wants to know.
+      undo: done.order ? { kind: record.kind, id: String(done.order.id) }
+        : done.reviews.some((review) => review.kind === 'write_off') ? { kind: 'write_off', id: key } : null,
+    },
     reviews: [...waiting],
     after: done.order && {
       order_id: done.order.id,
@@ -143,7 +155,7 @@ async function apply(client, { user, who, raw, key, live, held, now, made_at, cl
 const word = (value) => (typeof value === 'string' && /^[a-z_]{1,30}$/.test(value) ? value : null);
 
 /** Keeps a record that is not saved, or the items of it that are not (`order_id`: what was saved), for an admin to look at. */
-async function hold(client, { user, sent, raw, key, made_at, clock }, { code, message, sent_by, order_id, partly, left_out = [] }) {
+async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, partly, left_out = [] }) {
   const list = Array.isArray(raw.data?.items) ? raw.data.items.slice(0, 100) : [];
   const { rows } = await client.query('SELECT id, invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = ANY($1::int[])',
     [list.map((item) => toId(item?.product_id)).filter(Boolean)]);
@@ -159,61 +171,74 @@ async function hold(client, { user, sent, raw, key, made_at, clock }, { code, me
     };
   });
   await reviewModel.insert(client, {
-    kind: 'held', location_id: toId(raw.location_id), submission_id: key, order_id, reason: code.toLowerCase(), user_id: user.id, made_at,
+    kind: 'held', location_id: toId(raw.location_id), submission_id: key, order_id, reason: code.toLowerCase(),
+    user_id: user.id, device_id: user.device?.id, made_at,
     details: {
-      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }),
-      ...(clock && { clock: { reason: clock.reason, ...clock.details } }), ...(sent_by && { sent_by: sent_by.id, sent_by_name: sent_by.full_name || sent_by.username }),
+      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }), ...unconfirmed,
+      ...(clock && { clock: { reason: clock.reason, ...clock.details } }), ...(sent_by && { sent_by: sent_by.id, sent_by_name: sent_by.full_name || sent_by.username || sent_by.device?.name }),
     },
   });
   return { status: 'held', code, message, reviews: ['held'] };
 }
 
+/** A sent record belongs to the shared device it came from, else to the person. */
+const ownerOf = (user) => (user.device ? { user_id: null, device_id: user.device.id } : { user_id: user.id, device_id: null });
 /** Instead of the hash of a record: nothing was saved under this number, and nothing will be. */
 const CLOSED = 'closed';
 
 /** Runs `work` for a record that was not saved before, and keeps its answer; else gives the first answer again. */
 async function once({ user, id, key, hash }, work) {
+  const owner = ownerOf(user);
   return withTransaction(async (client) => {
     // The same record sent at the same moment waits here until the first one is saved or undone.
     const { rowCount } = await client.query(
-      `INSERT INTO invex.submissions (user_id, key, request_hash, result) VALUES ($1, $2, $3, '{}') ON CONFLICT DO NOTHING`, [user.id, key, hash]);
+      `INSERT INTO invex.submissions (user_id, device_id, key, request_hash, result) VALUES ($1, $2, $3, $4, '{}') ON CONFLICT DO NOTHING`,
+      [owner.user_id, owner.device_id, key, hash]);
     if (!rowCount) {
-      const { rows: [first] } = await client.query(
-        `SELECT user_id, request_hash, result, request_hash = '${CLOSED}' AS closed FROM invex.submissions WHERE key = $1 AND (user_id = $2 OR result IS NOT NULL)`, [key, user.id]);
+      const first = await sentBefore(client, owner, key);
       if (first.closed) return { id, status: 'refused', code: 'ID_TAKEN', message: 'This was not saved: Invex was asked about it before it arrived. Save it again.' };
-      if (first.result && first.user_id === user.id && first.request_hash === hash) return { id, ...first.result, duplicate: true };
+      if (first.result && first.own && first.request_hash === hash) return { id, ...first.result, duplicate: true };
       return { id, status: 'refused', code: 'ALREADY_SAVED', message: 'This was already saved before. Check the records.' };
     }
     const { after, ...result } = await work(client);
-    await client.query('UPDATE invex.submissions SET result = $3 WHERE user_id = $1 AND key = $2', [user.id, key, result]);
+    await client.query('UPDATE invex.submissions SET result = $4 WHERE (user_id = $1 OR device_id = $2) AND key = $3',
+      [owner.user_id, owner.device_id, key, result]);
     return { id, ...result, after };
   });
 }
+
+const sentBefore = async (db, { user_id, device_id }, key) => (await db.query(
+  `SELECT request_hash, result, request_hash = '${CLOSED}' AS closed, user_id IS NOT DISTINCT FROM $2 AND device_id IS NOT DISTINCT FROM $3 AS own FROM invex.submissions
+    WHERE key = $1 AND (user_id = $2 OR device_id = $3 OR result IS NOT NULL)`, [key, user_id, device_id])).rows[0];
 
 /**
  * What became of the record `key`, for whoever sent it without getting an answer: its first answer, or null. Then its
  * number is used up, so that a request that is still on its way can no longer save it.
  */
 const settle = (user, key) => withTransaction(async (client) => {
-  if (!isId(key)) throw new HttpError(400, 'This record has no valid id.', { code: 'INVALID_ID' });
+  if (!isId(key)) throw noId();
+  const { user_id, device_id } = ownerOf(user);
+  const own = [user_id, device_id, key];
   // One that is being saved at this moment is waited for, as in `once`.
-  await client.query('INSERT INTO invex.submissions (user_id, key, request_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [user.id, key, CLOSED]);
-  const { rows: [{ result }] } = await client.query('SELECT result FROM invex.submissions WHERE user_id = $1 AND key = $2', [user.id, key]);
+  await client.query(`INSERT INTO invex.submissions (user_id, device_id, key, request_hash) VALUES ($1, $2, $3, '${CLOSED}') ON CONFLICT DO NOTHING`, own);
+  const { rows: [{ result }] } = await client.query('SELECT result FROM invex.submissions WHERE (user_id = $1 OR device_id = $2) AND key = $3', own);
   return result && { id: key, ...result };
 });
 
 const isId = (id) => typeof id === 'string' && /^[\w-]{16,64}$/.test(id);
 
-/** What the service needs to know about one record as it was sent. */
+/** What the service needs to know about one record as it was sent. The PIN (`who`) is taken off: it is never kept. */
 function read(value, user, device_time, now) {
-  const sent = clean(value);
-  const raw = sent && typeof sent === 'object' && !Array.isArray(sent) ? sent : {};
+  const cleaned = clean(value);
+  const isRecord = cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned);
+  const { who, ...raw } = isRecord ? cleaned : {};
+  const sent = isRecord ? raw : cleaned;
   const valid = isId(raw.id);
   const contents = JSON.stringify([raw.kind, raw.location_id, raw.made_at, raw.data]);
   return {
-    user, sent, raw, valid, now, id: typeof raw.id === 'string' ? raw.id : null,
+    user, who, sent, raw, valid, now, id: typeof raw.id === 'string' ? raw.id : null,
     // Without a usable id the contents are the key, so sending it again still adds nothing.
-    key: valid ? raw.id : sha256(`${user.id}\n${JSON.stringify(sent)}`),
+    key: valid ? raw.id : sha256(`${user.device ? `device ${user.device.id}` : user.id}\n${JSON.stringify(sent)}`),
     hash: sha256(contents), live: raw.live === true,
     // Sent the moment it was made: the server's time is right, whatever the device's clock says.
     ...(raw.live === true ? { made_at: now } : readTime(raw.made_at, device_time, now)),
@@ -223,23 +248,59 @@ function read(value, user, device_time, now) {
 // The database is busy, restarting or out of reach: that says nothing about the record.
 const isPassing = (err) => /^(08|40|53|55)...$|^57P..$|^E[A-Z]+$/.test(err.code || '') || (!err.code && /timeout|terminated|connection/i.test(err.message));
 
-async function save(record) {
+const noId = () => new HttpError(400, 'This record has no valid id.', { code: 'INVALID_RECORD' });
+const refusal = (record, err) => ({ id: record.id, status: 'refused', code: 'INVALID_RECORD', message: err.message, ...err.extra });
+
+/** Who was picked on a shared device when that is not certain: { picked, picked_name }, or nothing on someone's own device. */
+async function pickedBy({ user, who }) {
+  if (!user.device) return undefined;
+  const { rows: [person] } = await query(
+    `SELECT id AS picked, COALESCE(NULLIF(full_name, ''), username) AS picked_name FROM invex.users WHERE id = $1`, [toId(who?.user_id)]);
+  return person ?? { picked: null, picked_name: null };
+}
+const WHY = { WHO_REQUIRED: 'missing', WHO_UNKNOWN: 'unknown', PIN_WRONG: 'wrong', PIN_LOCKED: 'locked' };
+
+/**
+ * A record from a shared device: the PIN is checked first and by itself, so a wrong one counts whatever becomes of the
+ * record. One sent before is only answered again. Made earlier, it is kept without the person too.
+ */
+async function saveShared(record) {
+  if (await sentBefore({ query }, ownerOf(record.user), record.key)) return saveAs(record);
+  let user;
   try {
-    return await once(record, (client) => {
-      if (!record.valid) throw new HttpError(400, 'This record has no valid id.', { code: 'INVALID_RECORD' });
+    if (!record.valid) throw noId();
+    user = await confirm(record.user, record.who, record.id);
+  } catch (err) {
+    const expected = err instanceof HttpError;
+    if (expected && record.live) return refusal(record, err);
+    if (!expected && (record.live || isPassing(err))) throw err;
+    if (!expected) logError(err);
+    return saveAs({ ...record, unconfirmed: { ...await pickedBy(record), why: WHY[err.extra?.code] ?? 'unreadable' } });
+  }
+  return saveAs({ ...record, user });
+}
+
+const save = (record) => (record.user.device ? saveShared(record) : saveAs(record));
+
+/** Saves a record as made by `record.user`: the audit trail and the activity log name them, and the device. */
+const saveAs = (record) => actor.run({ user_id: record.user.id, device_id: record.user.device?.id ?? null }, async () => {
+  try {
+    return await once(record, async (client) => {
+      if (!record.valid) throw noId();
+      if (!record.user.device) await confirm(record.user, record.who); // a personal device sends none
       return apply(client, { ...record, who: record.user });
     });
   } catch (err) {
     const expected = err instanceof HttpError;
     const problem = expected ? { code: 'INVALID_RECORD', message: err.message, ...err.extra }
       : { code: 'UNKNOWN_ERROR', message: 'Invex could not save this. An admin will look at it.' };
-    if (expected && record.live) return { id: record.id, status: 'refused', ...problem };
+    if (expected && record.live) return refusal(record, err);
     // The device keeps it and sends it again: at once a later record, which is then held if it still fails.
     if (!expected && (record.live || isPassing(err))) throw err;
     if (!expected) logError(err);
     return once(record, (client) => hold(client, record, problem));
   }
-}
+});
 
 /** The kind of error and where it was thrown; never its message, which can quote what someone typed. */
 const logError = (err) => console.error('❌ [sync]', err.code || err.name, /\n\s*(at .*)/.exec(err.stack)?.[1] ?? '');
@@ -266,7 +327,10 @@ const saveAll = (user, values, device_time) => each(values, user, device_time, s
 
 /** Keeps records for an admin without saving any: `why` is { code, message, sent_by? }. Answers id and status only. */
 const holdAll = async (user, values, device_time, why) =>
-  (await each(values, user, device_time, (record) => once(record, (client) => hold(client, record, why))))
+  (await each(values, user, device_time, async (record) => {
+    const unconfirmed = await pickedBy(record);
+    return once(record, (client) => hold(client, { ...record, unconfirmed }, why));
+  }))
     .map(({ id, status, duplicate }) => ({ id, status, ...(duplicate && { duplicate }) }));
 
 /** A held record with the expiry dates an admin filled in, `dates` [{ item, expiry }]: only where none was sent. */
@@ -280,7 +344,7 @@ const withDates = (raw, dates = []) => {
 async function decide(id, action, note, user, dates) {
   const result = await withTransaction(async (client) => {
     const review = await reviewModel.lock(client, id);
-    if (!review) throw new HttpError(404, 'Review not found.');
+    if (!review || !seesSite(user, review.location_id)) throw new HttpError(404, 'Review not found.');
     const status = reviewModel.statusAfter(review.kind, action);
     if (!status) throw new HttpError(400, 'Choose what to do with this one.', { code: 'INVALID_ACTION' });
     if (review.status !== 'waiting') throw new HttpError(409, 'Someone already decided this one.', { code: 'ALREADY_DECIDED' });
@@ -292,10 +356,11 @@ async function decide(id, action, note, user, dates) {
     if (action === 'apply') {
       const raw = review.details.record && typeof review.details.record === 'object' ? review.details.record : {};
       applied = await apply(client, {
-        user: { id: review.user_id }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, now: new Date(), made_at: review.made_at,
+        user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, now: new Date(), made_at: review.made_at,
         sent_by: review.details.sent_by && { id: review.details.sent_by, full_name: review.details.sent_by_name },
       });
       applied.sent_by = review.details.sent_by_name;
+      applied.maker = { user_id: review.user_id, device_id: review.device_id };
     }
     await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id });
     return applied;
@@ -303,10 +368,11 @@ async function decide(id, action, note, user, dates) {
   void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, ...(dates?.length && { dates }) });
   if (['approve', 'apply'].includes(action)) notificationService.requestScan();
   if (!result) return undefined;
-  const { after, record, reviews, left_out } = result;
+  const { after, record, reviews, left_out, maker } = result;
   if (after) {
     const [who, what, table, recordId, details] = after.log;
-    void logActivity(who, what, table, recordId, { ...details, applied_by: user.id, ...(result.sent_by && { sent_by: result.sent_by }) });
+    void actor.run(maker, () => logActivity(who, what, table, recordId,
+      { ...details, applied_by: user.id, ...(result.sent_by && { sent_by: result.sent_by }) }));
   }
   return { record, reviews, ...(left_out && { left_out }) };
 }

@@ -7,16 +7,22 @@ const { createHash, randomBytes } = require('node:crypto');
 const { addUser, setStock } = require('./setup');
 const { start } = require('./api');
 const { openBrowser } = require('./browser');
+const { shareDevice, setPin } = require('./pins');
 
 let t;
 let ids;
 let ana;
+let ben;
+const PIN = { ana: '4821', ben: '7730' };
 const rows = async (sql, params) => (await t.db.query(sql, params)).rows;
 
 before(async () => {
   t = await start();
   ids = t.ids;
   ana = await addUser(t.db, 'ana', 'staff', ids.storeA);
+  ben = await addUser(t.db, 'ben', 'staff', ids.storeA);
+  await setPin(t, ana, PIN.ana);
+  await setPin(t, ben, PIN.ben);
 });
 after(() => t.stop());
 beforeEach(async () => {
@@ -24,6 +30,7 @@ beforeEach(async () => {
   await t.db.query('DELETE FROM invex.order_items; DELETE FROM invex.orders');
 });
 
+const stock = async () => (await rows('SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [ids.gadget, ids.storeA]))[0].quantity;
 /** Who took how many, in the order saved, without what was undone. */
 const taken = async () => (await rows(`SELECT u.full_name, i.quantity FROM invex.orders o JOIN invex.order_items i ON i.order_id = o.id LEFT JOIN invex.users u ON u.id = o.user_id
    WHERE o.order_type = 'OUT' ORDER BY o.id`)).map((r) => `${r.full_name} ${r.quantity}`);
@@ -34,22 +41,29 @@ const cookieOf = async (userId) => {
   return `invex_session=${token}`;
 };
 const phone = async (device) => { const browser = openBrowser(device, t.port, await cookieOf(ana)); return { browser, page: await browser.load() }; };
-/** `form` stands on the stock out page, without the page itself. */
+const ipad = async (device) => {
+  const shared = await shareDevice(t);
+  await t.db.query('UPDATE invex.sessions SET last_sync_at = NULL WHERE device_id = $1', [shared.id]); // shareDevice asked for the stock already
+  const browser = openBrowser(device, t.port, shared.cookie);
+  return { browser, page: await browser.load() };
+};
+
+/** `form` stands on the scan page, without the page itself. */
 const onScreen = ({ browser, page }, form) => {
   let change;
   browser.show(() => { [, change] = page.drafts.useDraft(LIST(), form); return null; })();
   change(() => form);
 };
-const MOVE = 'UPDATE invex.users SET location_id = $2 WHERE id = $1';
 const LIST = () => `stock_out ${ids.storeA}`;
-/** Done on the stock out page: `quantity` pieces. `sent`: the list was sent before and is still on the screen. */
-async function done({ sync }, quantity, { sent, left = new AbortController().signal } = {}) {
-  const before = await sync.beforeSaving('stock_out', ids.storeA, sent);
+/** Done on the scan page: `quantity` pieces, by `name` with their PIN on a shared device. `sent`: the list was sent before and is still on the screen. */
+async function done({ sync }, quantity, { name, sent, left = new AbortController().signal } = {}) {
+  const pin = name && { user_id: { ana, ben }[name], pin: PIN[name] };
+  const before = await sync.beforeSaving('stock_out', ids.storeA, pin?.user_id, sent);
   if (before) return before;
   return sync.saveRecord('stock_out', ids.storeA, { reason: 'used', items: [{ product_id: ids.gadget, quantity }] },
-    { title: 'Stock out', lines: [`${quantity} × Gadget`] }, left);
+    { title: 'Stock out', lines: [`${quantity} × Gadget`] }, left, pin);
 }
-/** The same, on a connection that loses the answer (`lose`) or the request (`never`). Gives the list as the page keeps it. */
+/** The same, on a connection that loses the answer (`lose`) or the request (`never`). Gives the list as the scan page keeps it. */
 async function unanswered({ browser, page }, how, quantity, options) {
   browser.net[how] = 1;
   let sent;
@@ -61,6 +75,18 @@ async function unanswered({ browser, page }, how, quantity, options) {
   return sent;
 }
 const notes = ({ waiting, session }) => waiting.notesOf(session.ownerId());
+
+test('shared iPad, in the browser: one person\'s list gets no answer, the next one takes the same: both count, each under their name', async () => {
+  const it = await ipad('safari');
+  await unanswered(it, 'lose', 1, { name: 'ana' });
+  const r = await done(it.page, 1, { name: 'ben' });
+  assert.equal(r.status, 'saved', JSON.stringify(r));
+  assert.deepEqual([await stock(), await taken()], [98, ['ana 1', 'ben 1']]);
+  const [note, ...more] = notes(it.page);
+  assert.deepEqual([more.length, note.lines], [0, ['1 × Gadget']]);
+  assert.match(note.title, /ana is saved/);
+  assert.deepEqual(toasts, []);
+});
 
 for (const [when, load] of [['at once', (it) => it.page], ['after the page was loaded again', (it) => it.browser.load()]]) {
   test(`as long as the message that a list is saved is not read, the next one may be the same, ${when}: the person is asked`, async () => {
@@ -105,15 +131,18 @@ function pageOf({ browser, page }) {
   on.close = browser.show(() => {
     const [form, change] = page.drafts.useDraft(LIST(), NO_ROWS);
     Object.assign(on, { form, change }, page.saveList.useSaveList({
-      kind: 'stock_out', siteId: ids.storeA, sent: form.sent, change, now: () => dataOf(on.form.rows),
+      kind: 'stock_out', siteId: ids.storeA, sent: form.sent, change, now: () => ({ data: dataOf(on.form.rows), who: on.who }),
       takeOff: () => change(null), say: (text) => on.said.push(text),
     }));
     return null;
   });
+  on.leave = () => { on.change(null); on.close(); }; // the page asks first, and then clears the list
   on.put = async (...rows) => { on.change((f) => ({ ...f, rows })); await drawn(); };
-  /** Done. Gives what went wrong. */
-  on.done = async () => {
-    const wrong = await on.send(dataOf(on.form.rows), { title: 'Stock out', lines: on.form.rows.map(([id, quantity]) => `${quantity} × ${id === ids.gadget ? 'Gadget' : 'Widget'}`) }).then((r) => r?.message, (e) => e.message);
+  /** Done, with the PIN of `name` on a shared device. Gives what went wrong. */
+  on.done = async (name) => {
+    const pin = name && { user_id: { ana, ben }[name], pin: PIN[name] };
+    on.who = pin?.user_id;
+    const wrong = await on.send(dataOf(on.form.rows), { title: 'Stock out', lines: on.form.rows.map(([id, quantity]) => `${quantity} × ${id === ids.gadget ? 'Gadget' : 'Widget'}`) }, pin).then((r) => r?.message, (e) => e.message);
     await drawn();
     return wrong;
   };
@@ -122,24 +151,26 @@ function pageOf({ browser, page }) {
 }
 const NO_ROWS = { rows: [] };
 
-for (const [what, ...rows] of [['an item is added', 5, 2], ['the amount is changed', 6]]) {
-  test(`a list without an answer, then ${what}: never shown as saved, however often Done is pressed`, async () => {
-    const it = await phone('safari');
-    const on = pageOf(it);
-    await on.put([ids.gadget, 5]);
-    it.browser.net.lose = 1;
-    it.browser.net.meanwhile = () => setImmediate(() => { it.browser.net.down = true; });
-    assert.match(await on.done(), /did not answer/);
-    await on.put(...rows.map((quantity, i) => [[ids.gadget, ids.widget][i], quantity]));
-    for (let i = 0; i < 3; i += 1) assert.match(await on.done(), /may be saved already/);
-    it.browser.net.down = false;
-    await on.done();
-    assert.deepEqual([on.saved, on.form.rows, await taken()], [null, [], ['ana 5']]);
-    const [note, ...more] = notes(it.page);
-    assert.deepEqual([more.length, note.lines], [0, ['5 × Gadget']]);
-    assert.match(note.title, /is saved$/);
-    on.close();
-  });
+for (const [name, open, person] of [['', phone, undefined], ['shared iPad, ', ipad, 'ana']]) {
+  for (const [what, ...rows] of [['an item is added', 5, 2], ['the amount is changed', 6]]) {
+    test(`${name}a list without an answer, then ${what}: never shown as saved, however often Done is pressed`, async () => {
+      const it = await open('safari');
+      const on = pageOf(it);
+      await on.put([ids.gadget, 5]);
+      it.browser.net.lose = 1;
+      it.browser.net.meanwhile = () => setImmediate(() => { it.browser.net.down = true; });
+      assert.match(await on.done(person), /did not answer/);
+      await on.put(...rows.map((quantity, i) => [[ids.gadget, ids.widget][i], quantity]));
+      for (let i = 0; i < 3; i += 1) assert.match(await on.done(person), /may be saved already/);
+      it.browser.net.down = false;
+      await on.done(person);
+      assert.deepEqual([on.saved, on.form.rows, await taken()], [null, [], ['ana 5']]);
+      const [note, ...more] = notes(it.page);
+      assert.deepEqual([more.length, note.lines], [0, ['5 × Gadget']]);
+      assert.match(note.title, /is saved$/);
+      on.close();
+    });
+  }
 }
 
 test('a list without an answer, an item is added and removed again: it is what was sent, so it is saved', async () => {
@@ -161,6 +192,20 @@ test('a list without an answer, an item is added and removed again: it is what w
   await on.drawn();
   on.close();
   assert.deepEqual(notes(await it.browser.load()), [], 'told already');
+});
+
+test('shared iPad: another person goes on with a list that has no answer: it is saved once, under the first name', async () => {
+  const it = await ipad('safari');
+  const on = pageOf(it);
+  await on.put([ids.gadget, 5]);
+  it.browser.net.lose = 1;
+  it.browser.net.meanwhile = () => setImmediate(() => { it.browser.net.down = true; });
+  assert.match(await on.done('ana'), /did not answer/);
+  it.browser.net.down = false;
+  await on.done('ben');
+  assert.deepEqual([on.saved, on.form.rows, await taken()], [null, [], ['ana 5']]);
+  assert.deepEqual(notes(it.page).map((n) => n.title), ['The list of ana is saved']);
+  on.close();
 });
 
 test('a list that never arrived, still on the screen: Done sends it, and what is on its way still is too late', async () => {
@@ -275,13 +320,16 @@ for (const device of ['homeScreen', 'chrome']) {
   });
 }
 
-// ---- moved to another site, or signed out ----
+// ---- a list on the screen of somebody who is moved or signed out ----
+
+const ROWS = () => ({ rows: [{ product_id: ids.gadget, quantity: '2' }, { product_id: ids.gadget, quantity: '' }] });
+const MOVE = 'UPDATE invex.users SET location_id = $2 WHERE id = $1';
 
 for (const [how, title] of [['lose', /^Your list is saved/], ['never', /^Your list was not saved/]]) {
   test(`moved to another site with a list on the screen that has no answer (${how}): one message, and it is true`, async () => {
     const it = await phone('safari');
     const sent = await unanswered(it, how, 5);
-    onScreen(it, { rows: [{}], sent });
+    onScreen(it, { ...ROWS(), sent });
     try {
       await t.db.query(MOVE, [ana, ids.storeB]);
       await it.page.sync.syncNow();
@@ -317,7 +365,7 @@ test('the app starts again while a list is on its way, or just after the answer:
     const on = pageOf(it);
     await on.put([ids.gadget, 5]);
     if (how) it.browser.net[how] = 1;
-    it.browser.net.meanwhile = () => it.page.session.startsAgain();
+    it.browser.net.meanwhile = () => it.page.session.startsAgain(false);
     await on.done();
     on.close();
     const page = await it.browser.load();
@@ -333,7 +381,7 @@ test('the app starts again while a list is on its way, or just after the answer:
   await it.page.sync.syncNow();
   await on.drawn();
   assert.ok(on.saved, 'on the screen, and nobody has closed it');
-  it.page.session.startsAgain();
+  it.page.session.startsAgain(false);
   assert.deepEqual(notes(await it.browser.load()).map((n) => [n.title, n.lines]), [['Your list is saved', ['5 × Gadget']]]);
   on.close();
 });
@@ -343,20 +391,54 @@ test('chrome: the app starts again while a list is on its way: it waits on the d
   const on = pageOf(it);
   await on.put([ids.gadget, 5]);
   it.browser.net.lose = 1;
-  it.browser.net.meanwhile = () => it.page.session.startsAgain();
+  it.browser.net.meanwhile = () => it.page.session.startsAgain(false);
   await on.done();
   on.close();
   assert.deepEqual([notes(await it.browser.load()), await taken()], [[], ['ana 5']]);
 });
 
-test('ended by an admin while a list has no answer: the sign-in page says that there is a message', async () => {
-  const it = await phone('safari');
-  await unanswered(it, 'never', 5);
-  await t.db.query('UPDATE invex.sessions SET ended_at = now() WHERE user_id = $1', [ana]);
-  const { notice } = (await it.browser.load()).sync.getSync();
-  assert.match(notice, /There is a message about your records/);
-  assert.doesNotMatch(notice, /gadget/i);
+for (const [name, open, person, notice] of [['on their own phone', phone, undefined, /There is a message about your records/], ['on a shared iPad', ipad, 'ana', /Some records of this iPad may be missing/]]) {
+  test(`ended by an admin while a list has no answer, ${name}: the sign-in page says that something may be missing`, async () => {
+    const it = await open('safari');
+    const { session } = it.page;
+    await unanswered(it, 'never', 5, { name: person });
+    const owner = session.ownerId();
+    await t.db.query('UPDATE invex.sessions SET ended_at = now() WHERE user_id IS NOT DISTINCT FROM $1 AND device_id IS NOT DISTINCT FROM $2', owner > 0 ? [owner, null] : [null, -owner]);
+    const page = await it.browser.load();
+    assert.match(page.sync.getSync().notice, notice);
+    assert.doesNotMatch(page.sync.getSync().notice, /gadget/i);
+  });
+}
+
+test('moved to another site with a list open: one message for one move, also when the page stays open', async () => {
+  const it = await phone('chrome');
+  onScreen(it, ROWS());
+  try {
+    await t.db.query(MOVE, [ana, ids.storeB]);
+    for (let i = 0; i < 3; i += 1) await it.page.sync.syncNow(); // "Leave site?" answered with Cancel each time
+    const [note, ...more] = notes(it.page);
+    assert.deepEqual([more.length, note.lines], [0, ['GADGET: 2', 'GADGET: no amount']]);
+    assert.match(note.text, /another site/);
+  } finally { await t.db.query(MOVE, [ana, ids.storeA]); }
 });
+
+for (const [name, open] of [['on their own phone', phone], ['on a shared iPad', ipad]]) {
+  test(`signed out by an admin with a list open, ${name}: a message with the items, for nobody else`, async () => {
+    const it = await open('chrome');
+    const { session, waiting } = it.page;
+    onScreen(it, ROWS());
+    const owner = session.ownerId();
+    await t.db.query('UPDATE invex.sessions SET ended_at = now() WHERE user_id IS NOT DISTINCT FROM $1 AND device_id IS NOT DISTINCT FROM $2', owner > 0 ? [owner, null] : [null, -owner]);
+    for (let i = 0; i < 2; i += 1) await it.page.sync.syncNow();
+    const [note, ...more] = waiting.notesOf(owner);
+    assert.deepEqual([more.length, note.lines], [0, ['GADGET: 2', 'GADGET: no amount']]);
+    assert.match(note.text, /You were signed out/);
+    const page = await it.browser.load();
+    assert.equal(page.session.getUser(), null);
+    assert.doesNotMatch(page.sync.getSync().notice, /gadget/i);
+    assert.deepEqual([page.waiting.notesOf(0), page.waiting.notesOf(ben), page.waiting.notesOf(owner).length], [[], [], 1]);
+  });
+}
 
 // ---- the page is left ----
 
@@ -367,12 +449,13 @@ for (const [how, title] of [[null, /^Your list is saved/], ['lose', /^Your list 
     await on.put([ids.gadget, 5]);
     if (how) it.browser.net[how] = 1;
     let back;
-    it.browser.net.meanwhile = () => { on.close(); back = pageOf(it); };
+    it.browser.net.meanwhile = () => { on.leave(); back = pageOf(it); void back.put([ids.gadget, 3]); };
     await on.done();
-    await back.put([ids.gadget, 3]);
     await it.page.sync.syncNow();
     await back.drawn();
     const [note, ...more] = notes(it.page);
+    back.change((form) => ({ ...form })); // what is kept, not only what is on the screen
+    await back.drawn();
     assert.deepEqual([more.length, note.lines, back.saved, back.form.rows], [0, ['5 × Gadget'], null, [[ids.gadget, 3]]]);
     assert.match(note.title, title);
     back.close();
@@ -386,7 +469,7 @@ test('the page is left with a list that has no answer: a message, and another li
   it.browser.net.lose = 1;
   it.browser.net.meanwhile = () => setImmediate(() => { it.browser.net.down = true; });
   await on.done();
-  on.close();
+  on.leave();
   const back = pageOf(it);
   assert.deepEqual(back.form.rows, []);
   await back.put([ids.gadget, 3]);
@@ -394,31 +477,5 @@ test('the page is left with a list that has no answer: a message, and another li
   await it.page.sync.syncNow();
   await back.drawn();
   assert.deepEqual([notes(it.page).map((n) => n.lines), back.form.rows, await taken()], [[['5 × Gadget']], [[ids.gadget, 3]], ['ana 5']]);
-  back.close();
-});
-
-for (const device of ['homeScreen', 'chrome']) {
-  test(`${device}: the page is left right after Done: the list waits on the device and is not on the page any more`, async () => {
-    const it = await phone(device);
-    const on = pageOf(it);
-    await on.put([ids.gadget, 5]);
-    it.browser.net.lose = 1;
-    it.browser.net.meanwhile = () => on.close();
-    await on.done();
-    const back = pageOf(it);
-    assert.deepEqual(back.form.rows, []);
-    await it.page.sync.syncNow();
-    assert.deepEqual([await taken(), notes(it.page)], [['ana 5'], []]);
-    back.close();
-  });
-}
-
-test('a list that was not sent stays on its page when somebody goes to another one', async () => {
-  const it = await phone('safari');
-  const on = pageOf(it);
-  await on.put([ids.gadget, 5]);
-  on.close();
-  const back = pageOf(it);
-  assert.deepEqual(back.form.rows, [[ids.gadget, 5]]);
   back.close();
 });

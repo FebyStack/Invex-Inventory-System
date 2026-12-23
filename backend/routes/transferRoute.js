@@ -17,7 +17,4 @@ router.get('/:id', asyncHandler(transferController.getTransferById));
 // POST   /api/transfers
 router.post('/', requireCan('stock.move'), asyncHandler(transferController.createTransfer));
 
-// DELETE /api/transfers/:id
-router.delete('/:id', requireCan('records.undo'), asyncHandler(transferController.deleteTransfer));
-
 module.exports = router;

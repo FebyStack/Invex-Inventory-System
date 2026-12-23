@@ -6,7 +6,6 @@ const { scopeLocation, seesSite } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
 const { requireId, optionalId, wholeNumber } = require('../src/utils/input');
 const { logActivity } = require('../src/utils/logger');
-const { withTransaction } = require('../src/utils/transaction');
 const { callProcedure } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
 
@@ -145,48 +144,6 @@ exports.createAdjustment = async (req, res, next) => {
     if (error.message.includes('Insufficient stock')) {
       return res.status(400).json({ success: false, message: error.message });
     }
-    return next(error);
-  }
-};
-
-/**
- * DELETE /api/adjustments/:id
- * Soft-delete and reverse the stock change.
- */
-exports.deleteAdjustment = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-
-    // Check exists
-    const existing = await adjustmentModel.getAdjustmentById(id);
-    if (!existing) {
-      return res.status(404).json({ success: false, message: 'Adjustment not found.' });
-    }
-
-    const deleted = await withTransaction(async (client) => {
-      await stockModel.lockStock(client, [existing.product_id], [existing.location_id, existing.to_location_id].filter(Boolean));
-      // 1. Soft-delete
-      const row = await adjustmentModel.softDeleteAdjustment(id, client);
-
-      // 2. Undo its stock movement
-      await stockModel.applyMovement(client, row.adjustment_type, {
-        productId: row.product_id,
-        from: row.location_id,
-        to: row.to_location_id,
-        qty: row.quantity_change,
-        batch: { id: row.batch_id },
-      }, { reverse: true });
-
-      return row;
-    });
-
-    void logActivity(req.user.id, 'DELETE_ADJUSTMENT', 'stock_adjustments', deleted.id);
-
-    // Trigger notification scan after reversal
-    notificationService.requestScan();
-
-    return res.json({ success: true, message: 'Adjustment deleted and stock reversed.' });
-  } catch (error) {
     return next(error);
   }
 };

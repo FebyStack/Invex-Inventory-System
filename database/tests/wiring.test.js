@@ -10,7 +10,7 @@ Object.assign(process.env, {
   DB_HOST: DB.host, DB_PORT: String(DB.port), DB_NAME: DB.database, DB_USER: DB.user, DB_PASSWORD: DB.password,
   DB_SSL: 'false', NODE_ENV: 'test', SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', NOTIF_SCAN_INTERVAL_MS: '0',
 });
-const { pool } = require('../../backend/src/config/db');
+const { pool, query, actor } = require('../../backend/src/config/db');
 const config = require('../../backend/src/config/env');
 const app = require('../../backend/src/app');
 
@@ -109,7 +109,7 @@ test('POST /adjustments runs sp_adjust_stock and answers with the saved adjustme
   assert.equal(await stockAt(ids.widget, ids.storeA), 11);
 });
 
-test('DELETE /adjustments/:id answers 400, not 500, when the stock it added is already gone', async () => {
+test('undoing an adjustment answers 409, not 500, when the stock it added is already gone', async () => {
   const added = await api('POST', '/adjustments', {
     product_id: ids.empty, location_id: ids.storeA, reason_code_id: ids.recount, adjustment_type: 'INCREASE', quantity_change: 2,
   });
@@ -119,21 +119,10 @@ test('DELETE /adjustments/:id answers 400, not 500, when the stock it added is a
     data: { reason: 'used', items: [{ product_id: ids.empty, quantity: 2 }] } }] });
   assert.equal(used.status, 'saved', JSON.stringify(used));
 
-  const r = await api('DELETE', `/adjustments/${added.body.data.id}`);
+  const r = await api('POST', `/records/correction/${added.body.data.id}/undo`, {});
 
-  assert.equal(r.status, 400);
-  assert.match(r.body.message, /Insufficient stock/);
+  assert.deepEqual([r.status, r.body.code], [409, 'ALREADY_USED']);
   assert.equal((await one('SELECT is_deleted FROM invex.stock_adjustments WHERE id = $1', [added.body.data.id])).is_deleted, false);
-});
-
-test('POST /locations/import-stock answers 404, not 500, for a site that does not exist', async () => {
-  const adjustments = await count('stock_adjustments');
-  const r = await api('POST', '/locations/import-stock', {
-    product_id: ids.widget, allocations: [{ location_id: ids.storeB, quantity: 1 }, { location_id: 999999, quantity: 1 }],
-  });
-
-  assert.equal(r.status, 404);
-  assert.equal(await count('stock_adjustments'), adjustments);
 });
 
 test('DELETE /products/:id runs sp_soft_delete_product', async () => {
@@ -151,8 +140,7 @@ test('DELETE /products/:id runs sp_soft_delete_product', async () => {
 
 test('a single write outside a transaction is audited with its author too', async () => {
   const order = await one('SELECT max(id) AS id FROM invex.orders');
-  const r = await api('PUT', `/orders/${order.id}`, { reference_no: 'SO-78', notes: 'renamed' });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await actor.run({ user_id: ids.admin, device_id: null }, () => query(`UPDATE invex.orders SET notes = 'renamed' WHERE id = $1`, [order.id]));
 
   const row = await one(`SELECT changed_by FROM invex.audit_logs
                           WHERE table_name = 'orders' AND record_id = $1 AND action = 'UPDATE' ORDER BY id DESC LIMIT 1`, [order.id]);

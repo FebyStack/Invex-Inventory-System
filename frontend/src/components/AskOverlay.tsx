@@ -251,7 +251,7 @@ export default function AskOverlay({ open, onClose }: { open: boolean; onClose: 
   const defaults = [
     'What products are low on stock?',
     'Which batches are expiring soon?',
-    'Show recent orders',
+    'Show recent stock in and out',
     'How many products do we have?',
     'What items are out of stock?',
     'Which products need reorder?',

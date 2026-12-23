@@ -201,6 +201,7 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
     if (owner) setCode(code, { owner });
   }
   function scanned(found: string[]) {
+    if (!found.length) return;
     const code = found.find(productNumber) ?? found.find((c) => !/^https?:/i.test(c));
     if (!code) return setStepNote('This is a link to a website, not a product barcode. Look for the one with stripes.');
     if (codes.some((c) => codeKey(c.code) === codeKey(code))) toast(`${codeText(code)} is already in the list`);
@@ -375,7 +376,7 @@ function ProductForm({ product, refs }: { product: ProductDetails | null; refs: 
           </label>
           <label className="switch-row">
             <span>Controlled: always scan the barcode
-              {form.controlled && !codes.length ? <span className="field-hint warn">Add a barcode, or nobody can take this product out once this rule starts.</span> : <span className="field-hint">This rule starts when Stock out gets its scanner, in the next update.</span>}
+              {form.controlled && !codes.length ? <span className="field-hint warn">Add a barcode, or nobody can take this product out.</span> : <span className="field-hint">A photo or the name alone is not enough.</span>}
             </span>
             <input type="checkbox" role="switch" checked={form.controlled} onChange={(e) => { const controlled = e.target.checked; setForm((f) => ({ ...f, controlled })); }} />
           </label>

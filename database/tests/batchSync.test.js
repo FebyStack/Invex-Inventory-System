@@ -87,6 +87,8 @@ after(async () => {
 const adjust = (adjustment_type, location_id, product_id, quantity_change, extra) => ok('POST', '/adjustments',
   { adjustment_type, location_id, product_id, quantity_change, reason_code_id: ids.reason, ...extra });
 
+const undo = (created) => ok('POST', `/records/correction/${created.data.id}/undo`, {});
+
 test('starts in step', async () => { await noDrift(); });
 
 test('adding without a batch tops up the INIT batch', async () => {
@@ -95,12 +97,13 @@ test('adding without a batch tops up the INIT batch', async () => {
   await noDrift();
 });
 
-test('taking away drains the earliest expiry first; undoing it puts the stock back', async () => {
+test('taking away drains the earliest expiry first; undoing it puts the same pieces back', async () => {
   const created = await adjust('DECREASE', ids.storeA, ids.med, 6);
   assert.deepEqual(await batches(ids.med, ids.storeA), { 'INIT-MED': 9, 'LOT-E': 0 });
   await noDrift();
-  await ok('DELETE', `/adjustments/${created.data.id}`);
+  await undo(created);
   assert.equal(await stockAt(ids.med, ids.storeA), 15);
+  assert.deepEqual(await batches(ids.med, ids.storeA), { 'INIT-MED': 11, 'LOT-E': 4 });
   await noDrift();
 });
 
@@ -115,32 +118,12 @@ test('taking away never leaves a batch below 0 and does not fail when batches ar
   assert.equal(await stockAt(short, ids.storeA), 2);
 });
 
-test('undoing a transfer order of an older version moves the same batches back', async () => {
-  const before = await batches(ids.med, ids.storeA);
-  await ok('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB, product_id: ids.med, quantity: 4 });
-  const { id } = await one(`INSERT INTO invex.orders (order_type, source_location_id, destination_location_id, user_id)
-                            VALUES ('TRANSFER', $1, $2, $3) RETURNING id`, [ids.storeA, ids.storeB, ids.admin]);
-  await db.query('INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) VALUES ($1, $2, 4, 1)', [id, ids.med]);
-  assert.deepEqual(await batches(ids.med, ids.storeB), { 'INIT-MED': 4 });
-  await noDrift();
-  await ok('DELETE', `/orders/${id}`);
-  assert.deepEqual(await batches(ids.med, ids.storeA), before);
-  assert.deepEqual(await batches(ids.med, ids.storeB), { 'INIT-MED': 0 });
-  await noDrift();
-});
-
 test('TRANSFER adjustment follows the chosen batch and keeps the body batch_id', async () => {
-  // Give LOT-E stock again so the chosen batch is not the first-expiring one by accident.
-  const { id } = await one(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND batch_no = 'LOT-E'`, [ids.med]);
-  await adjust('INCREASE', ids.storeA, ids.med, 2, { batch_id: id });
   const created = await ok('POST', '/adjustments', { product_id: ids.med, location_id: ids.storeA, to_location_id: ids.storeB,
     batch_id: ids.init, adjustment_type: 'TRANSFER', quantity_change: 3, reason_code_id: ids.reasonT });
   assert.equal(created.data.batch_id, ids.init);
-  assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 2);
+  assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 4, 'expires first, but was not the one chosen');
   assert.equal((await batches(ids.med, ids.storeB))['INIT-MED'], 3);
-  await noDrift();
-  await ok('DELETE', `/adjustments/${created.data.id}`);
-  assert.equal((await batches(ids.med, ids.storeB))['INIT-MED'], 0);
   await noDrift();
 });
 
@@ -152,8 +135,9 @@ test('a batch_id of another product is refused', async () => {
   // Without a batch named, the earliest goes first.
   const created = await ok('POST', '/adjustments', { product_id: ids.med, location_id: ids.storeA,
     adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: ids.reason });
-  assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 1);
-  await ok('DELETE', `/adjustments/${created.data.id}`);
+  assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 3);
+  await undo(created);
+  assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 4);
   await noDrift();
 });
 
@@ -163,11 +147,11 @@ test('/api/transfers with and without batch_id, into a batch_no whose expiry dif
   const lotE = (await one(`SELECT id FROM invex.product_batches WHERE product_id = $1 AND location_id = $2 AND batch_no = 'LOT-E'`,
     [ids.med, ids.storeA])).id;
   const r = await api('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB,
-    product_id: ids.med, batch_id: lotE, quantity: 1 });
+    product_id: ids.med, batch_id: lotE, quantity: 4 });
   assert.equal(r.status, 201);
   assert.equal(r.body.data.batch_id, lotE);
   assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 0);
-  assert.equal((await batches(ids.med, ids.storeB))['LOT-E'], 1);
+  assert.equal((await batches(ids.med, ids.storeB))['LOT-E'], 4);
   assert.equal((await one(`SELECT expiry_date::text AS d FROM invex.product_batches
                            WHERE product_id = $1 AND location_id = $2 AND batch_no = 'LOT-E'`, [ids.med, ids.storeB])).d, '2028-01-01');
   await noDrift();
@@ -181,18 +165,6 @@ test('/api/transfers with and without batch_id, into a batch_no whose expiry dif
   const tooMany = await api('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB,
     product_id: ids.med, batch_id: lotE, quantity: 1 });
   assert.equal(tooMany.status, 400);
-  await noDrift();
-});
-
-test('set-stock and adjust-stock', async () => {
-  await ok('POST', `/products/${ids.med}/set-stock`, { target_quantity: 30, location_id: ids.storeA });
-  await noDrift();
-  await ok('POST', `/products/${ids.med}/adjust-stock`, { changes: [{ location_id: ids.storeA, target_quantity: 2 }] });
-  await noDrift();
-});
-
-test('import-stock', async () => {
-  await ok('POST', '/locations/import-stock', { product_id: ids.med, allocations: [{ location_id: ids.storeB, quantity: 7 }] });
   await noDrift();
 });
 

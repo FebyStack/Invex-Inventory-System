@@ -1,27 +1,27 @@
 const reviewModel = require('../models/reviewModel');
 const syncService = require('../services/syncService');
-const { can } = require('../src/utils/capabilities');
+const { everySite } = require('../src/utils/capabilities');
 const { toId, siteId } = require('../src/utils/ids');
 const { isDate } = require('../services/records/stockIn');
 
-/** Without `sites.all` people see only what they made themselves. */
-const madeBy = (user) => (can(user.role, 'sites.all') ? null : user.id);
+/** People of one site see only what they made themselves; a shared device shows everything of its site. */
+const visible = (user) => (user.device ? { locationId: user.location_id } : everySite(user) ? {} : { userId: user.id });
 
 /** GET /api/reviews?status=&location_id=&kind=&limit=&offset= */
 exports.list = async (req, res) => {
   const { status, kind, limit, offset, location_id } = req.query;
-  const filter = { userId: madeBy(req.user), locationId: siteId(location_id), status: status || null, kind: kind || null };
+  const filter = { locationId: siteId(location_id), ...visible(req.user), status: status || null, kind: kind || null };
   const { total, data } = await reviewModel.list(filter, { limit: Math.min(toId(limit) || 50, 200), offset: toId(offset) || 0 });
   return res.json({ success: true, total, data });
 };
 
 /** GET /api/reviews/count: how many wait. */
 exports.count = async (req, res) =>
-  res.json({ success: true, data: { waiting: await reviewModel.count({ userId: madeBy(req.user), status: 'waiting' }) } });
+  res.json({ success: true, data: { waiting: await reviewModel.count({ ...visible(req.user), status: 'waiting' }) } });
 
 const isDateFor = (value) => Number.isInteger(value?.item) && value.item >= 0 && isDate(value.expiry);
 
-/** POST /api/reviews/:id/decide { action, note?, items? }. `items`: expiry dates that were missing in a held record, [{ item, expiry }]. */
+/** POST /api/reviews/:id/decide { action, note?, items?, who? }. `items`: expiry dates that were missing in a held record, [{ item, expiry }]. */
 exports.decide = async (req, res) => {
   const { action, note, items } = req.body;
   const id = toId(req.params.id);

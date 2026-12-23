@@ -53,7 +53,11 @@ function checkText(body, limits) {
   }
 }
 
+/** A real day of this century: '2028-02-29'. */
+const isDate = (value) => typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value)
+  && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value);
+
 /** Text for a LIKE pattern: its own % and _ are ordinary characters. */
 const escapeLike = (text) => text.replace(/[\\%_]/g, '\\$&');
 
-module.exports = { escapeLike, MAX_INT, MAX_PRICE, empty, requireId, optionalId, wholeNumber, price, yesNo, checkText };
+module.exports = { escapeLike, isDate, MAX_INT, MAX_PRICE, empty, requireId, optionalId, wholeNumber, price, yesNo, checkText };

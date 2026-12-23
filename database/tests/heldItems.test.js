@@ -177,15 +177,39 @@ test('a product that is deleted while a record waits for its stock counts as del
   }
 });
 
-test('undoing a record that was partly saved puts back only what it took', async () => {
+test('undoing a record that was partly saved puts its pieces back, and what was held of it no longer waits', async () => {
   const [a, gone] = [await product(10), await product(10)];
   await remove(gone);
-  const rec = later('stock_out', [{ product_id: a, quantity: 2 }, { product_id: gone, quantity: 3 }]);
+  const items = [{ product_id: a, quantity: 2 }, { product_id: gone, quantity: 3 }];
+  for (const reason of ['used', 'damaged']) {
+    const rec = later('stock_out', items, { reason });
+    const { record } = await send(rec);
+    const undone = await t.call(staff, 'POST', `/records/${record.undo.kind}/${record.undo.id}/undo`, {});
+    assert.equal(undone.status, 200, undone.text);
+    const held = (await reviewsOf(rec.id)).find((v) => v.kind === 'held');
+    assert.deepEqual([held.status, await stock(a), await stock(gone)], ['undone', 10, 10]);
+    assert.equal((await decide(held.id, 'apply')).body.code, 'ALREADY_DECIDED');
+  }
+
+  // Saved by an admin first: that is a record of its own, and undoing one leaves the other.
+  const rec = later('stock_out', items);
   const { record } = await send(rec);
   const second = await decide((await reviewsOf(rec.id))[0].id, 'apply');
   assert.deepEqual([await stock(a), await stock(gone)], [8, 7]);
-  assert.equal((await t.call(admin, 'DELETE', `/orders/${record.id}`)).status, 200);
+  assert.equal((await t.call(admin, 'POST', `/records/stock_out/${record.id}/undo`, {})).status, 200);
   assert.deepEqual([await stock(a), await stock(gone)], [10, 7]);
-  assert.equal((await t.call(admin, 'DELETE', `/orders/${second.body.result.record.id}`)).status, 200);
+  assert.equal((await t.call(admin, 'POST', `/records/stock_out/${second.body.result.record.id}/undo`, {})).status, 200);
+  assert.deepEqual([await stock(a), await stock(gone)], [10, 10]);
+});
+
+test('the rest of a write-off joins the same write-off, and is undone with it', async () => {
+  const [a, gone] = [await product(10), await product(10)];
+  await remove(gone);
+  const rec = later('stock_out', [{ product_id: a, quantity: 2 }, { product_id: gone, quantity: 3 }], { reason: 'damaged' });
+  const { record } = await send(rec);
+  const held = (await reviewsOf(rec.id)).find((v) => v.kind === 'held');
+  assert.deepEqual((await decide(held.id, 'apply')).body.result.reviews, []);
+  assert.deepEqual([await stock(a), await stock(gone)], [10, 7]);
+  assert.equal((await t.call(admin, 'POST', `/records/write_off/${record.undo.id}/undo`, {})).status, 200);
   assert.deepEqual([await stock(a), await stock(gone)], [10, 10]);
 });

@@ -225,7 +225,7 @@ test('only an admin may send photos, and nothing large is read for anyone else',
   refused(await post({ notes: 'x'.repeat(6_300_000) }), 413, 'TOO_LARGE');
   // Every other route keeps its small limit.
   const wide = { note: 'x'.repeat(150_000) };
-  for (const [method, url] of [['POST', '/adjustments'], ['POST', `/products/${p.id}/set-stock`], ['PUT', `/products/${p.id}/barcodes/1/pack-size`], ['POST', '/categories']]) {
+  for (const [method, url] of [['POST', '/adjustments'], ['POST', '/scan/code'], ['PUT', `/products/${p.id}/barcodes/1/pack-size`], ['POST', '/categories']]) {
     refused(await t.call(tokens.admin, method, url, wide), 413, 'TOO_LARGE');
   }
 });

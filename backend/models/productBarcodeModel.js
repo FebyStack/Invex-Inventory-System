@@ -1,3 +1,4 @@
+const { query } = require('../src/config/db');
 const { HttpError } = require('../src/utils/transaction');
 
 const LIST = `COALESCE((SELECT json_agg(json_build_object('id', b.id, 'code', b.code, 'pack_size', b.pack_size) ORDER BY b.id)
@@ -33,6 +34,11 @@ async function replace(client, productId, barcodes, userId) {
   }
 }
 
+/** The barcode with this code (as parseCode gives it) of a product that is not deleted: { id, code, pack_size, product_id }, or undefined. */
+const find = async (code) => (await query(
+  `SELECT b.id, b.code, b.pack_size, b.product_id FROM invex.product_barcodes b JOIN invex.active_products p ON p.id = b.product_id
+    WHERE b.code = $1`, [code])).rows[0];
+
 /** Locks one barcode of a product that is not deleted: { id, code, pack_size }, or undefined. */
 const lock = async (client, id, productId) => (await client.query(
   `SELECT b.id, b.code, b.pack_size FROM invex.product_barcodes b JOIN invex.active_products p ON p.id = b.product_id
@@ -41,4 +47,4 @@ const lock = async (client, id, productId) => (await client.query(
 const setPackSize = async (client, id, packSize) => (await client.query(
   'UPDATE invex.product_barcodes SET pack_size = $2 WHERE id = $1 RETURNING id, code, pack_size', [id, packSize])).rows[0];
 
-module.exports = { LIST, replace, lock, setPackSize };
+module.exports = { LIST, replace, find, lock, setPackSize };

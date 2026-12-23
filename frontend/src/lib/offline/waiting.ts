@@ -10,7 +10,7 @@ export const write = (key: string, value: unknown) => { try { if (value) localSt
 const NOTES = 'invex_notes';
 const KEEP_MS = 14 * 24 * 60 * 60_000;
 /** `id` is when it was added. `list`: it says whether this one is saved (unanswered.ts). */
-export type Note = { id: number; owner: number; title: string; lines: string[]; text: string; saved?: boolean; list?: Pick<SentList, 'id' | 'kind' | 'site' | 'made_at'> };
+export type Note = { id: number; owner: number; title: string; lines: string[]; text: string; saved?: boolean; list?: Pick<SentList, 'id' | 'kind' | 'site' | 'who' | 'made_at'> };
 let notes: Note[] | null = null;
 let shown: { from: Note[]; owner: number; notes: Note[] } | null = null;
 const listeners = new Set<() => void>();

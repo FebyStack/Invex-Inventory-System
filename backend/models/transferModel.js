@@ -67,23 +67,8 @@ const getTransferLog = async (client, id) => {
   return result.rows[0];
 };
 
-/**
- * Soft-delete a transfer log row.
- */
-const softDeleteTransfer = async (id) => {
-  const result = await query(
-    `UPDATE invex.location_transfer_logs
-     SET is_deleted = TRUE
-     WHERE id = $1 AND is_deleted = FALSE
-     RETURNING id, from_location_id, to_location_id, product_id, quantity`,
-    [id]
-  );
-  return result.rows[0] || null;
-};
-
 module.exports = {
   listTransfers,
   getTransferById,
   getTransferLog,
-  softDeleteTransfer,
 };

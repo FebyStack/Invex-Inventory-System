@@ -1,5 +1,5 @@
 /* ============================================
-   STOCK — sync label and sheet, Stock, Stock out / in, To review
+   STOCK — sync label and sheet, Stock, the + button, Stock out / in, Records, To review
    ============================================ */
 
 /* ---------- Header label ---------- */
@@ -46,7 +46,7 @@
 .waiting-list li { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.5; }
 .waiting-list li > div { min-width: 0; overflow-wrap: anywhere; }
 .waiting-list .name, .review-list .name, .item-list .name, .item-search-list .name { color: var(--fg-1); font-weight: 500; }
-.waiting-list .sub, .review-list .sub, .item-list .sub, .item-search-list .sub, .saved-sheet .sub { color: var(--fg-3); font-size: 12px; }
+.waiting-list .sub, .review-list .sub, .item-list .sub, .item-search-list .sub, .saved-sheet .sub, .record-status .sub, .choose-list .sub, .action-sheet .sub { color: var(--fg-3); font-size: 12px; }
 .waiting-list .attention { color: var(--danger); }
 
 .sign-out-choices { flex-wrap: wrap; }
@@ -87,9 +87,25 @@
 }
 
 /* ---------- Stock out / in ---------- */
-.stock-form form, .stock-form > .site-picker { max-width: 720px; }
-.stock-form form { display: flex; flex-direction: column; }
-@media (max-width: 768px) { .stock-form form { min-height: calc(100dvh - 56px - 66px - 32px); } } /* Done at the thumb, below the two bars */
+.scan-form { display: flex; flex-direction: column; max-width: 720px; }
+@media (max-width: 767px) { .scan-form { min-height: calc(100dvh - 56px - 66px - 32px); } } /* Done at the thumb, below the two bars */
+@media (min-width: 768px) { /* the camera left, the list right */
+  .scan-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: 1fr auto; column-gap: clamp(16px, 2vw, 24px); max-width: 1180px; min-height: calc(100dvh - 140px); }
+  .scan-find { grid-row: 1 / 3; }
+  .scanner { position: sticky; top: 16px; }
+}
+.scanner { display: flex; flex-direction: column; margin-bottom: 16px; }
+.scanner .camera-view { height: min(44dvh, 480px); }
+@media (max-width: 768px) { /* room for the search and the reasons under the camera */
+  .scanner .camera-view { height: 34dvh; }
+  .top-header:has(+ .stock-form) { flex-wrap: nowrap; }
+  .top-header:has(+ .stock-form) .header-title, .top-header:has(+ .stock-form) .header-actions { width: auto; }
+  .top-header:has(+ .stock-form) .header-actions { margin-left: auto; }
+  .ask-trigger ~ .top-header:has(+ .stock-form) .header-actions { margin-right: 54px; } /* the bell */
+  .top-header:has(+ .stock-form) .header-title { padding-right: 0 !important; }
+}
+.scan-step { min-height: 44px; margin-bottom: 8px; font-size: 14px; line-height: 1.5; color: var(--fg-2); }
+.scan-step strong { display: block; font-size: 16px; color: var(--fg-1); }
 .stock-form fieldset { border: 0; min-width: 0; }
 .stock-form fieldset[disabled] { opacity: 0.6; }
 .reasons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
@@ -132,10 +148,98 @@
   position: sticky; bottom: 0; z-index: 30; display: flex; justify-content: space-between; align-items: center; gap: 16px;
   margin-top: auto; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--border); font-size: 14px; color: var(--fg-2);
 }
+.lot-other { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lot-other .btn { min-height: 44px; }
+
+.match-card { text-align: center; }
+.match-photo { display: block; width: min(100%, 260px); margin: 0 auto 12px; padding: 0; border: 0; background: none; color: var(--fg-3); font-size: 13px; cursor: pointer; }
+.match-photo > span:last-child { display: inline-block; padding: 10px 0; text-decoration: underline; }
+.match-name { color: var(--fg-1); font-size: 20px; font-weight: 600; line-height: 1.3; }
+.match-strength { color: var(--fg-1); font-size: 28px; font-weight: 700; line-height: 1.3; } /* the part two boxes differ in */
+.choose-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 240px)); gap: 12px; margin-top: 12px; }
+.choose-list button { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); text-align: left; cursor: pointer; }
+.choose-list button > span:last-child { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.choose-list .match-name { font-size: 16px; }
+.choose-list button:hover { border-color: var(--fg-3); }
+@media (max-width: 480px) { /* one under the other: the photo beside the name */
+  .choose-list { grid-template-columns: 1fr; }
+  .choose-list button { flex-direction: row; align-items: center; }
+  .choose-list .product-photo.large { width: 112px; }
+}
+.scanned-code { margin-bottom: 12px; font-size: 18px; color: var(--fg-1); overflow-wrap: anywhere; }
+.expired-on { margin: 4px 0 12px; color: var(--danger); font-size: 18px; font-weight: 600; }
+.pack-size { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+
+.who-list { display: grid; gap: 8px; max-height: 50dvh; overflow-y: auto; list-style: none; }
+.who-list .btn { width: 100%; min-height: 52px; justify-content: flex-start; font-size: 16px; }
+.who { text-align: center; }
+.who-name { color: var(--fg-1); font-size: 18px; font-weight: 600; }
+.pin-dots { display: flex; justify-content: center; gap: 16px; margin: 16px 0 8px; }
+.pin-dots span { width: 14px; height: 14px; border: 1.5px solid var(--fg-3); border-radius: 50%; }
+.pin-dots .on { background: var(--fg-1); border-color: var(--fg-1); }
+.pin-error { min-height: 28px; }
+.pin-error .field-error { justify-content: center; margin: 0; }
+.pin-pad { display: grid; grid-template-columns: repeat(3, minmax(0, 96px)); justify-content: center; gap: 10px; }
+.pin-pad .btn { height: 60px; padding: 0; justify-content: center; font-size: 22px; }
+.pin-pad .btn-ghost { font-size: 14px; }
+
 .done-bar .btn { height: 48px; min-width: 140px; font-size: 16px; }
 .twin-lines { margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
 .saved-sheet ul { list-style: none; margin-top: 12px; }
 .saved-sheet li { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+
+.saved-undo { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
+.saved-undo .field-hint { margin: 0; }
+
+/* ---------- The + button ---------- */
+.plus-button {
+  position: fixed; right: 24px; bottom: 24px; z-index: 100; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 52px; padding: 0 22px 0 18px; border: 0; border-radius: 26px; background: var(--fg-1); color: var(--bg); font-size: 15px; font-weight: 600; cursor: pointer; box-shadow: var(--shadow-md);
+}
+.plus-button svg { width: 22px; height: 22px; }
+.plus-button:active { transform: scale(0.96); }
+.plus-button:focus-visible { outline: 3px solid var(--accent-cool); outline-offset: 3px; }
+body:has(.plus-button) .main-content { padding-bottom: 100px; } /* the last row can be scrolled above it */
+body:has(.plus-button) .toast-region, body:has(.done-bar) .toast-region { bottom: 92px; }
+@media (max-width: 1024px), (pointer: coarse) { /* phone and iPad: round, at the thumb, in the middle of the page */
+  .plus-button { right: auto; left: calc(50% + var(--sidebar-width) / 2); bottom: max(20px, env(safe-area-inset-bottom)); width: 64px; height: 64px; margin-left: -32px; padding: 0; border-radius: 50%; }
+  .plus-button span { display: none; }
+  .plus-button svg { width: 30px; height: 30px; }
+}
+@media (max-width: 768px) { .plus-button { left: 50%; } }
+body:has(.done-bar) .plus-button { bottom: 92px; } /* above the bar of a form */
+body:has(.done-bar):has(.plus-button) .toast-region { bottom: 168px; }
+.action-sheet { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.action-sheet a { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 24px 12px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); text-align: center; }
+.action-sheet a:hover { border-color: var(--fg-3); }
+.action-sheet svg { width: 34px; height: 34px; margin-bottom: 4px; color: var(--fg-1); }
+.action-sheet .name { color: var(--fg-1); font-size: 17px; font-weight: 600; }
+
+/* ---------- Records ---------- */
+.record-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+.record-filters > * { flex: 0 1 auto; max-width: 100%; }
+.record-filters > :not(label):not(.btn) { width: 170px; }
+.record-filters label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-3); }
+.record-filters input { width: 150px; }
+.record-list .pill { white-space: nowrap; }
+.why::first-letter { text-transform: uppercase; }
+.record-status { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+/* An upright iPad has no room for four columns beside the menu: what it was on the left, the rest under each other. */
+@media (min-width: 768px) and (max-width: 1099px) {
+  .record-list, .record-list tbody { display: block; }
+  .record-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .record-list tr { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 8px 20px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .record-list td { padding: 0 !important; border: 0 !important; }
+  .record-list td:first-child { grid-row: 1 / span 3; }
+}
+@media (max-width: 767px) {
+  .record-filters { display: grid; grid-template-columns: 1fr 1fr; align-items: end; }
+  .record-filters > :not(label):not(.btn) { width: 100%; }
+  .record-filters label { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .record-filters input { width: 100%; }
+  .record-status { align-items: flex-end; text-align: right; }
+  .record-list td:first-child { display: block; }
+}
 
 /* ---------- To review ---------- */
 .review-list { list-style: none; }

@@ -42,7 +42,7 @@ a.name:hover, a.product-name:hover { text-decoration: underline; }
 .camera .camera-view button.btn.btn-secondary { color: #F5F5F1; border-color: rgba(255,255,255,0.5); background: rgba(0,0,0,0.55); }
 .camera .camera-view button.btn.btn-secondary[aria-pressed="true"] { color: #000; background: #F5F5F1; }
 .camera-torch { position: absolute; top: 12px; right: 12px; }
-.camera-actions { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 14px 0 4px; }
+.camera-actions { display: grid; grid-template-columns: minmax(max-content, 1fr) auto 1fr; align-items: center; gap: 12px; padding: 14px 0 4px; }
 .camera-actions .btn { justify-self: start; min-height: 48px; }
 .camera-actions .shutter { grid-column: 2; }
 .shutter {

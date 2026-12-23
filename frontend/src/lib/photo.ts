@@ -56,6 +56,9 @@ export async function photoOf(picture: HTMLCanvasElement): Promise<Photo> {
   return { image: await jpeg(picture, IMAGE), thumb: await jpeg(picture, THUMB) };
 }
 
+/** A box to recognize, ready to send. It is kept nowhere. */
+export const scanPhoto = async (picture: HTMLCanvasElement) => toBase64(await jpeg(picture, IMAGE));
+
 /** As the server takes it: base64 without the `data:` part. */
 export const toBase64 = (blob: Blob) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();

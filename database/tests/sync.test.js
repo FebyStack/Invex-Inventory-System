@@ -92,7 +92,7 @@ test('a stock out takes the pieces, answers what it did, and is saved as one ord
   const rec = used([{ product_id: id, quantity: 7 }]);
   const r = await save(rec);
   const order = await one('SELECT * FROM invex.orders ORDER BY id DESC LIMIT 1');
-  assert.deepEqual(r, { id: rec.id, status: 'saved', reviews: [], record: { kind: 'stock_out', id: order.id, items: [{
+  assert.deepEqual(r, { id: rec.id, status: 'saved', reviews: [], record: { kind: 'stock_out', id: order.id, undo: { kind: 'stock_out', id: String(order.id) }, items: [{
     product_id: id, name: `ITEM${n}`, quantity: 7, short: 0, on_hand: 3,
     lots: [{ lot: 'L1', expiry: day(30), quantity: 4 }, { lot: 'L2', expiry: day(60), quantity: 3 }] }] } });
   assert.deepEqual(await lots(id), { L1: 0, L2: 3 });
@@ -182,7 +182,7 @@ test('a record without an answer: the device asks what became of it, and one tha
 
   for (const key of [undefined, null, 7, {}, 'short', 'x'.repeat(65), "' OR 1=1 -- and more"]) {
     const r = await t.call(staff, 'POST', '/sync/settle', { id: key });
-    assert.deepEqual([r.status, r.body.code], [400, 'INVALID_ID'], String(key));
+    assert.deepEqual([r.status, r.body.code], [400, 'INVALID_RECORD'], String(key));
   }
 });
 
@@ -516,8 +516,8 @@ test('undoing a saved stock out puts every piece back in its lot, once', async (
   const id = await product([['L1', day(10), 4], ['L2', day(20), 4]]);
   const r = await save(used([{ product_id: id, quantity: 11 }], later));
   assert.equal(await stock(id), 0);
-  const undone = await Promise.all([1, 2, 3].map(() => t.call(admin, 'DELETE', `/orders/${r.record.id}`)));
-  assert.deepEqual(undone.map((u) => u.status).sort(), [200, 404, 404]);
+  const undone = await Promise.all([1, 2, 3].map(() => t.call(admin, 'POST', `/records/stock_out/${r.record.id}/undo`, {})));
+  assert.deepEqual(undone.map((u) => u.status).sort(), [200, 409, 409]);
   assert.deepEqual([await stock(id), await lots(id)], [8, { L1: 4, L2: 4 }]);
 });
 

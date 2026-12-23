@@ -9,7 +9,7 @@ import AppLayout from '@/components/AppLayout';
 import OnlinePage from '@/components/OnlinePage';
 import LoginPage from '@/pages/LoginPage';
 import StockPage from '@/pages/StockPage';
-import StockMovePage from '@/pages/StockMovePage';
+import ScanPage from '@/pages/ScanPage';
 import ReviewsPage from '@/pages/ReviewsPage';
 import DashboardPage from '@/pages/DashboardPage';
 import UsersPage from '@/pages/UsersPage';
@@ -18,7 +18,8 @@ import ProductPage from '@/pages/ProductPage';
 import ProductFormPage from '@/pages/ProductFormPage';
 import BatchesPage from '@/pages/BatchesPage';
 import StockHistoryPage from '@/pages/StockHistoryPage';
-import OrdersPage from '@/pages/OrdersPage';
+import RecordsPage from '@/pages/RecordsPage';
+import DevicesPage from '@/pages/DevicesPage';
 import AdjustmentsPage from '@/pages/AdjustmentsPage';
 import ReasonCodesPage from '@/pages/ReasonCodesPage';
 import LocationsPage from '@/pages/LocationsPage';
@@ -52,43 +53,51 @@ export default function App() {
           <Route index element={<Navigate to={can('sites.all') && isOnline() ? '/dashboard' : '/stock'} replace />} />
           <Route path="stock" element={<StockPage />} />
           <Route element={<ProtectedRoute capability="stock.move" />}>
-            <Route path="stock/out" element={<StockMovePage key="stock_out" kind="stock_out" />} />
-            <Route path="stock/in" element={<StockMovePage key="stock_in" kind="stock_in" />} />
+            <Route path="scan/out" element={<ScanPage key="stock_out" kind="stock_out" />} />
+            <Route path="scan/in" element={<ScanPage key="stock_in" kind="stock_in" />} />
           </Route>
+          <Route path="stock/out" element={<Navigate to="/scan/out" replace />} />
+          <Route path="stock/in" element={<Navigate to="/scan/in" replace />} />
+          <Route path="orders" element={<Navigate to="/records" replace />} />
           <Route path="products/:id" element={<ProductPage />} />
           <Route element={<OnlinePage />}>
-            <Route path="dashboard" element={<DashboardPage />} />
-            <Route path="products" element={<ProductsPage />} />
-            <Route element={<ProtectedRoute capability="products.edit" />}>
-              <Route path="products/new" element={<ProductFormPage key="new" />} />
-              <Route path="products/:id/edit" element={<ProductFormPage />} />
-            </Route>
-            <Route path="categories" element={<CategoriesPage />} />
-            <Route path="suppliers" element={<SuppliersPage />} />
-            <Route path="batches" element={<BatchesPage />} />
-            <Route path="orders" element={<OrdersPage />} />
-            <Route path="adjustments" element={<AdjustmentsPage />} />
-            <Route path="import-export" element={<ImportExportPage />} />
-            <Route path="profile" element={<ProfilePage />} />
-            <Route path="stock-history" element={<StockHistoryPage />} />
-            <Route element={<ProtectedRoute capability="sites.all" />}>
-              <Route path="reviews" element={<ReviewsPage />} />
-              <Route path="locations" element={<LocationsPage />} />
-            </Route>
-            <Route element={<ProtectedRoute capability="analytics.view" />}>
-              <Route path="reports" element={<ReportsPage />} />
-              <Route path="forecast" element={<ForecastPage />} />
-            </Route>
-            <Route element={<ProtectedRoute capability="users.staff" />}>
-              <Route path="users" element={<UsersPage />} />
-            </Route>
-            <Route element={<ProtectedRoute capability="logs.view" />}>
-              <Route path="logs" element={<LogsPage />} />
-              <Route path="activity-log" element={<Navigate to="/logs" replace />} />
-              <Route path="audit-logs" element={<Navigate to="/logs?tab=audit" replace />} />
-            </Route>
-            <Route element={<ProtectedRoute capability="settings.manage" />}>
-              <Route path="reason-codes" element={<ReasonCodesPage />} />
+            <Route path="records" element={<RecordsPage />} />
+            <Route element={<ProtectedRoute personal />}>
+              <Route path="dashboard" element={<DashboardPage />} />
+              <Route path="products" element={<ProductsPage />} />
+              <Route element={<ProtectedRoute capability="products.edit" />}>
+                <Route path="products/new" element={<ProductFormPage key="new" />} />
+                <Route path="products/:id/edit" element={<ProductFormPage />} />
+              </Route>
+              <Route path="categories" element={<CategoriesPage />} />
+              <Route path="suppliers" element={<SuppliersPage />} />
+              <Route path="batches" element={<BatchesPage />} />
+              <Route path="adjustments" element={<AdjustmentsPage />} />
+              <Route path="import-export" element={<ImportExportPage />} />
+              <Route path="profile" element={<ProfilePage />} />
+              <Route path="stock-history" element={<StockHistoryPage />} />
+              <Route element={<ProtectedRoute capability="sites.all" />}>
+                <Route path="reviews" element={<ReviewsPage />} />
+                <Route path="locations" element={<LocationsPage />} />
+              </Route>
+              <Route element={<ProtectedRoute capability="analytics.view" />}>
+                <Route path="reports" element={<ReportsPage />} />
+                <Route path="forecast" element={<ForecastPage />} />
+              </Route>
+              <Route element={<ProtectedRoute capability="users.staff" />}>
+                <Route path="users" element={<UsersPage />} />
+              </Route>
+              <Route element={<ProtectedRoute capability="devices.manage" />}>
+                <Route path="devices" element={<DevicesPage />} />
+              </Route>
+              <Route element={<ProtectedRoute capability="logs.view" />}>
+                <Route path="logs" element={<LogsPage />} />
+                <Route path="activity-log" element={<Navigate to="/logs" replace />} />
+                <Route path="audit-logs" element={<Navigate to="/logs?tab=audit" replace />} />
+              </Route>
+              <Route element={<ProtectedRoute capability="settings.manage" />}>
+                <Route path="reason-codes" element={<ReasonCodesPage />} />
+              </Route>
             </Route>
           </Route>
         </Route>

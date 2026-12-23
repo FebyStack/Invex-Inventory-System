@@ -95,6 +95,7 @@ exports.getAuditLogs = async (req, res, next) => {
         action,
         changed_by,
         changed_by_name,
+        device_name,
         old_data,
         new_data
       FROM ${targetSource}

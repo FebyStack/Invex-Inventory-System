@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { needsHomeScreen } from '@/lib/homeScreen';
+import type { Pin } from '@/lib/pin';
 import { isLeaving } from '@/lib/session';
+import { playSaved } from '@/lib/sound';
 import type { Entry } from './db';
 import { beforeSaving, saveRecord, tell, useSync, type Refused, type Saved } from './sync';
 import { forget, type Sent } from './unanswered';
@@ -8,30 +10,25 @@ import { tickNote, type Note } from './waiting';
 
 /**
  * Saves the list on the screen, and does what is right when Invex did not answer for it (unanswered.ts). The form keeps
- * `sent`, which only this hook changes. `now`: the list as it is. `takeOff`: it is in Invex, so it leaves the screen.
- * `say`: shows this text, or none, on the page.
+ * `sent`, which only this hook changes. `now`: the list as it is, with who entered their PIN last. `takeOff`: it is in
+ * Invex, so it leaves the screen. `say`: closes the PIN and shows this text, or none, on the page.
  */
 export function useSaveList<F extends { sent?: Sent }>({ kind, siteId, sent, change, now, takeOff, say }: {
   kind: string; siteId: number; sent?: Sent; change: (next: (form: F) => F) => void;
-  now: () => object; takeOff: () => void; say: (text: string) => void;
+  now: () => { data: object; who?: number }; takeOff: () => void; say: (text: string) => void;
 }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<{ result: Saved; lines: string[] } | null>(null);
   const [twin, setTwin] = useState<Note | null>(null);
   const busy = useRef(false); // a double tap comes before React has disabled the button
   const leaving = useRef<AbortController | null>(null);
-  const given = useRef({ sent, takeOff });
-  useEffect(() => { given.current = { sent, takeOff }; });
-  // A form stays when somebody goes to another page. Not a list that was given to Invex and cannot wait here: a message says what became of it.
-  useEffect(() => () => {
-    leaving.current?.abort();
-    if (given.current.sent && needsHomeScreen()) given.current.takeOff();
-  }, []);
+  useEffect(() => () => leaving.current?.abort(), []);
   useEffect(() => (saved ? () => forget(saved.result.id) : undefined), [saved]); // told, once the sheet is closed
 
   function show(result: Saved, lines: string[]) {
     takeOff();
     setSaved({ result, lines });
+    playSaved();
   }
 
   // Invex said what became of this list, which it had not answered for.
@@ -45,31 +42,31 @@ export function useSaveList<F extends { sent?: Sent }>({ kind, siteId, sent, cha
       if (!busy.current) say('This list was not saved. Press Done again.');
       return;
     }
+    const { data, who } = now();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Invex answered: nothing on the page set this off
-    if (JSON.stringify(now()) === list.data) return show(outcome, list.lines);
-    takeOff(); // changed since
+    if (JSON.stringify(data) === list.data && who === list.who?.id) return show(outcome, list.lines);
+    takeOff(); // changed since, or taken over by somebody else
     tell(list, outcome);
     setTimeout(() => [...document.querySelectorAll('.page-note[role=alert]')].at(-1)?.scrollIntoView({ block: 'center' }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once for every answer, with the list as it is then
   }, [list, outcome]);
 
   /** Gives what Invex refused, for the page to say. Null: it is saved, or the rest is said here. Throws what went wrong. */
-  async function send(data: object, label: Entry['label']): Promise<Refused | null> {
+  async function send(data: object, label: Entry['label'], pin?: Pin): Promise<Refused | null> {
     if (busy.current) return null;
     busy.current = true;
     setSaving(true);
     const { signal } = leaving.current = new AbortController();
     try {
-      const before = await beforeSaving(kind, siteId, list);
+      const before = await beforeSaving(kind, siteId, pin?.user_id, list);
       if (signal.aborted || isLeaving() || before === 'known') return null; // known: the effect above says it
-      if (before) { setTwin(before); return null; }
+      if (before) { say(''); setTwin(before); return null; }
       change((f) => ({ ...f, sent: true }));
       let next: Sent | undefined;
       try {
-        const result = await saveRecord(kind, siteId, data, label, signal);
+        const result = await saveRecord(kind, siteId, data, label, signal, pin);
         if (result.status === 'refused') return signal.aborted ? null : result;
-        if (!signal.aborted) show(result, label.lines);
-        else if (!needsHomeScreen()) takeOff(); // else it left the page with the person, and there can be another one
+        if (!signal.aborted) show(result, label.lines); // else what is on this page now is another list
         return null;
       } catch (e: any) {
         next = e.list && { ...e.list, data: JSON.stringify(data) };
@@ -92,3 +89,8 @@ export function useSaveList<F extends { sent?: Sent }>({ kind, siteId, sent, cha
     twin, answerTwin: (same: boolean) => { tickNote(twin!.id); setTwin(null); if (same) takeOff(); },
   };
 }
+
+/** What becomes of the list when somebody goes to another page now. */
+export const leaveText = (sent?: Sent) => (!sent ? 'The items on this list are not saved. Nothing leaves or enters the stock.'
+  : needsHomeScreen() ? 'Invex did not answer yet, so this list may be saved already. Invex tells you as soon as it knows.'
+  : 'This list is saved on this device and is sent by itself.');

@@ -77,19 +77,6 @@ const getAdjustmentById = async (id) => {
 };
 
 /**
- * Soft-delete an adjustment and reverse its stock effect.
- */
-const softDeleteAdjustment = async (id, client) => {
-  const result = await client.query(
-    `UPDATE invex.stock_adjustments SET is_deleted = TRUE
-     WHERE id = $1 AND is_deleted = FALSE
-     RETURNING id, product_id, location_id, to_location_id, batch_id, adjustment_type, quantity_change`,
-    [id]
-  );
-  return result.rows[0] || null;
-};
-
-/**
  * Get product movement history from the stock_movements view.
  */
 const getProductHistory = async (productId, locationId) => {
@@ -123,6 +110,5 @@ module.exports = {
   getCreatedAdjustment,
   getAllAdjustments,
   getAdjustmentById,
-  softDeleteAdjustment,
   getProductHistory,
 };

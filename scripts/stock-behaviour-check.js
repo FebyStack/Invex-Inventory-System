@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Behaviour snapshot of every endpoint that changes stock inside a transaction (adjustments, stock in and out, transfers,
- * set-stock / adjust-stock, import-stock, product create). For each call it records the HTTP status, message,
+ * undo, product create). For each call it records the HTTP status, message,
  * stock change at two sites, and how many connections were left inside an open transaction.
  *
  * Use it to prove a refactor changed nothing: run it before and after, then diff the two files.
@@ -92,11 +92,11 @@ async function login(username) {
   await step('adj bad reason', admin, 'POST', '/api/adjustments', { ...adj('INCREASE', 1), reason_code_id: 99999999 });
   await step('adj fractional qty', admin, 'POST', '/api/adjustments', adj('INCREASE', 1.5));
   await step('adj staff other location', staff, 'POST', '/api/adjustments', { ...adj('INCREASE', 1), location_id: B });
-  await step('adj staff own location', staff, 'POST', '/api/adjustments', adj('INCREASE', 1));
-  await step('adj delete INCREASE', admin, 'DELETE', `/api/adjustments/${a1 && a1.id}`);
-  await step('adj delete DECREASE', admin, 'DELETE', `/api/adjustments/${a2 && a2.id}`);
-  await step('adj delete TRANSFER', admin, 'DELETE', `/api/adjustments/${a3 && a3.id}`);
-  await step('adj delete missing', admin, 'DELETE', '/api/adjustments/99999999');
+  await step('adj staff own location (refused)', staff, 'POST', '/api/adjustments', adj('INCREASE', 1));
+  await step('adj undo INCREASE', admin, 'POST', `/api/records/correction/${a1 && a1.id}/undo`, {});
+  await step('adj undo DECREASE', admin, 'POST', `/api/records/correction/${a2 && a2.id}/undo`, {});
+  await step('adj undo TRANSFER (refused)', admin, 'POST', `/api/records/transfer/adjustment-${a3 && a3.id}/undo`, {});
+  await step('adj undo missing', admin, 'POST', '/api/records/correction/99999999/undo', {});
 
   // --- stock in and stock out ---
   const move = async (name, token, kind, location_id, data) => {
@@ -117,40 +117,18 @@ async function login(username) {
   await move('stock in no site', admin, 'stock_in', undefined, { items: item(1) });
   await move('stock in staff other location', staff, 'stock_in', B, { items: item(1) });
   await move('stock in staff own location', staff, 'stock_in', A, { items: item(1) });
-  await step('order delete IN', admin, 'DELETE', `/api/orders/${o1}`);
-  await step('order delete OUT', admin, 'DELETE', `/api/orders/${o2}`);
-  await step('order delete missing', admin, 'DELETE', '/api/orders/99999999');
+  await step('stock in undo', admin, 'POST', `/api/records/stock_in/${o1}/undo`, {});
+  await step('stock out undo', admin, 'POST', `/api/records/stock_out/${o2}/undo`, {});
+  await step('stock out undo missing', admin, 'POST', '/api/records/stock_out/99999999/undo', {});
 
   // --- transfers ---
+  const [curA, curB] = stock();
   await step('transfer 1', admin, 'POST', '/api/transfers', { from_location_id: A, to_location_id: B, product_id: P, quantity: 1 });
   await step('transfer back 1', admin, 'POST', '/api/transfers', { from_location_id: B, to_location_id: A, product_id: P, quantity: 1 });
   await step('transfer too much', admin, 'POST', '/api/transfers', { from_location_id: A, to_location_id: B, product_id: P, quantity: 99999999 });
   await step('transfer same location', admin, 'POST', '/api/transfers', { from_location_id: A, to_location_id: A, product_id: P, quantity: 1 });
   await step('transfer bad batch', admin, 'POST', '/api/transfers', { from_location_id: A, to_location_id: B, product_id: P, quantity: 1, batch_id: 99999999 });
   await step('transfer zero qty', admin, 'POST', '/api/transfers', { from_location_id: A, to_location_id: B, product_id: P, quantity: 0 });
-
-  // --- products: set-stock / adjust-stock ---
-  const [curA, curB] = stock();
-  await step('adjust-stock +5 at A', admin, 'POST', `/api/products/${P}/adjust-stock`, { changes: [{ location_id: A, target_quantity: curA + 5 }] });
-  await step('adjust-stock back', admin, 'POST', `/api/products/${P}/adjust-stock`, { changes: [{ location_id: A, target_quantity: curA }] });
-  await step('adjust-stock negative', admin, 'POST', `/api/products/${P}/adjust-stock`, { changes: [{ location_id: A, target_quantity: -1 }] });
-  await step('adjust-stock empty', admin, 'POST', `/api/products/${P}/adjust-stock`, { changes: [] });
-  await step('adjust-stock staff other location', staff, 'POST', `/api/products/${P}/adjust-stock`, { changes: [{ location_id: B, target_quantity: curB + 1 }] });
-  const total = Number(sql(`select coalesce(sum(quantity),0) from product_stock where product_id=${P}`));
-  await step('set-stock +2 at A', admin, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total + 2, location_id: A });
-  await step('set-stock back', admin, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total, location_id: A });
-  await step('set-stock no change', admin, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total });
-  await step('set-stock bad target', admin, 'POST', `/api/products/${P}/set-stock`, { target_quantity: -3 });
-  await step('set-stock drop too far at A', admin, 'POST', `/api/products/${P}/set-stock`, { target_quantity: 0, location_id: B });
-  await step('set-stock staff other location', staff, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total + 1, location_id: B });
-  await step('set-stock staff default location', staff, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total + 1 });
-  await step('set-stock staff back', staff, 'POST', `/api/products/${P}/set-stock`, { target_quantity: total });
-  await step('set-stock missing product', admin, 'POST', '/api/products/99999999/set-stock', { target_quantity: 1 });
-
-  // --- locations import-stock ---
-  await step('import-stock 2 at A', admin, 'POST', '/api/locations/import-stock', { product_id: P, allocations: [{ location_id: A, quantity: 2 }] });
-  await step('import-stock none valid', admin, 'POST', '/api/locations/import-stock', { product_id: P, allocations: [{ location_id: A, quantity: 0 }] });
-  await step('import-stock bad location', admin, 'POST', '/api/locations/import-stock', { product_id: P, allocations: [{ location_id: 99999999, quantity: 1 }] });
 
   // --- products create ---
   const cat = Number(sql('select id from active_categories order by id limit 1'));

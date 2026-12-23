@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { can, getUser, needsLocation, type Capability } from '@/lib/session';
+import { can, getUser, isShared, needsLocation, type Capability } from '@/lib/session';
 import { apiJson, NO_LOCATION_EVENT, REVIEWS_EVENT } from '@/lib/api';
 import { useOnline } from '@/lib/online';
 import { useLoad } from '@/lib/useLoad';
@@ -10,6 +10,7 @@ import NoLocationDialog from '@/components/NoLocationDialog';
 import NotificationsBell from '@/components/NotificationsBell';
 import PageNotes from '@/components/PageNotes';
 import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
+import PlusButton from '@/components/scan/PlusButton';
 import SignOutDialog from '@/components/SignOutDialog';
 import { SyncLabel, SyncSheet } from '@/components/SyncStatus';
 import UpdateBar from '@/components/UpdateBar';
@@ -25,13 +26,14 @@ const icons = {
   products: <><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12M3.3 7l8.7 5 8.7-5M7.5 4.27l9 5.15"/></>,
   categories: <><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1"/></>,
   batches: <><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M22 17.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></>,
-  orders: <><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/></>,
+  records: <><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/></>,
   adjustments: <path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>,
   suppliers: <><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2M15 18H9M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></>,
   locations: <><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></>,
   reports: <path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3"/>,
   forecast: <path d="M22 7l-8.5 8.5-5-5L2 17M16 7h6v6"/>,
   importExport: <path d="M21 16l-4 4-4-4M17 20V4M3 8l4-4 4 4M7 4v16"/>,
+  devices: <><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M12 18h.01"/></>,
   users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></>,
   reasonCodes: <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>,
   logs: <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"/>,
@@ -45,16 +47,19 @@ const icons = {
 type NavItem = [label: string, to: string, icon: keyof typeof icons, needs?: Capability];
 /** `needs` mirrors the route guards in App.tsx: nobody sees a link they cannot open. */
 const navGroups = (): { label?: string; items: NavItem[] }[] => [
-  { items: [['Dashboard', '/dashboard', 'dashboard'], ['Stock', '/stock', 'stock'], ['Stock out', '/stock/out', 'stockOut', 'stock.move'], ['Stock in', '/stock/in', 'stockIn', 'stock.move'], ['To review', '/reviews', 'reviews', 'sites.all']] },
+  { items: [['Dashboard', '/dashboard', 'dashboard'], ['Stock', '/stock', 'stock'], ['Stock out', '/scan/out', 'stockOut', 'stock.move'], ['Stock in', '/scan/in', 'stockIn', 'stock.move'], ['To review', '/reviews', 'reviews', 'sites.all']] },
   { label: 'Catalog', items: [['Products', '/products', 'products'], ['Categories', '/categories', 'categories'], ['Batches', '/batches', 'batches']] },
-  { label: 'Operations', items: [['Orders', '/orders', 'orders'], ['Adjustments', '/adjustments', 'adjustments'], ['Suppliers', '/suppliers', 'suppliers'], ['Sites', '/locations', 'locations', 'sites.all']] },
+  { label: 'Operations', items: [['Records', '/records', 'records'], ['Adjustments', '/adjustments', 'adjustments'], ['Suppliers', '/suppliers', 'suppliers'], ['Sites', '/locations', 'locations', 'sites.all']] },
   { label: 'Insights', items: [['Reports', '/reports', 'reports', 'analytics.view'], ['Forecast', '/forecast', 'forecast', 'analytics.view']] },
   { label: 'Data', items: [[can('products.edit') ? 'Import/Export' : 'Export', '/import-export', 'importExport']] },
-  { label: 'Admin', items: [[can('users.admins') ? 'Accounts' : 'Staff', '/users', 'users', 'users.staff'], ['Reason codes', '/reason-codes', 'reasonCodes', 'settings.manage'], ['Logs', '/logs', 'logs', 'logs.view']] },
+  { label: 'Admin', items: [[can('users.admins') ? 'Accounts' : 'Staff', '/users', 'users', 'users.staff'], ['Shared iPads', '/devices', 'devices', 'devices.manage'], ['Reason codes', '/reason-codes', 'reasonCodes', 'settings.manage'], ['Logs', '/logs', 'logs', 'logs.view']] },
 ];
+/** All there is on a shared device; the server refuses the rest there. */
+const SHARED_LINKS = ['/stock', '/scan/out', '/scan/in', '/records'];
 
 export default function AppLayout() {
   const user = getUser();
+  const shared = isShared();
   const { pathname } = useLocation();
   const [theme, setThemeState] = useState<'dark'|'light'>(() => {
     try { const saved = localStorage.getItem('invex_theme'); if (saved === 'light' || saved === 'dark') return saved; } catch {}
@@ -71,9 +76,9 @@ export default function AppLayout() {
   const recount = reviews.reload;
   useEffect(() => { window.addEventListener(REVIEWS_EVENT, recount); return () => window.removeEventListener(REVIEWS_EVENT, recount); }, [recount]);
   const menuRef = useRef<HTMLDivElement>(null);
-  const groups = navGroups().map((g) => ({ ...g, items: g.items.filter(([, , , needs]) => !needs || can(needs)) })).filter((g) => g.items.length);
-  const name = user?.full_name || user?.username || 'User';
-  const initials = (user?.full_name || user?.username || '--').split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
+  const groups = navGroups().map((g) => ({ ...g, items: g.items.filter(([, to, , needs]) => (!needs || can(needs)) && (!shared || SHARED_LINKS.includes(to))) })).filter((g) => g.items.length);
+  const name = user?.device?.name || user?.full_name || user?.username || 'User';
+  const initials = name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
 
   useEffect(() => {
     const show = () => setNoLocation(true);
@@ -101,13 +106,13 @@ export default function AppLayout() {
   }, [menuOpen]);
   // Ctrl+K / ⌘K opens and closes Ask Invex over any page; not behind the no-location pop-up.
   useEffect(() => {
-    if (noLocation) return;
+    if (noLocation || shared) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setAskOpen((o) => !o); }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [noLocation]);
+  }, [noLocation, shared]);
   return (
     <>
     <div className="min-h-screen flex" inert={noLocation}>
@@ -116,7 +121,7 @@ export default function AppLayout() {
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>
         <div className="mobile-brand"><img draggable={false} src="/icons/icon-192.png" alt="Invex" /><span aria-hidden="true">Invex</span></div>
-        {!noLocation && <><SyncLabel onClick={() => setSyncOpen(true)} /><AskTrigger onClick={() => setAskOpen(true)} /></>}
+        {!noLocation && <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <AskTrigger onClick={() => setAskOpen(true)} />}</>}
       </div>
       <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
       <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''} ${menuOpen ? 'menu-open' : ''}`}>
@@ -140,28 +145,31 @@ export default function AppLayout() {
         <div className="sidebar-footer" ref={menuRef}>
           {menuOpen && (
             <div className="user-menu" role="menu" aria-label="Account">
-              <NavLink to="/profile" role="menuitem" className="user-menu-item" onClick={() => setMobileOpen(false)}><Icon>{icons.profile}</Icon><span>Profile</span></NavLink>
+              {!shared && <NavLink to="/profile" role="menuitem" className="user-menu-item" onClick={() => setMobileOpen(false)}><Icon>{icons.profile}</Icon><span>Profile</span></NavLink>}
               <button role="menuitem" className="user-menu-item" onClick={() => setThemeState(theme === 'dark' ? 'light' : 'dark')}>
                 <Icon>{theme === 'dark' ? icons.sun : icons.moon}</Icon><span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
               </button>
-              <div className="user-menu-sep" />
-              <button role="menuitem" className="user-menu-item danger" onClick={() => { setMenuOpen(false); setSigningOut(true); }}><Icon>{icons.logout}</Icon><span>Log out</span></button>
+              {!shared && <>
+                <div className="user-menu-sep" />
+                <button role="menuitem" className="user-menu-item danger" onClick={() => { setMenuOpen(false); setSigningOut(true); }}><Icon>{icons.logout}</Icon><span>Log out</span></button>
+              </>}
             </div>
           )}
-          <button className="user-profile-card" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={`Account menu for ${name}`} onClick={() => setMenuOpen((o) => !o)}>
+          <button className="user-profile-card" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={`Menu for ${name}`} onClick={() => setMenuOpen((o) => !o)}>
             <div className="user-avatar" aria-hidden="true">{initials}</div>
-            <div className="user-info"><div className="user-name">{name}</div><div className="user-role">{roleLabel(user?.role)}</div></div>
+            <div className="user-info"><div className="user-name">{name}</div><div className="user-role">{shared ? user?.location_name : roleLabel(user?.role)}</div></div>
             <svg className="user-chevron" viewBox="0 0 24 24" aria-hidden="true">{icons.chevrons}</svg>
           </button>
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} /><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /><PageNotes /><HomeScreenNotice /><Outlet /></>}</main>
+      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<PageNotes /><HomeScreenNotice /><Outlet /></>}</main>
     </div>
     <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
     {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}
     {noLocation && !signingOut && <NoLocationDialog onSignOut={() => setSigningOut(true)} />}
     {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}
+    {!noLocation && can('stock.move') && !pathname.startsWith('/scan/') && <PlusButton />}
     <UpdateBar />
     </>
   );

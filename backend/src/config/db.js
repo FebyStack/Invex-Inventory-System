@@ -36,11 +36,13 @@ pool.on('connect', (client) => {
 });
 
 /**
- * The signed-in user's id for the request being handled (set by the authenticate middleware, read below and by
- * withTransaction). The audit trigger (fn_audit_row, migration 005) records it as audit_logs.changed_by.
+ * Who the request being handled is from: { user_id, device_id }, the shared device only when it is one, and then the
+ * person only once a PIN said who. Set by the authenticate middleware, read below, by withTransaction and by
+ * logActivity. The audit trigger (fn_audit_row, migrations 005 and 022) records both.
  */
 const actor = new AsyncLocalStorage();
-const SET_ACTOR = "SELECT set_config('app.user_id', $1, true)";
+const setActor = (client, { user_id, device_id }) => client.query(
+  "SELECT set_config('app.user_id', $1, true), set_config('app.device_id', $2, true)", [String(user_id ?? ''), String(device_id ?? '')]);
 
 // A single write to one of the five audited tables (the triggers in migration 005), outside withTransaction.
 const AUDITED_WRITE = /^\s*(?:insert\s+into|update|delete\s+from)\s+invex\.(?:products|product_stock|orders|stock_adjustments|users)\b/i;
@@ -56,15 +58,15 @@ const hasDbConfig = () => Boolean(config.db.connectionString || process.env.DB_H
  */
 const query = async (text, params) => {
   const start = Date.now();
-  const userId = actor.getStore();
+  const who = actor.getStore();
   let result;
-  if (userId != null && AUDITED_WRITE.test(text)) {
+  if (who && AUDITED_WRITE.test(text)) {
     // set_config(..., true) lasts for one transaction, so the write gets its own.
     const client = await pool.connect();
     let failed;
     try {
       await client.query('BEGIN');
-      await client.query(SET_ACTOR, [String(userId)]);
+      await setActor(client, who);
       result = await client.query(text, params);
       await client.query('COMMIT');
     } catch (err) {
@@ -82,4 +84,4 @@ const query = async (text, params) => {
   return result;
 };
 
-module.exports = { pool, query, hasDbConfig, actor, SET_ACTOR };
+module.exports = { pool, query, hasDbConfig, actor, setActor };

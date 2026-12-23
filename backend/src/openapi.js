@@ -28,6 +28,7 @@ const days = query('days', { ...id, default: 30 });
 const pagination = [query('limit', id), query('offset', count)];
 const orderType = choice('IN', 'OUT', 'TRANSFER');
 const adjustmentType = choice('INCREASE', 'DECREASE', 'TRANSFER');
+const recordKind = choice('stock_in', 'stock_out', 'correction', 'transfer', 'write_off');
 const horizon = { type: 'integer', enum: [7, 14, 30, 60, 90], default: 30 };
 const forecastQuery = [location, query('horizon', horizon)];
 const binary = { type: 'string', format: 'binary' };
@@ -50,7 +51,7 @@ function add(tag, path, method, summary, options = {}) {
     publicRoute = false, needs, description, parameters = [], requestBody,
     status = 200, response, failures = [],
   } = options;
-  const pathParameters = [...path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({ name, in: 'path', required: true, schema: name === 'side' ? choice('front', 'back') : id }));
+  const pathParameters = [...path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({ name, in: 'path', required: true, schema: { side: choice('front', 'back'), kind: recordKind }[name] ?? id }));
   const responses = { [status]: response ?? { description: status === 201 ? 'Created.' : 'Successful response.' } };
   for (const code of new Set([...(publicRoute ? [] : [401, 403]), ...failures])) {
     responses[code] = { description: errors[code], content: json(errorSchema) };
@@ -100,6 +101,10 @@ add('Auth', '/auth/refresh', 'post', 'Get a new access token for the session in 
 });
 add('Auth', '/auth/logout', 'post', 'Sign out: end the session in the cookie', { publicRoute: true });
 add('Auth', '/auth/me', 'get', 'Get the signed-in account');
+const pin = { ...password, pattern: '^[0-9]{4}$', description: 'Four digits, not 0000, 1234 or four the same.' };
+add('Auth', '/auth/pin', 'put', 'Set my PIN for the shared devices', {
+  needs: 'stock.move', requestBody: body(object({ pin }, ['pin'])), failures: [400],
+});
 add('Auth', '/auth/change-password', 'put', 'Change the signed-in account password', {
   requestBody: body(object({ current_password: password, new_password: newPassword }, ['current_password', 'new_password'])),
   description: 'Signs out the other devices. A wrong current password counts as a wrong sign-in try: 429 after 5.',
@@ -150,13 +155,6 @@ resource('Sites', '/locations', 'site', {
 });
 add('Sites', '/locations/summary', 'get', 'Get stock totals per site');
 add('Sites', '/locations/inventory-matrix', 'get', 'Get every product with its stock per site');
-add('Sites', '/locations/import-stock', 'post', 'Receive stock at selected sites', {
-  needs: 'stock.move', status: 201, failures: [400, 404],
-  requestBody: body(object({
-    product_id: id, notes: text, allocations: list(object({ location_id: id, quantity: id }, ['location_id', 'quantity'])),
-  }, ['product_id', 'allocations'])),
-});
-
 const upTo = (maxLength, example) => ({ type: 'string', maxLength, nullable: true, ...(example && { example }) });
 const productDetails = {
   name: { ...text, maxLength: 100 }, strength: upTo(60, '250 mg'), category_id: id, supplier_id: { ...id, nullable: true }, unit_price: amount,
@@ -166,6 +164,10 @@ const productCode = { ...text, maxLength: 50, example: 'P-00001' };
 const stockedProduct = { ...productDetails, location_id: id, initial_quantity: count };
 const jpeg = (limits) => ({ ...text, description: `JPEG in base64, without the data: part. ${limits}` });
 const photo = object({ image: jpeg('At most 1280 px and 1.5 MB.'), thumb: jpeg('At most 320 px and 100 KB.') }, ['image', 'thumb']);
+const who = {
+  ...object({ user_id: id, epk: text, iv: text, ct: text }, ['user_id', 'epk', 'iv', 'ct']),
+  description: 'On a shared device only: who did it, with their PIN encrypted for this request alone (backend/src/utils/pinBox.js).',
+};
 const packSize = { ...id, maximum: 100000, nullable: true, description: 'How many are inside; null: not asked yet.' };
 const productOptions = {
   form: upTo(60, 'capsule'), maker: upTo(100), track_expiry: { ...boolean, default: true },
@@ -195,23 +197,10 @@ add('Products', '/products/{id}/photos/{side}', 'get', 'Get a photo of a product
 add('Products', '/products/{id}/barcodes/{barcodeId}/pack-size', 'put', 'Say how many are inside a pack', {
   needs: 'stock.move',
   description: 'Without products.edit only while nobody has said it yet: after that 409 PACK_SIZE_SET.',
-  requestBody: body(object({ pack_size: { ...packSize, nullable: false } }, ['pack_size'])), failures: [400, 404, 409],
+  requestBody: body(object({ pack_size: { ...packSize, nullable: false }, who }, ['pack_size'])), failures: [400, 404, 409],
 });
 add('Products', '/products/{id}/stock', 'get', 'Get stock for a product');
 add('Products', '/products/{id}/history', 'get', 'Get stock movement history for a product', { parameters: [location] });
-add('Products', '/products/{id}/set-stock', 'post', 'Set a product’s total stock', {
-  needs: 'stock.move',
-  requestBody: body(object({ target_quantity: count, location_id: id }, ['target_quantity'])),
-  failures: [400, 404, 409],
-});
-add('Products', '/products/{id}/adjust-stock', 'post', 'Set a product’s stock at specific sites', {
-  needs: 'stock.move',
-  requestBody: body(object({
-    changes: list(object({ location_id: id, target_quantity: count }, ['location_id', 'target_quantity'])),
-  }, ['changes'])),
-  failures: [400, 404, 409],
-});
-
 const batch = { batch_no: text, quantity: count, expiry_date: date };
 const batchCreate = { product_id: id, location_id: id, ...batch };
 resource('Batches', '/batches', 'batch', {
@@ -224,10 +213,6 @@ add('Orders', '/orders', 'get', 'List saved stock ins and stock outs, with their
   parameters: [location, query('order_type', orderType), ...dates],
 });
 add('Orders', '/orders/{id}', 'get', 'Get an order', { failures: [404] });
-add('Orders', '/orders/{id}', 'put', 'Update order reference and notes', {
-  needs: 'records.undo', requestBody: body(object({ reference_no: text, notes: text })), failures: [404],
-});
-add('Orders', '/orders/{id}', 'delete', 'Reverse and delete an order', { needs: 'records.undo', failures: [400, 404, 409] });
 
 const time = { ...text, format: 'date-time' };
 const recordId = { ...text, minLength: 16, maxLength: 64, description: 'Made by the device; the same for every retry.' };
@@ -235,11 +220,13 @@ const stockItem = object({
   product_id: id, quantity: { ...id, maximum: 100000 }, lot: { ...text, maxLength: 50 },
   batch_id: { ...id, description: 'Stock out: the lot, by its id in the snapshot.' },
   expiry: { ...date, description: 'Stock in: needed for a product that tracks expiry.' },
+  code: { ...text, maxLength: 500, description: 'The barcode as scanned. A controlled product cannot be taken out without it.' },
+  pack_size: { ...packSize, nullable: false, description: 'With code: how many are inside, kept when nobody has said it yet.' },
 }, ['product_id', 'quantity']);
 const deviceRecord = object({
   id: recordId, kind: choice('stock_in', 'stock_out'), location_id: id, made_at: time,
   live: { ...boolean, description: 'true: the person waits for the answer, so a rule that is broken refuses the record. false: made earlier, so it is saved as far as possible and an admin gets a review.' },
-  data: object({ reason: choice('used', 'damaged', 'expired', 'other'), note: { ...text, maxLength: 500 }, items: { ...list(stockItem), maxItems: 100 } }, ['items']),
+  who, data: object({ reason: choice('used', 'damaged', 'expired', 'other'), note: { ...text, maxLength: 500 }, items: { ...list(stockItem), maxItems: 100 } }, ['items']),
 }, ['id', 'kind', 'location_id', 'made_at', 'live', 'data']);
 const deviceRecords = (max) => ({
   device_time: { ...time, description: 'The clock of the device while sending.' }, records: { type: 'array', maxItems: max, items: deviceRecord },
@@ -263,20 +250,51 @@ add('Records from devices', '/sync/snapshot', 'get', 'Get the stock of one site,
 });
 add('Records from devices', '/sync/handover', 'post', 'Hand over records that can no longer be sent by their maker', {
   description: 'Without from_user_id: with the cookie of a session that was ended. With it: signed in, for another person who used this device. Nothing is applied; an admin decides.',
-  requestBody: body(object({ ...deviceRecords(200), from_user_id: id, more: { ...boolean, description: 'More requests follow: keep the cookie.' } }, ['device_time', 'records'])),
+  requestBody: body(object({ ...deviceRecords(200), from_user_id: id, from_device_id: { ...id, description: 'Instead of from_user_id: records of a removed shared device.' }, more: { ...boolean, description: 'More requests follow: keep the cookie.' } }, ['device_time', 'records'])),
   failures: [400, 409, 413, 503],
 });
 
+add('Scan', '/scan/code', 'post', 'Find the product of a scanned barcode, with its stock at one site', {
+  needs: 'stock.move', description: 'Saves nothing. 404 UNKNOWN_CODE when no product has it.',
+  requestBody: body(object({ code: { ...text, maxLength: 500 }, location_id: id }, ['code'])), failures: [400, 404],
+});
+add('Scan', '/scan/photo', 'post', 'Find the product on a photo', {
+  needs: 'stock.move',
+  description: 'Saves neither the photo nor what was read. match: certainly this one. choose: one to three to pick from. none: scan the barcode or search by name. 503 as for read-photos.',
+  requestBody: body(object({ photo: photo.properties.image, location_id: id }, ['photo'])), failures: [400, 413, 503],
+});
+
+add('Records', '/records', 'get', 'List every record that moved stock, newest first', {
+  needs: 'records.view',
+  parameters: [location, query('kind', recordKind), query('user_id', id), query('from', date), query('to', date), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
+  failures: [400],
+});
+add('Records', '/records/{kind}/{id}/undo', 'post', 'Undo a record: the pieces go back into the lots they came from', {
+  needs: 'records.view',
+  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off, and of a transfer made as an adjustment, is text: use the one in the list. 409 when something else has used the pieces, or it was undone before.',
+  requestBody: body(object({ reason: { ...text, maxLength: 500 }, who }), { required: false }),
+  failures: [400, 404, 409],
+});
+
+const manageDevices = { needs: 'devices.manage' };
+add('Shared devices', '/devices', 'get', 'List the shared devices', manageDevices);
+add('Shared devices', '/devices', 'post', 'Turn the browser that asks into a shared device', {
+  ...manageDevices, status: 201, failures: [400],
+  description: 'Ends the session of the admin here and puts the device in its cookie. It belongs to one site and stays signed in until it is removed.',
+  requestBody: body(object({ name: { ...text, maxLength: 60, example: 'Front desk iPad' }, location_id: id }, ['name', 'location_id'])),
+});
+add('Shared devices', '/devices/{id}', 'delete', 'Remove a shared device', { ...manageDevices, failures: [404] });
+
 add('Reviews', '/reviews', 'get', 'List things an admin has to look at', {
   description: 'Staff get only those of their own records.',
-  parameters: [location, query('status', choice('waiting', 'approved', 'refused', 'checked')),
-    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held')), ...pagination],
+  parameters: [location, query('status', choice('waiting', 'approved', 'refused', 'checked', 'undone')),
+    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'write_off', 'held')), ...pagination],
 });
 add('Reviews', '/reviews/count', 'get', 'Count what waits');
 add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
   needs: 'reviews.decide',
   description: 'write_off: approve or refuse. held: apply or refuse (with a note). Every other kind: checked.',
-  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'checked'), note: { ...text, maxLength: 500 } }, ['action'])),
+  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'checked'), note: { ...text, maxLength: 500 }, who }, ['action'])),
   failures: [400, 404, 409],
 });
 
@@ -291,14 +309,13 @@ add('Transfers', '/transfers', 'post', 'Transfer stock between sites', {
     product_id: id, from_location_id: id, to_location_id: id, batch_id: id, quantity: id, notes: text,
   }, ['product_id', 'from_location_id', 'to_location_id', 'quantity'])),
 });
-add('Transfers', '/transfers/{id}', 'delete', 'Delete a transfer log entry (stock is not reversed)', { needs: 'records.undo', failures: [400, 404, 409] });
 
 add('Adjustments', '/adjustments', 'get', 'List stock adjustments', {
   parameters: [location, query('product_id', id), query('adjustment_type', adjustmentType)],
 });
 add('Adjustments', '/adjustments/{id}', 'get', 'Get a stock adjustment', { failures: [404] });
 add('Adjustments', '/adjustments', 'post', 'Increase, decrease or transfer stock', {
-  needs: 'stock.move',
+  needs: 'stock.correct',
   description: 'TRANSFER requires to_location_id. Use a reason code valid for the adjustment type.',
   status: 201, failures: [400, 404, 409],
   requestBody: body(object({
@@ -306,7 +323,6 @@ add('Adjustments', '/adjustments', 'post', 'Increase, decrease or transfer stock
     adjustment_type: adjustmentType, quantity_change: id, reason_code_id: id, notes: text,
   }, ['product_id', 'location_id', 'adjustment_type', 'quantity_change', 'reason_code_id'])),
 });
-add('Adjustments', '/adjustments/{id}', 'delete', 'Reverse and delete an adjustment', { needs: 'records.undo', failures: [400, 404, 409] });
 
 const account = {
   username: text, full_name: text, email, password: newPassword, role: choice('staff', 'admin'), location_id: { ...id, nullable: true },
@@ -323,6 +339,9 @@ add('Accounts', '/users', 'post', 'Create an account', {
 });
 add('Accounts', '/users/{id}', 'put', 'Update, disable or enable an account', {
   ...accounts, failures: [400, 404, 409, 503], requestBody: body(object({ ...account, disabled: boolean })),
+});
+add('Accounts', '/users/{id}/pin', 'put', 'Set or remove the PIN of an account', {
+  ...accounts, failures: [400, 404], requestBody: body(object({ pin: { ...pin, nullable: true } }, ['pin'])),
 });
 add('Accounts', '/users/{id}/sessions', 'get', 'List the devices an account is signed in on', { ...accounts, ...devices, failures: [404] });
 add('Accounts', '/users/{id}/sessions', 'delete', 'Sign an account out everywhere', { ...accounts, failures: [404] });

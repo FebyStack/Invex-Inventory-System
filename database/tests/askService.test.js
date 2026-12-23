@@ -191,7 +191,7 @@ test('a super admin with no location gets every location', async () => {
   const r = await run(boss(), 'outgoing orders?');
   const names = r.rows.map((row) => row.source_location_name);
   assert.ok(names.includes('Store A') && names.includes('Store B'));
-  assert.equal(r.source.link, '/orders');
+  assert.equal(r.source.link, '/records');
   assert.deepEqual(r.source.params, { type: 'OUT', days: 30 });
 });
 
@@ -460,8 +460,8 @@ test('staff cannot ask for activity', async () => {
 test('open_page navigates without a query', async () => {
   const r = await run(staff(), 'adto ta sa orders');
   assert.equal(r.outcome, 'navigate');
-  assert.equal(r.answer, 'Opening Orders.');
-  assert.equal(r.source.link, '/orders');
+  assert.equal(r.answer, 'Opening Records.');
+  assert.equal(r.source.link, '/records');
   assert.deepEqual(r.source.params, { page: 'orders' });
   assert.deepEqual(r.rows, []);
   assert.equal(r.via, 'rule');

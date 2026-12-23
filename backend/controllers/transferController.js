@@ -1,7 +1,6 @@
 const transferModel = require('../models/transferModel');
 const activityLogModel = require('../models/activityLogModel');
 const stockModel = require('../src/models/stockModel');
-const { logActivity } = require('../src/utils/logger');
 const { callProcedure } = require('../src/utils/callProcedure');
 const notificationService = require('../services/notificationService');
 const { scopeLocation, seesSite } = require('../src/utils/locationScope');
@@ -111,29 +110,6 @@ exports.createTransfer = async (req, res, next) => {
     notificationService.requestScan();
 
     return res.status(201).json({ success: true, data: transfer });
-  } catch (error) {
-    return next(error);
-  }
-};
-
-/**
- * DELETE /api/transfers/:id
- * Soft-deletes the transfer log only. Stock is not reversed.
- */
-exports.deleteTransfer = async (req, res, next) => {
-  try {
-    const deleted = await transferModel.softDeleteTransfer(req.params.id);
-    if (!deleted) {
-      return res.status(404).json({ success: false, message: 'Transfer not found.' });
-    }
-
-    void logActivity(req.user.id, 'DELETE_TRANSFER', 'location_transfer_logs', deleted.id, {
-      product_id: deleted.product_id,
-      quantity: deleted.quantity,
-      message: 'Transfer log soft-deleted.',
-    }, deleted.from_location_id);
-
-    return res.json({ success: true, message: 'Transfer deleted successfully.' });
   } catch (error) {
     return next(error);
   }

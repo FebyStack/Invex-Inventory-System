@@ -1,5 +1,6 @@
 const userModel = require('../models/userModel');
 const sessionModel = require('../models/sessionModel');
+const pinService = require('../services/pinService');
 const { createAccount, friendly, usernameUsed } = require('../services/accountService');
 const supabaseAuth = require('../services/supabaseAuthService');
 const realtimeService = require('../services/realtimeService');
@@ -162,6 +163,14 @@ exports.updateUser = async (req, res) => {
     }
   }
   return res.json({ success: true, data: updated });
+};
+
+/** PUT /api/users/:id/pin { pin }: sets it, removes it (null), and ends a lock. */
+exports.setPin = async (req, res) => {
+  const user = await managedUser(req);
+  await pinService.setPin(user, req.body.pin);
+  void logActivity(req.user.id, 'SET_PIN', 'users', user.id, { username: user.username, ...(req.body.pin === null && { removed: true }) });
+  return res.json({ success: true, data: await userModel.getUserById(user.id) });
 };
 
 /** GET /api/users/:id/sessions: the devices this person is signed in on. */

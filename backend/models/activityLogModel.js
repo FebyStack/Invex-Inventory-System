@@ -62,9 +62,10 @@ const getAll = async (filters = {}) => {
     `SELECT al.id, al.user_id, u.username, u.full_name, u.role,
             al.action, al.entity_type, al.entity_id, al.details,
             al.location_id, l.name AS location_name, l.code AS location_code,
-            al.created_at
+            al.device_id, d.name AS device_name, al.created_at
      FROM invex.activity_logs al
      LEFT JOIN invex.users u ON u.id = al.user_id
+     LEFT JOIN invex.devices d ON d.id = al.device_id
      LEFT JOIN invex.locations l ON l.id = al.location_id
      ${whereClause}
      ORDER BY al.created_at DESC, al.id DESC
@@ -102,8 +103,8 @@ const insertLog = async (client, { user_id, action, entity_type, entity_id, loca
   const serialized = details == null || typeof details === 'string' ? details : JSON.stringify(details);
   await client.query(
     `INSERT INTO invex.activity_logs
-       (user_id, action, entity_type, entity_id, location_id, details)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
+       (user_id, action, entity_type, entity_id, location_id, details, device_id)
+     VALUES ($1, $2, $3, $4, $5, $6, NULLIF(current_setting('app.device_id', true), '')::int)`,
     [user_id, action, entity_type, entity_id, location_id, serialized]
   );
 };

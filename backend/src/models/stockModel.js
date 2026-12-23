@@ -28,23 +28,6 @@ const incrementStock = async (client, productId, locationId, qty) => {
   );
 };
 
-/** Take from a stock row. Throws HttpError 400 "Insufficient stock ..." if there is not enough. */
-const decrementStock = async (client, productId, locationId, qty) => {
-  const result = await client.query(
-    `UPDATE invex.product_stock
-     SET quantity = quantity - $3,
-         last_updated = CURRENT_TIMESTAMP
-     WHERE product_id = $1 AND location_id = $2
-       AND quantity >= $3`,
-    [productId, locationId, qty]
-  );
-  if (result.rowCount > 0) return;
-
-  const { rows } = await client.query(
-    'SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [productId, locationId]);
-  throw new HttpError(400, `Insufficient stock for product ID ${productId} at site ID ${locationId}. Available: ${rows[0]?.quantity ?? 0}`);
-};
-
 /** The site holding the most of a product, or null when it was never stocked anywhere. */
 const getPrimaryLocationId = async (productId, client = { query }) => {
   const result = await client.query(
@@ -90,18 +73,6 @@ const requireBatch = async (client, batchId, productId, locationId) => {
   if (!rowCount) throw new HttpError(400, 'That batch is not of this product at this site. Choose another one.');
 };
 
-/**
- * What each movement type does to stock, in order: [operation, which location].
- * Orders use IN / OUT / TRANSFER; stock adjustments use INCREASE / DECREASE / TRANSFER.
- * This table is the single definition; undoing a movement runs the same steps with the operation flipped.
- */
-const MOVEMENTS = {
-  IN: [['add', 'to']],
-  OUT: [['remove', 'from']],
-  INCREASE: [['add', 'from']],
-  DECREASE: [['remove', 'from']],
-  TRANSFER: [['remove', 'from'], ['add', 'to']],
-};
 const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE', 'TRANSFER'];
 
 /**
@@ -121,39 +92,8 @@ const syncBatches = async (client, op, productId, locationId, qty, hint) => {
   await client.query('SELECT invex.fn_sync_batches($1, $2, $3, $4, $5)', [op, productId, locationId, amount, hint?.id || null]);
 };
 
-/**
- * Apply one stock movement inside the caller's transaction (pass `{ reverse: true }` to undo it).
- * `from` is the source location (the only location for INCREASE / DECREASE), `to` the destination.
- * `batch` ({ id }) is an optional batch hint for the batch sync (for TRANSFER it names a batch at `from`).
- * Throws "Insufficient stock ..." when a removal cannot be covered.
- */
-const applyMovement = async (client, type, { productId, from, to, qty, batch }, { reverse = false } = {}) => {
-  const steps = MOVEMENTS[type];
-  if (!steps) throw new Error(`Unknown stock movement type: ${type}`);
-
-  for (const [operation, side] of steps) {
-    const adds = (operation === 'add') !== reverse;
-    const locationId = side === 'to' ? to : from;
-    await (adds ? incrementStock : decrementStock)(client, productId, locationId, qty);
-  }
-
-  if (type === 'TRANSFER') {
-    // The hint names a batch at `from`; undoing brings the batches back from `to`.
-    if (Number(qty) > 0) {
-      await client.query('SELECT invex.fn_move_batches($1, $2, $3, $4, $5, $6)',
-        [productId, from, to, Number(qty), batch?.id || null, reverse]);
-    }
-  } else {
-    const [[operation, side]] = steps;
-    const adds = (operation === 'add') !== reverse;
-    await syncBatches(client, adds ? 'add' : 'remove', productId, side === 'to' ? to : from, qty, batch);
-  }
-};
-
 module.exports = {
-  MOVEMENTS,
   ADJUSTMENT_TYPES,
-  applyMovement,
   syncBatches,
   getStockByProduct,
   incrementStock,

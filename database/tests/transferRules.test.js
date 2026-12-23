@@ -215,9 +215,16 @@ test('records left on a device when somebody signed out wait for an admin, who c
   assert.deepEqual([await k.stock(p), await k.stock(p, k.ids.storeB)], [5, 0]);
   const reviews = await Promise.all(records.map(heldOf));
   assert.deepEqual(reviews.map((x) => [x.details.kind, x.transfer_id]), [['transfer_send', null], ['transfer_receive', id]]);
+  // The list says how each transfer is by now: one that somebody else counted cannot be counted again.
+  const states = async () => {
+    const { data } = (await k.t.call(k.token.admin, 'GET', '/reviews?limit=200')).body;
+    return reviews.map((x) => data.find((r) => r.id === x.id).transfer_status);
+  };
+  assert.deepEqual(await states(), [null, 'in_transit']);
   const applied = [];
   for (const review of reviews) applied.push((await k.decide(review.id, { action: 'apply' })).body.result.record);
   assert.deepEqual(applied.map((x) => x.status), ['in_transit', 'received']);
+  assert.deepEqual(await states(), ['in_transit', 'received']);
   const names = await k.details('admin', id);
   assert.deepEqual([names.sent_by, names.received_by, (await k.details('admin', applied[0].id)).sent_by], ['staff-a', 'staff-b', 'staff-a']);
   // The list of records says who handed the sending over.

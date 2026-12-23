@@ -20,39 +20,55 @@ const correctionOf = ({ order_id, adjustment_id }) => (order_id ? { source: 'ord
  * Chooses `wanted` pieces to take: first out of the lots in `before` [{ batch_id, quantity }], then what expires first, or, of pieces that
  * were used, what had not expired. Pieces that wait to be written off go last: those are still there to be approved.
  */
-async function pick(client, product, count, wanted, before) {
+async function pick(client, product, count, wanted, before, again) {
   const day = manilaToday(count.made_at);
   const last = (lot) => Boolean(count.as_used && product.track_expiry && lot.expiry && lot.expiry < day);
   const inOrder = (lots) => [...lots.filter((lot) => !last(lot)), ...lots.filter(last)];
   const all = product.lots.map((lot) => ({ ...lot }));
   await leaveOutReported(client, count.location_id, new Map([[product.id, product]]));
-  const got = before.flatMap(({ batch_id, quantity }) => take(product, product.lots.filter((lot) => lot.id === batch_id), Math.min(quantity, wanted)));
+  const got = [];
+  for (const { batch_id, quantity } of before) got.push(...take(product, product.lots.filter((lot) => lot.id === batch_id), Math.min(quantity, wanted - pieces(got))));
   got.push(...take(product, inOrder(product.lots), wanted - pieces(got)));
   for (const { id, quantity } of got) all.find((lot) => lot.id === id).quantity -= quantity;
   product.reported = 0;
   got.push(...take(product, inOrder(all), wanted - pieces(got)));
   const left = pieces(got);
   if (left < wanted) {
-    throw new HttpError(409, `This count takes ${wanted} off, but only ${left} of ${product.name} ${left === 1 ? 'is' : 'are'} left. Refuse it and count again.`, { code: 'NOT_ENOUGH', left });
+    const only = `takes ${wanted} off, but only ${left} of ${product.name} ${left === 1 ? 'is' : 'are'} left.`;
+    throw new HttpError(409, again ? `${product.name} was counted after this. With it, that count ${only} Count it again first.` : `This count ${only} Refuse it and count again.`,
+      { code: 'NOT_ENOUGH', product_id: product.id, left });
   }
   return got.map((lot) => ({ batch_id: lot.id, quantity: -lot.quantity }));
 }
 
-/** Pieces by lot, added up: a Map of batch id (null: in no lot) → pieces with their sign. */
-const byLot = (lots) => lots.reduce((sum, { batch_id, quantity }) => sum.set(batch_id, (sum.get(batch_id) ?? 0) + quantity), new Map());
+/**
+ * What a correction did to each lot [{ batch_id, quantity }], in the end: only additions, or only what it took. What it put in one lot
+ * and took off another is left out, because the pieces in the first one may be used by now, and then it could not be undone.
+ */
+function inTheEnd(lots, difference) {
+  const sum = new Map();
+  for (const { batch_id, quantity } of lots) sum.set(batch_id, (sum.get(batch_id) ?? 0) + quantity);
+  let rest = Math.abs(difference);
+  return [...sum].flatMap(([batch_id, quantity]) => {
+    const some = Math.min(Math.max(0, quantity * Math.sign(difference)), rest);
+    rest -= some;
+    return some ? [{ batch_id, quantity: some * Math.sign(difference) }] : [];
+  });
+}
 
 /**
  * Makes the stock right for a count, by its difference, as a correction by `user`. `old` { difference, lots, boxes, ref }: the
- * correction it had; missing pieces of that one are in the stock again (giveBack), extra ones are still in. Returns the count.
+ * correction it had; missing pieces of that one are in the stock again (giveBack), extra ones are still in. `again`: because of another
+ * record. Returns the count.
  */
-async function correct(client, count, user, { mode = 'held', status, old } = {}) {
+async function correct(client, count, user, { mode = 'held', status, old, again } = {}) {
   const { product_id, location_id, made_at, difference } = count;
   const product = (await openStock(client, location_id, [{ product_id }], 'held')).get(product_id);
   const had = old?.difference > 0 ? old : { difference: 0, lots: [], boxes: [] };
   const move = difference - had.difference;
   const moved = move > 0 ? [{ batch_id: product.track_expiry ? await countModel.undatedLot(client, product_id, location_id) : null, quantity: move }]
-    : move < 0 ? await pick(client, product, count, -move, (old?.lots ?? []).map((lot) => ({ ...lot, quantity: Math.abs(lot.quantity) }))) : [];
-  const lots = [...byLot([...had.lots, ...moved])].filter(([, quantity]) => quantity).map(([batch_id, quantity]) => ({ batch_id, quantity }));
+    : move < 0 ? await pick(client, product, count, -move, (old?.lots ?? []).map((lot) => ({ ...lot, quantity: Math.abs(lot.quantity) })), again) : [];
+  const lots = inTheEnd([...had.lots, ...moved], difference);
   const named = lots.filter((lot) => lot.batch_id);
   const same = old?.difference === difference && named.length === old.lots.length && named.every((lot) => old.lots.some((was) => was.batch_id === lot.batch_id && was.quantity === lot.quantity));
 
@@ -101,6 +117,7 @@ async function compareAgain(client, count, { stock, reported, given, user }) {
   if (count.difference < 0 && !given) await giveBack(client, count);
   await correct(client, now, { id: count.approved_by ?? count.counted_by, device: count.device_id && { id: count.device_id } }, {
     status: !difference ? 'matched' : count.status === 'matched' ? 'corrected' : count.status,
+    again: true,
     old: ref && { ref, difference: count.difference, boxes: count.boxes, lots: (await recordModel.movesOf(client, ref)).flatMap((move) => move.lots) },
   });
   if (difference === count.difference) return false;

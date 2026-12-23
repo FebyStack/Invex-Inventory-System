@@ -555,9 +555,12 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   says the stock is back; `reverse` takes a received one back. After 24 hours both sites are reminded, once a day
   (`transferReminder.js`). A labelled box travels whole and works nowhere meanwhile. The one-step transfer is gone
   (`POST /api/transfers`, `sp_transfer_stock`, adjustments of type TRANSFER); its rows stay readable. 025 is **not applied on
-  Supabase** and goes live together with the code: older code calls the procedure it drops.
+  Supabase** and goes live together with the code: older code calls the procedure it drops. When 024 runs again later, 025 has to
+  run again after it.
   - **The app half** (branch `clinic-7-app`): Send and Receive in the + sheet, the Transfers page, the question at stock in, To review and
-    Records. The rules are in `frontend/src/lib/transfers.ts`, the list form both pages share in `components/transfers/useListForm.ts`
-    (it repeats a part of `ScanPage.tsx`; join them when that file is quiet). The device database is version 4: `db.ts` cannot go back.
+    Records. The rules are in `frontend/src/lib/transfers.ts`, the list form both pages share in `components/transfers/useListForm.ts`;
+    it saves through `useSaveList.ts`, like the scan pages, so a list without an answer has one set of rules. An unread message about
+    a saved count is only compared with a count of the same transfer (`maybeSame`). A form in a dialog over one of these pages
+    needs `stopPropagation`, or Done of the page is pressed too. The device database is version 4: `db.ts` cannot go back.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

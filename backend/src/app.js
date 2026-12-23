@@ -59,6 +59,7 @@ app.use('/api/scan', require('../routes/scanRoute'));
 app.use('/api/import/products/commit', authenticate, requireCan('products.edit'), express.json({ limit: '3mb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(require('../middleware/siteIds').siteIds);
 
 // Developers' reference. Set on purpose only: a deployment without NODE_ENV must not answer strangers.
 if (process.env.NODE_ENV === 'development') {

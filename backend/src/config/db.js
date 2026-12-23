@@ -29,6 +29,12 @@ pool.on('error', (err) => {
   console.error('❌ Idle database connection closed:', err.message);
 });
 
+// A connection in use reports a drop on itself, not on the pool, and an unheard error ends the whole server.
+// The request that was using it still fails, and its transaction is undone.
+pool.on('connect', (client) => {
+  client.on('error', (err) => console.error('❌ Database connection closed:', err.message));
+});
+
 /**
  * Who the request being handled is from: { user_id, device_id }, the shared device only when it is one, and then the
  * person only once a PIN said who. Set by the authenticate middleware, read below, by withTransaction and by

@@ -20,6 +20,17 @@ function init(httpServer) {
 
   wss = new WebSocketServer({ noServer: true });
 
+  // Runs before the handler below: a connection that breaks, or asks for anything but /ws, ends itself and never the server.
+  httpServer.on('upgrade', (req, socket) => {
+    socket.on('error', () => socket.destroy());
+    try {
+      if (url.parse(req.url).pathname === '/ws') return;
+    } catch {
+      req.url = '/'; // unreadable: the handler below would fail on it too
+    }
+    socket.destroy();
+  });
+
   // Hook into HTTP upgrade so we can authenticate before completing the
   // WebSocket handshake. Anything other than /ws is left alone.
   httpServer.on('upgrade', (req, socket, head) => {
@@ -53,6 +64,7 @@ function init(httpServer) {
   });
 
   wss.on('connection', (ws) => {
+    ws.on('error', () => ws.terminate());
     ws.send(JSON.stringify({ type: 'hello', data: { ts: Date.now() } }));
 
     ws.on('pong', () => { ws.isAlive = true; });

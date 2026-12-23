@@ -20,6 +20,13 @@ template's sample calendar, unconfirmed).
   explainer is a collapsed `<details>`. Dashboard has a ghost-reveal entrance (`dashboard.css`, off under reduced
   motion). Forecast header controls reserve room for the Ask button (`ask.css`). PR #25. P2 items in the audit note
   are still open.
+- Input safety (2026-12-23, branch `security-quick-fixes`): `backend/middleware/siteIds.js` reads every site number in a
+  body or query one way before any route (400 `INVALID_SITE` for anything but digits); exported CSV text never runs as a
+  formula (`csvHelper.toCSV`). Tests: `database/tests/inputSafety.test.js`.
+  A database connection that drops while in use fails that request only and no longer ends the server (`db.js`,
+  `askSql.js`). Test: `database/tests/connectionDrop.test.js`.
+  Neither does a broken live-update connection (`realtimeService.js`, test `liveConnection.test.js`). One transfer opens
+  by its number only for the locations it touches. Locations, orders, adjustments and batches are still open to every role.
 - System documentation (Claude doc, written 2026-12-04 from `origin/main` ad4238d):
   https://claude.ai/artifact/72csnaHWdmLS5XvEb7P6bB
 - Codebase map (Floorplan plugin, `floorplan/`, not in git): open locally with `node floorplan/serve.mjs`.

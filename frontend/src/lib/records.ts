@@ -40,8 +40,16 @@ export function staysText(saved: SavedLater[]) {
   const later = saved.filter((l) => l.items.length);
   return later.length ? `What an admin saved of it later stays: ${later.flatMap((l) => l.items).map(itemText).join('; ')}. To undo that too, look for ${later.map((l) => l.reference_no).join(' and ')} in Records.` : '';
 }
+/** A count that says something else once a record from before it was refused or undone. The numbers are null for who still has to count. */
+export type CountAfter = { name: string; status: 'waiting' | 'corrected' | 'approved' | 'matched'; counted: number | null; difference: number | null };
+export const countsText = (counts: CountAfter[]) => counts.map(({ name, status, counted, difference }) => {
+  const found = counted === null || difference === null ? `A count of ${name} was compared again`
+    : `A count of ${name} found ${counted}, ${difference ? `${Math.abs(difference)} ${difference < 0 ? 'fewer' : 'more'} than` : 'as many as'} Invex expects now`;
+  return `${found}. ${status === 'waiting' ? 'That count now waits in To review for an admin.' : 'The stock is corrected to that count.'}`;
+}).join(' ');
 /** After an undo. `record` is the answer, if there was one. */
-export function undoneText(record?: { saved_later: SavedLater[]; back?: string[] }) {
+export function undoneText(record?: { saved_later: SavedLater[]; back?: string[]; counts?: CountAfter[] }) {
   const stays = staysText(record?.saved_later ?? []);
-  return [stays ? `This part is as it was before. ${stays}` : 'The stock is as it was before.', record?.back && backText(record.back)].filter(Boolean).join(' ');
+  const counts = record?.counts ?? [];
+  return [stays ? `This part is as it was before. ${stays}` : counts.every((c) => c.status === 'waiting') && 'The stock is as it was before.', countsText(counts), record?.back && backText(record.back)].filter(Boolean).join(' ');
 }

@@ -1,9 +1,10 @@
 import { useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { humanize } from '@/lib/format';
-import { PICK, stillWrong } from '@/lib/importRows';
+import { PICK, stillWrong, whatHappens, type Known } from '@/lib/importRows';
 import { can } from '@/lib/session';
 import { ErrorText, DiscardBar } from '@/components/Modal';
 import Select from '@/components/Select';
@@ -18,10 +19,12 @@ type Row = {
   /** At the site of the row. Empty: a product that is there already keeps its own. */
   low_level: number | string | null; fill_level: number | string | null;
   unit_price: number | string; expiry_date: string | null; location_id: string; category_id: string; supplier_id: string;
+  /** The product with this name, when Invex has it. */
+  product: Known | null;
 };
 /** `unknown`: columns that are not read. `note`: how the file was read, when that can be wrong. `warnings` need a tick. `file` is its fingerprint, so Invex knows it when it comes again. */
 type Parsed = { data: (Row & { errors: string[] })[]; fields: string[]; unknown: string[]; note: string | null; warnings: string[]; file: string };
-type Result = { ok: boolean; message: string };
+type Result = { ok: boolean; message: string; /** Pieces came in: a delivery at each site. */ delivered?: boolean };
 
 const TEMPLATE_FIELDS = ['name', 'strength', 'initial_quantity', 'unit_of_measure', 'low_level', 'fill_level', 'unit_price', 'expiry_date'];
 const TEMPLATE_ROWS = [
@@ -164,7 +167,7 @@ export default function ImportExportPage() {
 
             {result && (
               <div style={{ marginTop: 16 }}>
-                {result.ok ? <div className="import-success">{result.message}</div> : (
+                {result.ok ? <div className="import-success" role="status">{result.message}{result.delivered && <> What came in is in <Link to="/records" className="link">Records</Link>: you can undo it there.</>}</div> : (
                   <div className="import-errors" role="alert">
                     <h4>Import failed</h4>
                     <p style={{ color: 'var(--fg-2)', fontSize: 12 }}>{result.message}</p>
@@ -196,14 +199,14 @@ export default function ImportExportPage() {
 
       {review && (
         <ReviewDialog parsed={review.parsed} refs={review.refs} onClose={() => setReview(null)}
-          onImported={(message) => { setReview(null); clearFile(); setResult({ ok: true, message }); }} />
+          onImported={(done) => { setReview(null); clearFile(); setResult({ ok: true, ...done }); }} />
       )}
     </>
   );
 }
 
 function ReviewDialog({ parsed, refs, onClose, onImported }: {
-  parsed: Parsed; refs: Refs; onClose: () => void; onImported: (message: string) => void;
+  parsed: Parsed; refs: Refs; onClose: () => void; onImported: (done: Omit<Result, 'ok'>) => void;
 }) {
   const [initial] = useState<Row[]>(() => parsed.data.map(({ errors: _errors, ...r }) => ({ ...r, location_id: '', category_id: '', supplier_id: '' })));
   const [rows, setRows] = useState(initial);
@@ -239,13 +242,13 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
     }
     setSaving(true);
     setError('');
-    const payload = rows.map((r) => ({
+    const payload = rows.map(({ product: _product, ...r }) => ({
       ...r,
       location_id: id(r.location_id), category_id: id(r.category_id), supplier_id: id(r.supplier_id),
     }));
     try {
       const res = await apiJson<any>('/import/products/commit', { method: 'POST', headers: { 'Idempotency-Key': submitKey }, body: JSON.stringify({ rows: payload, file: parsed.file, checked: checked ? warnings : [] }) });
-      onImported(res.message);
+      onImported({ message: res.message, delivered: res.records.length > 0 });
     } catch (e: any) {
       // The server numbers what it was sent from 1.
       if (Array.isArray(e.data?.errors)) setRowErrors(Object.fromEntries(e.data.errors.map((x: { row: number; errors: string[] }) => [x.row - 1, x.errors])));
@@ -263,6 +266,7 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
         aria-invalid={rowErrors[i]?.some((x) => x.startsWith(field)) || undefined} onChange={(e) => edit(i, field, e.target.value)} aria-label={`${humanize(field)}, row ${rows[i].row}`} />
     );
   };
+  const happens = whatHappens(rows, initial);
   const wrong = Object.keys(rowErrors).map((i) => rows[Number(i)].row);
 
   // On the body, above the sidebar and the + button. No close on a backdrop click: this dialog holds edited rows, and a stray
@@ -317,6 +321,7 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
                   <tr key={i} className={rowErrors[i] ? 'row-error' : ''}>
                     <td className="name-cell">
                       {input(i, 'name', { type: 'text' })}
+                      <div className="sub">{happens[i]}</div>
                       {rowErrors[i] && <div className="row-error-msg">Row {r.row}: {rowErrors[i].join('\n')}</div>}
                     </td>
                     <td className="strength-cell">{input(i, 'strength', { type: 'text' })}</td>

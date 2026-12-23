@@ -222,7 +222,7 @@
   min-width: 0;
   width: 100%;
 }
-.review-table .name-cell  { min-width: 160px; }
+.review-table .name-cell  { min-width: 200px; }
 .review-table .num-cell   { min-width: 80px; }
 .review-table .strength-cell { min-width: 90px; }
 .review-table .uom-cell   { min-width: 70px; }

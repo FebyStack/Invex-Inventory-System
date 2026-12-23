@@ -15,7 +15,8 @@ const { withTransaction, HttpError } = require('../src/utils/transaction');
 const OWN_FOR = 5 * 60_000; // how long people can undo what they made themselves
 
 const recent = (record) => Date.now() - record.made_at <= OWN_FOR;
-const approved = (record) => record.items.some((item) => item.status === 'approved');
+// An admin decided it, or the count whose correction it is.
+const approved = (record) => record.decided || record.items.some((item) => item.status === 'approved');
 
 /** Throws unless `user` may undo this record now. */
 function check(user, record) {
@@ -49,16 +50,17 @@ function mayUndo(user, record) {
 }
 
 /** A record as the API shows it. */
-function show(user, { source, row_id, uncounted, ...record }) {
+function show(user, { source, row_id, uncounted, decided, ...record }) {
   if (uncounted && !seesSite(user, record.location_id)) Object.assign(record, { items: withoutNumbers(record.items), not_saved: [] });
   const lines = (items) => readable(user, record.location_id, items);
   Object.assign(record, { items: lines(record.items), saved_later: record.saved_later.map((later) => ({ ...later, items: lines(later.items) })) });
-  return { ...record, can_undo: mayUndo(user, record) };
+  return { ...record, can_undo: mayUndo(user, { ...record, decided }) };
 }
 
 /**
- * Undoes a record inside the caller's transaction. `why` may be null for who moves stock. Returns { record, back }: `back` has the
- * names of deleted products that are in Products again, as they have pieces now.
+ * Undoes a record inside the caller's transaction. `why` may be null for who moves stock. Returns { record, back, counts }: `back` has the
+ * names of deleted products that are in Products again, as they have pieces now, `counts` those that say something else now
+ * (countService.around).
  */
 async function undoIn(client, user, kind, id, why) {
   const found = await recordModel.get(kind, id, client);
@@ -68,9 +70,9 @@ async function undoIn(client, user, kind, id, why) {
   if (!why && !can(user.role, 'stock.move')) throw new HttpError(400, 'Say why you undo this.', { code: 'REASON_REQUIRED' });
   const moves = await recordModel.movesOf(client, found);
   const boxes = await recordModel.boxesOf(client, found);
-  const ids = moves.map((move) => move.product_id);
+  const ids = [...new Set(found.items.map((item) => item.product_id))]; // also of a write-off that still waits: a count can have left those pieces out
   await productModel.lockIfDeleted(client, ids);
-  await countService.around(client, { user, location_id: found.location_id, ids, made_at: found.made_at }, async () => {
+  const { counts } = await countService.around(client, { user, location_id: found.location_id, ids, made_at: found.made_at }, async () => {
     await recordModel.markUndone(client, found, user.id, why);
     await countModel.markUndone(client, found);
     await putBack(client, found, moves);
@@ -83,17 +85,17 @@ async function undoIn(client, user, kind, id, why) {
     user_id: user.id, action: 'UNDO_RECORD', entity_type: found.source, entity_id: found.row_id, location_id: found.location_id,
     details: JSON.stringify({ kind, reference_no: found.reference_no, reason: why }),
   });
-  return { record: await recordModel.get(kind, id, client), back };
+  return { record: await recordModel.get(kind, id, client), back, counts };
 }
 
-/** Undoes a record and returns it, with `back` (undoIn). */
+/** Undoes a record and returns it, with `back` and `counts` (undoIn). */
 async function undo(user, kind, id, reason) {
   if (reason !== undefined && reason !== null && (typeof reason !== 'string' || reason.length > 500)) {
     throw new HttpError(400, 'The reason can have at most 500 characters.', { code: 'INVALID_REASON' });
   }
-  const { record, back } = await withTransaction((client) => undoIn(client, user, kind, id, reason?.trim() || null));
+  const { record, back, counts } = await withTransaction((client) => undoIn(client, user, kind, id, reason?.trim() || null));
   notificationService.requestScan();
-  return { ...show(user, record), ...(back.length && { back }) };
+  return { ...show(user, record), ...(back.length && { back }), counts: await countModel.hide(user, counts, ['counted', 'expected', 'difference']) };
 }
 
 module.exports = { readable, mayUndo, show, undo, undoIn };

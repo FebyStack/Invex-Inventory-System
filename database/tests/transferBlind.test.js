@@ -20,8 +20,11 @@ const DAY = 86_400_000;
 
 let k; let box; let transfer; let p; let q; let label; let device; let other;
 const socket = {};
-// Without the time of day: its microseconds can be any digits.
-const quiet = (what, text) => assert.doesNotMatch((typeof text === 'string' ? text : JSON.stringify(text)).replace(/\d\d:\d\d:\d\d[.,]\d+/g, ''), SECRET, what);
+// Without the time of day and the random ids: their digits can be anything.
+const quiet = (what, text) => {
+  const said = (typeof text === 'string' ? text : JSON.stringify(text)).replace(/\d\d:\d\d:\d\d[.,]\d+|\b[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}\b/gi, '');
+  assert.equal(said.match(new RegExp(`.{0,40}(${SECRET.source}).{0,20}`))?.[0], undefined, what);
+};
 
 before(async () => {
   k = await kit();

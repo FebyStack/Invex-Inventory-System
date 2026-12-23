@@ -219,8 +219,10 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **A transfer made offline** is saved as far as it can be; what no longer fits (received or cancelled meanwhile, the same person) is held for
   an admin. More counted than sent is not added to the stock: review `transfer_difference`.
 - **Stock in of a product that is on its way** asks first (409 `TRANSFER_ON_WAY`, or `comingWith` from the list on the device); a separate delivery gets a review, and refusing that undoes it.
-- **The stock changes in no other way** than stock in, stock out, a transfer, a count, an approved write-off, or the undo of one of them. A new
-  product and an import bring first pieces. `counts.test.js` tries every old address.
+- **The stock changes in no other way** than stock in, stock out, a transfer, a count, an approved write-off, or the undo of one of them. The first
+  pieces of a new product and those of an import are stock in too (`deliver` in `backend/services/records/stock.js`: one order for each site,
+  note "First stock" or "Import"), so stock is always the sum of its movements. Only pieces from
+  before 026 can be without one. `counts.test.js` tries every old address.
 - **A count** (`services/records/count.js`, `services/countService.js`) is a record like stock in. It is compared with the stock at the moment it was
   made: pieces that are reported damaged or expired and wait for an admin may be in it or not. Up to 5 pieces and up to 10% off is corrected at
   once, more waits (`count_difference`), and approving applies the difference, so what moved since stays. Missing pieces come off the lots that
@@ -228,6 +230,12 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what
   was counted, and an admin gets a `count_changed`. `countRandom.test.js` plays random days against a model of its own.
+- **A count that left out pieces of a waiting write-off** believed that they go. When that write-off is refused or taken back, they are noted in
+  `counts.returned`, and the last count that stands is compared again (`settle` in `countService.js`): a small difference, one that is
+  no larger than an admin approved, or a count of the admin who ends the write-off, is corrected at once; any other waits
+  (`count_difference`). A correction is never larger under the name of who approved it than what they approved, and once an admin approved a count, only who may undo
+  the records of others undoes its correction. The answer names it in `counts`. Earlier counts keep the
+  note, and are looked at when the ones after them are refused or undone.
 - **A count is blind.** Five products a day per site (chosen once, `countModel.today`), and until one is counted, staff and shared devices see
   `null` for how many there are: no finished stock figure, and no number that gives it in one step (what a stock out was short of). `countModel.told`
   lists what an answer may keep; a new field is hidden until it is named there. A new route that shows stock uses `open_counts`, and one that

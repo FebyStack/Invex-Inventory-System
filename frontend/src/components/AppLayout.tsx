@@ -68,6 +68,9 @@ const navGroups = (): { label?: string; items: NavItem[] }[] => [
 /** All there is on a shared device; the server refuses the rest there. */
 const SHARED_LINKS = ['/stock', '/restock', '/scan/out', '/scan/in', '/counts', '/transfers', '/records'];
 
+/** Pages with a camera or a Save bar where the + would be: no + there. */
+const OWN_BUTTONS = /^\/(scan\/|transfers\/new$|products\/(new|\d+\/edit)$)/;
+
 export default function AppLayout() {
   const user = getUser();
   const shared = isShared();
@@ -199,7 +202,7 @@ export default function AppLayout() {
     {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}
     {noLocation && !signingOut && <NoLocationDialog onSignOut={() => setSigningOut(true)} />}
     {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}
-    {!noLocation && can('stock.move') && !pathname.startsWith('/scan/') && pathname !== '/transfers/new' && <PlusButton />}
+    {!noLocation && can('stock.move') && !OWN_BUTTONS.test(pathname) && <PlusButton />}
     <UpdateBar />
     </>
   );

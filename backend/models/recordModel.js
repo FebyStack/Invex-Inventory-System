@@ -1,5 +1,5 @@
 const { query } = require('../src/config/db');
-const { tookAll } = require('./countModel');
+const { tookAll, decided } = require('./countModel');
 
 // Everything that changed the stock, as one list. Each row comes from one place (`source`, `row_id`):
 //   orders                   stock in, stock out, older transfers
@@ -106,13 +106,15 @@ const REST = `
 
 /**
  * The records that match `where`, with names and items. `source`, `row_id`, `uncounted` (sent, and not received) and `too_many` of an item
- * are for the server only. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
+ * are for the server only, as is `decided`: the correction of a count that an admin approved. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
  * it over for them.
  */
 const rowsOf = (where, page = '', corrections = IN_ONE) => `
   SELECT r.kind, r.id, r.source, r.row_id, r.at, r.made_at, r.location_id, l.name AS location_name, r.to_location_id, tl.name AS to_location_name,
          ${name('u')} AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, k.not_saved, k.saved_later, r.status,
-         ${name('d')} AS undone_by, r.undone_at, r.undo_reason, t.id AS transfer_id, t.id IS NOT NULL AND t.received_at IS NULL AS uncounted
+         ${name('d')} AS undone_by, r.undone_at, r.undo_reason, t.id AS transfer_id, t.id IS NOT NULL AND t.received_at IS NULL AS uncounted,
+         EXISTS (SELECT 1 FROM invex.counts c WHERE ((r.source = 'orders' AND c.order_id = r.row_id) OR (r.source = 'stock_adjustments' AND c.adjustment_id = r.row_id))
+                    AND ${decided('c')}) AS decided
     FROM (SELECT * FROM (${RECORDS}) r WHERE ${where} ${ORDER} ${page}) r
     LEFT JOIN invex.transfers t ON r.source = 'transfers' AND t.id = r.row_id
     LEFT JOIN invex.locations l ON l.id = r.location_id

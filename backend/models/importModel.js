@@ -2,7 +2,12 @@ const { query } = require('../src/config/db');
 
 /** What an import compares its rows with: every active product. */
 const getProducts = async (client = { query }) =>
-  (await client.query('SELECT id, name, strength, sku, track_expiry FROM invex.active_products ORDER BY id')).rows;
+  (await client.query('SELECT id, name, strength, sku, track_expiry, unit_of_measure FROM invex.active_products ORDER BY id')).rows;
+
+/** How many there are of these products at each site that has or had them: a Map of product id → { [location_id]: pieces }. */
+const getStock = async (ids) => new Map((await query(
+  `SELECT s.product_id, jsonb_object_agg(s.location_id, s.quantity) AS stock FROM invex.product_stock s JOIN invex.active_locations l ON l.id = s.location_id
+    WHERE s.product_id = ANY($1::int[]) GROUP BY 1`, [ids])).rows.map((row) => [row.product_id, row.stock]));
 
 /** Holds these products until the transaction ends; false when one of them was deleted meanwhile. Before the stock is locked. */
 const lockProducts = async (client, ids) =>
@@ -13,7 +18,7 @@ const ROWS = `json_to_recordset($1::json) AS r(n int, id int, name text, strengt
 
 /**
  * Saves the rows of an import, each with the `product` it is for: { id, sku, track_expiry }, a new one still without id (it gets
- * one here).
+ * one here). Returns the pieces that came in: [{ location_id, product_id, batch_id, quantity }].
  * Every other save of a product waits for this one, so each step is one statement for all rows, not one per row. Only a
  * product that is in the file again takes its next row after the first.
  */
@@ -29,6 +34,7 @@ const saveRows = async (client, rows) => {
   await client.query('SELECT 1 FROM invex.product_stock WHERE product_id = ANY($1::int[]) ORDER BY product_id, location_id FOR UPDATE',
     [[...times.keys()].flatMap((p) => p.id ?? [])]);
 
+  const lines = [];
   for (const round of rounds) {
     const run = (sql, some) => client.query(sql, [JSON.stringify(some.map(({ product, errors, ...r }, n) => ({ ...r, n, id: product.id, sku: product.sku, track_expiry: product.track_expiry })))]);
     const known = round.filter((r) => r.product.id);
@@ -52,15 +58,21 @@ const saveRows = async (client, rows) => {
       `INSERT INTO invex.product_stock (product_id, location_id, quantity) SELECT id, location_id, initial_quantity FROM ${ROWS} ORDER BY id, location_id
        ON CONFLICT (product_id, location_id) DO UPDATE SET quantity = invex.product_stock.quantity + EXCLUDED.quantity, last_updated = CURRENT_TIMESTAMP`, round);
     // Into the lot of its date, so another date is another lot.
-    await run(
-      `SELECT invex.fn_sync_batches('add', id, location_id, initial_quantity,
-                CASE WHEN expiry_date IS NOT NULL THEN invex.fn_lot_for(id, location_id, left('INIT-' || sku, 50), expiry_date) END)
+    const { rows: came } = await run(
+      `SELECT n, location_id, id AS product_id, initial_quantity AS quantity,
+              CASE WHEN expiry_date IS NOT NULL THEN invex.fn_lot_for(id, location_id, left('INIT-' || sku, 50), expiry_date)
+                   WHEN track_expiry AND initial_quantity > 0 THEN invex.fn_lot_for(id, location_id, 'No date', NULL) END AS batch_id
          FROM ${ROWS} ORDER BY id`, round);
+    await client.query(
+      `UPDATE invex.product_batches b SET quantity = b.quantity + r.quantity
+         FROM json_to_recordset($1::json) AS r(batch_id int, quantity int) WHERE b.id = r.batch_id`, [JSON.stringify(came)]);
+    lines.push(...came.map(({ n, ...line }) => ({ ...line, row: rows.indexOf(round[n]) })));
     await run(
       `UPDATE invex.product_stock s SET low_level = r.low_level, fill_level = r.fill_level FROM ${ROWS}
         WHERE s.product_id = r.id AND s.location_id = r.location_id AND r.low_level IS NOT NULL
           AND (s.low_level, s.fill_level) IS DISTINCT FROM (r.low_level, r.fill_level)`, round);
   }
+  return lines.sort((a, b) => a.row - b.row); // in the order of the file
 };
 
-module.exports = { getProducts, lockProducts, saveRows };
+module.exports = { getProducts, getStock, lockProducts, saveRows };

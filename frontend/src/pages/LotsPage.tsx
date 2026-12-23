@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { apiJson, ApiError } from '@/lib/api';
 import { labelsPdf, PER_PDF } from '@/lib/download';
 import { useLoad } from '@/lib/useLoad';
@@ -35,7 +36,8 @@ function statusOf(b: Batch): Status {
 const matches = (filter: string, status: Status) => filter === 'all' || (filter === 'active' ? status !== 'expired' : status === filter);
 
 export default function LotsPage() {
-  const [filter, setFilter] = useState<string>('all');
+  const [params, setParams] = useSearchParams();
+  const filter = FILTERS.find(([key]) => key === params.get('status'))?.[0] ?? 'all';
   const [search, setSearch] = useState('');
   const [changing, setChanging] = useState<Batch | null>(null);
   const corrects = can('stock.correct');
@@ -61,7 +63,7 @@ export default function LotsPage() {
           <>
             <div className="tab-bar" aria-hidden="true">
               {FILTERS.map(([key, label]) => (
-                <button key={key} className={key==='all' ? 'active' : ''} type="button" tabIndex={-1}>
+                <button key={key} className={key === filter ? 'active' : ''} type="button" tabIndex={-1}>
                   {label} <span className="count-pill"><span className="skel" style={{display:'inline-block',width:10,height:10,borderRadius:3,verticalAlign:'middle'}} /></span>
                 </button>
               ))}
@@ -74,7 +76,7 @@ export default function LotsPage() {
           <>
             <div className="tab-bar">
               {FILTERS.map(([key, label]) => (
-                <button key={key} className={filter === key ? 'active' : ''} onClick={() => setFilter(key)}>
+                <button key={key} className={filter === key ? 'active' : ''} onClick={() => setParams(key === 'all' ? {} : { status: key }, { replace: true })}>
                   {label} <span className="count-pill">{batches.filter((b) => matches(key, b.status)).length}</span>
                 </button>
               ))}

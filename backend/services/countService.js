@@ -8,7 +8,12 @@ const { manilaToday } = require('./askTime');
 const { putBack } = require('./putBack');
 const { openStock, pieces, movePieces, saveOrder } = require('./records/stock');
 const { take, leaveOutReported } = require('./records/stockOut');
+const { can } = require('../src/utils/capabilities');
 const { HttpError } = require('../src/utils/transaction');
+
+// Up to this many pieces, and up to this part of what was expected, a difference is corrected at once.
+const SMALL = { pieces: 5, part: 10 };
+const isSmall = ({ difference, expected }) => Math.abs(difference) <= SMALL.pieces && Math.abs(difference) * SMALL.part <= expected;
 
 /** What POST /api/records/:kind/:id/undo takes a count back with, or null. */
 const undoOf = ({ order_id, adjustment_id }) => (order_id ? { kind: 'stock_out', id: String(order_id) } : adjustment_id ? { kind: 'correction', id: String(adjustment_id) } : null);
@@ -100,10 +105,16 @@ async function giveBack(client, count) {
   if (count.boxes.length) await labelModel.putBack(client, count.boxes, count.location_id);
 }
 
-/** A count is compared again: with `stock` and `reported`. Its correction is replaced when it is another one now, and an admin is told. */
-async function compareAgain(client, count, { stock, reported, given, user }) {
+/**
+ * A count is compared again: with `stock` and `reported`. Its correction is replaced when it is another one now, and an admin is told.
+ * `asks`: nobody has seen this difference (settle), so it is treated as if it was counted now: a large one waits for an admin, unless `user`
+ * is the admin who counted, and so does one that takes more than there is. An approval is for as many pieces as were approved: what goes
+ * beyond that is not in the name of who approved it. Returns whether the count does something else to the stock now.
+ */
+async function compareAgain(client, count, { stock, reported, given, user, asks }) {
   const now = await countModel.update(client, count.id, { stock, reported });
   const { counted, expected, difference } = now;
+  const was = { expected: count.expected, difference: count.difference };
   if (count.status === 'waiting') {
     if (difference) await reviewModel.change(client, count.review_id, Math.abs(difference), { expected, difference, reported: stock - expected });
     else {
@@ -115,24 +126,50 @@ async function compareAgain(client, count, { stock, reported, given, user }) {
   if (difference === count.difference && !given) return false;
   const ref = correctionOf(count);
   if (count.difference < 0 && !given) await giveBack(client, count);
-  await correct(client, now, { id: count.approved_by ?? count.counted_by, device: count.device_id && { id: count.device_id } }, {
-    status: !difference ? 'matched' : count.status === 'matched' ? 'corrected' : count.status,
+  const approved = count.approved_by && Math.sign(difference) === Math.sign(count.approved) && Math.abs(difference) <= Math.abs(count.approved);
+  const own = can(count.role, 'reviews.decide') && count.counted_by === user.id;
+  const waits = asks && ((!isSmall(now) && !approved && !own) || count.on_hand + difference < count.difference);
+  await correct(client, waits ? { ...now, difference: 0 } : now, { id: approved ? count.approved_by : count.counted_by, device: count.device_id && { id: count.device_id } }, {
+    status: waits ? 'waiting' : !difference ? 'matched' : approved ? 'approved' : 'corrected',
     again: true,
     old: ref && { ref, difference: count.difference, boxes: count.boxes, lots: (await recordModel.movesOf(client, ref)).flatMap((move) => move.lots) },
   });
   if (difference === count.difference) return false;
-  await reviewModel.countChanged(client, count, { count_id: count.id, counted, expected, difference, was: { expected: count.expected, difference: count.difference } });
+  if (waits) {
+    await reviewModel.countWaits(client, count.id, user.id);
+    const { id: review_id } = await reviewModel.insert(client, {
+      kind: 'count_difference', location_id: count.location_id, product_id: count.product_id, submission_id: count.submission_id, quantity: Math.abs(difference),
+      user_id: count.counted_by, device_id: count.device_id, made_at: count.made_at,
+      details: { count_id: count.id, counted, expected, difference, reported: stock - expected, as_used: count.as_used, was: { ...was, ...(count.approved_by && { approved: true }) } },
+    });
+    await countModel.update(client, count.id, { review_id });
+  } else await reviewModel.countChanged(client, count, { count_id: count.id, counted, expected, difference, was });
   return true;
+}
+
+/**
+ * The last count of each of these products at a site, unless one waits: pieces that it left out, and that were not written off after all,
+ * are looked at now. Of an earlier count that is not needed, as long as the last one stands. The caller holds the stock. Returns those
+ * counts as they were.
+ */
+async function settle(client, user, location_id, ids) {
+  const counts = await countModel.unsettled(client, ids, location_id);
+  for (const count of counts) {
+    await countModel.update(client, count.id, { returned: 0 });
+    await compareAgain(client, count, { stock: count.stock, reported: Math.max(0, count.reported - count.returned), user, asks: true });
+  }
+  return counts;
 }
 
 /**
  * Runs `work`, which changes the stock of these products (`ids`) at a site as of `made_at`, in the caller's transaction. Counts that were
  * made after that moment are compared again, so that the stock stays what was counted: pieces that such a count took off are there while
- * `work` runs. Returns { done, changed }: what `work` returned, and whether a count was corrected in another way.
+ * `work` runs. Returns { done, changed, counts }: what `work` returned, whether a count was corrected in another way, and what became of
+ * the counts that say something else now, [{ count_id, product_id, name, status, counted, expected, difference }].
  */
 async function around(client, { user, location_id, ids, made_at }, work) {
   const counts = location_id ? await countModel.after(client, ids, location_id, made_at) : [];
-  if (!counts.length) return { done: await work(), changed: false };
+  if (!counts.length) return { done: await work(), changed: false, counts: await countModel.different(client, await settle(client, user, location_id, ids)) };
   const given = new Set();
   for (const id of new Set(counts.map((count) => count.product_id))) {
     const first = counts.find((count) => count.product_id === id && count.status !== 'waiting');
@@ -147,26 +184,37 @@ async function around(client, { user, location_id, ids, made_at }, work) {
   const carried = new Map(); // product → what the earlier counts of it changed about the later ones
   for (const [i, count] of counts.entries()) {
     const moved = now[i].stock - before[i].stock + (carried.get(count.product_id) ?? 0);
-    const reported = Math.max(0, now[i].reported - before[i].reported);
+    let reported = now[i].reported - before[i].reported;
+    if (reported < 0 && count.status !== 'waiting') {
+      await countModel.update(client, count.id, { returned: count.returned - reported }); // see settle
+      reported = 0;
+    }
     if (!moved && !reported && !given.has(count)) continue;
-    if (await compareAgain(client, count, { stock: count.stock + moved, reported: count.reported + reported, given: given.has(count), user })) {
+    if (await compareAgain(client, count, { stock: count.stock + moved, reported: Math.max(0, count.reported + reported), given: given.has(count), user })) {
       changed = true;
       carried.set(count.product_id, (carried.get(count.product_id) ?? 0) + (await countModel.get(client, count.id)).difference - count.difference);
     }
   }
   for (const count of counts) await countModel.answerShort(client, count);
-  return { done, changed };
+  const settled = await settle(client, user, location_id, ids);
+  return { done, changed, counts: await countModel.different(client, [...counts, ...settled.filter((one) => !counts.some((count) => count.id === one.id))]) };
 }
 
-/** An admin approves a count that waits: its difference is applied, so what moved since stays. Returns how it can be undone. */
+/** An admin approves a count that waits: its difference is applied, so what moved since stays. Returns how it can be undone, and `counts` (around). */
 async function approve(client, review, user, note) {
   const { product_id, location_id } = review;
   const count = await countModel.get(client, review.details.count_id);
   await productModel.lockIfDeleted(client, [product_id]);
-  const { done } = await around(client, { user, location_id, ids: [product_id], made_at: count.made_at }, () => correct(client, count, user, { status: 'approved' }));
+  const { done, counts } = await around(client, { user, location_id, ids: [product_id], made_at: count.made_at }, () => correct(client, count, user, { status: 'approved' }));
   await productModel.bringBack(client, [{ product_id }], location_id, user.id);
   await reviewModel.decide(client, review.id, { status: 'approved', user_id: user.id, note });
-  return undoOf(done);
+  return { correction: undoOf(done), counts: counts.filter((one) => one.count_id !== count.id) };
 }
 
-module.exports = { around, approve, correct, undoOf };
+/** An admin refuses a count that waits. The one before it is the last now. Returns `counts` (around). */
+async function refuse(client, { product_id, location_id, details }, user) {
+  await countModel.drop(client, details.count_id, 'refused');
+  return countModel.different(client, await settle(client, user, location_id, [product_id]));
+}
+
+module.exports = { isSmall, around, approve, refuse, correct, undoOf };

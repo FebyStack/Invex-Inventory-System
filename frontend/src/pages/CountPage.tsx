@@ -141,7 +141,7 @@ function HowMany({ product, value, onChange }: { product: StockProduct; value: s
         <div className="item-name"><b>{fullName(product)}</b><span className="sub">{product.sku}</span></div>
       </div>
       <h2>How many are there?</h2>
-      <Stepper id="counted" label="How many there are" min={0} value={value} onChange={onChange} />
+      <Stepper id="counted" label="How many there are" min={0} max={2147483647 /* what the stock can be */} value={value} onChange={onChange} />
       <p className="field-hint" role="status">{scanned ? 'Scans are not added up here. Count the pieces and enter the number.'
         : `Count every piece at this site, also in opened boxes and also what has expired.${product.unit_of_measure ? ` Its unit is ${product.unit_of_measure}.` : ''}`}</p>
     </>

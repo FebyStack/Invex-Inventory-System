@@ -4,6 +4,7 @@ import { needsHomeScreen } from '@/lib/homeScreen';
 import type { Entry } from '@/lib/offline/db';
 import { count, syncAll, takeBack, undoRecord, useSync } from '@/lib/offline/sync';
 import { useOnline } from '@/lib/online';
+import { undoneText } from '@/lib/records';
 import { isShared, ownerId } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
@@ -37,8 +38,7 @@ export function SyncSheet({ onClose }: { onClose: () => void }) {
   async function remove(entry: Entry) {
     const inInvex = await takeBack(entry.record.id);
     if (inInvex === 'later') return;
-    if (inInvex) await undoRecord(inInvex, {});
-    toast(inInvex ? 'It was in Invex already and is undone' : 'Record removed');
+    toast(inInvex ? `It was in Invex already and is undone. ${undoneText(await undoRecord(inInvex, {}))}` : 'Record removed');
   }
 
   if (removing) return (

@@ -123,6 +123,13 @@ const known = (row, param) => `NOT (${param}::boolean AND EXISTS (SELECT 1 FROM 
 
 // ---------------------------------------------------------------- counts
 
+/** In SQL: an admin approved this row of `counts` once, whoever has its correction in their name now. */
+const decided = (count) => `EXISTS (SELECT 1 FROM invex.stock_reviews v WHERE v.submission_id = ${count}.submission_id AND v.kind = 'count_difference'
+  AND v.status = 'approved' AND v.details ->> 'count_id' = ${count}.id::text)`;
+
+/** Which of these counts an admin approved once: a Set of ids. */
+const decidedOf = async (ids) => new Set((await query(`SELECT c.id FROM invex.counts c WHERE c.id = ANY($1::int[]) AND ${decided('c')}`, [ids])).rows.map((c) => c.id));
+
 const insert = async (client, count) => (await client.query(
   `INSERT INTO invex.counts (location_id, product_id, made_at, counted, stock, reported, as_used, status, submission_id, counted_by, device_id)
    VALUES ($1, $2, $3, $4, $5, $6, $7, 'matched', $8, $9, $10) RETURNING *`,
@@ -149,26 +156,46 @@ const waits = async (client, productId, locationId) => (await client.query(
 
 /**
  * What a site had of a product at a moment, by what Invex knows now ('infinity': what it has now), and how many of those waited to be
- * written off then: { stock, reported }. Two records of one moment were made in the order in which they were saved.
+ * written off then: { stock, reported }. Those that were refused or taken back since never left. Two records of one moment were made in the
+ * order in which they were saved.
  */
 const stockAt = async (client, { product_id, location_id }, at) => (await client.query(
   `SELECT (s.quantity - COALESCE((SELECT sum(m.quantity_change) FROM invex.stock_movements m
              WHERE m.product_id = $1 AND m.location_id = $2 AND m.movement_date::timestamptz > $3::timestamptz), 0))::int AS stock,
           (SELECT COALESCE(sum(r.quantity), 0)::int FROM invex.stock_reviews r LEFT JOIN invex.stock_adjustments a ON a.id = r.adjustment_id WHERE r.kind = 'write_off' AND r.product_id = $1 AND r.location_id = $2
-             AND r.made_at <= $3::timestamptz AND (r.status = 'waiting' OR COALESCE(a.adjustment_date::timestamptz, r.decided_at) > $3::timestamptz)) AS reported
+             AND r.made_at <= $3::timestamptz AND (r.status = 'waiting' OR (r.status = 'approved' AND COALESCE(a.adjustment_date::timestamptz, r.decided_at) > $3::timestamptz))) AS reported
      FROM invex.product_stock s WHERE s.product_id = $1 AND s.location_id = $2`, [product_id, location_id, at])).rows[0];
 
 /**
  * Holds the stock of these products at a site, and returns the counts of them that stand or wait and were made after `at`, oldest first.
- * `approved_by`: whose correction it is when an admin decided it.
+ * `approved_by`: whose correction it is when an admin decided it, `approved`: the difference that they saw.
  */
+const COUNT = `SELECT c.*, CASE c.status WHEN 'approved' THEN r.decided_by END AS approved_by, (r.details ->> 'difference')::int AS approved FROM invex.counts c LEFT JOIN invex.stock_reviews r ON r.id = c.review_id`;
 async function after(client, ids, locationId, at) {
   await client.query('SELECT 1 FROM invex.product_stock WHERE product_id = ANY($1::int[]) AND location_id = $2 ORDER BY product_id FOR UPDATE', [ids, locationId]);
   return (await client.query(
-    `SELECT c.*, CASE c.status WHEN 'approved' THEN r.decided_by END AS approved_by FROM invex.counts c LEFT JOIN invex.stock_reviews r ON r.id = c.review_id
-      WHERE c.product_id = ANY($1::int[]) AND c.location_id = $2 AND c.made_at > $3 AND c.status NOT IN ('refused', 'undone')
+    `${COUNT} WHERE c.product_id = ANY($1::int[]) AND c.location_id = $2 AND c.made_at > $3 AND c.status NOT IN ('refused', 'undone')
       ORDER BY c.made_at, c.id FOR UPDATE OF c`, [ids, locationId, at])).rows;
 }
+
+/**
+ * The last count of each of these products that stands, if pieces it left out were not written off after all (`returned`) and no count of
+ * the product waits. `role`: of who counted, `on_hand`: how many there are.
+ */
+const unsettled = async (client, ids, locationId) => (await client.query(
+  `SELECT x.*, u.role, s.quantity AS on_hand FROM (SELECT DISTINCT ON (c.product_id) c.* FROM (${COUNT}) c
+           WHERE c.product_id = ANY($1::int[]) AND c.location_id = $2 AND c.status NOT IN ('refused', 'undone') ORDER BY c.product_id, c.made_at DESC, c.id DESC) x
+     JOIN invex.product_stock s ON s.product_id = x.product_id AND s.location_id = x.location_id LEFT JOIN invex.users u ON u.id = x.counted_by
+    WHERE x.returned > 0 AND NOT EXISTS (SELECT 1 FROM invex.counts w WHERE w.product_id = x.product_id AND w.location_id = x.location_id AND w.status = 'waiting')`,
+  [ids, locationId])).rows;
+
+/** Those of `counts`, as they were, that say something else now: [{ count_id, product_id, name, status, counted, expected, difference }]. */
+const different = async (client, counts) => (await client.query(
+  `SELECT c.id AS count_id, c.product_id, invex.fn_product_label(p.name, p.strength) AS name, c.status, c.counted, c.expected, c.difference
+     FROM jsonb_to_recordset($1::jsonb) AS was(id int, status text, difference int)
+     JOIN invex.counts c ON c.id = was.id JOIN invex.products p ON p.id = c.product_id
+    WHERE (c.status, c.difference) IS DISTINCT FROM (was.status, was.difference) ORDER BY c.made_at, c.id`,
+  [JSON.stringify(counts.map(({ id, status, difference }) => ({ id, status, difference })))])).rows;
 
 /** "Count this item" was asked for (a `short` review) and it was counted. */
 const answerShort = (client, { product_id, location_id, made_at, counted_by }) => client.query(
@@ -179,18 +206,18 @@ const answerShort = (client, { product_id, location_id, made_at, counted_by }) =
 const FILTER = `($1::int IS NULL OR c.location_id = $1) AND ($2::int IS NULL OR c.product_id = $2) AND ($3::text IS NULL OR c.status = $3)
   AND ($4::date IS NULL OR (c.made_at AT TIME ZONE 'Asia/Manila')::date >= $4) AND ($5::date IS NULL OR (c.made_at AT TIME ZONE 'Asia/Manila')::date <= $5)`;
 
-/** Newest first: { total, data }. `by_id`: whose correction it is. */
+/** Newest first: { total, data }. `by_id`: whose correction it is, `decided`: see above. */
 async function list({ locationId, productId, status, from, to }, { limit, offset }) {
   const filter = [locationId, productId, status, from, to];
   const { rows: [{ total }] } = await query(`SELECT count(*)::int AS total FROM invex.counts c WHERE ${FILTER}`, filter);
   const { rows: data } = await query(
     `SELECT c.id, c.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku, p.unit_of_measure, c.location_id, l.name AS location_name,
             c.counted, c.expected, c.difference, c.stock - c.expected AS reported, c.as_used, c.status, c.made_at, ${name('u')} AS counted_by, v.name AS device,
-            c.review_id, c.order_id, c.adjustment_id, COALESCE(r.decided_by, c.counted_by) AS by_id
+            c.review_id, c.order_id, c.adjustment_id, CASE c.status WHEN 'approved' THEN r.decided_by ELSE c.counted_by END AS by_id, ${decided('c')} AS decided
        FROM invex.counts c JOIN invex.products p ON p.id = c.product_id JOIN invex.locations l ON l.id = c.location_id
        LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id LEFT JOIN invex.stock_reviews r ON r.id = c.review_id
       WHERE ${FILTER} ORDER BY c.made_at DESC, c.id DESC LIMIT $6 OFFSET $7::bigint`, [...filter, limit, offset]);
   return { total, data };
 }
 
-module.exports = { choose, today, hidden, blank, hide, told, tookAll, movedAll, known, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, answerShort, list };
+module.exports = { choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, answerShort, list };

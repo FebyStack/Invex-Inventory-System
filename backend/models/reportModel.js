@@ -85,7 +85,7 @@ const getRecentActivity = async (locationId, limit) => {
        sm.quantity_change,
        sm.source_type,
        l.name AS location_name,
-       u.username AS performed_by
+       COALESCE(NULLIF(u.full_name, ''), u.username) AS performed_by
      FROM invex.stock_movements sm
      JOIN invex.products p ON sm.product_id = p.id
      JOIN invex.locations l ON sm.location_id = l.id
@@ -224,7 +224,7 @@ const getMovementLog = async ({ limit = 100, offset = 0, location_id } = {}) => 
       invex.fn_product_label(p.name, p.strength) as product_name,
       sm.quantity_change,
       l.name as location_name,
-      u.username as performed_by,
+      COALESCE(NULLIF(u.full_name, ''), u.username) as performed_by,
       sm.source_type,
       sm.notes
     FROM invex.stock_movements sm
@@ -306,7 +306,7 @@ const exportMovementLog = async ({ location_id } = {}) => {
       invex.fn_product_label(p.name, p.strength) as product_name,
       sm.quantity_change,
       l.name as location_name,
-      u.username as performed_by,
+      COALESCE(NULLIF(u.full_name, ''), u.username) as performed_by,
       sm.source_type,
       sm.notes
     FROM invex.stock_movements sm

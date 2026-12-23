@@ -56,7 +56,7 @@ const getAll = async (filters = {}) => {
 
   const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const limit = Math.min(parseInt(filters.limit, 10) || 200, 1000);
-  const offset = Math.max(parseInt(filters.offset, 10) || 0, 0);
+  const offset = Math.min(Math.max(parseInt(filters.offset, 10) || 0, 0), 2147483647);
 
   const result = await query(
     `SELECT al.id, al.user_id, u.username, u.full_name, u.role,

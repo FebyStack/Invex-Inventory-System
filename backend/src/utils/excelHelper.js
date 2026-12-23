@@ -1,4 +1,30 @@
+const { promisify } = require('node:util');
+const inflateRaw = promisify(require('node:zlib').inflateRaw);
 const ExcelJS = require('exceljs');
+
+const MAX_UNPACKED = 25 * 1024 * 1024; // some 70,000 rows of the import list
+
+/**
+ * An .xlsx is a zip, and one of a few hundred KB can unpack to gigabytes. ExcelJS has no limit for that, so the parts are
+ * unpacked here first, no further than the limit; the sizes that the file itself names may be wrong.
+ */
+const checkUnpacked = async (file) => {
+  const end = file.lastIndexOf('PK\x05\x06', undefined, 'latin1');
+  if (end < 0) throw new Error('Not an Excel file');
+  let left = MAX_UNPACKED;
+  let at = file.readUInt32LE(end + 16);
+  for (let parts = file.readUInt16LE(end + 10); parts > 0; parts -= 1) {
+    const [size, start] = [file.readUInt32LE(at + 20), file.readUInt32LE(at + 42)];
+    const from = start + 30 + file.readUInt16LE(start + 26) + file.readUInt16LE(start + 28);
+    const part = file.subarray(from, from + size);
+    const unpacked = file.readUInt16LE(at + 10) === 0 ? part : await inflateRaw(part, { maxOutputLength: left }).catch((err) => {
+      if (err.code !== 'ERR_BUFFER_TOO_LARGE') throw err;
+      throw Object.assign(new Error('This file holds too much. Split it into smaller files and import them one by one.'), { statusCode: 400 });
+    });
+    left = Math.max(left - unpacked.length, 1);
+    at += 46 + file.readUInt16LE(at + 28) + file.readUInt16LE(at + 30) + file.readUInt16LE(at + 32);
+  }
+};
 
 /** What the cell shows, where its raw value is something else: 5% is stored as 0.05, a date as a Date. */
 const cellValue = (cell) => {
@@ -11,12 +37,13 @@ const cellValue = (cell) => {
 
 /**
  * Parse an Excel file into an array of objects
- * @param {string} filePath - Path to the Excel file
+ * @param {Buffer} file - What is in the Excel file
  * @returns {Promise<Array>} Array of parsed objects
  */
-const parseExcel = async (filePath) => {
+const parseExcel = async (file) => {
+  await checkUnpacked(file);
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(filePath);
+  await workbook.xlsx.load(file);
 
   const worksheet = workbook.worksheets[0]; // Get first worksheet
   if (!worksheet) {

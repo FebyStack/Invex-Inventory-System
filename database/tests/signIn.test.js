@@ -353,6 +353,15 @@ test('with Supabase, only the password check changes: the session, the cookie an
   answer = async () => ({ user: { app_metadata: { invex_user_id: t.ids.user } }, session: { access_token: 'theirs' } });
   assert.equal((await login({}, from('10.0.0.7'))).status, 401);
 
+  // A name nobody has takes as long as a wrong password does.
+  answer = async () => { await new Promise((resolve) => { setTimeout(resolve, 200); }); throw Object.assign(new Error('Invalid login credentials'), { statusCode: 401 }); };
+  for (const [username, ip] of [[undefined, '10.0.0.9'], ['nobody-here', '10.0.0.10']]) {
+    const began = Date.now();
+    assert.equal((await login({ password: 'wrong', ...(username && { username }) }, from(ip))).status, 401);
+    const ms = Date.now() - began;
+    assert.ok(ms >= 190 && ms < 500, `${username}: ${ms} ms`);
+  }
+
   // Supabase down is not a wrong password, however often it happens.
   answer = async () => { throw Object.assign(new Error('The sign-in service is unavailable. Try again shortly.'), { statusCode: 503 }); };
   for (let i = 0; i < 7; i += 1) assert.equal((await login({}, from('10.0.0.8'))).status, 503);

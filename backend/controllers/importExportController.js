@@ -1,5 +1,4 @@
 const path = require('path');
-const fs = require('fs');
 const csvHelper = require('../src/utils/csvHelper');
 const excelHelper = require('../src/utils/excelHelper');
 const productModel = require('../models/productModel');
@@ -106,24 +105,22 @@ const importProducts = async (req, res, next) => {
     return res.status(400).json({ success: false, message: 'Please upload a CSV or Excel file' });
   }
 
-  const filePath = req.file.path;
   const fileExtension = path.extname(req.file.originalname).toLowerCase();
   let parsed = [];
 
   try {
     if (fileExtension === '.csv') {
-      parsed = await csvHelper.parseCSV(filePath);
+      parsed = await csvHelper.parseCSV(req.file.buffer);
     } else if (fileExtension === '.xlsx') {
-      parsed = await excelHelper.parseExcel(filePath);
+      parsed = await excelHelper.parseExcel(req.file.buffer);
     } else {
       return res.status(400).json({ success: false, message: 'Unsupported file format' });
     }
   } catch (parseError) {
+    if (parseError.statusCode) throw parseError; // it says what to do
     return res
       .status(400)
       .json({ success: false, message: 'Error parsing file', error: parseError.message });
-  } finally {
-    try { fs.unlinkSync(filePath); } catch { /* ignore */ }
   }
 
   if (parsed.length === 0) {

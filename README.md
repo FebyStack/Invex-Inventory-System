@@ -38,8 +38,9 @@ pnpm dev                                 # http://localhost:5173, proxies /api t
 Or build it once (`cd frontend && pnpm build`) and the backend serves it on port 3000.
 
 Never commit a `.env` file. `backend/.env.example` explains every setting. `JWT_SECRET` (32 characters or more) is
-always required. `TRUST_PROXY` is the number of proxies in front of the server: 1 unless set, 0 when nothing sits in
-front of it. `CORS_ORIGIN` stays empty unless another website may call the API.
+always required. `TRUST_PROXY` must be exactly the number of proxies in front of the server: 1 unless set, 0 when nothing sits in
+front of it. Too high, and anyone can make up the address they come from, so the limit on wrong passwords stops nobody. Too
+low, and everybody seems to come from one address, so one person's wrong passwords lock out all. `CORS_ORIGIN` stays empty unless another website may call the API.
 
 ### First set-up
 
@@ -64,7 +65,8 @@ in the bell, and on their phone when they turned that on. The clinic's server ne
   `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT=mailto:` with an address of whoever runs the server. A new pair ends every
   subscription. Without them the bell works and push is off.
 
-Push needs https and an outgoing connection to the push services of Google, Apple and Mozilla. A message never names a product.
+Push needs https and an outgoing connection to the push services of Google, Apple and Mozilla. A message never names a product or a site.
+A shared iPad gets no push.
 
 ## Test the API with Swagger
 
@@ -109,6 +111,7 @@ PostgreSQL). Later migrations are applied one file at a time by whoever owns the
 
 **019, 020 and 023 each go live together with the code that uses them**: older code reads columns 019 and 023 remove, and calls
 the procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
+Uploads are no longer written to disk: empty `backend/uploads` once on a server that ran an earlier version.
 **021 and 022 go first, then their code**, which reads the new columns. Products from before it have no photos until an admin adds them.
 
 ### Stored procedures

@@ -46,15 +46,23 @@ const signedIn = ({ id, user }) => ({
 // Compared against when the account does not exist, so that answer takes as long as a wrong password does.
 const NO_ACCOUNT_HASH = bcrypt.hashSync(randomBytes(16).toString('hex'), 10);
 
+// The same with Supabase, which is asked only about accounts that exist: how long its last answer took.
+let askedMs = 300;
+
 /** True when `password` is the user's. A sign-in service that cannot answer throws (503): never a wrong password. */
 async function passwordMatches(user, password) {
   if (!supabaseAuth.isSupabaseAuthConfigured()) return bcrypt.compare(password, user?.password ?? NO_ACCOUNT_HASH);
-  if (!user?.email) return false;
+  if (!user?.email) {
+    await new Promise((resolve) => { setTimeout(resolve, askedMs); });
+    return false;
+  }
+  const from = Date.now();
   let data;
   try {
     data = await supabaseAuth.signInWithPassword(user.email, password);
   } catch (err) {
     if (err.statusCode === 503) throw err;
+    askedMs = Date.now() - from;
     return false;
   }
   void supabaseAuth.signOut(data.session.access_token); // that sign-in was only a password check

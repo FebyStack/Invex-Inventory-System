@@ -17,7 +17,7 @@ if (pool.options.host !== DB.host || pool.options.database !== DB.database) {
   throw new Error(`Backend pool points at ${pool.options.host}/${pool.options.database}, not the test database.`);
 }
 
-/** Rebuilds and seeds the database and starts the app: { db, ids, call, raw, page, openSocket, stop }. */
+/** Rebuilds and seeds the database and starts the app: { db, ids, port, call, raw, page, openSocket, stop }. */
 async function start() {
   rebuild();
   const db = await connect();
@@ -60,7 +60,7 @@ async function start() {
     await db.end();
     await pool.end();
   };
-  return { db, ids, call, raw, page, openSocket, stop };
+  return { db, ids, port, call, raw, page, openSocket, stop };
 }
 
 const mountOf = ({ regexp }) => (regexp.fast_slash ? '' : regexp.source.replace('\\/?(?=\\/|$)', '').slice(1).replaceAll('\\/', '/'));

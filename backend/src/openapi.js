@@ -1,5 +1,6 @@
 // OpenAPI describes the HTTP routes. Controllers and middleware still validate and authorize every request.
 const { rolesWith } = require('./utils/capabilities');
+const { isLimited } = require('../middleware/limits');
 
 const text = { type: 'string' };
 const date = { type: 'string', format: 'date' };
@@ -41,7 +42,7 @@ const errors = {
   404: 'The requested record was not found.',
   409: 'The request conflicts with existing inventory data.',
   413: 'Too many records or too much data in one request.',
-  429: 'Too many tries or questions, or the summary is still in its cooldown window.',
+  429: 'Too many tries, questions or requests, or the summary is still in its cooldown window. Retry-After, retry_after_seconds or retry_after says how long to wait.',
   503: 'The service or database feature is unavailable.',
 };
 
@@ -53,7 +54,7 @@ function add(tag, path, method, summary, options = {}) {
   } = options;
   const pathParameters = [...path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({ name, in: 'path', required: true, schema: { side: choice('front', 'back'), kind: recordKind }[name] ?? id }));
   const responses = { [status]: response ?? { description: status === 201 ? 'Created.' : 'Successful response.' } };
-  for (const code of new Set([...(publicRoute ? [] : [401, 403]), ...failures])) {
+  for (const code of new Set([...(publicRoute ? [] : [401, 403]), ...(isLimited(method, path) ? [429] : []), ...failures])) {
     responses[code] = { description: errors[code], content: json(errorSchema) };
   }
 
@@ -422,7 +423,7 @@ add('Box labels', '/labels/{id}/void', 'post', 'Cancel a label; the stock stays 
 
 add('Push', '/push/key', 'get', 'Get the public key to subscribe with; null when push is off');
 add('Push', '/push/subscribe', 'post', 'Send notifications to this browser while this session is open', {
-  description: 'The body is what PushSubscription.toJSON() gives.', failures: [400, 503],
+  description: 'The body is what PushSubscription.toJSON() gives. Not on a shared device: it belongs to nobody.', failures: [400, 503],
   requestBody: body(object({ endpoint: { ...text, maxLength: 1000 }, keys: object({ p256dh: text, auth: text }, ['p256dh', 'auth']) }, ['endpoint', 'keys'])),
 });
 add('Push', '/push/subscribe', 'delete', 'Stop them', { requestBody: body(object({ endpoint: text }, ['endpoint'])) });

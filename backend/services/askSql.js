@@ -8,6 +8,7 @@
 //   3. runSql throws away any result whose query changed its own role or scope.
 // No connection is held during a Groq call. The views carry no user names, emails, passwords or notes.
 const { Pool } = require('pg');
+const { isStuck } = require('../src/config/db');
 const groqClient = require('./groqClient');
 const config = require('../src/config/env');
 const { numbersGrounded } = require('./askText');
@@ -119,9 +120,11 @@ const askPool = () => {
       target = { connectionString: url.toString() };
     }
     readerPool = new Pool({
-      ...target, ssl: db.ssl, max: 2, connectionTimeoutMillis: 10_000, allowExitOnIdle: true,
+      ...target, ssl: db.ssl, max: 2, connectionTimeoutMillis: 10_000, query_timeout: 10_000, allowExitOnIdle: true, // the role itself stops at 3 s
     });
     readerPool.on('error', (err) => console.error('Ask: idle reader connection closed:', err.message));
+    // The same for a connection in use (see db.js).
+    readerPool.on('connect', (client) => client.on('error', (err) => console.error('Ask: reader connection closed:', err.message)));
   }
   return readerPool;
 };
@@ -155,8 +158,11 @@ async function runSql(sql, { locationId, role }) {
       throw new Error('The query changed its own role or scope.');
     }
     return { rows: result.rows, columns: result.fields.map((f) => f.name) };
+  } catch (err) {
+    broken = isStuck(err);
+    throw err;
   } finally {
-    await client.query('ROLLBACK').catch(() => { broken = true; });
+    if (!broken) await client.query('ROLLBACK').catch(() => { broken = true; });
     client.release(broken);
   }
 }

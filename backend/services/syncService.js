@@ -9,6 +9,7 @@ const { query, actor } = require('../src/config/db');
 const { can, everySite } = require('../src/utils/capabilities');
 const { seesSite } = require('../src/utils/locationScope');
 const { toId } = require('../src/utils/ids');
+const { cleanText } = require('../src/utils/input');
 const { logActivity } = require('../src/utils/logger');
 const stockModel = require('../src/models/stockModel');
 const labelModel = require('../models/labelModel');
@@ -22,12 +23,12 @@ const DAY = 24 * 60 * MINUTE;
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 /** What was sent, as plain data PostgreSQL can keep: no broken text, not endlessly deep, keys in one order. */
-function clean(value, depth = 0) {
-  if (typeof value === 'string') return value.replaceAll('\u0000', '').toWellFormed();
+function clean(value, depth = 0, name = '') {
+  if (typeof value === 'string') return cleanText(value, name);
   if (value === null || typeof value !== 'object') return Number.isFinite(value) || typeof value === 'boolean' ? value : null;
   if (depth > 20) return null;
   if (Array.isArray(value)) return value.map((item) => clean(item, depth + 1));
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [clean(key), clean(item, depth + 1)])
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [clean(key), clean(item, depth + 1, key)])
     .sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
@@ -189,8 +190,8 @@ function read(value, user, device_time, now) {
   };
 }
 
-// The database is busy, restarting or out of reach: that says nothing about the record.
-const isPassing = (err) => /^(08|40|53|55)...$|^57P..$|^E[A-Z]+$/.test(err.code || '') || (!err.code && /timeout|terminated|connection/i.test(err.message));
+// The database is busy, restarting or out of reach, or the query took too long: that says nothing about the record.
+const isPassing = (err) => /^(08|40|53|55)...$|^57(014|P..)$|^E[A-Z]+$/.test(err.code || '') || (!err.code && /timeout|terminated|connection/i.test(err.message));
 
 const noId = () => new HttpError(400, 'This record has no valid id.', { code: 'INVALID_RECORD' });
 const refusal = (record, err) => ({ id: record.id, status: 'refused', code: 'INVALID_RECORD', message: err.message, ...err.extra });

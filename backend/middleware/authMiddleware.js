@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const config = require('../src/config/env');
 const sessionModel = require('../models/sessionModel');
 const { actor } = require('../src/config/db');
+const { limits } = require('./limits');
 
 const authError = (code, message) => Object.assign(new Error(message), { code, isAuthError: true });
 
@@ -23,12 +24,12 @@ async function resolveToken(token) {
   return { user, sessionId: sid };
 }
 
-// All a shared device may ask for: scanning, records, who did what and what to order at its own site, and its own notifications. Everything else is refused, routes
+// All a shared device may ask for: scanning, records, who did what and what to order at its own site. Everything else is refused, routes
 // added later too. What changes something also needs a person's PIN (asPerson.js, syncService).
 const SHARED_DEVICE = [
   'GET /auth/me', 'POST /sync', 'GET /sync/snapshot', 'POST /sync/handover', 'POST /scan/(code|photo)', 'GET /products/\\d+/photos/(front|back)',
   'PUT /products/\\d+/barcodes/\\d+/pack-size', 'GET /records', 'POST /records/[a-z_]+/[\\w-]+/undo',
-  'GET /reviews(/count)?', 'POST /reviews/\\d+/decide', 'GET /restock', 'GET /push/key', '(POST|DELETE) /push/subscribe',
+  'GET /reviews(/count)?', 'POST /reviews/\\d+/decide', 'GET /restock',
 ].map((route) => new RegExp(`^${route.replace(' ', ' /api')}/?$`));
 const sharedDeviceMay = (req) => SHARED_DEVICE.some((route) => route.test(`${req.method} ${req.baseUrl}${req.path}`));
 
@@ -50,7 +51,7 @@ const authenticate = async (req, res, next) => {
     return res.status(403).json({ success: false, code: 'NOT_ON_SHARED_DEVICE', message: 'This is not available on a shared device.' });
   }
   // The rest of this request runs as this user: database writes record them in the audit trail.
-  return actor.run({ user_id: req.user.id, device_id: req.user.device?.id ?? null }, next);
+  return limits(req, res, () => actor.run({ user_id: req.user.id, device_id: req.user.device?.id ?? null }, next));
 };
 
 module.exports = { authenticate, resolveToken };

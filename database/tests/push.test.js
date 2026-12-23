@@ -141,14 +141,17 @@ test('one browser has one subscription, and it is whoever is signed in there now
   assert.deepEqual(await saved(), []);
 });
 
-test('who gets the restock message: staff of the site, admins and its shared devices, as things are now', async () => {
+test('who gets the restock message: staff of the site and admins, as things are now; never a shared device', async () => {
   const device = await shareDevice(t);
-  const people = { a: staff, b: await signIn(db, await addUser(db, 'staff-b', 'staff', ids.storeB)), admin: await signIn(db, ids.admin), boss: await signIn(db, ids.user), ipad: device.token };
+  const people = { a: staff, b: await signIn(db, await addUser(db, 'staff-b', 'staff', ids.storeB)), admin: await signIn(db, ids.admin), boss: await signIn(db, ids.user) };
   for (const [name, token] of Object.entries(people)) assert.equal((await subscribe(token, box.subscribe(name))).status, 200, name);
-  assert.deepEqual([await receivers(ids.storeA), await receivers(ids.storeB)], [['a', 'admin', 'ipad'], ['admin', 'b']]);
+  assert.equal((await subscribe(device.token, box.subscribe('ipad'))).body.code, 'NOT_ON_SHARED_DEVICE');
+  const { rows: [session] } = await db.query('SELECT id FROM invex.sessions WHERE device_id = $1', [device.id]);
+  await pushModel.save(session.id, pushService.readSubscription(box.subscribe('ipad')), 'x'); // one from before
+  assert.deepEqual([await receivers(ids.storeA), await receivers(ids.storeB)], [['a', 'admin'], ['admin', 'b']]);
 
   await db.query('UPDATE invex.users SET location_id = $2 WHERE id = $1', [staffId, ids.storeB]);
-  assert.deepEqual([await receivers(ids.storeA), await receivers(ids.storeB)], [['admin', 'ipad'], ['a', 'admin', 'b']]);
+  assert.deepEqual([await receivers(ids.storeA), await receivers(ids.storeB)], [['admin'], ['a', 'admin', 'b']]);
   await db.query('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [staffId]);
   assert.deepEqual(await receivers(ids.storeB), ['admin', 'b']);
   await db.query('UPDATE invex.users SET disabled_at = NULL, location_id = $2 WHERE id = $1', [staffId, ids.storeA]);

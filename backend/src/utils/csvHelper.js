@@ -1,15 +1,13 @@
-const fs = require('fs');
 const Papa = require('papaparse');
 
 /**
  * Parse a CSV file into an array of objects
- * @param {string} filePath - Path to the CSV file
+ * @param {Buffer} file - What is in the CSV file
  * @returns {Promise<Array>} Array of parsed objects
  */
-const parseCSV = (filePath) => {
+const parseCSV = (file) => {
   return new Promise((resolve, reject) => {
-    const fileContent = fs.readFileSync(filePath, 'utf8');
-    Papa.parse(fileContent, {
+    Papa.parse(file.toString('utf8'), {
       header: true,
       skipEmptyLines: true,
       dynamicTyping: true, // Automatically converts numbers/booleans

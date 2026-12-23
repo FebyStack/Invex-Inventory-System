@@ -26,6 +26,7 @@ const auditRoutes = require('../routes/auditRoute');
 // Import middleware
 const { errorHandler } = require('../middleware/errorMiddleware');
 const { authenticate } = require('../middleware/authMiddleware');
+const { readJson, tidyQuery } = require('../middleware/readInput');
 const { requireAssignedLocation } = require('../middleware/roleMiddleware');
 const { submitOnce } = require('../middleware/submitOnce');
 
@@ -34,11 +35,10 @@ const app = express();
 // ---------------------
 // Global Middleware
 // ---------------------
+app.set('query parser', 'simple');
 app.set('trust proxy', config.trustProxy); // how many proxies in front to believe about req.ip and req.secure
-app.use((req, res, next) => {
-  res.set('X-Robots-Tag', 'noindex, nofollow');
-  next();
-});
+app.disable('x-powered-by');
+app.use(require('../middleware/securityHeaders'));
 app.use(cors({
   // Sign-in uses a cookie, so only this site itself may call the API unless CORS_ORIGIN lists others.
   origin: config.corsOrigin ? config.corsOrigin.split(',').map(s => s.trim()).filter(Boolean) : false,
@@ -50,17 +50,20 @@ app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
+app.use('/api', tidyQuery);
 // Before the parser below: these sign people in first and then read more than it allows (500 KB; 6 MB with photos, 3 MB with one).
 app.use('/api/sync', require('../routes/syncRoute'));
 app.use('/api/products', require('../routes/productRoute'));
 app.use('/api/scan', require('../routes/scanRoute'));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ extended: false }), readJson());
 
 // Developers' reference. Set on purpose only: a deployment without NODE_ENV must not answer strangers.
 if (process.env.NODE_ENV === 'development') {
   app.get('/api-docs/openapi.json', (req, res) => res.json(openApi));
-  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(null, {
+  app.use('/api-docs', (req, res, next) => { // Swagger's own page writes styles into itself
+    res.set('Content-Security-Policy', res.get('Content-Security-Policy').replace("style-src 'self'", "style-src 'self' 'unsafe-inline'"));
+    next();
+  }, swaggerUi.serve, swaggerUi.setup(null, {
     customSiteTitle: 'Invex API',
     swaggerOptions: {
       url: './openapi.json',

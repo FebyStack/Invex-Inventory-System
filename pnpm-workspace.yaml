@@ -3,3 +3,6 @@ packages:
 allowBuilds:
   '@scarf/scarf': false
   bcrypt: false
+overrides:
+  # exceljs has no newer release and asks for one with a known problem
+  unzipper: ^0.12.5

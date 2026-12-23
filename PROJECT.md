@@ -500,6 +500,8 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   `POST /api/sync` saves each record once, by its id. A new kind of record is one file in `backend/services/records/`
   (`capability`, `validate`, `apply`). Sent at once (`live`), a record is refused when it cannot be done; sent later, it is
   always kept: saved with a review or held. Reviews (`invex.stock_reviews`, page To review) are decided by an admin.
+  One item that cannot be saved is held alone (`leaveOut`), the rest is saved. In Safari outside the Home Screen nothing
+  waits on the device: saving needs a connection there (`lib/homeScreen.ts`).
   `POST /api/orders`, `sp_process_stock_in/out` and `fn_calculate_order_total` are gone: 020 goes live together with the
   code. The service worker comes from a small plugin in `frontend/vite.config.ts` and needs https or localhost. Cookie
   path is now `/api`. 020 is **not applied on Supabase**.

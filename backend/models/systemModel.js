@@ -43,12 +43,16 @@ const biggestTables = async () => (await query(
   `SELECT c.relname AS name, pg_total_relation_size(c.oid)::float8 AS bytes, GREATEST(c.reltuples, 0)::float8 AS rows
      FROM pg_class c WHERE c.relnamespace = 'invex'::regnamespace AND c.relkind = 'r' ORDER BY 2 DESC, 1 LIMIT 5`)).rows;
 
+/** What an admin has to decide: the kinds of reviews that wait, and transfers with missing pieces ('transfer_short'). */
 const waiting = async () => (await query(
-  `SELECT kind, count(*)::int AS count, min(created_at) AS oldest_at FROM invex.stock_reviews WHERE status = 'waiting' GROUP BY 1 ORDER BY 3`)).rows;
+  `SELECT kind, count(*)::int AS count, min(at) AS oldest_at
+     FROM (SELECT kind, created_at AS at FROM invex.stock_reviews WHERE status = 'waiting'
+           UNION ALL SELECT 'transfer_short', received_at FROM invex.transfers WHERE status = 'short') w GROUP BY 1 ORDER BY 3`)).rows;
 
 // The database keeps no list of its migrations, so the newest is told by something it made. A new migration goes on top.
 const MIGRATIONS = [
-  ['027_system_health', 'invex.backup_runs'], ['023_restock_push_labels', 'invex.restock_sends'], ['022_scan_undo_devices', 'invex.devices'],
+  ['027_system_health', 'invex.backup_runs'], ['026_counts', 'invex.counts'], ['025_transfers', 'invex.transfers'],
+  ['024_what_if_fixes', 'invex.vw_usable_stock'], ['023_restock_push_labels', 'invex.restock_sends'], ['022_scan_undo_devices', 'invex.devices'],
   ['021_product_photos_barcodes', 'invex.product_photos'], ['020_offline_sync', 'invex.stock_reviews'], ['019_roles_sites_signin', 'invex.sessions'],
 ];
 const migration = async () => (await query(

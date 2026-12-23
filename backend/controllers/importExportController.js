@@ -8,6 +8,8 @@ const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
 const recordModel = require('../models/recordModel');
 const recordService = require('../services/recordService');
+const transferModel = require('../models/transferModel');
+const transferService = require('../services/transferService');
 const countModel = require('../models/countModel');
 const { everySite } = require('../src/utils/capabilities');
 const activityLogModel = require('../models/activityLogModel');
@@ -346,6 +348,7 @@ const appendLocationToFilename = async (baseName, location_id) => {
 // What a file of records can be about. Transfers get a file of their own.
 const RECORDS = { in: 'stock_in', out: 'stock_out', write_off: 'write_off', correction: 'correction' };
 const MOST_RECORDS = 20_000;
+const MOST_TRANSFERS = 5_000;
 const words = (code) => (code ? (code[0].toUpperCase() + code.slice(1)).replace(/_/g, ' ') : '');
 const TYPES = { stock_in: 'Stock in', stock_out: 'Stock out', write_off: 'Write-off', correction: 'Correction' };
 
@@ -391,6 +394,49 @@ const exportRecords = async (req, res) => {
   const rows = records.map((record) => recordService.show(req.user, record)).flatMap((record) => record.items.map((item) => Object.fromEntries(columns.map(([name, read]) => [name, read(record, item)]))));
   const base = kind ? `records-${kind.replace('_', '-')}` : 'records';
   await sendExportFile(res, rows, format, scope.locationId ? await appendLocationToFilename(base, scope.locationId) : base, columns.map(([name]) => name));
+};
+
+const when = (at) => at && `${manilaToday(at)} ${manilaTime(at)}`;
+// Of a transfer, one of its items and one lot of that. Without the numbers there is one empty lot.
+const TRANSFER_COLUMNS = {
+  Transfer: (t) => t.id,
+  Status: (t) => words(t.status),
+  From: (t) => t.from.name,
+  To: (t) => t.to.name,
+  Product: (t, item) => item.product_name,
+  Code: (t, item) => item.sku,
+  Lot: (t, item, lot) => lot.lot,
+  Expiry: (t, item, lot) => lot.expiry,
+  Requested: (t, item, lot, n) => (n ? null : item.requested), // on the first row of a product, so that the column can be added up
+  Sent: (t, item, lot) => lot.sent,
+  Received: (t, item, lot) => lot.received,
+  Missing: (t, item, lot) => (lot.sent == null || lot.received == null ? null : lot.sent - lot.received),
+  Outcome: (t, item) => words(item.outcome),
+  Note: (t) => t.note,
+  'Requested by': (t) => t.requested_by,
+  'Requested on': (t) => when(t.requested_at),
+  'Sent by': (t) => t.sent_by,
+  'Sent on': (t) => when(t.sent_at),
+  'Received by': (t) => t.received_by,
+  'Received on': (t) => when(t.received_at),
+  'Takes back': (t) => t.reversal_of,
+};
+
+/** GET /api/export/transfers?format=csv|xlsx&location_id=&status= : a row per item and lot, with the numbers the Transfers page shows. */
+const exportTransfers = async (req, res) => {
+  const scope = scopeLocation(req, res, req.query.location_id);
+  if (!scope) return;
+  const statuses = optional(req.query.status, (value) => typeof value === 'string' && value.split(',').every((status) => transferModel.STATUSES.includes(status)),
+    'Choose a status from the list.')?.split(',') ?? null;
+  const format = optional(req.query.format, (value) => ['csv', 'xlsx'].includes(value), 'Choose CSV or Excel.') ?? 'csv';
+  const transfers = await transferService.forExport(req.user, { locationId: scope.locationId, statuses }, MOST_TRANSFERS + 1);
+  if (transfers.length > MOST_TRANSFERS) {
+    throw new HttpError(400, `That is more than ${MOST_TRANSFERS.toLocaleString('en-US')} transfers. Choose one site, or fewer kinds.`, { code: 'TOO_MANY_ROWS' });
+  }
+  const columns = Object.entries(TRANSFER_COLUMNS);
+  const rows = transfers.flatMap((t) => t.items.flatMap((item) => (item.lots?.length ? item.lots : [{}])
+    .map((lot, n) => Object.fromEntries(columns.map(([name, read]) => [name, read(t, item, lot, n)])))));
+  await sendExportFile(res, rows, format, scope.locationId ? await appendLocationToFilename('transfers', scope.locationId) : 'transfers', columns.map(([name]) => name));
 };
 
 // GET /api/export/products
@@ -487,4 +533,5 @@ module.exports = {
   exportStockReport,
   exportMovementLog,
   exportRecords,
+  exportTransfers,
 };

@@ -280,6 +280,19 @@ test('messages that failed, photo readings, records that wait, devices that do n
   assert.deepEqual([more, device.person, device.shared, device.waiting, device.location_name, data.devices.status], [[], 'ana', false, 4, 'Store A', 'check'], 'the super admin moves no stock: not in the list');
   assert.match(device.device, /iPad/);
   await t.db.query(`DELETE FROM invex.stock_reviews`);
+
+  // Every kind of review the database knows, and transfers with missing pieces: an admin has to decide those too.
+  const kinds = (await rows(`SELECT unnest(regexp_matches(pg_get_constraintdef(oid), '''([a-z_]+)''', 'g')) AS kind FROM pg_constraint WHERE conname = 'stock_reviews_kind_check'`)).map((r) => r.kind);
+  assert.ok(kinds.includes('count_difference') && kinds.includes('transfer_difference'));
+  await t.db.query('INSERT INTO invex.stock_reviews (kind, user_id) SELECT unnest($1::text[]), $2', [kinds, ana]);
+  const [{ id }] = await rows(`INSERT INTO invex.transfers (from_location_id, to_location_id, status, sent_by, sent_at, received_by, received_at)
+    VALUES ($1, $2, 'short', $3, now() - INTERVAL '2 days', $4, now() - INTERVAL '25 hours') RETURNING id`, [ids.storeA, ids.storeB, ana, ids.admin]);
+  const { waiting } = await health();
+  assert.deepEqual([waiting.status, waiting.total, waiting.kinds.map((k) => k.kind).sort()], ['check', kinds.length + 1, [...kinds, 'transfer_short'].sort()]);
+  assert.equal(waiting.kinds[0].kind, 'transfer_short', 'the oldest first');
+  await t.db.query('DELETE FROM invex.stock_reviews');
+  await t.db.query('DELETE FROM invex.transfers WHERE id = $1', [id]);
+  assert.deepEqual((await health()).waiting, { status: 'ok', total: 0, kinds: [] });
 });
 
 test('the app card: version, uptime, the newest migration, and keys as yes or no', async () => {
@@ -288,7 +301,10 @@ test('the app card: version, uptime, the newest migration, and keys as yes or no
   assert.ok(app.uptime_seconds >= 0 && Date.parse(app.started_at) <= Date.now());
   const newest = fs.readdirSync(path.join(__dirname, '../migrations')).filter((f) => /^0.*\.sql$/.test(f)).sort().at(-1).replace('.sql', '');
   assert.equal(app.migration, newest, 'a new migration goes on top of MIGRATIONS in systemModel.js');
-  assert.deepEqual(systemModel.MIGRATIONS.map(([name]) => name), systemModel.MIGRATIONS.map(([name]) => name).sort().reverse());
+  const files = fs.readdirSync(path.join(__dirname, '../migrations')).filter((f) => /^0.*\.sql$/.test(f) && f >= '019').map((f) => f.replace('.sql', ''));
+  assert.deepEqual(systemModel.MIGRATIONS.map(([name]) => name), files.sort().reverse());
+  const made = await rows('SELECT m FROM unnest($1::text[]) m WHERE to_regclass(m) IS NULL', [systemModel.MIGRATIONS.map(([, name]) => name)]);
+  assert.deepEqual(made, []);
   assert.ok(database.bytes > 1e6);
   assert.deepEqual([database.tables.length, Object.keys(database.tables[0])], [5, ['name', 'bytes', 'rows']]);
 });

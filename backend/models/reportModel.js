@@ -299,18 +299,20 @@ const exportStockReport = async ({ location_id } = {}) => {
   return result.rows;
 };
 
-/**
- * What was lost in the last `months` months, this one included: damaged and expired pieces in the month they left the stock, and pieces
- * lost on the way in the month an admin said so, at the site that sent them (they left its stock then: nothing moves again).
- */
+// What was lost, by day in Manila: damaged and expired pieces on the day they left the stock, and pieces lost on the way on the day an
+// admin said so, at the site that sent them (they left its stock then: nothing moves again).
+const WRITTEN_OFF = `
+  SELECT ${manilaDate('sa.adjustment_date')} AS day, sa.location_id, lower(rc.code) AS reason, sa.quantity_change AS pieces
+    FROM invex.stock_adjustments sa JOIN invex.reason_codes rc ON rc.id = sa.reason_code_id
+   WHERE sa.is_deleted = FALSE AND sa.adjustment_type = 'DECREASE' AND rc.code IN ('DAMAGED', 'EXPIRED')
+  UNION ALL
+  SELECT (i.resolved_at AT TIME ZONE 'Asia/Manila')::date, t.from_location_id, 'lost', i.sent - i.received
+    FROM invex.transfer_items i JOIN invex.transfers t ON t.id = i.transfer_id WHERE i.missing_outcome = 'lost'`;
+
+/** What was lost in the last `months` months, this one included (WRITTEN_OFF). */
 const getWriteOffs = async ({ location_id, months }) => (await query(`
     SELECT to_char(x.month, 'YYYY-MM') AS month, x.location_id, l.name AS location_name, x.reason, sum(x.pieces)::int AS pieces, count(*)::int AS records
-      FROM (SELECT date_trunc('month', ${manilaDate('sa.adjustment_date')}) AS month, sa.location_id, lower(rc.code) AS reason, sa.quantity_change AS pieces
-              FROM invex.stock_adjustments sa JOIN invex.reason_codes rc ON rc.id = sa.reason_code_id
-             WHERE sa.is_deleted = FALSE AND sa.adjustment_type = 'DECREASE' AND rc.code IN ('DAMAGED', 'EXPIRED')
-            UNION ALL
-            SELECT date_trunc('month', (i.resolved_at AT TIME ZONE 'Asia/Manila')::date), t.from_location_id, 'lost', i.sent - i.received
-              FROM invex.transfer_items i JOIN invex.transfers t ON t.id = i.transfer_id WHERE i.missing_outcome = 'lost') x
+      FROM (SELECT date_trunc('month', day) AS month, location_id, reason, pieces FROM (${WRITTEN_OFF}) w) x
       JOIN invex.locations l ON l.id = x.location_id
      WHERE ${AT_SITE('x.location_id')} AND x.month > date_trunc('month', (now() AT TIME ZONE 'Asia/Manila')::date) - make_interval(months => $2)
      GROUP BY x.month, x.location_id, l.name, x.reason
@@ -349,19 +351,30 @@ const exportMovementLog = async ({ location_id, hide = false } = {}) => {
   return result.rows;
 };
 
-/** Pieces per site from day `from` to day `to` in Manila, both included, without what was undone. */
+/**
+ * The sites from day `from` to day `to` in Manila, both included, without what was undone. In pieces: received (stock in), used and other
+ * (stock out), written off (WRITTEN_OFF). `counts`: those that stand, and how many of them matched. `transfers`: received from or
+ * at the site, and how many of them came with fewer pieces than were sent, whatever became of those later; none that took another back.
+ */
 const getSiteComparison = async (from, to) => (await query(`
   WITH moved AS (
     SELECT CASE o.order_type WHEN 'IN' THEN 'received' ELSE CASE o.reason WHEN 'other' THEN 'other' ELSE 'used' END END AS what,
-           COALESCE(o.source_location_id, o.destination_location_id) AS location_id, i.quantity, COALESCE(o.made_at, o.order_date::timestamptz) AS at
+           COALESCE(o.source_location_id, o.destination_location_id) AS location_id, i.quantity AS pieces,
+           (COALESCE(o.made_at, o.order_date::timestamptz) AT TIME ZONE 'Asia/Manila')::date AS day
       FROM invex.orders o JOIN invex.order_items i ON i.order_id = o.id WHERE o.order_type IN ('IN', 'OUT') AND NOT o.is_deleted
     UNION ALL
-    SELECT 'written_off', location_id, quantity, made_at FROM invex.stock_reviews WHERE kind = 'write_off' AND status = 'approved')
-  SELECT l.id AS location_id, l.name AS location_name,
-         ${['received', 'used', 'other', 'written_off'].map((what) => `COALESCE(sum(m.quantity) FILTER (WHERE m.what = '${what}'), 0)::int AS ${what}`).join(', ')}
+    SELECT 'written_off', location_id, pieces, day FROM (${WRITTEN_OFF}) w)
+  SELECT l.id AS location_id, l.name AS location_name, m.*, c.*, t.*
     FROM invex.active_locations l
-    LEFT JOIN moved m ON m.location_id = l.id AND (m.at AT TIME ZONE 'Asia/Manila')::date BETWEEN $1::date AND $2::date
-   GROUP BY l.id, l.name ORDER BY l.name, l.id`, [from, to])).rows;
+   CROSS JOIN LATERAL (SELECT ${['received', 'used', 'other', 'written_off'].map((what) => `COALESCE(sum(pieces) FILTER (WHERE what = '${what}'), 0)::int AS ${what}`).join(', ')}
+      FROM moved WHERE location_id = l.id AND day BETWEEN $1::date AND $2::date) m
+   CROSS JOIN LATERAL (SELECT count(*)::int AS counts, count(*) FILTER (WHERE status = 'matched')::int AS counts_matched FROM invex.counts
+      WHERE location_id = l.id AND status NOT IN ('refused', 'undone') AND (made_at AT TIME ZONE 'Asia/Manila')::date BETWEEN $1::date AND $2::date) c
+   CROSS JOIN LATERAL (SELECT count(*)::int AS transfers,
+             count(*) FILTER (WHERE EXISTS (SELECT 1 FROM invex.transfer_items i WHERE i.transfer_id = x.id AND i.received < i.sent))::int AS transfers_short
+      FROM invex.transfers x WHERE l.id IN (x.from_location_id, x.to_location_id) AND x.reversal_of IS NULL
+       AND (x.received_at AT TIME ZONE 'Asia/Manila')::date BETWEEN $1::date AND $2::date) t
+   ORDER BY l.name, l.id`, [from, to])).rows;
 
 module.exports = {
   getTotalProducts,

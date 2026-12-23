@@ -11,8 +11,12 @@ const person = (id) => `(SELECT COALESCE(NULLIF(full_name, ''), username) FROM i
 const device = (id) => `(SELECT name FROM invex.devices WHERE id = ${id})`;
 const site = (id) => `(SELECT json_build_object('id', id, 'name', name) FROM invex.locations WHERE id = ${id})`;
 
+// What was sent of an item by lot, however many boxes that was in, and what of it arrived.
+const LOTS = `, 'lots', (SELECT COALESCE(json_agg(y ORDER BY y.expiry, y.lot), '[]') FROM (
+    SELECT x.lot, x.expiry, sum(x.sent)::int AS sent, sum(x.received)::int AS received FROM invex.transfer_lots x WHERE x.item_id = i.id GROUP BY x.lot, x.expiry) y)`;
+
 // Everything about a transfer, the numbers too: only services/transferService.show decides who sees what.
-const ROWS = `
+const rowsOf = (more = '') => `
   SELECT t.id, t.status, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to", t.note,
          ${person('t.requested_by')} AS requested_by, t.requested_by AS requested_by_id, t.requested_at, ${device('t.requested_device_id')} AS requested_device,
          ${person('t.sent_by')} AS sent_by, t.sent_by AS sent_by_id, t.sent_at, ${device('t.sent_device_id')} AS sent_device,
@@ -24,20 +28,23 @@ const ROWS = `
          (SELECT COALESCE(json_agg(json_build_object('product_id', p.id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
                    'unit_of_measure', p.unit_of_measure, 'photo_version', photo.version, 'requested', i.requested, 'sent', i.sent, 'received', i.received,
                    'outcome', i.missing_outcome,
-                   'too_many', ${tookAll('i.product_id', 't.from_location_id', "'TRANSFER'", 't.id')}, 'resolved_by', ${person('i.resolved_by')}, 'resolved_at', i.resolved_at) ORDER BY p.name, p.strength, p.id), '[]')
+                   'too_many', ${tookAll('i.product_id', 't.from_location_id', "'TRANSFER'", 't.id')}, 'resolved_by', ${person('i.resolved_by')}, 'resolved_at', i.resolved_at${more}) ORDER BY p.name, p.strength, p.id), '[]')
             FROM invex.transfer_items i JOIN invex.products p ON p.id = i.product_id ${photoModel.JOIN} WHERE i.transfer_id = t.id) AS items
     FROM invex.transfers t LEFT JOIN invex.transfers r ON r.reversal_of = t.id`;
 
-const get = async (id) => (await query(`${ROWS} WHERE t.id = $1`, [id])).rows[0];
+const get = async (id) => (await query(`${rowsOf()} WHERE t.id = $1`, [id])).rows[0];
 
 // A filter that is empty is left out.
 const FILTER = '($1::int IS NULL OR $1 IN (t.from_location_id, t.to_location_id)) AND ($2::text[] IS NULL OR t.status = ANY($2))';
 /** Newest first: { total, data }. */
 const list = async ({ locationId, statuses }, { limit, offset }) => {
   const { rows: [{ total }] } = await query(`SELECT count(*)::int AS total FROM invex.transfers t WHERE ${FILTER}`, [locationId, statuses]);
-  const { rows: data } = await query(`${ROWS} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $3 OFFSET $4::bigint`, [locationId, statuses, limit, offset]);
+  const { rows: data } = await query(`${rowsOf()} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $3 OFFSET $4::bigint`, [locationId, statuses, limit, offset]);
   return { total, data };
 };
+
+/** At most `limit` transfers for a file, newest first, with the lots of each item. */
+const forExport = async ({ locationId, statuses }, limit) => (await query(`${rowsOf(LOTS)} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $3`, [locationId, statuses, limit])).rows;
 
 /** Transfers that wait for somebody at this site: asked of it, coming to it, or coming back to it. */
 const waitingAt = async (locationId) => (await query(
@@ -118,6 +125,6 @@ const claimLate = async (client, now) => (await client.query(
    RETURNING t.id, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to"`, [now])).rows;
 
 module.exports = {
-  STATUSES, get, list, waitingAt, waitingForAdmin, lock, idFor, insert, update, saveItems, saveReceived, sentItems, lots, saveLots, noteArrived, resolveItem,
+  STATUSES, get, list, forExport, waitingAt, waitingForAdmin, lock, idFor, insert, update, saveItems, saveReceived, sentItems, lots, saveLots, noteArrived, resolveItem,
   comingTo, claimLate,
 };

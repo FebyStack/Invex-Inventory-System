@@ -13,10 +13,12 @@ const RULES = [ // the first that fits: route, requests a minute, heavy
   ['(POST|PUT) /products.*', 240], // photos
   ['GET /(export/.+|labels\\.pdf|restock\\.pdf)', 120, HEAVY],
   ['POST /import/.+', 30, HEAVY],
-  ['GET /(reports/(movement-log|stock-summary)|forecast)', 120, HEAVY],
+  ['GET /(reports/(movement-log|stock-summary|site-comparison)|forecast)', 120, HEAVY],
   ['POST /forecast/summary', 30],
   ['GET /(reports|activity-logs|audit-logs).*', 240],
   ['POST /push/test', 10],
+  ['GET /system/health', 120], // a dozen queries; the page asks every few seconds while a backup runs
+  ['POST /system/backup', 10],
 ].map(([route, perMinute, heavy]) => ({ route: new RegExp(`^${route.replace(' ', ' /api')}/?$`, 'i'), perMinute, heavy, asked: new Map() }));
 
 // Heavy ones at the same time: one database connection stays free for the daily work, and one person never takes every place.

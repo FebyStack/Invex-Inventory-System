@@ -359,6 +359,8 @@ req('Import - Export', 'Export stock report', 'GET', '/export/stock-report', 200
 req('Import - Export', 'Export movement log', 'GET', '/export/movement-log', 200)
 req('Import - Export', 'Export records', 'GET', '/export/records', 200, query={'format': 'csv', 'kind': 'in'}, token='staffToken')
 req('Import - Export', 'Export records – unknown kind (400)', 'GET', '/export/records', 400, query={'kind': 'transfer'})
+req('Import - Export', 'Export transfers', 'GET', '/export/transfers', 200, query={'format': 'csv', 'status': 'in_transit,received'}, token='staffToken')
+req('Import - Export', 'Export transfers – unknown status (400)', 'GET', '/export/transfers', 400, query={'status': 'gone'})
 
 # ── Reports and dashboard ──
 req('Reports', 'Dashboard data', 'GET', '/reports/dashboard', 200)

@@ -266,6 +266,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **What is noted about trouble** (`backend/models/eventModel.js`, `describeError.js`) holds no password, PIN, token, photo, request
   body or SQL value, nor does the log. An unknown name is counted, not kept. At most 10 alike an hour and 1,000 a day; 90 days.
 - **Every activity action has a name to show** in `backend/src/utils/actionNames.js`; a test fails while one is missing.
+- **A file shows what its page shows.** `GET /export/records` and `/export/transfers` go through `show` of `recordService` and
+  `transferService`: a number a person may not know yet is an empty cell. What was written off is one piece of SQL (`WRITTEN_OFF` in
+  `reportModel.js`) for the totals by month and the comparison of the sites.
 - **Box labels.** A box comes in whole, once, and gives at most `pieces_left`. A label for a box that is in stock already
   (`in_stock` when it is made) adds nothing, and is refused for more pieces than its lot has without a label. Its row is locked after
   the stock rows. Taking pieces without scanning the box leaves `pieces_left` as it was, but never above what its lot has. A label counts as the barcode of a

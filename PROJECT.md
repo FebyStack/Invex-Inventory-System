@@ -585,14 +585,16 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     `/batches` lead to Counts and Lots. The rules are in `frontend/src/lib/counts.ts`. A product to be counted has no number for who may count
     it: the server sends `null`, the device stores `null` (`isCounted`), pages show "Count it first" (`CountFirst.tsx`); never turn that
     `null` into 0. A count is saved through `useSaveList.ts` like every list. Device database version 5.
-- Clinic 9 of 11, the server half (branch `clinic-9-system-exports-backups`, migration `027_system_health.sql`; the app half and what
-  needs transfers and counts come after it): `GET /api/system/health` for the super admin (hourly messages, push, photo readings,
+- Clinic 9 of 11, the server half (branch `clinic-9-system-exports-backups`, migration `027_system_health.sql`; the app half
+  comes after it): `GET /api/system/health` for the super admin (hourly messages, push, photo readings,
   wrong sign-ins, errors, database size, what waits, backups, devices that did not sync for a day; one block that fails leaves
   the others), wrong sign-ins and server errors noted without any value (`eventModel.js`, `describeError.js`), unlocking a PIN,
-  `users.guide_seen_at`, `GET /api/export/records`, `GET /api/reports/site-comparison`, names for every log action
-  (`actionNames.js`). Nightly backup at 02:00 (`backupService.js`): `pg_dump` of the schema, AES-256-GCM, read back, 30 days;
+  `users.guide_seen_at`, `GET /api/export/records` and `/export/transfers` (what a person may not know yet is empty there too: both go through
+  `show` of their service), `GET /api/reports/site-comparison`, names for every log action (`actionNames.js`). Nightly backup at 02:00 (`backupService.js`): `pg_dump` of the schema, AES-256-GCM, read back, 30 days;
   `BACKUP_KEY` and `BACKUP_DIR` on the clinic's server, `BACKUP_HOUR=off` on every other. `scripts/restore-backup.js` puts one into
   an empty database; README has the steps. Losing `BACKUP_KEY` loses the backups. 027 is **not applied on Supabase**; it goes
-  before the code, and does not need 025 or 026.
+  before the code, after 026, by whoever owns the database: `psql -v ON_ERROR_STOP=1 -d "<connection string>" -f
+  database/migrations/027_system_health.sql`. When 023, 024 or 025 runs again later, 027 has to run again after it. A new migration goes on
+  top of `MIGRATIONS` in `systemModel.js` (a test says so).
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

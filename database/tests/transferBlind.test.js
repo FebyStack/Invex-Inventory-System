@@ -4,6 +4,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const ExcelJS = require('exceljs');
 const { kit, GOOD } = require('./transferKit');
 const { routes, pdfText } = require('./api');
 const { shareDevice, setPin } = require('./pins');
@@ -52,7 +53,7 @@ const asking = (who) => k.t.call(k.token[who], 'GET', `/transfers/${transfer.id}
 test('the sending side sees it by itself', async () => {
   for (const seen of [JSON.stringify(await k.details('a', transfer.id)), await list('a')]) assert.match(seen, SECRET);
   assert.match((await k.t.call(k.token.a, 'GET', '/records')).text, SECRET);
-  assert.match((await k.t.call(k.token.a, 'GET', '/export/movement-log?format=csv')).text, SECRET);
+  for (const file of ['movement-log', 'transfers']) assert.match((await k.t.call(k.token.a, 'GET', `/export/${file}?format=csv`)).text, SECRET, file);
 });
 
 test('who works at every site can count it too: they see it only when they ask for it', async () => {
@@ -124,6 +125,22 @@ test('no page, list, file or search of the receiving side holds the number', asy
     const travelling = snapshot.labels.find((x) => x.code === label.code);
     assert.deepEqual(travelling, { code: label.code, product_id: q, lot: 'L1', expiry: GOOD, status: 'in_transit' });
   }
+});
+
+test('nor do the files for Excel, for admins the one of transfers neither', async () => {
+  const cells = async (who, url) => {
+    const res = await k.t.page(`/api${url}`, { headers: { Authorization: `Bearer ${k.token[who]}` } });
+    assert.equal(res.status, 200, url);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(Buffer.from(await res.arrayBuffer()));
+    return JSON.stringify(book.worksheets[0].getSheetValues());
+  };
+  const files = routes().filter((r) => r.startsWith('GET /api/export/')).map((r) => `${r.slice('GET /api'.length)}?format=xlsx`);
+  assert.ok(files.includes('/export/transfers?format=xlsx') && files.includes('/export/records?format=xlsx'));
+  for (const url of files.filter((f) => !f.includes('forecast'))) quiet(url, await cells('b', url)); // a shared device gets no files
+  assert.equal((await k.t.call(k.token.device, 'GET', '/export/transfers')).status, 403);
+  for (const who of ['admin', 'boss']) quiet(who, await cells(who, '/export/transfers?format=xlsx'));
+  assert.match(await cells('a', '/export/transfers?format=xlsx'), SECRET);
 });
 
 test('nor does Ask', async () => {

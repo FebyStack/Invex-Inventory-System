@@ -409,7 +409,8 @@ add('Reports', '/reports/low-stock', 'get', 'List low-stock products', { paramet
 add('Reports', '/reports/expiring', 'get', 'Get the expiring batches report', { needs: 'analytics.view', parameters: [location, days] });
 add('Reports', '/reports/stock-summary', 'get', 'Get the stock summary', { needs: 'analytics.view' });
 add('Reports', '/reports/movement-log', 'get', 'List stock movements', { needs: 'analytics.view', parameters: [location, ...pagination] });
-add('Reports', '/reports/site-comparison', 'get', 'Compare the sites: pieces received, used, taken out for another reason and written off', {
+add('Reports', '/reports/site-comparison', 'get', 'Compare the sites: pieces, counts and transfers', {
+  description: 'Pieces received, used, taken out for another reason and written off (damaged, expired, and lost on the way from the site). counts, and how many of them matched. transfers: received from or at the site, so each is at two sites; transfers_short: with fewer pieces than were sent, whatever became of those.',
   needs: 'analytics.view', failures: [400], parameters: [query('days', { type: 'integer', enum: [7, 30, 90], default: 30 })],
 });
 add('Reports', '/reports/write-offs', 'get', 'Get the pieces lost per month, site and reason', {
@@ -468,6 +469,11 @@ add('Import and export', '/export/records', 'get', 'Export stock in, stock out, 
     query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), query('kind', choice('in', 'out', 'write_off', 'correction')),
     query('from', date), query('to', date), location, query('user_id', id),
   ],
+});
+add('Import and export', '/export/transfers', 'get', 'Export transfers', {
+  needs: 'records.view', failures: [400], response: download,
+  description: 'One row per item and lot, newest transfer first, with the filters of GET /transfers. While the receiving site has not counted, only who works at the sending site gets the numbers and lots; for the others these cells are empty. More than 5,000 transfers: 400 TOO_MANY_ROWS.',
+  parameters: [query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), location, query('status', { type: 'string', example: 'in_transit,short', description: 'One or more, with commas.' })],
 });
 
 const pdf = { description: 'A4.', content: { 'application/pdf': { schema: binary } } };

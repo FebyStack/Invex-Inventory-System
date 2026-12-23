@@ -78,6 +78,17 @@ in the bell, and on their phone when they turned that on. The clinic's server ne
 Push needs https and an outgoing connection to the push services of Google, Apple and Mozilla. A message never names a product or a site.
 A shared iPad gets no push.
 
+### A computer that is not the clinic's server
+
+Your own computer, a test server, a second one for a demo: when it uses the same database, its `backend/.env` needs these lines.
+`backend/.env.example` has them. Only the clinic's server goes without the first two.
+
+| Line | Without it |
+|---|---|
+| `BACKUP_HOUR=off` | it takes the night's backup in place of the clinic's server, or reports that it failed |
+| `RESTOCK_SENDER=off` | it sends the hourly restock messages first, perhaps without push |
+| `NOTIF_SCAN_INTERVAL_MS=0` | it looks for low stock and expiry dates too; one server is enough |
+
 ### Backups
 
 Every night at 02:00 in Manila the clinic's server saves everything Invex knows, photos included, in one encrypted file. A server
@@ -88,7 +99,7 @@ gets a message in the bell, and the System page says why; **Back up now** is the
 
 | Setting | What to put |
 |---|---|
-| `BACKUP_KEY` | 64 characters that lock the files. Make them once: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Keep a copy somewhere else**, on paper or in a password manager: without it nobody can open a backup, not even you. Files made with an older key need that older key. |
+| `BACKUP_KEY` | 64 characters that lock the files. Make them once: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. **Keep a copy somewhere else**, on paper or in a password manager, not only on the same computer: without it no backup can be read, not even by you. Files made with an older key need that older key. |
 | `BACKUP_DIR` | The full path of a folder for the files, like `/Volumes/Backups/invex`. Make it yourself, outside the folder of Invex. Another disk, or a folder that is copied to another place: a backup on the computer that breaks is no backup. |
 | `BACKUP_HOUR` | The hour, 0 to 23. Leave the line out for 02:00. Every other server on the same database keeps `BACKUP_HOUR=off`. |
 | `BACKUP_KEEP_DAYS` | How many days files are kept, 30 unless set. The newest good one is never deleted. |

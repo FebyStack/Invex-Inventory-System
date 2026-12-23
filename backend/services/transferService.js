@@ -80,8 +80,8 @@ const seesNumbers = (user, t) => (user.location_id === t.from.id && !everySite(u
 function show(user, t, asked = false) {
   const hidden = Boolean(t.sent_at) && !asked && !seesNumbers(user, t);
   // Asked for but not sent: nothing to count, so it is not on the list of who receives (nor in the snapshot).
-  const items = readable(user, t.from.id, t.items.filter((i) => !hidden || i.sent !== null).map(({ resolved_by, resolved_at, ...i }) => ({
-    ...i, requested: hidden ? null : i.requested, sent: hidden ? null : i.sent, missing: i.received === null ? null : i.sent - i.received,
+  const items = readable(user, t.from.id, t.items.filter((i) => !hidden || i.sent !== null).map(({ resolved_by, resolved_at, lots, ...i }) => ({
+    ...i, ...(lots && { lots: hidden ? null : lots }), requested: hidden ? null : i.requested, sent: hidden ? null : i.sent, missing: i.received === null ? null : i.sent - i.received,
   })));
   const away = (i) => (ON_THE_WAY.includes(t.status) ? i.sent : t.status === 'short' && !i.outcome ? i.sent - i.received : 0);
   return {
@@ -100,6 +100,9 @@ const list = async (user, filter, page) => {
   const { total, data } = await transferModel.list(filter, page);
   return { total, data: data.map((t) => show(user, t)) };
 };
+
+/** The same for a file, each item with its `lots`: null for who may not know the numbers. */
+const forExport = async (user, filter, limit) => (await transferModel.forExport(filter, limit)).map((t) => show(user, t));
 
 async function get(user, id, asked) {
   const t = await transferModel.get(id);
@@ -321,4 +324,4 @@ async function reverse(user, id, body) {
   });
 }
 
-module.exports = { list, get, toDo, request, decline, withdraw, cancel, confirmBack, resolve, reverse, bring, boxes, requireSites, wrongState, notFound };
+module.exports = { list, forExport, get, toDo, request, decline, withdraw, cancel, confirmBack, resolve, reverse, bring, boxes, requireSites, wrongState, notFound };

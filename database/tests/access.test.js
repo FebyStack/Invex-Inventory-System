@@ -24,7 +24,7 @@ const ROUTES = [
     GET /batches, GET /batches/expiring, GET /batches/expired, GET /batches/:id, GET /counts, GET /adjustments, GET /adjustments/:id,
     GET /transfers, GET /transfers/count, GET /transfers/:id, GET /locations, GET /locations/summary, GET /locations/inventory-matrix,
     GET /locations/:id, GET /reports/dashboard, GET /reports/low-stock, GET /dashboard/urgent-batches,
-    GET /export/products, GET /export/stock-report, GET /export/movement-log, GET /export/records, GET /reason-codes, GET /reason-codes/:id,
+    GET /export/products, GET /export/stock-report, GET /export/movement-log, GET /export/records, GET /export/transfers, GET /reason-codes, GET /reason-codes/:id,
     GET /notifications, POST /notifications/read-all, POST /notifications/:id/read, GET /ask, POST /ask,
     POST /sync, POST /sync/settle, GET /sync/snapshot, GET /reviews, GET /reviews/count, GET /records, POST /records/:kind/:id/undo,
     GET /restock, GET /restock.pdf, GET /push/key, POST /push/subscribe, DELETE /push/subscribe, POST /push/test`],
@@ -221,7 +221,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   }
   // The same calls do show it to an admin, so the search above looks for the right thing.
   for (const url of ['/orders', '/records', '/reviews', '/adjustments', '/transfers', '/batches', '/batches/expiring', '/notifications', '/locations/summary',
-    '/locations/inventory-matrix', '/export/movement-log', '/export/stock-report', '/export/records', '/dashboard/urgent-batches', '/restock', `/products/${gadget}/stock`]) {
+    '/locations/inventory-matrix', '/export/movement-log', '/export/stock-report', '/export/records', '/export/transfers', '/dashboard/urgent-batches', '/restock', `/products/${gadget}/stock`]) {
     assert.ok(seenByAdmin.includes(url), `${url} does not show Store B to an admin`);
   }
 
@@ -231,7 +231,7 @@ test('staff see nothing of another site in any list, by id, or by asking for it'
   }
 
   for (const url of ['/products', '/orders', '/records', '/adjustments', '/batches', '/batches/expiring', `/products/${gadget}/history`,
-    '/reports/dashboard', '/reports/low-stock', '/dashboard/urgent-batches', '/restock', '/export/products', '/export/stock-report', '/export/movement-log', '/export/records']) {
+    '/reports/dashboard', '/reports/low-stock', '/dashboard/urgent-batches', '/restock', '/export/products', '/export/stock-report', '/export/movement-log', '/export/records', '/export/transfers']) {
     const other = await call(tokens.staff, 'GET', `${url}?location_id=${storeB}`);
     assert.ok(other.status === 403 ? other.body.code === 'LOCATION_FORBIDDEN' : !/SECRET|7777/.test(other.text), `${url} → ${other.status}`);
     assert.equal((await call(tokens.staff, 'GET', `${url}?location_id=${storeA}`)).status, 200, url);
@@ -304,7 +304,7 @@ test('a site id that is not a plain whole number is refused everywhere, before a
   assert.deepEqual(await stock(), [50, 50, 50]);
 
   const lists = ['/products', '/orders', '/records', '/transfers', '/transfers/count', '/adjustments', '/batches', '/batches/expiring', `/products/${widget}/history`, '/reports/dashboard',
-    '/reports/low-stock', '/export/products', '/export/stock-report', '/export/movement-log', '/export/records'];
+    '/reports/low-stock', '/export/products', '/export/stock-report', '/export/movement-log', '/export/records', '/export/transfers'];
   const adminLists = ['/reports/expiring', '/reports/movement-log', '/forecast', '/forecast/summary', '/export/forecast', '/activity-logs'];
   for (const odd of oddIds(storeA).filter((id) => id !== true)) {
     const q = encodeURIComponent(odd);

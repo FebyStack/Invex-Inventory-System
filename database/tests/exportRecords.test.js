@@ -131,7 +131,7 @@ test('sites side by side: received, used, other and written off, without what wa
   const of = async (query) => (await call(query)).body.data;
   const all = await of();
   assert.deepEqual([all.days, all.from, all.to], [30, addDays(today, -29), today]);
-  const site = (data, id) => { const { location_id, location_name, ...numbers } = data.sites.find((s) => s.location_id === id); return numbers; };
+  const site = (data, id) => { const { received, used, other, written_off } = data.sites.find((s) => s.location_id === id); return { received, used, other, written_off }; };
   assert.deepEqual(site(all, ids.storeA), { received: 0, used: 7, other: 2, written_off: 0 }, 'a write-off that waits does not count yet');
   assert.deepEqual(site(all, ids.storeB), { received: 40, used: 0, other: 0, written_off: 0 });
   const [{ id }] = await rows(`SELECT id FROM invex.stock_reviews WHERE kind = 'write_off'`);

@@ -107,8 +107,9 @@ async function giveBack(client, count) {
 
 /**
  * A count is compared again: with `stock` and `reported`. Its correction is replaced when it is another one now, and an admin is told.
- * `asks`: nobody has seen this difference (settle), so it is treated as if it was counted now: a large one of staff, or one that takes more
- * than there is, waits for an admin. Returns whether the count does something else to the stock now.
+ * `asks`: nobody has seen this difference (settle), so it is treated as if it was counted now: a large one waits for an admin, unless `user`
+ * is the admin who counted, and so does one that takes more than there is. An approval is for as many pieces as were approved: what goes
+ * beyond that is not in the name of who approved it. Returns whether the count does something else to the stock now.
  */
 async function compareAgain(client, count, { stock, reported, given, user, asks }) {
   const now = await countModel.update(client, count.id, { stock, reported });
@@ -125,18 +126,21 @@ async function compareAgain(client, count, { stock, reported, given, user, asks 
   if (difference === count.difference && !given) return false;
   const ref = correctionOf(count);
   if (count.difference < 0 && !given) await giveBack(client, count);
-  const waits = asks && ((!isSmall(now) && !count.approved_by && !can(count.role, 'reviews.decide')) || count.on_hand + difference < count.difference);
-  await correct(client, waits ? { ...now, difference: 0 } : now, { id: count.approved_by ?? count.counted_by, device: count.device_id && { id: count.device_id } }, {
-    status: waits ? 'waiting' : !difference ? 'matched' : count.status === 'matched' ? 'corrected' : count.status,
+  const approved = count.approved_by && Math.sign(difference) === Math.sign(count.approved) && Math.abs(difference) <= Math.abs(count.approved);
+  const own = can(count.role, 'reviews.decide') && count.counted_by === user.id;
+  const waits = asks && ((!isSmall(now) && !approved && !own) || count.on_hand + difference < count.difference);
+  await correct(client, waits ? { ...now, difference: 0 } : now, { id: approved ? count.approved_by : count.counted_by, device: count.device_id && { id: count.device_id } }, {
+    status: waits ? 'waiting' : !difference ? 'matched' : approved ? 'approved' : 'corrected',
     again: true,
     old: ref && { ref, difference: count.difference, boxes: count.boxes, lots: (await recordModel.movesOf(client, ref)).flatMap((move) => move.lots) },
   });
   if (difference === count.difference) return false;
   if (waits) {
+    await reviewModel.countWaits(client, count.id, user.id);
     const { id: review_id } = await reviewModel.insert(client, {
       kind: 'count_difference', location_id: count.location_id, product_id: count.product_id, submission_id: count.submission_id, quantity: Math.abs(difference),
       user_id: count.counted_by, device_id: count.device_id, made_at: count.made_at,
-      details: { count_id: count.id, counted, expected, difference, reported: stock - expected, as_used: count.as_used, was },
+      details: { count_id: count.id, counted, expected, difference, reported: stock - expected, as_used: count.as_used, was: { ...was, ...(count.approved_by && { approved: true }) } },
     });
     await countModel.update(client, count.id, { review_id });
   } else await reviewModel.countChanged(client, count, { count_id: count.id, counted, expected, difference, was });

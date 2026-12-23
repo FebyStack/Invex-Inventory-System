@@ -16,6 +16,8 @@ const dice = (seed) => {
   return { upTo, chance: (part) => next() < part, one: (list) => list[upTo(list.length)] };
 };
 const isSmall = ({ difference, expected }) => Math.abs(difference) <= 5 && Math.abs(difference) * 10 <= expected;
+/** `difference` is not more than what was approved, nor the other way. */
+const within = (difference, approved = 0) => difference * approved > 0 && Math.abs(difference) <= Math.abs(approved);
 
 /** One product at one site. `at` orders what happened: late records by the time they were made, live ones after all of those. */
 class Shelf {
@@ -30,7 +32,8 @@ class Shelf {
       if (e.type !== 'count') continue;
       e.expected = Math.max(stock - this.reported(e.at) - e.gone, Math.min(e.counted, stock));
       e.difference = e.counted - e.expected;
-      e.approved &&= e.difference !== 0;
+      // An approval is for as many pieces as were approved: one that goes beyond that is not theirs.
+      if (!within(e.difference, e.approved)) e.approved = 0;
       if (e.waits && !e.difference) e.waits = false;
       if (!e.waits) stock += e.difference;
     }
@@ -54,26 +57,28 @@ class Shelf {
   drop(event) { this.events.splice(this.events.indexOf(event), 1); }
 
   /** Reports that never left after all: refused or taken back. A count that stands goes on without them until it is looked at. */
-  withdraw(reports) {
+  withdraw(reports, by) {
     for (const e of this.events) {
       if (e.type === 'count' && !e.waits) for (const r of reports) if (r.at <= e.at && !(r.decided <= e.at)) e.gone += r.pieces;
     }
     reports.forEach((r) => this.drop(r));
-    this.settle();
+    this.settle(by);
   }
 
   /**
    * The last count says how many there are now, unless one waits: if it left out what is still there, that is a difference like any other. It
-   * waits when it is large and nobody who may decide has seen it, or when there are not that many.
+   * waits when it is large and nobody who may decide has seen it (`by`, who does this now, or who approved as many), or when there are not
+   * that many.
    */
-  settle() {
+  settle(by) {
     this.play();
     const last = this.events.findLast((e) => e.type === 'count');
     if (this.waiting() || !last?.gone) return;
     const { difference, approved } = last;
     last.gone = 0;
     const stock = this.play();
-    if (last.difference !== difference && ((!isSmall(last) && !last.admin && !approved) || stock < 0)) last.waits = true;
+    const seen = within(last.difference, approved) || (by === 'admin' && last.by === 'admin');
+    if (last.difference !== difference && ((!isSmall(last) && !seen) || stock < 0)) last.waits = true;
   }
 }
 
@@ -108,7 +113,7 @@ async function run(seed, steps) {
     const [item] = data.items;
     const [stock, free, reported, waits] = [s.play(), s.free(at), s.reported(), s.waiting()];
     const r = await k.sync(kind, data, { by, site: s.site, live: isLive, ...(!isLive && { made_at: new Date(first + made * 1000).toISOString() }) });
-    s.settle();
+    s.settle(by);
     const what = `${kind} ${JSON.stringify(data)} at ${at} by ${by}, had ${stock} (free ${free}, reported ${reported}) → ${JSON.stringify(r)}`;
     const [got] = r.record?.items ?? [];
     if (kind === 'count' && waits) {
@@ -120,7 +125,7 @@ async function run(seed, steps) {
       return seen('not enough');
     }
     if (kind === 'count') {
-      const e = { type: 'count', at, counted: item.counted, id: got.count_id, waits: true, gone: 0, admin: by === 'admin' };
+      const e = { type: 'count', at, counted: item.counted, id: got.count_id, waits: true, gone: 0, by };
       s.events.push(e);
       s.play();
       e.waits &&= !(free + e.difference >= 0 && (isSmall(e) || by === 'admin'));
@@ -137,7 +142,7 @@ async function run(seed, steps) {
         // One review for each lot.
         const parts = (await k.reviews(r)).filter((review) => review.kind === 'write_off');
         assert.equal(parts.reduce((sum, review) => sum + review.quantity, 0), pieces, what);
-        for (const review of parts) s.events.push({ type: 'report', at, pieces: review.quantity, review: review.id, kind: 'write_off', id: r.id });
+        for (const review of parts) s.events.push({ type: 'report', at, pieces: review.quantity, review: review.id, kind: 'write_off', id: r.id, maker: by });
         return seen('reported');
       }
       s.events.push({ type: 'move', at, pieces: -pieces, kind, id: r.record.id });
@@ -152,7 +157,9 @@ async function run(seed, steps) {
     if (!review) return false;
     const e = review.kind === 'write_off' ? s.events.find((x) => x.review === review.id) : s.waiting();
     const left = review.kind === 'write_off' ? s.play() - e.pieces : s.free(e.at) + e.difference;
-    const r = await k.decide(review.id, { action: approve ? 'approve' : 'refuse', note: 'x' });
+    const by = one(['admin', 'admin2']);
+    const again = e.type === 'count' && (await k.rows(`SELECT details -> 'was' ->> 'approved' AS yes FROM invex.stock_reviews WHERE id = $1`, [review.id]))[0].yes;
+    const r = await k.decide(review.id, { action: approve ? 'approve' : 'refuse', note: 'x' }, by);
     // Pieces of a write-off are of one lot: that one can have fewer than the product.
     if (r.status === 409 && approve && (left < 0 || (s.lots && review.kind === 'write_off'))) {
       seen('approve refused');
@@ -160,17 +167,17 @@ async function run(seed, steps) {
     }
     assert.equal(r.status, 200, `${approve ? 'approve' : 'refuse'} ${JSON.stringify(review)}, leaves ${left} → ${r.text}`);
     if (e.type === 'count') {
-      if (approve) Object.assign(e, { waits: false, approved: true }); else s.drop(e);
+      if (approve) Object.assign(e, { waits: false, approved: e.difference, approver: by }); else s.drop(e);
     } else if (approve) {
       e.decided = (live += 1);
       e.left = { type: 'move', at: e.decided, pieces: -e.pieces, kind: 'written off' };
       s.events.push(e.left);
     } else {
-      s.withdraw([e]);
+      s.withdraw([e], by);
       if (r.body.result.counts.length) seen(`refuse write_off after a count: ${r.body.result.counts.at(-1).status}`);
     }
-    s.settle();
-    seen(`${approve ? 'approve' : 'refuse'} ${review.kind}`);
+    s.settle(by);
+    seen(`${approve ? 'approve' : 'refuse'} ${review.kind}${again ? ' again' : ''}`);
     return true;
   };
 
@@ -180,15 +187,19 @@ async function run(seed, steps) {
     if (!e) return;
     const [c] = e.type === 'count' ? await k.rows('SELECT order_id, adjustment_id FROM invex.counts WHERE id = $1', [e.id]) : [];
     const ref = !c ? e : c.order_id ? { kind: 'stock_out', id: c.order_id } : { kind: 'correction', id: c.adjustment_id };
-    const r = await k.undo('admin', ref, 'x');
+    // Who reported it can take it back for five minutes, until an admin approved a part of it.
+    const own = e.type === 'report' && e.maker && e.at >= 1e6 && !s.events.some((x) => x.type === 'report' && x.id === e.id && x.left);
+    const by = own ? e.maker : one(['admin', 'admin2']);
+    const r = await k.undo(by, ref, 'x');
     if (r.status === 200 && e.type === 'report') {
       // All lots of that record that were not refused, with what was approved of them.
       const reports = s.events.filter((x) => x.type === 'report' && x.id === e.id);
       reports.forEach((x) => x.left && s.drop(x.left));
-      s.withdraw(reports);
+      s.withdraw(reports, by);
+      if (r.body.data.counts.length) seen(`undo write_off after a count: ${r.body.data.counts.at(-1).status}`);
     } else if (r.status === 200) s.drop(e);
     else assert.ok(r.status === 409 && (e.kind === 'stock_in' || e.difference > 0), `undo ${JSON.stringify(e)} → ${r.text}`); // those pieces are used
-    s.settle();
+    s.settle(by);
     seen(`undo ${e.kind ?? 'count'}${r.status === 200 ? '' : ' refused'}`);
   };
 
@@ -218,6 +229,13 @@ async function run(seed, steps) {
       const saved = (await k.counts(s.p, s.site)).filter((c) => !['refused', 'undone'].includes(c.status));
       assert.deepEqual(inOrder(saved.map((c) => [c.id, c.expected, c.difference, c.status === 'waiting'])),
         inOrder(s.events.filter((e) => e.type === 'count').map((e) => [e.id, e.expected, e.difference, e.waits])));
+      // In whose name each correction is, and that every count that waits, and no other, waits once.
+      const books = await k.rows(`SELECT c.id, COALESCE(o.user_id, a.user_id) AS user_id FROM invex.counts c LEFT JOIN invex.orders o ON o.id = c.order_id
+        LEFT JOIN invex.stock_adjustments a ON a.id = c.adjustment_id WHERE c.product_id = $1 AND c.location_id = $2 AND c.status IN ('corrected', 'approved')`, [s.p, s.site]);
+      assert.deepEqual(inOrder(books.map((c) => [c.id, c.user_id])),
+        inOrder(s.events.filter((e) => e.type === 'count' && !e.waits && e.difference).map((e) => [e.id, k.people[e.approved ? e.approver : e.by]])));
+      const open = (await k.waiting(s.p, 'count_difference')).filter((r) => saved.some((c) => c.id === r.details.count_id));
+      assert.deepEqual(open.map((r) => [r.details.count_id, r.details.difference]), s.events.filter((e) => e.type === 'count' && e.waits).map((e) => [e.id, e.difference]));
     }
   };
 

@@ -73,7 +73,7 @@ export function todayCards({ can, shared, me, stock, waiting, transfers, reviews
 
   return [
     ...records,
-    ...(can('transfers.move') ? limited(transfers ? transfers.filter(isToDo).map(fromServer).sort((a, b) => STEPS.indexOf(a.button) - STEPS.indexOf(b.button)) : fromDevice(stock, waiting, shared ? null : me, can('transfers.manage')),
+    ...(can('transfers.move') ? limited(transfers ? transfers.filter(isToDo).map((t) => fromServer(t, stock?.site.id)).sort((a, b) => STEPS.indexOf(a.button) - STEPS.indexOf(b.button)) : fromDevice(stock, waiting, shared ? null : me, can('transfers.manage')),
       (left) => ({ title: n(left, 'more transfer', 'more transfers'), text: 'They wait for you too.', button: 'See all transfers', to: '/transfers' })) : []),
     ...(can('stock.count') && stock ? limited((tasksOf(stock) ?? []).filter((t) => !t.done).map(({ product }) => (
       { key: `count ${product.id}`, kind: 'count', product, title: `Count ${fullName(product)}`, text: `Count every piece${at}.`, button: 'Count it', to: `/scan/count/${product.id}` })),
@@ -101,10 +101,11 @@ const askedLine = (note: string | null) => (note ? `They wrote: “${note}”` :
 
 /** The transfers in this order, as fromDevice() has them. */
 const STEPS = ['Receive', 'Send it', 'Open the transfer'];
-function fromServer(t: Transfer): Card {
+/** `here`: the site of this device. An admin has the transfers of all of them. */
+function fromServer(t: Transfer, here?: number): Card {
   const card = { key: `transfer ${t.id}`, kind: 'transfer' as const, items: itemsOf(t.items.map(amountOf)) };
-  if (t.actions.includes('receive') || t.actions.includes('override')) return { ...card, title: `Receive from ${t.from.name}`, text: sentLine(t.sent_at, t.sent_by), button: 'Receive', to: `/scan/receive/${t.id}`, site: t.to.id };
-  if (t.actions.includes('send')) return { ...card, title: `${t.to.name} asks for stock`, text: askedLine(t.note), button: 'Send it', to: `/scan/send/${t.id}`, site: t.from.id };
+  if (t.actions.includes('receive') || t.actions.includes('override')) return { ...card, title: `Receive from ${t.from.name}`, text: `${t.to.id === here ? '' : `For ${t.to.name}. `}${sentLine(t.sent_at, t.sent_by)}`, button: 'Receive', to: `/scan/receive/${t.id}`, site: t.to.id };
+  if (t.actions.includes('send')) return { ...card, title: `${t.to.name} asks for stock`, text: `${t.from.id === here ? '' : `For ${t.from.name} to send. `}${askedLine(t.note)}`, button: 'Send it', to: `/scan/send/${t.id}`, site: t.from.id };
   const back = t.status === 'cancelling';
   return { ...card, title: back ? `Is it back at ${t.from.name}?` : 'Pieces are missing', button: 'Open the transfer', to: `/transfers/${t.id}`,
     text: back ? `The transfer to ${t.to.name} was cancelled on its way.` : `From ${t.from.name} to ${t.to.name}. Say what became of them.` };

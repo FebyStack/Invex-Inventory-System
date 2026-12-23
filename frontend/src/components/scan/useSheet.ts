@@ -5,10 +5,10 @@ import type { Row } from '@/lib/scan';
 /** On a phone. `camera`: the list is out of the way. `card`: the line that was scanned last. `list`: all of it. */
 type View = 'camera' | 'card' | 'list';
 
-/** A scan shows its card, and trouble shows the whole list. From 768 px everything is on the page, so it stays `camera`. */
+/** A scan shows its card; trouble, or a list that was there already, the whole list. From 768 px everything is on the page, so it stays `camera`. */
 export function useSheet(rows: Row[], error: string) {
   const phone = usePhone();
-  const [seen, see] = useState({ rows, error: '', now: 0, view: 'camera' as View });
+  const [seen, see] = useState({ rows, error: '', now: 0, view: (rows.length ? 'list' : 'camera') as View });
   if (rows !== seen.rows || error !== seen.error) {
     const scanned = rows.find((r) => !seen.rows.includes(r));
     const gone = !rows.some((r) => r.key === seen.now);

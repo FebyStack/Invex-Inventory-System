@@ -55,6 +55,7 @@
   body:has(:is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"])):focus) .bottom-bar { display: none; }
   .done-bar { bottom: var(--above-bar); }
   .update-bar { bottom: calc(var(--above-bar) + 12px); }
+  body:has(.mode-bar) .update-bar { display: none; } /* it can wait until the camera is closed */
   .toast-region { bottom: calc(var(--above-bar) + 12px); }
   body:has(.done-bar) .toast-region { bottom: calc(var(--above-bar) + 88px); }
 
@@ -108,7 +109,7 @@
     position: fixed; inset: 0; z-index: 121; display: flex; flex-direction: column; min-height: 0; padding: env(safe-area-inset-top) 0 var(--modes); background: #000; overflow: hidden;
   }
   .main-content:has(> .stock-form) > :not(.stock-form) { position: relative; z-index: 1; flex: none; }
-  .main-content > .top-header:has(+ .stock-form) { align-items: center; min-height: 56px; padding: 6px 16px; border: 0; background: none; }
+  .main-content > .top-header:has(+ .stock-form) { order: -1; align-items: center; min-height: 56px; padding: 6px 16px; border: 0; background: none; } /* above the notes: Close and the sync label stay where they are */
   .top-header:has(+ .stock-form) h1 { width: max-content; padding: 9px 14px; border-radius: 12px; background: rgba(0, 0, 0, 0.7); color: #F5F5F1; }
   .top-header:has(+ .stock-form) p { display: none; }
   .main-content > .top-header:has(+ .stock-form) .header-actions .btn, .main-content:has(> .stock-form) > .sync-label, .stock-form .scan-form .scanner .scan-search.btn, .stock-form .scanner .camera .camera-file.btn, .scanner .camera .camera-view button.btn.btn-secondary {
@@ -118,6 +119,7 @@
 
   .main-content > .stock-form { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; padding: 0; }
   .stock-form > .site-picker { margin: 0 16px 8px; }
+  .stock-form > .site-picker .invex-select-trigger { background: var(--bg); }
   .stock-form > .site-picker label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .stock-form > .site-picker .field-hint:empty { display: none; }
   .stock-form > .site-picker .field-hint { color: #F5F5F1; }

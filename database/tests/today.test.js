@@ -143,3 +143,10 @@ test('another mode asks first while there is something on the list', () => {
   assert.equal(app.asksFirst(0, '/scan/out', '/scan/send'), false);
   assert.equal(app.asksFirst(2, '/scan/out', '/scan/out'), false);
 });
+
+test('a transfer for another site than the one of this device says which', () => {
+  const text = (over) => cards({ can: as('admin'), transfers: [T(over)] })[0].text;
+  assert.match(text({ from: A, to: B }), /^For Site B\. Sent /);
+  assert.match(text({ status: 'requested', actions: ['send'], from: B, to: A }), /^For Site B to send\. /);
+  assert.doesNotMatch(text(), /Site [AB]/);
+});

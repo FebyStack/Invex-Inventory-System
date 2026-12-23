@@ -407,13 +407,13 @@ async function forEars(user, results) {
   const closed = await countModel.hidden(user);
   if (!closed.size) return results;
   return results.map((result) => {
-    if (result.code === 'NOT_ENOUGH' && closed.has(result.product_id)) {
-      const { left, ...rest } = result;
-      return { ...rest, message: `There are not that many pieces of ${closed.get(result.product_id)} here. Count it first.` };
+    if (closed.has(result.product_id)) {
+      const message = result.code === 'NOT_ENOUGH' ? `There are not that many pieces of ${closed.get(result.product_id)} here. Count it first.` : result.message;
+      return countModel.told('refusal', { ...result, message });
     }
     if (!Array.isArray(result.record?.items)) return result;
-    const fields = result.record.kind === 'count' ? ['on_hand', 'expected', 'difference', 'reported'] : ['on_hand'];
-    return { ...result, record: { ...result.record, items: countModel.blank(result.record.items, closed, fields) } };
+    const items = result.record.items.map((item) => (closed.has(item.product_id) ? countModel.told('item', { ...item, too_many: item.short > 0 }) : item));
+    return { ...result, record: { ...result.record, items } };
   });
 }
 

@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const { movedAll } = require('./countModel');
 
 /**
  * Get all adjustments with optional filters. `adjusted_by`: the shared device when it did not know who.
@@ -66,11 +67,11 @@ const getAdjustmentById = async (id) => {
 };
 
 /**
- * Get product movement history from the stock_movements view.
+ * Get product movement history from the stock_movements view. With `hide` a movement that took all there was has no number (countModel.tookAll).
  */
-const getProductHistory = async (productId, locationId) => {
+const getProductHistory = async (productId, locationId, hide) => {
   let sql =
-    `SELECT sm.movement_id, sm.movement_date, sm.quantity_change,
+    `SELECT sm.movement_id, sm.movement_date, CASE WHEN NOT ${movedAll('sm', '$2')} THEN sm.quantity_change END AS quantity_change,
             sm.source_type, sm.source_id, sm.notes,
             l.name AS location_name, l.code AS location_code,
             u.full_name AS performed_by,
@@ -82,10 +83,10 @@ const getProductHistory = async (productId, locationId) => {
      LEFT JOIN invex.reason_codes rc ON sm.reason_code_id = rc.id
      LEFT JOIN invex.product_batches pb ON sm.batch_id = pb.id
      WHERE sm.product_id = $1`;
-  const values = [productId];
+  const values = [productId, hide];
 
   if (locationId) {
-    sql += ' AND sm.location_id = $2';
+    sql += ' AND sm.location_id = $3';
     values.push(locationId);
   }
 

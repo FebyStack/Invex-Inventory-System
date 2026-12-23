@@ -14,9 +14,8 @@ exports.list = async (req, res) => {
   const { status, kind, limit, offset, location_id, user_id, device_id } = req.query;
   const filter = { locationId: siteId(location_id), userId: toId(user_id), deviceId: toId(device_id), ...visible(req.user), status: status || null, kind: kind || null };
   const { total, data } = await reviewModel.list(filter, { limit: Math.min(toId(limit) || 50, 200), offset: toId(offset) || 0 });
-  const closed = await countModel.hidden(req.user); // an earlier count says how many there were
-  return res.json({ success: true, total, data: data.map((review) => (/^count_/.test(review.kind) && closed.has(review.product_id)
-    ? { ...review, quantity: null, details: { ...review.details, counted: null, expected: null, difference: null, reported: null, was: null } } : review)) });
+  const closed = await countModel.hidden(req.user);
+  return res.json({ success: true, total, data: data.map((review) => (closed.has(review.product_id) ? countModel.told('review', review) : review)) });
 };
 
 /** GET /api/reviews/count: how many wait. */

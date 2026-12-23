@@ -19,14 +19,38 @@ const [A, B, EXPIRED, BOX, LOOSE, BEFORE] = [7919, 1187, 613, 6361, 5381, 9203];
 const FILL = 50_000;
 const NUMBERS = [A, B, EXPIRED, BOX, LOOSE, BEFORE];
 NUMBERS.push(A + B, A + B + EXPIRED, FILL - A - B, FILL - BOX, FILL - LOOSE, A + B + EXPIRED + BOX + LOOSE, A + B + BOX + LOOSE);
-const SECRET = new RegExp(`(?<![\\d.])(${NUMBERS.flatMap((n) => [n, n.toLocaleString('en-US')]).join('|')})(?!\\d)`);
+const anyOf = (numbers) => new RegExp(`(?<![\\d.])(${numbers.flatMap((n) => [n, n.toLocaleString('en-US')]).join('|')})(?!\\d)`);
+const SECRET = anyOf(NUMBERS);
 
 let k; let box; let p; let q; let loose; let open; let label; let device;
 const socket = {};
 // Without the time of day and long ids: their digits can be anything.
-const quiet = (what, text) => assert.doesNotMatch((typeof text === 'string' ? text : JSON.stringify(text))
-  .replace(/\d\d:\d\d:\d\d[.,]\d+/g, '').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, ''), SECRET, what);
+const quiet = (what, text, secret = SECRET) => assert.doesNotMatch((typeof text === 'string' ? text : JSON.stringify(text))
+  .replace(/\d\d:\d\d:\d\d[.,]\d+/g, '').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, ''), secret, what);
 const get = async (who, url) => { const r = await k.t.call(k.token[who], 'GET', url); assert.equal(r.status, 200, `${url} ${r.text}`); return r.body; };
+
+/** Reads everything that people of the site and their shared device can open, about these products. Returns how many pages answered. */
+async function walk(products, secret = SECRET, more = []) {
+  const { storeA } = k.ids;
+  const lots = (await k.rows('SELECT id FROM invex.product_batches WHERE product_id = ANY($1) AND location_id = $2', [products, storeA])).map((l) => l.id);
+  const ids = [...new Set([...products, ...lots, storeA, k.people.a, ...more])];
+  const gets = routes().filter((r) => r.startsWith('GET /api/')).map((r) => r.slice('GET /api'.length));
+  assert.ok(gets.includes('/counts') && gets.length > 50);
+  let answered = 0;
+  for (const who of ['a', 'a2', 'device']) {
+    for (const route of gets) {
+      const urls = route.includes(':id') ? ids.map((id) => route.replace(':id', id).replace(':side', 'front').replace(/:\w+/g, id))
+        : ['', `?location_id=${storeA}`, `?product_id=${products[0]}`, '?limit=200', '?days=3650', '?format=csv'].map((query) => route + query);
+      for (const url of urls) {
+        const res = await k.t.page(`/api${url}`, { headers: { Authorization: `Bearer ${k.token[who]}` } });
+        const bytes = Buffer.from(await res.arrayBuffer());
+        if (res.status === 200) answered += 1;
+        quiet(`${who} ${url}`, /pdf/.test(res.headers.get('content-type')) ? pdfText(bytes) : bytes.toString('utf8'), secret);
+      }
+    }
+  }
+  return answered;
+}
 
 before(async () => {
   k = await countKit();
@@ -60,24 +84,7 @@ test('admins do see it, except where they count', async () => {
 });
 
 test('no page, list or file that staff can open holds the number', async () => {
-  const { storeA } = k.ids;
-  const lots = (await k.rows('SELECT id FROM invex.product_batches WHERE product_id = ANY($1) AND location_id = $2', [open, storeA])).map((l) => l.id);
-  const ids = [...open, ...lots, label.id, storeA, k.people.a];
-  const gets = routes().filter((r) => r.startsWith('GET /api/')).map((r) => r.slice('GET /api'.length));
-  assert.ok(gets.includes('/counts') && gets.length > 50);
-  let answered = 0;
-  for (const who of ['a', 'a2', 'device']) {
-    for (const route of gets) {
-      const urls = route.includes(':id') ? ids.map((id) => route.replace(':id', id).replace(':side', 'front').replace(/:\w+/g, id))
-        : ['', `?location_id=${storeA}`, `?product_id=${p}`, '?limit=200', '?days=3650', '?format=csv'].map((query) => route + query);
-      for (const url of urls) {
-        const res = await k.t.page(`/api${url}`, { headers: { Authorization: `Bearer ${k.token[who]}` } });
-        const bytes = Buffer.from(await res.arrayBuffer());
-        if (res.status === 200) answered += 1;
-        quiet(`${who} ${url}`, /pdf/.test(res.headers.get('content-type')) ? pdfText(bytes) : bytes.toString('utf8'));
-      }
-    }
-  }
+  const answered = await walk(open, SECRET, [label.id]);
   assert.ok(answered > 200, `${answered} pages were read`);
 });
 
@@ -148,7 +155,7 @@ test('refusals and answers of other records say nothing either', async () => {
     await k.send([[p, 99_999]]),
   ];
   for (const [i, r] of answers.entries()) {
-    assert.deepEqual([r.status, r.code, 'left' in r], ['refused', 'NOT_ENOUGH', false], JSON.stringify(r));
+    assert.deepEqual([r.status, r.code, r.left], ['refused', 'NOT_ENOUGH', null], JSON.stringify(r));
     assert.match(r.message, /^There are not that many pieces of MOVE\d+ here\. Count it first\.$/);
     quiet(`refusal ${i}`, r);
   }
@@ -191,6 +198,25 @@ test('nor does Ask, whichever way it is asked', async () => {
   assert.ok(await askModel.stockOfProduct(p, k.ids.storeA));
 });
 
+test('a correction of an earlier count says what it changed, not what there was', async () => {
+  const r = await k.product(BEFORE);
+  const counted = await k.count([[r, BEFORE - 3]]);
+  assert.equal(counted.record.items[0].status, 'corrected');
+  await k.rows(`UPDATE invex.count_tasks SET day = day - 1 WHERE product_id = $1`, [r]);
+  await k.rows(`INSERT INTO invex.count_tasks (location_id, day, product_id) VALUES ($1, (now() AT TIME ZONE 'Asia/Manila')::date, $2)`, [k.ids.storeA, r]);
+  const secret = anyOf([BEFORE, BEFORE - 3]);
+  for (const who of ['a', 'a2', 'device']) {
+    for (const url of [`/counts?product_id=${r}`, '/records', '/reviews']) quiet(`${who} ${url}`, await get(who, url), secret);
+  }
+  for (const url of [`/adjustments?product_id=${r}`, `/products/${r}/history`]) {
+    const [row] = (await get('a', url)).data;
+    assert.equal(Math.abs(row.quantity_change), 3);
+    quiet(url, row, secret);
+  }
+  quiet('its answer', (await k.t.call(k.token.a, 'POST', '/sync/settle', { id: counted.id })).text, secret);
+  assert.match(JSON.stringify(await get('admin', `/counts?product_id=${r}`)), secret);
+});
+
 test('live updates, the bell and pushes do not', async () => {
   await runScan({ silent: true });
   await k.rows(`UPDATE invex.locations SET open_time = '00:00', close_time = '23:59'`);
@@ -222,4 +248,127 @@ test('once it is counted everybody sees it, and once that is undone nobody does'
   assert.equal((await k.decide(review.id, { action: 'refuse' })).status, 200);
   quiet('the review', await get('a', '/reviews?limit=200'));
   assert.match(JSON.stringify(await get('admin', '/reviews?limit=200')), SECRET);
+});
+
+// ---- records that ask for more than there is ----
+
+// What there is, what is asked for, and every number that leads from one to the other.
+const [HAS, ASKED, SOME] = [4567, 99_999, 10];
+const FOUND = anyOf([HAS, ASKED - HAS, ASKED + HAS, HAS + SOME, HAS - SOME, ASKED - HAS - SOME]);
+
+test('a record of more than there is does not say how many there were, whoever makes it, whatever it is and whenever it arrives', async () => {
+  const { storeA, storeB } = k.ids;
+  const [fresh, late] = [{}, { live: false }];
+  const mine = [];
+  const make = async (kind) => {
+    const id = await k.product(kind === 'loose' ? HAS : { L1: [HAS, kind === 'expired' ? OLD : GOOD] });
+    mine.push(id);
+    await k.rows('UPDATE invex.product_stock SET low_level = 5, fill_level = 10 WHERE product_id = $1', [id]);
+    await k.rows(`INSERT INTO invex.count_tasks (location_id, day, product_id) VALUES ($1, (now() AT TIME ZONE 'Asia/Manila')::date, $2)`, [storeA, id]);
+    return id;
+  };
+  const makers = [{ by: 'a' }, { by: 'a', on: device }];
+  const answers = [];
+  const hear = async ({ on }, r, what) => {
+    quiet(`${what} ${JSON.stringify(r)}`, r, FOUND);
+    quiet(`${what}, asked again`, (await k.t.call(on?.token ?? k.token.a, 'POST', '/sync/settle', { id: r.id })).text, FOUND);
+    answers.push(r);
+  };
+  const undone = [];
+  for (const maker of makers) {
+    const from = maker.on ? 'device' : 'a';
+    // Out of the stock, for every reason: what is there, one lot of it, one box of it.
+    for (const reason of ['used', 'other', 'damaged', 'expired']) {
+      for (const how of ['loose', 'lot', 'box', 'first']) {
+        if (reason === 'expired' && how === 'loose') continue;
+        const id = await make(how === 'loose' ? 'loose' : reason);
+        const more = how === 'lot' ? { lot: 'L1' } : how === 'box' ? { label_code: (await k.boxes(id, HAS, 'L1'))[0].code } : {};
+        const what = `${from} ${reason} ${how}`;
+        const no = await k.move('stock_out', [[id, ASKED, more]], { reason, note: 'why', ...maker, ...fresh });
+        assert.deepEqual([no.status, no.code, no.left ?? null], ['refused', 'NOT_ENOUGH', null], `${what} ${JSON.stringify(no)}`);
+        await hear(maker, no, `${what} now`);
+        const r = await k.move('stock_out', [[id, ASKED, more]], { reason, note: 'why', ...maker, ...late });
+        assert.equal(r.status, 'review', `${what} ${JSON.stringify(r)}`);
+        assert.ok(r.reviews.includes('short'));
+        const [item] = r.record.items;
+        assert.deepEqual([item.product_id, item.quantity, item.too_many, item.short, item.on_hand], [id, ASKED, true, null, null], what);
+        assert.ok(item.lots.every((lot) => lot.quantity === null), what);
+        await hear(maker, r, `${what} later`);
+        undone.push([maker, r.record.undo]);
+      }
+    }
+    // To the other site.
+    const away = await make();
+    const no = await k.send([[away, ASKED]], { ...maker, ...fresh });
+    assert.equal(no.code, 'NOT_ENOUGH');
+    await hear(maker, no, `${from} transfer now`);
+    const sent = await k.send([[away, ASKED]], { ...maker, ...late });
+    assert.deepEqual([sent.status, sent.record.items[0].too_many], ['review', true]);
+    await hear(maker, sent, `${from} transfer later`);
+    // Into the stock, from outside and from the other site.
+    for (const at of [fresh, late]) {
+      const more = await make();
+      const kept = await k.move('stock_in', [[more, ASKED, { lot: 'L1', expiry: GOOD }]], { ...maker, ...at });
+      assert.deepEqual([kept.status, kept.record.items[0].quantity, kept.record.items[0].on_hand], ['saved', ASKED, null], JSON.stringify(kept));
+      await hear(maker, kept, `${from} stock in`);
+      const other = await make();
+      await k.move('stock_in', [[other, SOME, { lot: 'B1', expiry: GOOD }]], { by: 'b', site: storeB });
+      const coming = await k.send([[other, SOME]], { by: 'b', site: storeB, to: storeA });
+      const got = await k.receive(coming.record.id, [[other, SOME]], { ...maker, site: storeA, ...at });
+      assert.deepEqual([got.status, got.record.items[0].received, got.record.items[0].on_hand], ['saved', SOME, null]);
+      await hear(maker, got, `${from} received`);
+    }
+  }
+  const transfers = (await k.rows('SELECT id FROM invex.transfers')).map((t) => t.id);
+  const orders = (await k.rows('SELECT id FROM invex.orders')).map((o) => o.id);
+  const looked = mine.slice(0, 5);
+
+  // While they stand and wait: what was taken is what there was.
+  await walk(looked, FOUND, [...transfers, ...orders]);
+  const own = (await get('a', '/reviews?limit=200')).data.filter((r) => mine.includes(r.product_id));
+  assert.deepEqual([...new Set(own.map((r) => r.kind))].sort(), ['expired_lot', 'short', 'write_off'].filter((kind) => own.some((r) => r.kind === kind)));
+  assert.ok(own.length > 10 && own.every((r) => r.quantity === null && r.product_name && r.made_by));
+  assert.deepEqual([own.find((r) => r.kind === 'short').details.asked, own.find((r) => r.kind === 'short').details.had], [ASKED, null], 'what they said themselves stays');
+  const lines = (await get('a', '/records?limit=200')).data.flatMap((r) => r.items).filter((i) => i.too_many);
+  assert.ok(lines.length > 10 && lines.every((i) => i.quantity === null && i.short === null && i.product_name));
+  assert.match(JSON.stringify([await get('admin', '/reviews?limit=200'), await get('admin', '/records?limit=200')]), FOUND, 'admins see it');
+  const name = async (id) => (await k.rows('SELECT name FROM invex.products WHERE id = $1', [id]))[0].name;
+  const user = { id: k.people.a, role: 'staff', location_id: storeA };
+  const ask = async () => {
+    for (const [tool, params] of [['product_movements', { product: await name(mine[0]) }], ['orders', {}], ['top_movers', { direction: 'fast' }], ['run_out', {}]]) {
+      const r = await askService.ask({ user, question: `about ${tool} ${randomUUID()}`, choice: { tool, params } });
+      assert.ok(['answered', 'no_rows'].includes(r.outcome), `${tool} ${r.outcome}`);
+      quiet(tool, r, FOUND);
+    }
+    await k.db.query('BEGIN');
+    await k.rows(`SELECT set_config('ask.location_id', $1, true), set_config('ask.role', 'staff', true)`, [String(storeA)]);
+    for (const { table_name } of await k.rows(`SELECT table_name FROM information_schema.views WHERE table_schema = 'invex' AND table_name LIKE 'ask\\_v\\_%'`)) {
+      quiet(table_name, await k.rows(`SELECT * FROM invex.${table_name}`), FOUND);
+    }
+    await k.db.query('COMMIT');
+  };
+  await ask();
+
+  // Once they are undone it is the number again.
+  for (const [{ on }, { kind, id }] of undone) {
+    const who = on ? await on.who(k.people.a, `undo:${kind}:${id}`, '2580', [null]) : undefined;
+    const r = await k.t.call(on?.token ?? k.token.a, 'POST', `/records/${kind}/${id}/undo`, { who });
+    assert.equal(r.status, 200, r.text);
+    quiet(`undo ${kind} ${id}`, r.text, FOUND);
+  }
+  for (const id of (await k.rows(`SELECT id FROM invex.transfers WHERE status = 'in_transit'`)).map((t) => t.id)) {
+    const off = await k.step('admin', id, 'cancel', { reason: 'Too many' });
+    assert.equal(off.status, 200, off.text);
+    const back = await k.step('a', id, 'confirm-back');
+    assert.equal(back.status, 200, back.text);
+    quiet(`transfer ${id} is back`, back.text, FOUND);
+  }
+  assert.equal(await k.stock(mine[0], storeA), HAS);
+  await walk(looked, FOUND, [...transfers, ...orders]);
+  await ask();
+  await runScan({ silent: true });
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  quiet('live', socket.a.messages, FOUND);
+  quiet('push', box.got.filter((g) => g.name === 'a').map((g) => g.message), FOUND);
+  assert.ok(answers.length > 40);
 });

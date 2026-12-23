@@ -1,6 +1,6 @@
 const { query } = require('../src/config/db');
 const { manilaDate } = require('./askModel');
-const { known } = require('./countModel');
+const { known, movedAll } = require('./countModel');
 
 // The dashboard numbers take a `locationId` that keeps them to one site; null means every site.
 const AT_SITE = (column) => `($1::int IS NULL OR ${column} = $1)`;
@@ -76,15 +76,16 @@ const getOrdersWeekComparison = async (locationId) => {
 };
 
 /**
- * Latest stock movements (orders + adjustments + transfers), most recent first.
+ * Latest stock movements (orders + adjustments + transfers), most recent first. With `hide`, here and below, a movement that took all there
+ * was has no number (countModel.tookAll).
  */
-const getRecentActivity = async (locationId, limit) => {
+const getRecentActivity = async (locationId, limit, hide = false) => {
   const result = await query(
     `SELECT
        sm.movement_date,
        invex.fn_product_label(p.name, p.strength) AS product_name,
        p.sku,
-       sm.quantity_change,
+       CASE WHEN NOT ${movedAll('sm', '$3')} THEN sm.quantity_change END AS quantity_change,
        sm.source_type,
        l.name AS location_name,
        COALESCE(NULLIF(u.full_name, ''), u.username) AS performed_by
@@ -95,7 +96,7 @@ const getRecentActivity = async (locationId, limit) => {
      WHERE ${AT_SITE('sm.location_id')}
      ORDER BY sm.movement_date DESC
      LIMIT $2`,
-    [locationId, limit]
+    [locationId, limit, hide]
   );
   return result.rows;
 };
@@ -123,7 +124,7 @@ const getStockByCategory = async (locationId, hide = false) => {
  * Daily in/out stock-movement series for the last `days` days. Uses
  * generate_series so zero-activity days still appear with zeros.
  */
-const getStockMovementSeries = async (locationId, days) => {
+const getStockMovementSeries = async (locationId, days, hide = false) => {
   const result = await query(
     `
     WITH days AS (
@@ -140,7 +141,7 @@ const getStockMovementSeries = async (locationId, days) => {
         SUM(GREATEST(-sm.quantity_change, 0))::bigint AS out_qty
       FROM invex.stock_movements sm
       WHERE ${manilaDate('sm.movement_date')} > (now() AT TIME ZONE 'Asia/Manila')::date - $2::int
-        AND ${AT_SITE('sm.location_id')}
+        AND ${AT_SITE('sm.location_id')} AND NOT ${movedAll('sm', '$3')}
       GROUP BY 1
     )
     SELECT
@@ -151,7 +152,7 @@ const getStockMovementSeries = async (locationId, days) => {
     LEFT JOIN moves m ON m.day = d.day
     ORDER BY d.day ASC
   `,
-    [locationId, days]
+    [locationId, days, hide]
   );
   return result.rows;
 };
@@ -308,12 +309,12 @@ const getWriteOffs = async ({ location_id, months }) => (await query(`
 /**
  * Full movement log for export (no pagination). Optionally scoped to a location.
  */
-const exportMovementLog = async ({ location_id } = {}) => {
-  const values = [];
+const exportMovementLog = async ({ location_id, hide = false } = {}) => {
+  const values = [hide];
   let whereClause = '';
 
   if (location_id) {
-    whereClause = 'WHERE sm.location_id = $1';
+    whereClause = 'WHERE sm.location_id = $2';
     values.push(location_id);
   }
 
@@ -323,7 +324,7 @@ const exportMovementLog = async ({ location_id } = {}) => {
       sm.movement_date,
       p.sku,
       invex.fn_product_label(p.name, p.strength) as product_name,
-      sm.quantity_change,
+      CASE WHEN NOT ${movedAll('sm', '$1')} THEN sm.quantity_change END AS quantity_change,
       l.name as location_name,
       COALESCE(NULLIF(u.full_name, ''), u.username) as performed_by,
       sm.source_type,

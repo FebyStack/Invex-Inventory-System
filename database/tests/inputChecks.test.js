@@ -15,9 +15,6 @@ let boss;
 let staff;
 let category_id;
 let supplier_id;
-let found;
-let batchB;
-let gadgetBatch;
 
 before(async () => {
   t = await start();
@@ -30,8 +27,6 @@ before(async () => {
   await setStock(t.db, t.ids.widget, t.ids.storeB, 3);
   const batch = (product, site) => one(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
     VALUES (${product}, ${site}, 'OTHER', 1, '2027-01-31') RETURNING id`);
-  batchB = await batch(t.ids.widget, t.ids.storeB);
-  gadgetBatch = await batch(t.ids.gadget, t.ids.storeA);
 });
 after(() => t.stop());
 

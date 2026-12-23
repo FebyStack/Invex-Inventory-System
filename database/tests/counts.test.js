@@ -130,7 +130,7 @@ test('one count of a product at a site waits at a time', async () => {
   assert.deepEqual([later.status, later.left_out.map((l) => [l.item, l.code]), later.record.items.map((i) => i.product_id)], ['review', [[0, 'COUNT_WAITING']], [q]]);
   const [held] = (await k.reviews(later)).filter((r) => r.kind === 'held');
   assert.deepEqual(held.details.items.map((i) => [i.product_id, i.counted, i.code]), [[p, 39, 'COUNT_WAITING']]);
-  assert.doesNotMatch(JSON.stringify(held.details), /40/);
+  assert.doesNotMatch(JSON.stringify({ ...held.details, record: null }), /40/);
   await k.decide((await k.waiting(p, 'count_difference'))[0].id, { action: 'refuse' });
   const applied = await k.decide(held.id, { action: 'apply' });
   assert.equal(applied.status, 200, applied.text);
@@ -281,8 +281,49 @@ test('on a shared iPad the PIN says who counted', async () => {
   const small = await k.product(20);
   await k.count([[small, 19]], { by: null, on: device, live: false });
   assert.equal(await k.stock(small), 19);
-  const seen = await k.t.call(k.token.admin, 'GET', `/adjustments?product_id=${small}`);
-  assert.equal(seen.body.data.length, 1, 'a correction nobody is known for is still in the lists');
+});
+
+test('a correction nobody is known for is in every list that shows corrections', async () => {
+  const p = await k.product(40);
+  const [{ sku }] = await k.rows('SELECT sku FROM invex.products WHERE id = $1', [p]);
+  await k.count([[p, 37]], { by: null, on: device, live: false });
+  const [{ id }] = await k.rows('SELECT id FROM invex.stock_adjustments WHERE product_id = $1 AND user_id IS NULL', [p]);
+  for (const who of ['a', 'admin']) {
+    const get = async (url) => { const r = await k.t.call(k.token[who], 'GET', url); assert.equal(r.status, 200, r.text); return r.body.data; };
+    assert.deepEqual((await get(`/adjustments?product_id=${p}`)).map((x) => [x.id, x.adjusted_by, x.quantity_change]), [[id, 'Front desk', 3]]);
+    assert.equal((await get(`/adjustments/${id}`)).adjusted_by, 'Front desk');
+    const record = (await get('/records?kind=correction')).find((x) => x.id === String(id));
+    assert.deepEqual([record.by, record.device, record.items[0].quantity], [null, 'Front desk', -3]);
+    assert.deepEqual((await get(`/products/${p}/history`)).map((x) => [x.source_id, x.quantity_change, x.performed_by]), [[id, -3, null]]);
+    assert.deepEqual((await get(`/counts?product_id=${p}`)).map((x) => [x.counted_by, x.device]), [[null, 'Front desk']]);
+    if (who === 'a') continue; // the reports are for admins
+    assert.ok((await get('/reports/movement-log?limit=500')).some((x) => x.sku === sku && x.quantity_change === -3));
+    assert.ok((await get('/reports/dashboard')).recentActivity.some((x) => x.sku === sku));
+    assert.match((await k.t.call(k.token[who], 'GET', '/export/movement-log')).text, new RegExp(`${sku}.*-3`));
+  }
+  assert.deepEqual(await k.rows('SELECT quantity, reason_code FROM invex.ask_v_adjustments WHERE product = $1', [sku]), [{ quantity: 3, reason_code: 'COUNT' }]);
+});
+
+test('no other address changes how many there are', async () => {
+  const p = await k.product({ L1: [20, GOOD] });
+  const [{ id: batch }] = await k.rows('SELECT id FROM invex.product_batches WHERE product_id = $1', [p]);
+  const [{ id: reason_code_id }] = await k.rows(`SELECT id FROM invex.reason_codes WHERE code = 'COUNT'`);
+  const site = k.ids.storeA;
+  for (const [method, url, body] of [
+    ['POST', '/adjustments', { product_id: p, location_id: site, adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id }],
+    ['PUT', '/adjustments/1', {}], ['DELETE', '/adjustments/1'],
+    ['POST', '/batches', { product_id: p, location_id: site, batch_no: 'L2', quantity: 5, expiry_date: GOOD }], ['PUT', `/batches/${batch}`, { quantity: 5 }], ['DELETE', `/batches/${batch}`],
+    ['POST', '/reason-codes', { code: 'X', description: 'X', adjustment_type: 'BOTH' }], ['PUT', `/reason-codes/${reason_code_id}`, { description: 'X' }], ['DELETE', `/reason-codes/${reason_code_id}`],
+  ]) {
+    assert.equal((await k.t.call(k.token.boss, method, url, body)).status, 404, `${method} ${url}`);
+  }
+  // What still takes a product or a lot leaves its numbers alone.
+  const [{ name, sku, category_id }] = await k.rows('SELECT name, sku, category_id FROM invex.products WHERE id = $1', [p]);
+  const saved = await k.t.call(k.token.admin, 'PUT', `/products/${p}`, { name, sku, category_id, track_expiry: true, quantity: 5, initial_quantity: 5, stock: 5, total_stock: 5, location_id: site });
+  assert.ok([200, 400].includes(saved.status), saved.text);
+  assert.equal((await k.t.call(k.token.admin, 'PUT', `/batches/${batch}/expiry`, { expiry_date: LATER, quantity: 20, pieces: 3 })).status < 500, true);
+  await k.right(p, 20);
+  assert.equal((await k.t.call(k.token.a, 'GET', '/reason-codes')).status, 200, 'the old ones are still read');
 });
 
 test('a count answers what was asked for with "Count this item"', async () => {

@@ -19,7 +19,7 @@ exports.today = async (req, res) => {
 
 /** How `user` can undo this count now, or null. */
 const undoFor = (user, count) => (['corrected', 'approved'].includes(count.status)
-  && recordService.show(user, { kind: 'correction', status: 'saved', by_id: count.by_id, made_at: count.made_at, items: [] }).can_undo ? undoOf(count) : null);
+  && recordService.mayUndo(user, { kind: 'correction', status: 'saved', by_id: count.by_id, made_at: count.made_at, items: [] }) ? undoOf(count) : null);
 
 /** GET /api/counts?location_id=&product_id=&status=&from=&to=&page=&limit= */
 exports.list = async (req, res) => {

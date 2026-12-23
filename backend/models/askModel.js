@@ -2,6 +2,7 @@
 // (so the caller can tell there were more than 50). locationId null = every location. Soft-deleted rows never show.
 const { query } = require('../src/config/db');
 const { escapeLike } = require('../src/utils/input');
+const { tookAll, movedAll } = require('./countModel');
 
 const MAX_ROWS = 51;
 const rowsOf = async (sql, params) => (await query(sql, params)).rows;
@@ -115,10 +116,11 @@ const expiringBatches = ({ days, locationId, status = 'expiring' }) => rowsOf(
 // A naive TIMESTAMP column as an Asia/Manila calendar date, whatever the session time zone is.
 const manilaDate = (col) => `((${col} AT TIME ZONE current_setting('TimeZone')) AT TIME ZONE 'Asia/Manila')::date`;
 
-// from/to ('YYYY-MM-DD', inclusive, Manila) replace the days window when given.
-const productMovements = ({ productId, days, from = null, to = null, locationId }) => rowsOf(
+// from/to ('YYYY-MM-DD', inclusive, Manila) replace the days window when given. With `hide` a movement that took all there was has no number
+// (countModel.tookAll).
+const productMovements = ({ productId, days, from = null, to = null, locationId, hide = false }) => rowsOf(
   `SELECT m.movement_date, ${LABEL} AS product_name, p.sku, l.name AS location_name,
-          m.quantity_change::int AS quantity_change, m.source_type
+          CASE WHEN NOT ${movedAll('m', '$6')} THEN m.quantity_change::int END AS quantity_change, m.source_type
      FROM invex.stock_movements m
      JOIN invex.products p ON p.id = m.product_id AND p.is_deleted = FALSE
      JOIN invex.locations l ON l.id = m.location_id AND l.is_deleted = FALSE
@@ -126,20 +128,22 @@ const productMovements = ({ productId, days, from = null, to = null, locationId 
       AND CASE WHEN $4::date IS NULL THEN m.movement_date > now() - make_interval(days => $2::int)
                ELSE ${manilaDate('m.movement_date')} BETWEEN $4::date AND $5::date END
       AND ($3::int IS NULL OR m.location_id = $3)
-    ORDER BY m.movement_date DESC LIMIT ${MAX_ROWS}`, [productId, from ? null : days, locationId, from, to]);
+    ORDER BY m.movement_date DESC LIMIT ${MAX_ROWS}`, [productId, from ? null : days, locationId, from, to, hide]);
 
-/** Orders and transfers. How much is on its way to `locationId` is not said: it is counted there first. */
-const orders = ({ type, days, from = null, to = null, locationId }) => rowsOf(
+/** Orders and transfers. How much is on its way to `locationId` is not said: it is counted there first. `hide` as above. */
+const orders = ({ type, days, from = null, to = null, locationId, hide = false }) => rowsOf(
   `SELECT o.order_date, o.order_type, o.reference_no, sl.name AS source_location_name, dl.name AS destination_location_name, o.item_count, o.total_quantity
      FROM (SELECT o.id, o.order_date, o.order_type, o.reference_no, o.source_location_id, o.destination_location_id,
                   (SELECT count(*)::int FROM invex.order_items i WHERE i.order_id = o.id AND NOT i.is_deleted) AS item_count,
-                  (SELECT COALESCE(sum(i.quantity), 0)::float8 FROM invex.order_items i WHERE i.order_id = o.id AND NOT i.is_deleted) AS total_quantity
+                  (SELECT CASE WHEN NOT ($6::boolean AND bool_or(${tookAll('i.product_id', 'COALESCE(o.source_location_id, o.destination_location_id)', "'ORDER'", 'o.id')}) IS TRUE) THEN COALESCE(sum(i.quantity), 0)::float8 END
+                     FROM invex.order_items i WHERE i.order_id = o.id AND NOT i.is_deleted) AS total_quantity
              FROM invex.orders o WHERE NOT o.is_deleted
            UNION ALL
            SELECT t.id, t.sent_at::timestamp, 'TRANSFER', 'TRANSFER-' || t.id, t.from_location_id, t.to_location_id,
                   (SELECT count(*)::int FROM invex.transfer_items i WHERE i.transfer_id = t.id AND i.sent IS NOT NULL),
                   CASE WHEN t.received_at IS NOT NULL OR t.to_location_id IS DISTINCT FROM $3
-                       THEN (SELECT COALESCE(sum(i.sent), 0)::float8 FROM invex.transfer_items i WHERE i.transfer_id = t.id) END
+                       THEN (SELECT CASE WHEN NOT ($6::boolean AND bool_or(${tookAll('i.product_id', '$3', "'TRANSFER'", 't.id')}) IS TRUE) THEN COALESCE(sum(i.sent), 0)::float8 END
+                               FROM invex.transfer_items i WHERE i.transfer_id = t.id) END
              FROM invex.transfers t WHERE t.sent_at IS NOT NULL AND t.status <> 'cancelled') o
      LEFT JOIN invex.locations sl ON sl.id = o.source_location_id
      LEFT JOIN invex.locations dl ON dl.id = o.destination_location_id
@@ -147,7 +151,7 @@ const orders = ({ type, days, from = null, to = null, locationId }) => rowsOf(
                ELSE ${manilaDate('o.order_date')} BETWEEN $4::date AND $5::date END
       AND ($1::text IS NULL OR o.order_type = $1)
       AND ($3::int IS NULL OR o.source_location_id = $3 OR o.destination_location_id = $3)
-    ORDER BY o.order_date DESC, o.id DESC LIMIT ${MAX_ROWS}`, [type ?? null, from ? null : days, locationId, from, to]);
+    ORDER BY o.order_date DESC, o.id DESC LIMIT ${MAX_ROWS}`, [type ?? null, from ? null : days, locationId, from, to, hide]);
 
 // Fast movers leave out products that sold nothing; slow movers keep them.
 const topMovers = ({ direction, days, locationId, limit = 10 }) => rowsOf(

@@ -8,7 +8,7 @@ const countModel = require('../models/countModel');
 const notificationService = require('./notificationService');
 const countService = require('./countService');
 const { putBack, used } = require('./putBack');
-const { can } = require('../src/utils/capabilities');
+const { can, everySite } = require('../src/utils/capabilities');
 const { seesSite } = require('../src/utils/locationScope');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 
@@ -33,17 +33,27 @@ function check(user, record) {
 /** What people of the receiving site may know of a transfer before they counted it: which products, never how many. */
 const withoutNumbers = (items) => [...new Map(items.map((i) => [i.product_id, { ...i, quantity: null, lot: null, expiry: null, label_code: null }])).values()];
 
-/** A record as the API shows it. On a shared device nobody is known yet: `can_undo` is what any of its people could do. */
-function show(user, { source, row_id, uncounted, ...record }) {
-  if (uncounted && !seesSite(user, record.location_id)) Object.assign(record, { items: withoutNumbers(record.items), not_saved: [] });
-  const asked = user.id ? user : { ...user, id: record.by_id };
+/** Lines (recordModel, orderModel, transferModel) as `user` may read them: without the numbers of one that took all there was (countModel.tookAll). */
+const readable = (user, locationId, lines) => lines.map(({ too_many, ...line }) => (
+  too_many && !everySite(user) && seesSite(user, locationId) ? countModel.told('line', { ...line, too_many }) : line));
+
+/** On a shared device nobody is known yet: what any of its people could do. */
+function mayUndo(user, record) {
   try {
-    check(asked, record);
-    return { ...record, can_undo: true };
+    check(user.id ? user : { ...user, id: record.by_id }, record);
+    return true;
   } catch (err) {
     if (!(err instanceof HttpError)) throw err;
-    return { ...record, can_undo: false };
+    return false;
   }
+}
+
+/** A record as the API shows it. */
+function show(user, { source, row_id, uncounted, ...record }) {
+  if (uncounted && !seesSite(user, record.location_id)) Object.assign(record, { items: withoutNumbers(record.items), not_saved: [] });
+  const lines = (items) => readable(user, record.location_id, items);
+  Object.assign(record, { items: lines(record.items), saved_later: record.saved_later.map((later) => ({ ...later, items: lines(later.items) })) });
+  return { ...record, can_undo: mayUndo(user, record) };
 }
 
 /**
@@ -86,4 +96,4 @@ async function undo(user, kind, id, reason) {
   return { ...show(user, record), ...(back.length && { back }) };
 }
 
-module.exports = { show, undo, undoIn };
+module.exports = { readable, mayUndo, show, undo, undoIn };

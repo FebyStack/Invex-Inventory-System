@@ -86,6 +86,38 @@ const blank = (rows, closed, fields) => rows.map((row) => (closed.has(row.produc
 /** The same for rows on their way to `user`. */
 const hide = async (user, rows, fields) => blank(rows, await hidden(user), fields);
 
+const keys = (names, more) => ({ ...Object.fromEntries(names.split(' ').map((key) => [key, true])), ...more });
+const LOTS = keys('lot expiry');
+// What people may be told of a product they still have to count today: what somebody said or did, never how many Invex had. A field that is
+// not here comes as null, so a new one stays hidden until it is added.
+const TOLD = {
+  // of an item in the answer to a record: `quantity` is what was asked for
+  item: keys('product_id name quantity too_many sent received missing extra count_id as_used status undo', { lots: LOTS }),
+  refusal: keys('id status code message item product_id lot expiry label_code location_name transfers left_out duplicate'),
+  review: keys(`id kind status location_id location_name product_id product_name sku unit_of_measure lot expiry label_code reason note order_id reference_no transfer_id
+    adjustment_id submission_id user_id made_by device_id device made_at created_at decided_by decided_by_name decided_at decision_note pack_size comes_back`.replace(/\s+/g, ' '), {
+    details: keys(`asked asked_lot saved_lot expiry saved_expiry products barcode_id code pack_size saved others count_id as_used product_name label_code received_at location_name
+      device_time made_at arrived_at picked picked_name why back`.replace(/\s+/g, ' '), { lots: LOTS }),
+  }),
+  // of a line in a list of records that took all there was
+  line: keys('product_id product_name name sku unit_of_measure photo_version lot expiry label_code status requested outcome too_many'),
+};
+const only = (spec, value) => {
+  if (Array.isArray(value)) return value.map((one) => only(spec, one));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, spec[key] === true ? one : spec[key] ? only(spec[key], one) : null]));
+};
+/** `value` (an item, refusal, review or line) as people hear it who still have to count its product. */
+const told = (what, value) => only(TOLD[what], value);
+
+/**
+ * In SQL: did this record take all there was, and more was asked, of a product that its site still has to count today? What it took is then
+ * how many there were. `source`: 'ORDER', 'TRANSFER', 'ADJUSTMENT' or 'WRITE_OFF'.
+ */
+const tookAll = (product, location, source, id) => `EXISTS (SELECT 1 FROM invex.open_shorts z WHERE z.product_id = ${product} AND z.location_id = ${location} AND z.source = ${source} AND z.id = ${id}::text)`;
+/** The same for a row of stock_movements, when `param` is true. */
+const movedAll = (row, param) => `(${param}::boolean AND ${tookAll(`${row}.product_id`, `${row}.location_id`, `split_part(${row}.source_type, '_', 1)`, `${row}.source_id`)})`;
+
 /** In SQL, for sums: true unless `param` is true and the product of `row` is still to be counted at its site today. */
 const known = (row, param) => `NOT (${param}::boolean AND EXISTS (SELECT 1 FROM invex.open_counts o WHERE o.product_id = ${row}.product_id AND o.location_id = ${row}.location_id))`;
 
@@ -161,4 +193,4 @@ async function list({ locationId, productId, status, from, to }, { limit, offset
   return { total, data };
 }
 
-module.exports = { choose, today, hidden, blank, hide, known, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, answerShort, list };
+module.exports = { choose, today, hidden, blank, hide, told, tookAll, movedAll, known, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, answerShort, list };

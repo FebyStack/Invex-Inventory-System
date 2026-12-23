@@ -19,7 +19,7 @@ export function Toaster() {
   useEffect(() => {
     push = (t) => {
       setItems((l) => [...l.filter((x) => x.text !== t.text).slice(-2), t]); // at most three on screen, each once
-      setTimeout(() => dismiss(t.id), 4000);
+      setTimeout(() => dismiss(t.id), Math.max(4000, t.text.length * 60)); // a long one takes longer to read
     };
     return () => { push = null; };
   }, []);

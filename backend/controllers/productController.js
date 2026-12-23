@@ -68,7 +68,7 @@ exports.getAllProducts = async (req, res, next) => {
  */
 exports.getProductById = async (req, res, next) => {
   try {
-    const product = await productModel.getProductById(req.params.id, scopeLocation(req, res).locationId);
+    const product = await productModel.getProductById(requireId(req.params.id, 'product'), scopeLocation(req, res).locationId);
 
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found.' });
@@ -283,12 +283,13 @@ exports.setPackSize = async (req, res) => {
  */
 exports.deleteProduct = async (req, res, next) => {
   try {
+    const id = requireId(req.params.id, 'product');
     // sp_soft_delete_product answers 404 (through the error handler) when the product is missing or already deleted, and 409
     // while a site has pieces of it, an order or a transfer is open or something waits to be reviewed.
-    await callProcedure('sp_soft_delete_product', [req.params.id, req.user.id]);
+    await callProcedure('sp_soft_delete_product', [id, req.user.id]);
 
     // Log activity (fire-and-forget)
-    void logActivity(req.user.id, 'DELETE_PRODUCT', 'products', Number(req.params.id));
+    void logActivity(req.user.id, 'DELETE_PRODUCT', 'products', id);
 
     notificationService.requestScan();
     return res.json({ success: true, message: 'Product deleted successfully.' });
@@ -304,13 +305,14 @@ exports.deleteProduct = async (req, res, next) => {
 exports.getProductStock = async (req, res, next) => {
   try {
     const { locationId } = scopeLocation(req, res);
-    const product = await productModel.getProductById(req.params.id, locationId);
+    const id = requireId(req.params.id, 'product');
+    const product = await productModel.getProductById(id, locationId);
 
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
 
-    const stock = await stockModel.getStockByProduct(req.params.id, locationId);
+    const stock = await stockModel.getStockByProduct(id, locationId);
     return res.json({ success: true, data: stock });
   } catch (err) {
     return next(err);

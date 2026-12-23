@@ -114,7 +114,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
   person; `asPerson` does this for the routes, `syncService` for records. A PIN is never returned, logged or saved in clear.
   Every wrong one is in the activity log (`PIN_WRONG`); 10 for one person in 24 hours are an alert for the admins, once a day.
   A record from before the last change of the PIN is not compared with it. Records sealed as before 024 count until that
-  device sends a new seal (`devices.pin_contents_since`).
+  device sends a new seal (`devices.pin_contents_since`; a device registered since then needs it from the start).
 - On a shared device a list that nobody touched for 10 minutes asks before it goes on (`frontend/src/lib/offline/leftList.ts`),
   and people with the same name are shown with their username.
 - Passwords need 12 characters or more, with upper case, lower case and a number.
@@ -163,9 +163,11 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   Never look for "the" product of a code: there can be several, and then a person chooses. A controlled product counts as scanned only
   when somebody `chosen` it. A record with a code that is only on another product now is saved, with a review (`other_product`).
 - **How many are inside** a barcode is saved at once when staff answer it, with a review (`pack_size`) that does not touch the status of
-  the record and stays when the record is undone. Deciding it with another `pack_size` corrects the barcode, not the stock.
+  the record and stays when the record is undone. Deciding it with another `pack_size` corrects the barcode, not the stock. The first
+  answer stays; another number goes into the review that waits (`details.others`) with who said it, or into a new one.
 - **Expiry dates at stock in.** A code without a date never takes the date of the line on the list by itself: the app asks once for each
-  date. A date read from a photo says so on the line until somebody changes it.
+  date. After that the count names the date, and `Another date` puts the last box on a line of its own. A date read from a photo says so
+  on the line until somebody changes it.
 - **What the AI reads is a suggestion.** `readBox` (`backend/services/photoReadService.js`) checks every field, saves nothing
   but the count, and answers within 8 seconds or says why not. It never stops anyone.
 - **What a photo matches** is decided by `matchService`: one product only when name and strength are certainly the same and no
@@ -173,14 +175,18 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Batches follow the stock.** Stock out takes the lot that expires first and never an expired one, unless the record was
   made offline: then it is saved and an admin looks at it. A product that does not track expiry is never blocked by a date.
 - **Another date is another lot**, called `<name> (<date>)` when the name is taken: in stock in and in `invex.fn_lot_for` (transfers).
-  An empty lot takes the new date. Expired lots do not travel. Every added piece of a product that tracks lots names its lot; when
+  The date of a lot stays: an empty one makes room (`fn_lot_make_room`: hidden as `<name> (<date>)`), and shows again when its pieces come
+  back by an undo or a transfer. Expired lots do not travel. Every added piece of a product that tracks lots names its lot; when
   tracking is switched on, what is in no lot goes to the lot `No date` (`invex.fn_undated_lots`).
 - **The date of a lot** is changed in one place: `PUT /api/batches/:id/expiry`, by an admin, with a reason, in the activity log.
+  Pieces without a date can get it in parts; boxes with a label stay with the lot of their label. The page sends the date it showed, so
+  nobody overwrites a date they have not seen, and offers to print the labels that show the old date.
 - **Today** is the date in Manila: `(now() AT TIME ZONE 'Asia/Manila')::date`, never `CURRENT_DATE`.
 - **Stock in, stock out and both ends of a transfer** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,
   person and site from the session. `live` records can be refused; earlier ones are saved with a review, or held.
   One item that cannot be saved never holds up the others: only those items are held, in one review, and an admin applies them
   later (also of a deleted product), fills in a missing expiry date, or refuses them. At most 100,000 pieces in one record.
+  What an admin applied of it is a record of its own (`rest_of` in the details of the review): undoing the first one leaves it, and says so.
   When the database is busy the device gets `TRY_LATER` for that record, or 503 when it is gone, and sends it again.
 - **On the device** (`frontend/src/lib/offline/sync.ts`) a record that may have been sent is never called undone or removed; it is
   undone in Invex at the next connection. On an iPhone or iPad records wait only in Invex on the Home Screen, not in the browser.
@@ -202,7 +208,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
   record, stock, lots. Refused when the pieces were used since. The record stays in the list as undone. A transfer is taken back with `reverse` instead.
 - **Soft delete.** `DELETE` sets `is_deleted`. A product is not deleted while a site has pieces of it, an order for it or a transfer with it
-  is open, or a review of it waits.
+  is open, or a review of it waits. The other way round too: when an admin applies a late record, a record is undone, or pieces of a transfer
+  arrive or come back, and a deleted product has pieces then, it is back in Products (`productModel.bringBack`, `RESTORE_PRODUCT` in
+  the activity log, `back` in the answer), or that is refused because another product has its name or its category is deleted.
 - **Low** means one thing: `fill_level` above 0, and stock minus expired lots at or below `low_level`. `invex.fn_restock` is the only
   place that says so; the restock list, the alerts, the reports and Ask Invex all read it.
 - **What can be used** is stock minus expired lots: `invex.vw_usable_stock`, the one definition behind `fn_restock`, the forecast, the
@@ -213,7 +221,9 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
 - **Suggested levels** divide what was used by the days the item is in use at that site, at most 28; under 14 days there is none.
 - **Import.** At most 2,000 rows. An Excel file is read in a thread of its own, with a limit on what it unpacks to. The upload
   saves nothing and names what it cannot read (row and column) and what looks wrong. Text cells stay text, dates are YYYY-MM-DD or
-  date cells. What looks wrong (`warnings`) is saved only when the person ticked it. The levels go to the site of the row.
+  date cells. What looks wrong (`warnings`) is saved only when the person ticked it. The levels go to the site of the row. A CSV
+  file is UTF-8 or UTF-16; any other is read as Windows-1252, with a `note`. The commit saves all rows with one statement per step
+  (`backend/models/importModel.js`), because every other save of a product waits for it.
 - **The hourly message** (`backend/services/restockService.js`, looked at every minute): whoever inserts the row of a site and hour in
   `restock_sends` sends it, so two servers send once, and a server that stops half way does not repeat it.
 - **Push** names no site: the message is read on a locked screen. It (`backend/services/pushService.js`) connects only to public https addresses, follows no redirect, and never logs an address

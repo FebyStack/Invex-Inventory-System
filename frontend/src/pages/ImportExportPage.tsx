@@ -6,7 +6,6 @@ import { humanize } from '@/lib/format';
 import { can } from '@/lib/session';
 import { ErrorText, DiscardBar } from '@/components/Modal';
 import Select from '@/components/Select';
-import { toast } from '@/components/Toast';
 
 type Ref = { id: number; name: string };
 type Refs = { locations: Ref[]; categories: Ref[]; suppliers: Ref[] };
@@ -19,8 +18,8 @@ type Row = {
   low_level: number | string | null; fill_level: number | string | null;
   unit_price: number | string; expiry_date: string | null; location_id: string; category_id: string; supplier_id: string;
 };
-/** `unknown`: columns that are not read. `warnings` need a tick. `file` is its fingerprint, so Invex knows it when it comes again. */
-type Parsed = { data: (Row & { errors: string[] })[]; fields: string[]; unknown: string[]; warnings: string[]; file: string };
+/** `unknown`: columns that are not read. `note`: how the file was read, when that can be wrong. `warnings` need a tick. `file` is its fingerprint, so Invex knows it when it comes again. */
+type Parsed = { data: (Row & { errors: string[] })[]; fields: string[]; unknown: string[]; note: string | null; warnings: string[]; file: string };
 type Result = { ok: boolean; message: string };
 
 const TEMPLATE_FIELDS = ['name', 'strength', 'initial_quantity', 'unit_of_measure', 'low_level', 'fill_level', 'unit_price', 'expiry_date'];
@@ -102,7 +101,6 @@ export default function ImportExportPage() {
       setReview({ parsed, refs: { locations: l.data ?? [], categories: c.data ?? [], suppliers: s.data ?? [] } });
     } catch (e: any) {
       setResult({ ok: false, message: e.message || 'Could not read the file. Try again.' });
-      toast(e.message || 'Could not read the file.', 'error');
     } finally {
       setParsing(false);
     }
@@ -128,7 +126,7 @@ export default function ImportExportPage() {
           {canImport && (
           <div>
             <div className="section-head" style={{ padding: 0 }}>
-              <div><div className="title">Import data</div><div className="sub">Upload a CSV to add products in bulk</div></div>
+              <div><div className="title">Import data</div><div className="sub">Upload a CSV or Excel file to add products in bulk</div></div>
             </div>
             <div className={`ie-drop ${dragOver ? 'dragover' : ''}`} role="button" tabIndex={0}
               onClick={() => inputRef.current?.click()}
@@ -138,8 +136,8 @@ export default function ImportExportPage() {
               <div className="ie-drop-icon">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
               </div>
-              <div className="ie-drop-title">Drop CSV file here</div>
-              <div className="ie-drop-sub">or click to browse · max 5MB</div>
+              <div className="ie-drop-title">Drop a CSV or Excel file here</div>
+              <div className="ie-drop-sub">or click to browse · .csv or .xlsx · max 5 MB</div>
               <button type="button" className="btn btn-secondary btn-sm" tabIndex={-1}>Choose file</button>
             </div>
             {/* Outside the drop zone so its click doesn't bubble back into the zone's handler. */}
@@ -167,7 +165,7 @@ export default function ImportExportPage() {
             {result && (
               <div style={{ marginTop: 16 }}>
                 {result.ok ? <div className="import-success">{result.message}</div> : (
-                  <div className="import-errors">
+                  <div className="import-errors" role="alert">
                     <h4>Import failed</h4>
                     <p style={{ color: 'var(--fg-2)', fontSize: 12 }}>{result.message}</p>
                   </div>
@@ -203,6 +201,8 @@ export default function ImportExportPage() {
     </>
   );
 }
+
+const scrollTo = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
 
 function ReviewDialog({ parsed, refs, onClose, onImported }: {
   parsed: Parsed; refs: Refs; onClose: () => void; onImported: (message: string) => void;
@@ -294,9 +294,11 @@ function ReviewDialog({ parsed, refs, onClose, onImported }: {
               <button type="button" className="btn btn-secondary btn-sm" onClick={applyBulk}>Apply</button>
             </div>
           </div>
-          {error && <div style={{ padding: '12px 24px 0' }}><ErrorText message={error} /></div>}
-          {(parsed.unknown.length > 0 || wrong.length > 0 || warnings.length > 0) && (
+          {/* Only here: ErrorText says it in a toast too, which covers the Import button. */}
+          {error && <p role="alert" className="review-error" ref={scrollTo}>{error}</p>}
+          {(parsed.note || parsed.unknown.length > 0 || wrong.length > 0 || warnings.length > 0) && (
             <div className="review-notes">
+              {parsed.note && <p><b>{parsed.note}</b></p>}
               {parsed.unknown.length > 0 && <p><b>Not read from this file: {parsed.unknown.join(', ')}.</b> Invex reads {parsed.fields.join(', ')}. To use another column, give it one of these names and upload the file again.</p>}
               {wrong.length > 0 && <p><b>To correct: {wrong.length === 1 ? 'row' : 'rows'} {wrong.join(', ')}.</b> What to write is said at the row.</p>}
               {warnings.length > 0 && (

@@ -137,7 +137,7 @@ does, so a refusal undoes everything.
 | `sp_soft_delete_product` | `DELETE /api/products/:id` |
 
 Stock in, stock out and transfers are saved in JavaScript (`backend/services/records`, `transferService.js`), because each line names its lots. So are
-undoing a record and the CSV product import (`backend/src/models/stockModel.js`).
+undoing a record (`backend/src/models/stockModel.js`) and the product import (`backend/models/importModel.js`).
 
 ### Audit trail
 

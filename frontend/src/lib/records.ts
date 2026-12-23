@@ -1,0 +1,39 @@
+// About records that are not saved, or only partly: the same rules and words on To review, on Records and after a sync.
+
+/** An item that is not saved, as `details.items` of a held review and `not_saved` of a record give it. */
+export type HeldItem = { name: string | null; quantity: number | null; lot?: string | null; label_code?: string | null; code?: string; message?: string };
+type LeftOut = { item: number; code?: string };
+
+/** A labelled box that comes in has no number: it is the whole box. */
+export const amountOf = ({ quantity, label_code }: HeldItem) => quantity || (label_code ? '1 box' : quantity ?? '?');
+export const itemText = (i: HeldItem) => `${amountOf(i)} × ${i.name ?? 'Unknown product'}${i.lot ? `, lot ${i.lot}` : ''}${i.label_code ? `, label ${i.label_code}` : ''}`;
+
+/** Reasons that stay the same however often it is tried. */
+const FOR_GOOD = new Set(['LABEL_UNKNOWN', 'LABEL_PRODUCT', 'INVALID_RECORD', 'NOTE_REQUIRED', 'INVALID_SITE', 'CATEGORY_DELETED']);
+/** Can something of this held record still be saved? `failed`: what the last try answered. */
+export function canApply({ reason, details }: { reason: string | null; details: { items?: HeldItem[] } | null }, failed?: { code?: string; left_out?: LeftOut[] } | null) {
+  const items = (details?.items ?? []).map((i, item) => ({ ...i, ...failed?.left_out?.find((l) => l.item === item) }));
+  if (!failed?.left_out && FOR_GOOD.has(failed?.code ?? '')) return false;
+  if (!items.some((i) => i.code)) return !FOR_GOOD.has(reason?.toUpperCase() ?? '');
+  return items.some((i) => !FOR_GOOD.has(i.code ?? '') && !(i.code === 'PRODUCT_NOT_FOUND' && !i.name)); // a deleted product has a name
+}
+
+/** Who made a record, as far as Invex knows. */
+export const maker = ({ made_by, device, details }: { made_by: string | null; device: string | null; details: { picked_name?: string | null } | null }) =>
+  made_by ?? `${details?.picked_name ? `${details.picked_name} (not confirmed)` : 'Someone'}${device ? ` on ${device}` : ''}`;
+
+/** The items of a sent record that an admin has to look at first. `lines`: all its items in words, in the order sent. */
+export const notSaved = (result: { status: string; left_out?: LeftOut[] }, lines: string[]) =>
+  (result.status === 'held' ? lines : lines.filter((_, item) => result.left_out?.some((l) => l.item === item)));
+
+/** Deleted products that are in Products again. */
+export const backText = (names: string[]) => `${names.join(' and ')} ${names.length === 1 ? 'was deleted. It is' : 'were deleted. They are'} back in Products, because there are pieces of ${names.length === 1 ? 'it' : 'them'}. Barcodes have to be added again.`;
+
+/** What an admin saved later of a record: it stays when the record is undone. */
+export type SavedLater = { reference_no: string | null; items: { name: string; quantity: number }[] };
+export const staysText = (later: SavedLater[]) => `What an admin saved of it later stays: ${later.flatMap((l) => l.items).map(itemText).join('; ')}. To undo that too, look for ${later.map((l) => l.reference_no).join(' and ')} in Records.`;
+/** After an undo. `record` is the answer, if there was one. */
+export const undoneText = (record?: { saved_later: SavedLater[]; back?: string[] }) => [
+  record?.saved_later.length ? `This part is as it was before. ${staysText(record.saved_later)}` : 'The stock is as it was before.',
+  record?.back && backText(record.back),
+].filter(Boolean).join(' ');

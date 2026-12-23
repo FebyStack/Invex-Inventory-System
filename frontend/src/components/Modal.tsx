@@ -18,6 +18,7 @@ export function Modal({ title, onClose, children, width, scope }: { title: strin
   const [asking, setAsking] = useState(false);
   const askingRef = useRef(false);
   askingRef.current = asking;
+  useEffect(() => { dirty.current = false; }, [title]); // another title is another step: nothing is typed in it yet
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   // What had focus when the dialog opened (read on the first render: autoFocus inside it moves focus before effects run).

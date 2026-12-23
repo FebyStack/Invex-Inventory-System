@@ -1,5 +1,4 @@
 const { WebSocketServer } = require('ws');
-const url = require('url');
 const { resolveToken } = require('../middleware/authMiddleware');
 const { can, everySite } = require('../src/utils/capabilities');
 const config = require('../src/config/env');
@@ -31,6 +30,9 @@ function init(httpServer) {
 
   wss = new WebSocketServer({ noServer: true, maxPayload: 1024 }); // clients have nothing to say
 
+  // A request that offers another protocol (h2c) gets its ordinary answer. Before Node 24.9 it gets none.
+  httpServer.shouldUpgradeCallback = (req) => /^websocket$/i.test(req.headers.upgrade);
+
   // Hook into HTTP upgrade so we can authenticate before completing the
   // WebSocket handshake. Anything other than /ws is left alone.
   httpServer.on('upgrade', (req, socket, head) => {
@@ -38,7 +40,7 @@ function init(httpServer) {
     const onSocketError = () => socket.destroy();
     socket.on('error', onSocketError);
     let address;
-    try { address = url.parse(req.url, true); } catch { return socket.destroy(); }
+    try { address = new URL(req.url, 'http://invex'); } catch { return socket.destroy(); }
     if (address.pathname !== '/ws') return socket.destroy();
     const refuse = (status) => {
       socket.write(`HTTP/1.1 ${status}\r\n\r\n`);
@@ -48,7 +50,7 @@ function init(httpServer) {
     if (!ownPage(req.headers)) return refuse('403 Forbidden');
 
     const [, token] = (req.headers['sec-websocket-protocol'] ?? '').split(/\s*,\s*/);
-    resolveToken(token ?? address.query.token).then(({ user, sessionId }) => {
+    resolveToken(token ?? address.searchParams.get('token')).then(({ user, sessionId }) => {
       if (socket.destroyed) return;
       // Whoever walks past a shared device would see its alerts.
       if (user.device) return refuse('403 Forbidden');

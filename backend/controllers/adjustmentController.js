@@ -36,7 +36,7 @@ exports.getAllAdjustments = async (req, res, next) => {
  */
 exports.getAdjustmentById = async (req, res, next) => {
   try {
-    const adjustment = await adjustmentModel.getAdjustmentById(req.params.id);
+    const adjustment = await adjustmentModel.getAdjustmentById(requireId(req.params.id, 'adjustment'));
     if (!adjustment || !seesSite(req.user, adjustment.location_id, adjustment.to_location_id)) {
       return res.status(404).json({ success: false, message: 'Adjustment not found.' });
     }
@@ -54,7 +54,7 @@ const lotToFill = async (client, product_id, location_id, lot, expiry) => {
     throw new HttpError(400, 'Choose the lot these pieces go to, or enter the expiry date of a new one. If this page does not ask for a lot, reload it.', { code: 'LOT_REQUIRED' });
   }
   const name = lot || `EXP ${expiry}`;
-  const found = await findLot(client, product, name, expiry);
+  const found = findLot(product, name, expiry);
   if (found && found.expiry !== expiry) throw lotDiffers(product, found, true);
   return (found || await addLot(client, product, location_id, name, expiry)).id;
 };
@@ -120,7 +120,7 @@ exports.createAdjustment = async (req, res, next) => {
       {
         before: async (client) => {
           await stockModel.lockStock(client, [product_id], [location_id]);
-          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, location_id);
+          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, location_id, adjustment_type === 'INCREASE' ? 0 : qty);
           else if (adjustment_type === 'INCREASE') params[7] = await lotToFill(client, product_id, location_id, req.body.lot?.trim(), expiry);
         },
         after: async (client, { p_adjustment_id }) => ({
@@ -159,7 +159,7 @@ exports.getProductHistory = async (req, res, next) => {
   try {
     const scope = scopeLocation(req, res, req.query.location_id);
     if (!scope) return;
-    const history = await adjustmentModel.getProductHistory(req.params.id, scope.locationId);
+    const history = await adjustmentModel.getProductHistory(requireId(req.params.id, 'product'), scope.locationId);
     return res.json({ success: true, count: history.length, data: history });
   } catch (error) {
     return next(error);

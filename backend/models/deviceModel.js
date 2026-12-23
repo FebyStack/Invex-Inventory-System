@@ -3,9 +3,10 @@ const sessionModel = require('./sessionModel');
 
 // iPads that several people use (migration 022): signed in as the device, at one site, until an admin removes it.
 
+/** A new one never ran the app from before 024 (mayBeOld). */
 const create = async (client, { name, location_id, created_by }) => (await client.query(
-  `INSERT INTO invex.devices (name, location_id, created_by)
-   SELECT $1, id, $3 FROM invex.active_locations WHERE id = $2 RETURNING id, name, location_id, created_at`, [name, location_id, created_by])).rows[0];
+  `INSERT INTO invex.devices (name, location_id, created_by, pin_contents_since)
+   SELECT $1, id, $3, now() FROM invex.active_locations WHERE id = $2 RETURNING id, name, location_id, created_at`, [name, location_id, created_by])).rows[0];
 
 /** Those in use. `waiting` is how many records it still held when it last synced. */
 const list = async () => (await query(

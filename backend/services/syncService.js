@@ -14,6 +14,7 @@ const { logActivity } = require('../src/utils/logger');
 const stockModel = require('../src/models/stockModel');
 const labelModel = require('../models/labelModel');
 const barcodeModel = require('../models/productBarcodeModel');
+const productModel = require('../models/productModel');
 const reviewModel = require('../models/reviewModel');
 const transferModel = require('../models/transferModel');
 const userModel = require('../models/userModel');
@@ -67,6 +68,10 @@ async function check(client, who, raw) {
   return { handler, record: { kind: raw.kind, location_id, data: handler.validate(raw.data) } };
 }
 
+/** How many pieces of each product these reviews write off: a Map of product id → pieces. */
+const writtenOff = (reviews) => reviews.filter((review) => review.kind === 'write_off')
+  .reduce((sums, { product_id, quantity }) => sums.set(product_id, (sums.get(product_id) ?? 0) + quantity), new Map());
+
 /** Takes the pieces of a write-off review out of the stock, as a stock adjustment by `userId`. 409 when they are gone. */
 async function writeOff(client, review, userId, note) {
   const { product_id, location_id, batch_id, label_id, quantity } = review;
@@ -119,14 +124,18 @@ async function leaveOut(client, raw, live, work) {
 /**
  * Saves a record with the reviews it needs. `user` made it; `who` has the rights: the same person, or the admin who
  * applies a held record (`held`; `picked`: who was chosen for it, not confirmed; `override_reason`: why one person may send and
- * receive). Returns { status, record, reviews, left_out? }, and `after`: { order_id, transfer_id, log } for the caller only.
+ * receive). Returns { status, record, reviews, left_out?, back? }, and `after`: { order_id, transfer_id, log } for the caller only.
+ * `back`: the names of deleted products that are in Products again, because this left pieces of them. `rest_of`: the order
+ * this is the rest of, when it is one that was partly saved before.
  */
-async function apply(client, { user, who, raw, key, live, held, override_reason, now, made_at, clock, unconfirmed, sent_by, picked }) {
+async function apply(client, { user, who, raw, key, live, held, override_reason, now, made_at, clock, unconfirmed, sent_by, picked, rest_of }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
   const mode = held ? 'held' : live ? 'live' : 'later';
-  const { record, done, left_out } = await leaveOut(client, raw, live, async (some) => {
+  const { record, done, back, left_out } = await leaveOut(client, raw, live, async (some) => {
     const { handler, record: checked } = await check(client, who, some);
-    return { record: checked, done: await handler.apply(client, { user, who, record: { ...checked, id: key, made_at }, mode, now, approver, override_reason }) };
+    const saved = await handler.apply(client, { user, who, record: { ...checked, id: key, made_at }, mode, now, approver, override_reason });
+    const back = saved.back ?? (held ? await productModel.bringBack(client, checked.data.items, checked.location_id, who.id, writtenOff(saved.reviews)) : []);
+    return { record: checked, done: saved, back };
   });
   const { order, transfer } = done;
   const waiting = new Set();
@@ -144,12 +153,13 @@ async function apply(client, { user, who, raw, key, live, held, override_reason,
   if (left_out.length) {
     const rest = { ...raw, data: { ...raw.data, items: left_out.map(({ item }) => raw.data.items[item]) } };
     await hold(client, { user, sent: rest, raw: rest, key, made_at, unconfirmed: unconfirmed ?? picked },
-      { ...left_out[0], sent_by, order_id: order?.id, transfer_id: transfer?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
+      { ...left_out[0], sent_by, order_id: order?.id, transfer_id: transfer?.id, rest_of: rest_of ?? order?.id, partly: true, left_out: left_out.map((left, item) => ({ ...left, item })) });
     waiting.add('held');
   }
   return {
     status: waiting.size ? 'review' : 'saved',
     ...(left_out.length && { left_out }),
+    ...(back.length && { back }),
     record: {
       kind: record.kind, ...done.result,
       // What POST /api/records/:kind/:id/undo wants to know.
@@ -166,8 +176,8 @@ async function apply(client, { user, who, raw, key, live, held, override_reason,
 
 const word = (value) => (typeof value === 'string' && /^[a-z_]{1,30}$/.test(value) ? value : null);
 
-/** Keeps a record that is not saved, or the items of it that are not (`partly`; `order_id` or `transfer_id`: what was saved), for an admin to look at. */
-async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, transfer_id, partly, left_out = [] }) {
+/** Keeps a record that is not saved, or the items of it that are not (`partly`; `order_id` or `transfer_id`: what was saved, `rest_of`: the order that was saved first), for an admin to look at. */
+async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed }, { code, message, sent_by, order_id, transfer_id, rest_of, partly, left_out = [] }) {
   const list = Array.isArray(raw.data?.items) ? raw.data.items.slice(0, 100) : [];
   const { rows } = await client.query('SELECT id, invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = ANY($1::int[])',
     [list.map((item) => toId(item?.product_id)).filter(Boolean)]);
@@ -191,7 +201,7 @@ async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed 
       transfer_id: toId(about.transfer_id ?? about.request_id), send_id: typeof about.send_id === 'string' ? about.send_id : null, location_id }), reason: code.toLowerCase(),
     user_id: user.id, device_id: user.device?.id, made_at,
     details: {
-      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }), ...unconfirmed,
+      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: sent, ...(partly && { partly }), ...(rest_of && { rest_of }), ...unconfirmed,
       ...(clock && { clock: { reason: clock.reason, ...clock.details } }), ...(sent_by && { sent_by: sent_by.id, sent_by_name: sent_by.full_name || sent_by.username || sent_by.device?.name }),
     },
   });
@@ -265,7 +275,7 @@ const isGone = (err) => /^(FATAL|PANIC)$/.test(err.severity || '') || /^(08|53|5
 // or it was busy, or stopped this query:
 const isPassing = (err) => isGone(err) || /^(40|55)...$|^57014$/.test(err.code || '');
 
-const noId = () => new HttpError(400, 'This record has no valid id.', { code: 'INVALID_RECORD' });
+const noId = () => new HttpError(400, 'This record has no valid id.', { code: 'INVALID_ID' });
 const refusal = (record, err) => ({ id: record.id, status: 'refused', code: 'INVALID_RECORD', message: err.message, ...err.extra });
 
 /** Who was picked on a shared device when that is not certain: { picked, picked_name }, or nothing on someone's own device. */
@@ -399,24 +409,25 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
       applied = await apply(client, {
         user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, override_reason, now: review.created_at, made_at: review.made_at,
         picked: 'picked' in review.details && { picked: review.details.picked, picked_name: review.details.picked_name },
+        rest_of: review.details.rest_of,
         sent_by: review.details.sent_by && { id: review.details.sent_by, full_name: review.details.sent_by_name },
       });
       applied.sent_by = review.details.sent_by_name;
       applied.maker = { user_id: review.user_id, device_id: review.device_id };
     }
-    await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id, transfer_id: applied?.after?.transfer_id });
+    await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id, transfer_id: applied?.after?.transfer_id, back: applied?.back });
     return applied;
   });
   void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size, ...(dates?.length && { dates }) });
   if (action !== 'checked') notificationService.requestScan();
   if (!result) return undefined;
-  const { after, record, reviews, left_out, maker } = result;
+  const { after, record, reviews, left_out, back, maker } = result;
   if (after) {
     const [who, what, table, recordId, details] = after.log;
     void actor.run(maker, () => logActivity(who, what, table, recordId,
       { ...details, applied_by: user.id, ...(result.sent_by && { sent_by: result.sent_by }) }));
   }
-  return { record, reviews, ...(left_out && { left_out }) };
+  return { record, reviews, ...(left_out && { left_out }), ...(back && { back }) };
 }
 
 /** An admin refuses many held records at once; see reviewModel.refuseHeld. Returns how many. */

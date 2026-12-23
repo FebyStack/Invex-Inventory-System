@@ -108,7 +108,7 @@ function mustFit(line, product, { reason, chosen, lots, expired }) {
  * Chooses the pieces for these items, lot by lot, and asks for the reviews that needs. Sets `taken` (the pieces by lot), `short` and
  * `box` on every item. Nothing has moved after it. Returns { stock, reviews }.
  */
-async function pickPieces(client, { location_id, made_at, items, reason, mode, now }) {
+async function pickPieces(client, { user, location_id, made_at, items, reason, mode, now }) {
   const live = mode === 'live';
   const moves = MOVES.includes(reason);
   // The lots are chosen as they were when it was made. One that is expired when the record arrives is always looked at.
@@ -118,7 +118,7 @@ async function pickPieces(client, { location_id, made_at, items, reason, mode, n
   const stock = await openStock(client, location_id, items, mode);
   if (!moves) await leaveOutReported(client, location_id, stock);
   await openBoxes(client, location_id, items, { live, moves });
-  const reviews = await readCodes(client, items, stock, live);
+  const reviews = await readCodes(client, items, stock, live, user);
   const pick = (line) => {
     const product = stock.get(line.product_id);
     const chosen = product.lots.find((l) => l.id && l.id === line.batch_id) || (line.lot && lotsNamed(product, line.lot)[0]);
@@ -155,7 +155,7 @@ async function pickPieces(client, { location_id, made_at, items, reason, mode, n
 async function apply(client, { user, record, mode, now, approver }) {
   const { reason, items } = record.data;
   const moves = MOVES.includes(reason);
-  const { stock, reviews } = await pickPieces(client, { ...record, reason, items, mode, now });
+  const { stock, reviews } = await pickPieces(client, { ...record, user, reason, items, mode, now });
   let order = null;
   if (moves) {
     // One line per lot. What was short is written on the last one.

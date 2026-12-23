@@ -200,13 +200,13 @@ test('undoing what was taken from a box that travelled since: the pieces come ba
   assert.deepEqual([await now(label), await k.stock(p), await k.stock(p, storeB)], [['in_stock', 20, storeB], 8, 20]);
   await k.whole(p, 30 - 2);
 
-  // Back here, in a lot of its own: the lot it was in has another date now, and got the pieces that are undone.
+  // Back here, in the lot it was in, which made room for another date meanwhile: the pieces that are undone are in the box again.
   k.saved(await use(p, 8));
   k.saved(await k.sync('stock_in', { items: [{ product_id: p, quantity: 1, lot: 'L1', expiry: LATER }] }, { by: 'a', site: storeA }));
   const home = k.saved(await k.send([[p, 20, inBox]], { by: 'b', site: storeB, to: storeA }));
   k.saved(await k.receive(home.id, [[p, 20, inBox]], { by: 'a', site: storeA }));
   assert.equal((await undo('stock_out', taken[2])).status, 200);
-  assert.deepEqual(await now(label), ['in_stock', 20, storeA]);
+  assert.deepEqual(await now(label), ['in_stock', 22, storeA]);
   await k.whole(p, 30 - 8 + 1);
 });
 

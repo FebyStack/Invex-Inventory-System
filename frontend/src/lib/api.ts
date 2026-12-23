@@ -51,6 +51,9 @@ async function request(path: string, init: RequestInit): Promise<Response> {
   }
 }
 
+/** This person belongs to another site now, and the app is about to start again. */
+export const MOVED_EVENT = 'invex:moved';
+
 // Access tokens last 15 minutes; the session cookie gets a new one. One refresh at a time.
 // 'ended': someone signed this device out or disabled the account. 'expired': there is no session any more.
 // 'unavailable': the server could not answer: keep the session and let the caller show the error.
@@ -65,7 +68,11 @@ async function doRefresh(): Promise<RefreshOutcome> {
     const current = getUser();
     // Someone else signed in from another tab, or this person's role or site changed: start over, so nothing is saved
     // under the wrong name or site.
-    if (current && (ownerId(current) !== ownerId(data.user) || current.role !== data.user.role || current.location_id !== data.user.location_id)) { window.location.reload(); return 'unavailable'; }
+    if (current && (ownerId(current) !== ownerId(data.user) || current.role !== data.user.role || current.location_id !== data.user.location_id)) {
+      if (ownerId(current) === ownerId(data.user) && current.location_id !== data.user.location_id) window.dispatchEvent(new Event(MOVED_EVENT));
+      window.location.reload();
+      return 'unavailable';
+    }
     setSession(data.token, data.user);
     await keepUser(data.user).catch(() => {}); // without storage the app still works online
     return 'ok';

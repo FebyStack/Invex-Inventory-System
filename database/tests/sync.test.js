@@ -469,7 +469,7 @@ test('a lot that is expired when the record arrives is always looked at, whateve
 test('the pieces of one record together are at most 100,000', async () => {
   const id = await product([]);
   const some = (extra) => received(Array.from({ length: 3 }, (_, i) => ({ product_id: id, quantity: 40_000, lot: `T${i}`, expiry: day(90) })), extra);
-  const r = await refused(some(), 'INVALID_RECORD');
+  const r = await refused(some(), 'TOO_MANY_PIECES');
   assert.equal(r.item, 2);
   assert.match(r.message, /100,000/);
   const rec = some(later);
@@ -869,6 +869,19 @@ test('one ended session hands over at most 1,000 records; the same one sent agai
   // The records are not lost: whoever signs in next sends them.
   const left = used([], later);
   assert.deepEqual((await handover({}, [left], { from_user_id: staffId }, staff)).body.results, [{ id: left.id, status: 'held' }]);
+});
+
+test('somebody signed in hands over at most 1,000 records of others that no admin has decided yet', async () => {
+  const id = await addUser(t.db, 'eager', 'staff', ids.storeA);
+  const token = await signIn(t.db, id);
+  const many = () => handover({}, Array.from({ length: 200 }, () => ({ id: randomUUID(), kind: 'stock_out', live: false })), { from_user_id: staffId }, token);
+  for (let i = 0; i < 5; i += 1) assert.equal((await many()).status, 200);
+  const r = await many();
+  assert.deepEqual([r.status, r.body.code], [429, 'TOO_MANY_HELD']);
+  assert.match(r.body.message, /An admin decides them/);
+  assert.equal((await t.call(token, 'GET', '/auth/me')).status, 200); // still signed in, and their own records go on
+  await t.db.query("UPDATE invex.stock_reviews SET status = 'refused', decided_at = now(), decided_by = $2 WHERE details->>'sent_by' = $1", [String(id), ids.admin]);
+  assert.equal((await many()).status, 200);
 });
 
 test('a hand-over that failed because the database was away does not count', async (ctx) => {

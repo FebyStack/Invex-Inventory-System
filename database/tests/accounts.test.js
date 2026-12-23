@@ -173,3 +173,15 @@ test('an account is added only by somebody who may do that at that very moment',
   is(await t.during(SET, [id, 'staff', t.ids.storeA], () => create(token, { username: 'too-late', location_id: t.ids.storeA })), 403, 'NOT_ALLOWED');
   assert.equal((await t.db.query("SELECT 1 FROM invex.users WHERE username = 'too-late'")).rowCount, 0);
 });
+
+test('the audit log shows an admin the changes of staff accounts and of their own, not those of other admins', async () => {
+  for (const id of [staffId, otherAdmin, t.ids.user, t.ids.admin]) await t.db.query("UPDATE invex.users SET email = username || '@changed.example' WHERE id = $1", [id]);
+  const seen = async (token) => {
+    const { data } = (await t.call(token, 'GET', '/audit-logs?table_name=users&limit=100')).body;
+    return [staffId, otherAdmin, t.ids.user, t.ids.admin].map((id) => data.some((r) => Number(r.record_id) === id));
+  };
+  assert.deepEqual(await seen(admin), [true, false, false, true]);
+  assert.deepEqual(await seen(boss), [true, true, true, true]);
+  const all = (await t.call(admin, 'GET', '/audit-logs?limit=100')).body;
+  assert.equal(all.data.length, Math.min(all.count, 100), 'the number of pages goes by what is shown');
+});

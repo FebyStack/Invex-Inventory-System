@@ -1,4 +1,5 @@
-// Reads an Excel file for parseExcel (excelHelper.js), in a thread of its own: { headers, rows: [{ row, cells }], count } of the first sheet.
+// Reads an Excel file for parseExcel (excelHelper.js), in a thread of its own: { headers, rows: [{ row, cells }], count } of the
+// first sheet, and `elsewhere` when only another one has rows.
 const { inflateRawSync } = require('node:zlib');
 const { parentPort, workerData } = require('node:worker_threads');
 const ExcelJS = require('exceljs');
@@ -65,5 +66,6 @@ const cellValue = (cell) => {
     });
     if (row > 1) add(row, cells);
   });
-  parentPort.postMessage({ headers: Array.from(headers, (name) => name ?? ''), ...kept }); // the server's own thread gets no more than it needs
+  const elsewhere = !kept.count && workbook.worksheets.some((sheet) => sheet !== worksheet && sheet.actualRowCount > 0);
+  parentPort.postMessage({ headers: Array.from(headers, (name) => name ?? ''), elsewhere, ...kept }); // the server's own thread gets no more than it needs
 })();

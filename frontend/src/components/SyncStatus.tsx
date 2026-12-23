@@ -55,7 +55,7 @@ export function SyncSheet({ onClose }: { onClose: () => void }) {
         </p>
         {online && !needsHomeScreen() && !navigator.serviceWorker?.controller && <p className="field-hint">Invex is not ready to open without the internet yet. Keep it open for a moment.</p>}
         <ErrorText message={blocked || (online ? error : '')} />
-        {waiting.length === 0 ? <p>{blocked ? 'Invex cannot see whether records wait on this device.' : 'Nothing is waiting on this device.'}</p> : (
+        {waiting.length === 0 ? <p>{blocked ? 'Invex cannot see whether records wait on this device.' : 'Nothing of yours is waiting on this device.'}</p> : (
           <>
             <h3 className="waiting-head">{count(waiting.length)} waiting on this device</h3>
             <ul className="waiting-list">

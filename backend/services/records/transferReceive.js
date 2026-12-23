@@ -64,7 +64,7 @@ async function apply(client, { user, who, record, mode, override_reason }) {
     throw new HttpError(409, `${stock.get(unknown.product_id).name} is not in this transfer. Take it off the list.`,
       { code: 'NOT_IN_TRANSFER', item: unknown.item, product_id: unknown.product_id });
   }
-  const reviews = await readCodes(client, items, stock, live);
+  const reviews = await readCodes(client, items, stock, live, user);
 
   const rows = await transferModel.lots(client, t.id);
   const results = [];

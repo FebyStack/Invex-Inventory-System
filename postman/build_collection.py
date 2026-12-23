@@ -185,6 +185,8 @@ req('Batches', 'Get batch by id', 'GET', '/batches/{{batchId}}', 200)
 req('Batches', 'Change the date of a batch', 'PUT', '/batches/{{batchId}}/expiry', 200,
     {'expiry_date': '2098-06-30', 'reason': 'Read wrong'})
 req('Batches', 'Change the date – no reason (400)', 'PUT', '/batches/{{batchId}}/expiry', 400, {'expiry_date': '2098-07-31'})
+req('Batches', 'Change the date – somebody changed it meanwhile (409)', 'PUT', '/batches/{{batchId}}/expiry', 409,
+    {'expiry_date': '2098-07-31', 'reason': 'Read wrong', 'old_expiry_date': '2027-01-31'})
 req('Batches', 'Change the date – staff token (403)', 'PUT', '/batches/{{batchId}}/expiry', 403,
     {'expiry_date': '2098-07-31', 'reason': 'Read wrong'}, token='staffToken')
 

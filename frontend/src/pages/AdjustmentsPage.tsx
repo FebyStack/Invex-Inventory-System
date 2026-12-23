@@ -199,7 +199,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
   const [quantity, setQuantity] = useState('');
   const [reasonId, setReasonId] = useState('');
   const [notes, setNotes] = useState('');
-  const [picked, setPicked] = useState(''); // the lot that added pieces go to
+  const [picked, setPicked] = useState(''); // the lot that added pieces go to, or that pieces are taken from
   const [expiry, setExpiry] = useState('');
   const [lotNo, setLotNo] = useState('');
   const [error, setError] = useState('');
@@ -222,12 +222,14 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
     .map((x) => x.p);
   const product = catalog.find((p) => String(p.id) === productId);
 
-  // Added pieces of a product that tracks lots go to a lot: one that is there (with pieces first), or a new one.
-  const needsLot = type === 'INCREASE' && !!product?.track_expiry && !!location;
+  // Pieces of a product that tracks lots are in a lot. Added ones go to one that is there (with pieces first) or to a new one;
+  // the others are taken from one that has pieces.
+  const adds = type === 'INCREASE';
+  const needsLot = !isTransfer && !!product?.track_expiry && !!location;
   const lots = useLoad(() => (needsLot ? apiJson<{ data: Lot[] }>(`/batches?location_id=${location}`).then((r) => r.data || []) : Promise.resolve([])), [needsLot, location]);
-  const here = (needsLot && lots.data || []).filter((l) => String(l.product_id) === productId)
+  const here = (needsLot && lots.data || []).filter((l) => String(l.product_id) === productId && (adds || l.quantity > 0))
     .sort((a, b) => Number(b.quantity > 0) - Number(a.quantity > 0) || (a.expiry_date ?? '9').localeCompare(b.expiry_date ?? '9'));
-  const lot = picked === NEW_LOT || here.some((l) => String(l.id) === picked) ? picked : '';
+  const lot = (adds && picked === NEW_LOT) || here.some((l) => String(l.id) === picked) ? picked : !adds && here.length === 1 ? String(here[0].id) : '';
 
   // Says what the picker is filtered by, so a missing product is never a mystery.
   const locName = locations.find((l) => String(l.id) === location)?.name || '';
@@ -308,7 +310,7 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
       });
       toast(corrects ? 'Adjustment recorded' : 'Transfer recorded. It is in Records.');
       onSaved();
-    } catch (err: any) { setError(err.message || 'Could not save the adjustment. Try again.'); setSaving(false); }
+    } catch (err: any) { setError(err.message || 'Could not save the adjustment. Try again.'); setSaving(false); lots.reload(); }
   }
 
   return (
@@ -380,8 +382,8 @@ function AdjustmentDialog({ catalog, locations, onClose, onSaved }: {
               <ErrorText message={lots.error} onRetry={lots.reload} />
               <div className="form-group">
                 <label htmlFor="lot_id">Lot</label>
-                <Select id="lot_id" required value={lot} onChange={setPicked} placeholder={lots.loading ? 'Loading…' : 'Choose the lot these pieces go to'}
-                  options={[...here.map((l) => ({ value: String(l.id), label: `${l.batch_no}, ${l.expiry_date ? `expires ${fmtDate(l.expiry_date)}` : 'no date'}, ${l.quantity} here` })), { value: NEW_LOT, label: 'A new lot' }]} />
+                <Select id="lot_id" required value={lot} onChange={setPicked} placeholder={lots.loading ? 'Loading…' : adds ? 'Choose the lot these pieces go to' : 'Choose the lot these pieces come from'}
+                  options={[...here.map((l) => ({ value: String(l.id), label: `${l.batch_no}, ${l.expiry_date ? `expires ${fmtDate(l.expiry_date)}` : 'no date'}, ${l.quantity} here` })), ...(adds ? [{ value: NEW_LOT, label: 'A new lot' }] : [])]} />
               </div>
               {lot === NEW_LOT && (
                 <div className="form-row">

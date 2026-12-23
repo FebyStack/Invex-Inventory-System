@@ -68,7 +68,7 @@ async function apply(client, { user, who, record, mode, now }) {
   const { items, to_location_id } = record.data;
   await transferService.requireSites(client, record.location_id, to_location_id);
   const request = await openRequest(client, { user, who, record, mode });
-  const { stock, reviews } = await pickPieces(client, { ...record, reason: 'used', items, mode, now });
+  const { stock, reviews } = await pickPieces(client, { ...record, user, reason: 'used', items, mode, now });
   const rows = await pack(client, items);
 
   const sent = { status: 'in_transit', sent_by: user.id, sent_device_id: user.device?.id ?? null, sent_at: record.made_at, submission_id: record.id };

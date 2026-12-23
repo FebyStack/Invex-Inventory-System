@@ -4,11 +4,13 @@ const { toId } = require('../../src/utils/ids');
 const { parseCode } = require('../../src/utils/barcode');
 const stockModel = require('../../src/models/stockModel');
 const labelModel = require('../../models/labelModel');
+const productModel = require('../../models/productModel');
 
 const MAX_ITEMS = 100;
 const MAX_QUANTITY = 100_000;
 
-const tooMany = (item) => invalid('One record can have at most 100,000 pieces. Save the rest in a new one.', item);
+// Kept apart from INVALID_RECORD: held alone, the rest can still be applied.
+const tooMany = (item) => new HttpError(400, 'One record can have at most 100,000 pieces. Save the rest in a new one.', { code: 'TOO_MANY_PIECES', item });
 const invalid = (message, item) => new HttpError(400, message, { code: 'INVALID_RECORD', item });
 
 /** A text of at most `max` characters, or null when there is none. */
@@ -74,6 +76,7 @@ async function openStock(client, locationId, items, mode) {
     }
     return products;
   };
+  if (mode === 'held') await productModel.lockIfDeleted(client, ids);
   // A deleted product gets no stock row by itself, and this site may never have had it.
   await client.query('INSERT INTO invex.product_stock (product_id, location_id, quantity) SELECT id, $2, 0 FROM unnest($1::int[]) AS id ORDER BY id ON CONFLICT DO NOTHING',
     [(await read()).filter((p) => p.is_deleted).map((p) => p.id), locationId]);
@@ -107,11 +110,34 @@ const onItsWay = (line) => labelError(line, 'LABEL_IN_TRANSIT', `This box is on 
 const packSizeReview = (product_id, { id, code }, pack_size) => ({ kind: 'pack_size', product_id, details: { barcode_id: id, code, pack_size } });
 
 /**
+ * Somebody said how many are inside this barcode. The first answer is saved; another number than the saved one goes next to the first
+ * one in the review that waits, with who said it, or into a review of its own. Returns the new review, or none.
+ */
+async function sayPackSize(client, barcode, size, user) {
+  const { rowCount } = await client.query('UPDATE invex.product_barcodes SET pack_size = $2 WHERE id = $1 AND pack_size IS NULL', [barcode.id, size]);
+  if (rowCount) return [packSizeReview(barcode.product_id, barcode, size)];
+  const { rows: [now] } = await client.query('SELECT pack_size FROM invex.product_barcodes WHERE id = $1', [barcode.id]);
+  if (!now || now.pack_size === size) return [];
+  const review = packSizeReview(barcode.product_id, barcode, size);
+  const { rows: [waiting] } = await client.query(
+    `SELECT id, details FROM invex.stock_reviews WHERE kind = 'pack_size' AND status = 'waiting' AND product_id = $1 AND details->>'barcode_id' = $2::text
+      ORDER BY id DESC LIMIT 1 FOR UPDATE`, [barcode.product_id, barcode.id]);
+  if (!waiting) return [{ ...review, details: { ...review.details, saved: now.pack_size } }];
+  if (![waiting.details, ...(waiting.details.others ?? [])].some((said) => said.pack_size === size)) {
+    await client.query(
+      `UPDATE invex.stock_reviews SET details = details || jsonb_build_object('others', COALESCE(details->'others', '[]') || jsonb_strip_nulls(jsonb_build_object(
+         'pack_size', $2::int, 'made_by', (SELECT COALESCE(NULLIF(full_name, ''), username) FROM invex.users WHERE id = $3),
+         'device', (SELECT name FROM invex.devices WHERE id = $4 AND $3::int IS NULL)))) WHERE id = $1`, [waiting.id, size, user.id, user.device?.id]);
+  }
+  return [];
+}
+
+/**
  * What the scanned codes say about these items. A controlled product needs one of its own, or a label: `live` it is refused without,
  * later it is asked about (the reviews returned). A code that is on several products is its own only when somebody `chosen` it. A code
- * that is only on another product is asked about too. And how many are in a pack is saved, if nobody had said so yet.
+ * that is only on another product is asked about too. And how many are in a pack is saved (sayPackSize).
  */
-async function readCodes(client, items, stock, live) {
+async function readCodes(client, items, stock, live, user) {
   const codes = new Map(items.filter((line) => line.code).map((line) => [line, parseCode(line.code).code]));
   const { rows } = codes.size ? await client.query(
     `SELECT b.id, b.code, b.product_id, b.pack_size, invex.fn_product_label(p.name, p.strength) AS name
@@ -132,9 +158,8 @@ async function readCodes(client, items, stock, live) {
     ...(others(line).length && { details: { products: others(line) } }),
   }));
   for (const barcode of rows) {
-    const size = barcode.pack_size === null && items.find((line) => line.pack_size && own(line) === barcode)?.pack_size;
-    const { rowCount } = size ? await client.query('UPDATE invex.product_barcodes SET pack_size = $2 WHERE id = $1 AND pack_size IS NULL', [barcode.id, size]) : {};
-    if (rowCount) reviews.push(packSizeReview(barcode.product_id, barcode, size));
+    const said = new Set(items.filter((line) => line.pack_size && own(line) === barcode).map((line) => line.pack_size));
+    for (const size of said) reviews.push(...await sayPackSize(client, barcode, size, user));
   }
   return reviews;
 }

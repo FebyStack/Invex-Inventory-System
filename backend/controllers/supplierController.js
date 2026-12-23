@@ -1,6 +1,6 @@
 const supplierModel = require('../models/supplierModel');
 const { logActivity } = require('../src/utils/logger');
-const { checkText } = require('../src/utils/input');
+const { requireId, checkText } = require('../src/utils/input');
 
 const LIMITS = {
   name: 100, contact_person: 100, phone: 20, email: 100, address_line: 255, barangay: 100, city: 100, province: 100, postal_code: 10,
@@ -31,7 +31,7 @@ exports.getAll = async (req, res, next) => {
  */
 exports.getById = async (req, res, next) => {
   try {
-    const { id } = req.params;
+    const id = requireId(req.params.id, 'supplier');
     const supplier = await supplierModel.getById(id);
 
     if (!supplier) {
@@ -102,7 +102,7 @@ exports.create = async (req, res, next) => {
  */
 exports.update = async (req, res, next) => {
   try {
-    const { id } = req.params;
+    const id = requireId(req.params.id, 'supplier');
     const { name } = req.body;
     checkText(req.body, LIMITS);
 
@@ -149,7 +149,7 @@ exports.update = async (req, res, next) => {
  */
 exports.remove = async (req, res, next) => {
   try {
-    const { id } = req.params;
+    const id = requireId(req.params.id, 'supplier');
 
     const deleted = await supplierModel.softDelete(id);
     if (!deleted) {

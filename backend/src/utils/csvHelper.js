@@ -1,23 +1,35 @@
 const Papa = require('papaparse');
 const { rowKeeper, header, checkColumns } = require('./importLimits');
 
+/** The text of a file and whether it was saved as Windows once did, where one byte is one letter: then it is only a guess which. */
+const decode = (file) => {
+  const mark = file.toString('hex', 0, 2);
+  if (mark === 'fffe') return [new TextDecoder('utf-16le').decode(file)];
+  if (mark === 'feff') return [new TextDecoder('utf-16be').decode(file)];
+  try {
+    return [new TextDecoder('utf-8', { fatal: true }).decode(file)];
+  } catch {
+    return [new TextDecoder('windows-1252').decode(file), true];
+  }
+};
+
 /**
- * Reads a CSV file: { headers, rows: [{ row, cells: { header: text } }], count } (rowKeeper). `row` is its number in the
+ * Reads a CSV file: { headers, rows: [{ row, cells: { header: text } }], count, older } (rowKeeper, decode). `row` is its number in the
  * file. Every cell stays the text it is: 00123 is no number here. Cells beyond the last column are together in `__parsed_extra`.
  */
 const parseCSV = (file) => {
-  const text = file.toString('utf8');
+  const [text, older] = decode(file);
   const { data: [first = []], meta: { delimiter } } = Papa.parse(text, { preview: 1 });
   checkColumns(first.length);
   const { kept, add } = rowKeeper();
-  let headers = [];
+  let headers = first.map(header);
   let row = 1;
   Papa.parse(text, { header: true, delimiter, transformHeader: header, step: ({ data: { __parsed_extra: extra, ...cells }, meta }) => {
     headers = meta.fields;
     row += 1;
     add(row, extra ? { ...cells, __parsed_extra: extra.join('') } : cells);
   } });
-  return { headers, ...kept };
+  return { headers, older, ...kept };
 };
 
 /**

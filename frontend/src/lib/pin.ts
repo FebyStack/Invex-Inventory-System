@@ -9,6 +9,7 @@ const base64url = (data: ArrayBuffer | Uint8Array<ArrayBuffer>) => btoa(String.f
   .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 
 // The server takes these out of what is sent (cleanText in backend/src/utils/input.js).
+// eslint-disable-next-line no-control-regex -- these characters are what it looks for
 const NOT_TEXT = /[\0-\x08\v\f\x0e-\x1f\ufffe\uffff\p{Cs}]/gu;
 /** The contents as one text, whatever the order of the keys and without what is no text. */
 const textOf = (contents: unknown[]) => JSON.stringify(contents, (_, value) => (typeof value === 'string' ? value.replace(NOT_TEXT, '') : value && typeof value === 'object' && !Array.isArray(value)

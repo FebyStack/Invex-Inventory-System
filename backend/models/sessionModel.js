@@ -145,4 +145,4 @@ async function endByToken(token) {
   return rows[0];
 }
 
-module.exports = { FROM, create, signIn, stillValid, findUser, findByToken, use, whyClosed, finish, handsOver, synced, list, end, endDevice, endByToken };
+module.exports = { HANDOVER, FROM, create, signIn, stillValid, findUser, findByToken, use, whyClosed, finish, handsOver, synced, list, end, endDevice, endByToken };

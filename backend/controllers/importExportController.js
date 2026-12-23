@@ -3,7 +3,7 @@ const { createHash } = require('crypto');
 const csvHelper = require('../src/utils/csvHelper');
 const excelHelper = require('../src/utils/excelHelper');
 const productModel = require('../models/productModel');
-const stockModel = require('../src/models/stockModel');
+const importModel = require('../models/importModel');
 const locationModel = require('../models/locationModel');
 const reportModel = require('../models/reportModel');
 const activityLogModel = require('../models/activityLogModel');
@@ -116,12 +116,13 @@ function doubtsAbout(rows, day) {
   return doubts;
 }
 
+const isKnown = (column) => [...TEMPLATE_FIELDS, 'reorder_level'].includes(column.toLowerCase());
+
 /** The rows of a file to look at, and the columns in it that are not read. */
 function readRows({ headers, rows }) {
-  const known = [...TEMPLATE_FIELDS, 'reorder_level'];
   const unnamed = rows.some(({ cells }) => Object.keys(cells).some((key) => /^(__parsed_extra|_\d+)?$/.test(key) && !isEmpty(cells[key])));
   return {
-    unknown: [...headers.filter((h) => !/^(_\d+)?$/.test(h) && !known.includes(h.toLowerCase())), ...(unnamed ? ['(no name)'] : [])],
+    unknown: [...headers.filter((h) => !/^(_\d+)?$/.test(h) && !isKnown(h)), ...(unnamed ? ['(no name)'] : [])],
     data: rows.map(({ row, cells }) => {
       // toCSV puts the apostrophe in front.
       const plain = Object.entries(cells).map(([key, v]) => [key.toLowerCase(), typeof v === 'string' ? v.replace(/^'(?=[=+\-@\t\r\n])/, '') : v]);
@@ -134,8 +135,9 @@ function readRows({ headers, rows }) {
 // POST /api/import/products
 // Step 1 of the import flow. Parses the uploaded file and returns its rows
 // for the review modal, each with its number in the file and what is wrong
-// in it; `unknown` columns are not read, `warnings` need a yes in step 2,
-// and `file` is its fingerprint. Nothing is written to the database yet.
+// in it; `unknown` columns are not read, `note` says when its letters are a
+// guess, `warnings` need a yes in step 2, and `file` is its fingerprint.
+// Nothing is written to the database yet.
 const importProducts = async (req, res, next) => {
   if (!req.file) {
     return res.status(400).json({ success: false, message: 'Please upload a CSV or Excel file' });
@@ -160,12 +162,12 @@ const importProducts = async (req, res, next) => {
       .json({ success: false, message: parseError instanceof HttpError ? parseError.message : 'Error parsing file', error: parseError.message });
   }
 
-  if (parsed.count === 0) {
-    return res.status(400).json({ success: false, message: 'The uploaded file is empty' });
-  }
-  if (parsed.count > MAX_ROWS) {
-    return res.status(400).json({ success: false, message: tooMany(parsed.count) });
-  }
+  const { count, headers, elsewhere, older } = parsed;
+  const wrong = elsewhere ? 'The first sheet is empty. Put the products on the first sheet.'
+    : !headers.some(isKnown) && (count || headers.some(Boolean)) ? `The first row must hold the column names. Invex reads ${TEMPLATE_FIELDS.join(', ')}.`
+      : !count ? 'The uploaded file is empty'
+        : count > MAX_ROWS && tooMany(count);
+  if (wrong) return res.status(400).json({ success: false, message: wrong });
   const { unknown, data } = readRows(parsed);
 
   return res.json({
@@ -173,6 +175,7 @@ const importProducts = async (req, res, next) => {
     message: `Parsed ${data.length} row${data.length === 1 ? '' : 's'}.`,
     fields: TEMPLATE_FIELDS,
     unknown,
+    note: older ? 'This file was saved in an older format. Check names with accents.' : null,
     warnings: doubtsAbout(data.filter((r) => !r.errors.length), await activityLogModel.fileImportedOn(file)),
     file,
     data,
@@ -238,66 +241,24 @@ const commitImportedProducts = async (req, res, next) => {
       await productModel.lockCatalog(client);
       const warnings = doubtsAbout(cleaned, file && await activityLogModel.fileImportedOn(file, client));
       if (warnings.some((w) => !checked.includes(w))) throw new HttpError(409, 'Nothing is imported yet. Look at these, and tick that they are right.', { code: 'CHECK_ROWS', warnings });
-      const imported = [];
+      const productsFor = await importModel.findProducts(client, cleaned);
+      const codes = await productModel.getNextCodes(cleaned.length, client);
       for (const r of cleaned) {
-        // 1. Check for an existing product with this name and strength
-        const [existing, another] = await productModel.findForImport(client, r);
+        const same = productsFor(r);
+        const [existing, another] = same;
         if (another) {
           throw new HttpError(409, `Nothing was imported: there is more than one ${fullName(existing)}. Take that row out and receive it as stock.`);
         }
-
-        let productId, productSku;
-        const trackExpiry = !!r.expiry_date;
         // Pieces of a product that tracks expiry belong to a lot; without a date there is none to put them in.
-        if (existing?.track_expiry && r.initial_quantity > 0 && !trackExpiry) {
+        if (existing?.track_expiry && r.initial_quantity > 0 && !r.expiry_date) {
           throw new HttpError(409, `Nothing was imported: ${fullName(existing)} needs an expiry date. Add it to that row, or use Stock in.`);
         }
-
-        if (existing) {
-          // MATCH FOUND: Use existing product
-          productId = existing.id;
-          productSku = existing.sku;
-
-          // Optionally update price/unit of measure if they were provided in the CSV
-          await productModel.applyImportUpdate(client, productId, {
-            unit_price: r.unit_price,
-            unit_of_measure: r.unit_of_measure,
-            track_expiry: trackExpiry,
-          });
-          if (trackExpiry) await stockModel.undatedLots(client, productId);
-        } else {
-          // NO MATCH: Create new product
-          productSku = await productModel.getNextCode(client);
-
-          // It has no photos yet; an admin adds them later.
-          const inserted = await productModel.createProduct(client, {
-            name: r.name,
-            strength: r.strength,
-            sku: productSku,
-            category_id: r.category_id,
-            supplier_id: r.supplier_id,
-            unit_price: r.unit_price,
-            unit_of_measure: r.unit_of_measure,
-            track_expiry: trackExpiry || r.initial_quantity === 0,
-          });
-          productId = inserted.id;
-        }
-
-        // Also at 0: the product then shows at this site, as out of stock.
-        await stockModel.incrementStock(client, productId, r.location_id, r.initial_quantity);
-        const first = trackExpiry && await productModel.insertInitialBatch(client, {
-          product_id: productId,
-          location_id: r.location_id,
-          sku: productSku,
-          expiry_date: r.expiry_date,
-        });
-        await stockModel.syncBatches(client, 'add', productId, r.location_id, r.initial_quantity, first);
-        if (r.low_level !== null) {
-          await stockModel.setLevels(client, productId, [r]);
-        }
-
-        imported.push({ id: productId, sku: productSku, name: r.name });
+        if (!existing) same.push({ name: r.name, strength: r.strength, sku: codes.shift(), track_expiry: r.initial_quantity === 0 });
+        [r.product] = same;
+        r.product.track_expiry ||= !!r.expiry_date;
       }
+      await importModel.saveRows(client, cleaned);
+      const imported = cleaned.map(({ product, name }) => ({ id: product.id, sku: product.sku, name }));
       // In the same transaction: the next import of this file asks first.
       await activityLogModel.insertLog(client, {
         user_id: req.user.id, action: 'IMPORT_PRODUCTS', entity_type: 'products',

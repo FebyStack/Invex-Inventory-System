@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react';
 import { toast } from '@/components/Toast';
-import { ApiError, apiFetch, apiJson, friendlyError, newSubmitKey, refreshSession } from '@/lib/api';
+import { ApiError, apiFetch, apiJson, friendlyError, MOVED_EVENT, newSubmitKey, refreshSession } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 import { needsHomeScreen } from '@/lib/homeScreen';
 import { isOnline } from '@/lib/online';
 import { sealPin, type Pin } from '@/lib/pin';
 import { dropPush, renewPush } from '@/lib/push';
+import { notSaved, undoneText, type SavedLater } from '@/lib/records';
 import { can, getToken, getUser, isShared, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
 import {
   addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, lockDevice, readDevice, removeUnsent, settle, StorageError, takeBatch,
@@ -13,6 +14,7 @@ import {
 } from './db';
 import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
+import { openDrafts } from './drafts';
 import { answered, isUnanswered, sameRecord } from './unanswered';
 import { addNote, compareWaiting, isResting, notesOf, restUntil, type Note } from './waiting';
 
@@ -186,6 +188,7 @@ async function drain(userId: number, live?: Live) {
     const notes: Parameters<typeof settle>[1] = [];
     const sent: SyncState['sent'] = {};
     const takenBack: [Entry, Result][] = [];
+    const missing: string[] = []; // items an admin looks at first
     let answer: Saved | null = null;
     for (const entry of batch) {
       asked.add(entry.seq);
@@ -206,7 +209,10 @@ async function drain(userId: number, live?: Live) {
         applied.push(out ? { ...entry.record, data: { ...data, items: data.items.filter((_: unknown, i: number) => !out.includes(i)) } } : entry.record);
       }
       if (mine) answer = result;
-      else sent[id] = result;
+      else {
+        sent[id] = result;
+        missing.push(...notSaved(result, entry.label.lines).map((line) => `${entry.label.title}: ${line}`));
+      }
     }
     // The stock kept here follows at once: the numbers must not jump back until the new ones arrive.
     const approves = can('reviews.decide');
@@ -223,6 +229,11 @@ async function drain(userId: number, live?: Live) {
     if (answer) live!.tell(answer);
     const toCheck = Object.values(sent).filter((r) => r?.status === 'review' || r?.status === 'held').length;
     if (toCheck) toast(`${count(toCheck)} sent. An admin will check ${toCheck === 1 ? 'it' : 'them'}.`);
+    // Stays until it was read: the rest of these lists is saved, so nobody would notice.
+    if (missing.length) addNote({
+      owner: userId, title: `${missing.length === 1 ? '1 item is' : `${missing.length} items are`} not saved yet`, lines: missing,
+      text: `An admin looks at ${missing.length === 1 ? 'it' : 'them'} first. Do not enter ${missing.length === 1 ? 'it' : 'them'} again.`,
+    });
 
     for (const [entry, result] of takenBack) {
       try {
@@ -245,8 +256,7 @@ async function undoSent({ record }: Entry, result: Result): Promise<Note['text']
   if (!('record' in result) || !result.record.undo) return 'It is in Invex and was not undone. Look for it in Records.';
   if (record.who) return 'It is in Invex and was not undone yet. Open Records and undo it there with your PIN.';
   try {
-    await undoRecord(result.record.undo, {});
-    return 'It is undone in Invex. The stock is as it was before.';
+    return `It is undone in Invex. ${undoneText(await undoRecord(result.record.undo, {}))}`;
   } catch (e) {
     if (!(e instanceof ApiError) || !e.code || ![400, 403, 404, 409].includes(e.status)) throw e;
     return `It is in Invex and was not undone. ${e.message}`;
@@ -292,8 +302,9 @@ async function run(live?: Live) {
       const fresh = await fetchStock(siteId, state.snapshot?.site.id === siteId ? state.snapshot.etag : null);
       if (fresh) await keepStock(fresh);
     }
+    // Refused, for example because too much of others waits already: this device was in contact all the same.
+    if (!trouble || (trouble instanceof ApiError && trouble.status)) await markSynced();
     if (trouble) throw trouble;
-    await markSynced();
     void fetchPhotos();
   } catch (e) {
     // Moved to another site while this device was away: the new site comes with a new sign-in token (refreshSession
@@ -406,12 +417,13 @@ export async function takeBack(id: string): Promise<Undo | 'later' | null> {
   throw new Error(result?.status === 'held' ? 'An admin will look at this record. It cannot be undone here.' : 'Invex has this record. Undo it in Records.');
 }
 
-/** `pin`: on a shared device, who undoes it. */
+/** `pin`: on a shared device, who undoes it. Gives the record as it is now, if this undid it. */
 export async function undoRecord({ kind, id }: Undo, { reason, pin }: { reason?: string; pin?: Pin }) {
   const who = pin && await sealPin(state.snapshot?.pin_key, pin, `undo:${kind}:${id}`, [reason]);
-  await apiJson(`/records/${kind}/${id}/undo`, { method: 'POST', body: JSON.stringify({ reason, who }) })
+  const answer = await apiJson<{ data: { saved_later: SavedLater[]; back?: string[] } }>(`/records/${kind}/${id}/undo`, { method: 'POST', body: JSON.stringify({ reason, who }) })
     .catch((e) => { if (e.code !== 'ALREADY_UNDONE') throw e; }); // the answer to an earlier try got lost, or somebody was first
   void syncNow();
+  return answer?.data;
 }
 
 /** An admin picks the site this device works for. The old one stays until the new one's stock is here. */
@@ -483,10 +495,11 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
   const userId = kept.user ? ownerId(kept.user) : kept.endedUserId;
   const theirs = () => (ended ? state.waiting.filter((e) => e.user_id === userId) : []);
   const before = theirs().length;
+  let over = false; // Invex takes no more of them this way
   try {
     if (ended && !before) await handOver([], { more: false }); // the last answer ends the cookie
     else if (ended) await handOverAll((e) => e.user_id === userId, (_, more) => ({ more }));
-  } catch { /* the rest stays and is tried again (tick) */ }
+  } catch (e) { over = e instanceof ApiError && e.status === 401; } // the rest stays and is tried again (tick)
   const left = theirs().length;
   const sent = before - left;
   await clearDevice([], left ? userId : null).catch(() => {});
@@ -494,7 +507,7 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
   await deviceChanged();
   if (ended) set({ notice: [userId !== null && userId < 0 ? 'This is no longer a shared device. Sign in with your own account.' : 'You were signed out on this device.',
     sent > 0 && `${count(sent, 'waiting record')} ${sent === 1 ? 'was' : 'were'} sent to an admin.`,
-    left > 0 && `${count(left)} ${left === 1 ? 'is' : 'are'} still on this device and will be sent to an admin when there is a connection.`,
+    left > 0 && `${count(left)} ${left === 1 ? 'is' : 'are'} still on this device${over ? `. Sign in on this device to send ${left === 1 ? 'it' : 'them'}.` : ' and will be sent to an admin when there is a connection.'}`,
     notesOf(userId ?? 0).length > 0 && (userId! < 0 ? 'Some records of this iPad may be missing. Check its last ones in Records.' : 'There is a message about your records. Sign in on this device to read it.'),
   ].filter(Boolean).join(' ') });
   else set({ notice: [kept.user && 'Your session ended. Please sign in again.',
@@ -523,6 +536,21 @@ export async function signOut(deleting: Entry[] = []) {
   });
 }
 
+/** The lists on the screen are for the site this person belonged to until now, and are gone when the app starts again. */
+function tellListsGone() {
+  const { site, products } = state.snapshot ?? {};
+  for (const [key, draft] of openDrafts()) {
+    const { rows = [], expired = [] } = draft as { rows?: { product_id: number; quantity: string }[]; expired?: { product_id: number; quantity: string }[] };
+    if (!site || !rows.length && !expired.length) continue;
+    addNote({
+      owner: ownerId(),
+      title: `Your ${key.startsWith('stock_in') ? 'stock in' : 'stock out'} list was not saved`,
+      lines: [...rows, ...expired].map((r) => `${products!.find((p) => p.id === r.product_id)?.name ?? 'A product'}: ${r.quantity}`),
+      text: `You belong to another site now, and this list was for ${site.name}. If these pieces really moved there, ask an admin to record it.`,
+    });
+  }
+}
+
 function tick() {
   if (state.phase === 'opening') return;
   if (state.phase !== 'ready' || (!getUser() && endedUserId !== null)) void openDevice();
@@ -534,6 +562,7 @@ export const tryAgain = () => { set({ phase: 'opening' }); void openDevice(); };
 export function startOffline() {
   void openDevice();
   window.addEventListener('online', tick);
+  window.addEventListener(MOVED_EVENT, tellListsGone);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
   setInterval(tick, EVERY_MS);
 }

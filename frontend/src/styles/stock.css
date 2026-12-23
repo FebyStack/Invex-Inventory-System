@@ -150,6 +150,10 @@ body:has(.done-bar) .update-bar { display: none; } /* a list is being made: the 
   .top-header:has(+ .stock-form) .header-title { padding-right: 0 !important; }
 }
 .scan-step { min-height: 44px; margin-bottom: 8px; font-size: 14px; line-height: 1.5; color: var(--fg-2); }
+.scan-said { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.scan-said .scan-step { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.other-date { flex: none; min-height: 44px; }
+.counted { flex-basis: 100%; align-items: center; font-size: 14px; color: var(--fg-1); }
 .scan-step strong { display: block; font-size: 16px; color: var(--fg-1); }
 .stock-form fieldset { border: 0; min-width: 0; }
 .stock-form fieldset[disabled] { opacity: 0.6; }

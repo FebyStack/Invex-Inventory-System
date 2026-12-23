@@ -40,7 +40,11 @@ export function Modal({ title, onClose, children, width, scope }: { title: strin
     return () => {
       // Back to the button that opened it. Checked a moment later: React's development mode runs this cleanup once
       // while the dialog stays. The page did not move meanwhile, unless to a message somebody has to read: it stays there.
-      queueMicrotask(() => { if (!dialog?.isConnected && opener?.isConnected) opener.focus({ preventScroll: true }); });
+      // Not behind another dialog that opened since.
+      queueMicrotask(() => {
+        const top = [...document.querySelectorAll('.modal')].at(-1);
+        if (!dialog?.isConnected && opener?.isConnected && (!top || top.contains(opener))) opener.focus({ preventScroll: true });
+      });
       document.removeEventListener('keydown', onKey);
       document.body.classList.remove('modal-open');
     };

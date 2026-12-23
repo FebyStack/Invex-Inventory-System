@@ -118,13 +118,28 @@ test('pieces of a deleted product that arrive or come back bring it back', async
   await k.whole(taken.p);
 });
 
-test('sent late when its product was deleted already: nothing of it was in stock, and it can still be counted', async () => {
+test('sent late when its product was deleted already: it is back in Products, so that it can be found and counted', async () => {
+  const isGone = async (id) => (await k.rows('SELECT is_deleted FROM invex.products WHERE id = $1', [id]))[0].is_deleted;
   const p = await k.product({ L1: [0, GOOD] });
   assert.equal((await k.t.call(k.token.admin, 'DELETE', `/products/${p}`)).status, 200);
   const sent = await k.send([[p, 3]], later);
   assert.deepEqual([sent.status, sent.code], ['held', 'PRODUCT_NOT_FOUND']);
-  const done = await k.decide((await heldOf(sent)).id, { action: 'apply' });
-  assert.deepEqual([done.status, done.body.result.record.items[0].short, done.body.result.back], [200, 3, undefined], done.text);
+  const { id: review } = await heldOf(sent);
+  const card = async () => (await k.t.call(k.token.admin, 'GET', '/reviews?kind=held&limit=100')).body.data.find((x) => x.id === review);
+  assert.deepEqual((await card()).comes_back, [await nameOf(p)]);
+
+  // Another product has its name now: the same refusal as when pieces come back, and nothing was sent.
+  const twin = await k.product();
+  const own = await nameOf(twin);
+  await k.rows('UPDATE invex.products SET name = $2 WHERE id = $1', [twin, (await nameOf(p)).toLowerCase()]);
+  assert.match(k.no(await k.decide(review, { action: 'apply' }), 409, 'PRODUCT_NAME_TAKEN').message, /another product has this name now/);
+  assert.deepEqual([await isGone(p), (await card()).status], [true, 'waiting']);
+  await k.rows('UPDATE invex.products SET name = $2 WHERE id = $1', [twin, own]);
+
+  const done = await k.decide(review, { action: 'apply' });
+  assert.deepEqual([done.status, done.body.result.record.items[0].short, done.body.result.back, (await card()).details.back, await isGone(p)],
+    [200, 3, [await nameOf(p)], [await nameOf(p)], false], done.text);
+  assert.ok((await k.t.call(k.token.b, 'GET', '/sync/snapshot')).body.products.some((x) => x.id === p), 'the other site can look it up');
   const got = await k.receive(done.body.result.record.id, [[p, 3]]);
   assert.deepEqual([got.status, got.reviews, got.back], ['review', ['transfer_difference'], undefined]);
   assert.deepEqual([await k.stock(p, k.ids.storeB), await statusOf(done.body.result.record.id)], [0, 'received']);

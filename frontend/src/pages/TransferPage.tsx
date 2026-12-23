@@ -4,7 +4,7 @@ import { apiJson } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 import { chooseSite, useSync } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
-import { backText } from '@/lib/records';
+import { doneText } from '@/lib/records';
 import { can, isShared } from '@/lib/session';
 import { cameLate, stateOf, TRANSFERS_EVENT, type Action, type Outcome, type StepBody, type TimelineStep, type TransferDetails, type TransferItem } from '@/lib/transfers';
 import { useLoad } from '@/lib/useLoad';
@@ -63,7 +63,7 @@ export default function TransferPage() {
   }
   function done(text: string, answer?: TransferAnswer) {
     setStep(null); setLate(null);
-    toast([text, answer?.back && backText(answer.back)].filter(Boolean).join('. '));
+    toast(doneText(text, answer?.back));
     acted.current = true;
     title.current?.focus();
     if (answer && String(answer.id) !== id) navigate(`/transfers/${answer.id}`); // a reversal is a transfer of its own

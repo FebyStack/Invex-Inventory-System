@@ -326,7 +326,7 @@ add('Reviews', '/reviews/refuse-held', 'post', 'Refuse all held records of one p
 });
 add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
   needs: 'reviews.decide',
-  description: 'write_off: approve or refuse. held: apply or refuse (with a note). separate_delivery: accept or refuse (undoes the stock in). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved. result.back names deleted products that are back in Products, because there are pieces of them now; an item stays held with PRODUCT_NAME_TAKEN when another product has the name now, and with CATEGORY_DELETED when its category was deleted too.',
+  description: 'write_off: approve or refuse. held: apply or refuse (with a note). separate_delivery: accept or refuse (undoes the stock in). Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. 409 ALREADY_DECIDED when somebody else was first: the message says who, and what they decided. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved. result.back names deleted products that are back in Products, because there are pieces of them now, here or on their way; an item stays held with PRODUCT_NAME_TAKEN when another product has the name now, and with CATEGORY_DELETED when its category was deleted too.',
   requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'accept', 'checked'), note: { ...text, maxLength: 500 }, items: { type: 'array', maxItems: 100, items: object({ item: count, expiry: date }, ['item', 'expiry']), description: 'apply: expiry dates that were missing. item is the place in details.items, from 0.' }, pack_size: { ...packSize, nullable: false, description: 'Only for the kind pack_size: how many are inside this barcode.' }, override_reason: { ...text, maxLength: 500, description: 'apply: needed for a transfer that the same person, or nobody known, sent and counted.' }, who }, ['action'])),
   failures: [400, 404, 409],
 });
@@ -401,7 +401,10 @@ add('Accounts', '/users/{id}/sessions', 'get', 'List the devices an account is s
 add('Accounts', '/users/{id}/sessions', 'delete', 'Sign an account out everywhere', { ...accounts, failures: [404] });
 add('Accounts', '/users/{id}/sessions/{sessionId}', 'delete', 'Sign an account out on one device', { ...accounts, failures: [404] });
 
-add('Reports', '/reports/dashboard', 'get', 'Get dashboard data', { parameters: [location, days] });
+add('Reports', '/reports/dashboard', 'get', 'Get dashboard data', {
+  description: 'For who works at every site, a transfer that nobody counted yet has no quantity_change in recentActivity but its status, in uncounted, and charts.stockMovementSeries leaves it out until the count.',
+  parameters: [location, days],
+});
 add('Reports', '/reports/low-stock', 'get', 'List low-stock products', { parameters: [location] });
 add('Reports', '/reports/expiring', 'get', 'Get the expiring batches report', { needs: 'analytics.view', parameters: [location, days] });
 add('Reports', '/reports/stock-summary', 'get', 'Get the stock summary', { needs: 'analytics.view' });

@@ -12,7 +12,10 @@ import StatusBadge from '../components/StatusBadge';
 // Data: GET /api/reports/dashboard?days= and GET /api/reports/low-stock.
 type Summary = { totalProducts: number; lowStock: number; outOfStock: number; ordersThisWeek: number; ordersLastWeek: number; activeLocations: number; productsAdded7d: number };
 type Point = { date: string; in: number; out: number };
-type Activity = { movement_date: string; product_name: string; quantity_change: number; source_type: string };
+type Activity = {
+  movement_date: string; product_name: string; source_type: string; quantity_change: number | null;
+  /** The status of its transfer, instead of the number, until somebody counted it. */ uncounted: string | null;
+};
 type Category = { category_name: string; category_color?: string | null; total_quantity: number | string };
 type Dashboard = { summary: Summary; recentActivity: Activity[]; charts: { stockMovementSeries: Point[]; stockByCategory: Category[] } };
 type LowStock = { product_id: number; product_name: string; location_name: string; current_stock: number; low_level: number };
@@ -40,7 +43,7 @@ function delta(value: number | null, suffix: string, title: string, invert = fal
 function activityTitle(m: Activity) {
   const isIn = Number(m.quantity_change || 0) > 0;
   switch (m.source_type) {
-    case 'TRANSFER_IN': return 'Transfer received';
+    case 'TRANSFER_IN': return m.uncounted ? 'Transfer came back' : 'Transfer received';
     case 'TRANSFER_OUT': return 'Transfer sent';
     case 'ADJUSTMENT': return isIn ? 'Adjustment +' : 'Adjustment −';
     case 'ORDER': return isIn ? 'Order received' : 'Order shipped';
@@ -310,14 +313,14 @@ export default function DashboardPage() {
                 : dash.data.recentActivity.length === 0 ? <div style={{ padding: '14px 0', color: 'var(--fg-4)', fontSize: 12 }}>No recent activity</div>
                 : dash.data.recentActivity.map((m, i) => {
                   const qty = Number(m.quantity_change || 0);
-                  const isIn = qty > 0;
+                  const isIn = qty > 0 || m.source_type === 'TRANSFER_IN';
                   return (
                     <div className="activity-item" key={i}>
                       <div className={`activity-dot ${isIn ? 'in' : 'out'}`} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div className="activity-title">{activityTitle(m)}</div>
                         <div className="activity-item-name">{m.product_name || '—'}</div>
-                        <div className="activity-meta">{`${isIn ? '+' : ''}${qty}`} · {timeAgo(m.movement_date)}</div>
+                        <div className="activity-meta">{m.uncounted ? (m.uncounted === 'in_transit' ? 'on its way' : 'cancelled') : `${isIn ? '+' : ''}${qty}`} · {timeAgo(m.movement_date)}</div>
                       </div>
                     </div>
                   );

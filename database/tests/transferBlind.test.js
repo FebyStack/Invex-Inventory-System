@@ -30,7 +30,7 @@ before(async () => {
   for (const who of ['b', 'b2', 'admin']) await setPin(k.t, k.people[who], '2580');
   device = await shareDevice(k.t, { name: 'Back', site: storeB });
   k.token.device = device.token;
-  for (const who of ['b', 'a']) { // a shared device gets neither
+  for (const who of ['b', 'a', 'admin']) { // a shared device gets neither
     socket[who] = await k.t.openSocket(k.token[who]);
     assert.equal((await k.t.call(k.token[who], 'POST', '/push/subscribe', box.subscribe(who))).status, 200);
   }
@@ -73,6 +73,27 @@ test('who works at every site can count it too: they see it only when they ask f
   await k.rows('UPDATE invex.users SET location_id = NULL WHERE id = $1', [k.people.admin]);
   for (const who of ['a', 'b', 'device']) assert.equal((await asking(who)).status, 403, who);
   assert.equal((await k.t.call(k.token.admin, 'GET', '/transfers/999999/sent')).status, 404);
+});
+
+// Where who works at every site finds the number: only where they look it up.
+const LOOKED_UP = ['/audit-logs', '/export/movement-log', '/products/:id/history', '/records', '/reports/movement-log', '/transfers/:id/sent'];
+
+test('nor does it come to them on any other page: the number is only where it is looked up', async () => {
+  const { storeA, storeB } = k.ids;
+  const sent = new RegExp([LOOSE, LOOSE + BOX, ASKED].flatMap((n) => [n, n.toLocaleString('en-US')]).join('|')); // the box came in by a stock in, which has its number too
+  const ids = [transfer.id, p, q, label.id, storeA, storeB];
+  for (const who of ['admin', 'boss']) {
+    const loud = new Set();
+    for (const route of routes().filter((r) => r.startsWith('GET /api/')).map((r) => r.slice('GET /api'.length))) {
+      const urls = route.includes(':') ? ids.map((id) => route.replace(':side', 'front').replace(/:\w+/g, id))
+        : ['', `?location_id=${storeA}`, `?location_id=${storeB}`, '?days=7'].map((query) => route + query);
+      for (const url of urls) {
+        const { text } = await k.t.call(k.token[who], 'GET', url);
+        if (sent.test(text.replace(/\d\d:\d\d:\d\d[.,]\d+/g, ''))) loud.add(route);
+      }
+    }
+    assert.deepEqual([...loud].sort(), LOOKED_UP, who);
+  }
 });
 
 /** What is written in a PDF, as far as numbers go. */
@@ -176,7 +197,7 @@ test('reminders and live updates do not', async () => {
   await transferReminder.remind(new Date());
   await runScan({ silent: true });
   await new Promise((resolve) => { setTimeout(resolve, 100); });
-  for (const who of ['b', 'a']) {
+  for (const who of ['b', 'a', 'admin']) {
     const pushes = box.got.filter((g) => g.name === who).map((g) => g.message);
     assert.ok(pushes.length, `${who} was reminded`);
     quiet(`${who} push`, pushes);
@@ -184,6 +205,7 @@ test('reminders and live updates do not', async () => {
   }
   assert.ok(socket.b.messages.some((m) => m.data?.[0]?.type === 'TRANSFER'));
   quiet('bell', (await k.t.call(k.token.b, 'GET', '/notifications')).text);
+  quiet('bell of an admin', (await k.t.call(k.token.admin, 'GET', '/notifications')).text);
 });
 
 test('after the count everybody there sees the difference', async () => {
@@ -207,4 +229,26 @@ test('what was asked for but not sent is not among what there is to count', asyn
   assert.deepEqual([await products('b'), await products('a')], [[p], [p, q]]);
   k.saved(await k.receive(id, [[p, 4]]));
   assert.deepEqual(await products('b'), [p, q]);
+});
+
+test('the dashboard says that something was sent; the number comes with the count', async () => {
+  const read = async (who) => (await k.t.call(k.token[who], 'GET', '/reports/dashboard?days=7')).body.data;
+  const [p, q] = [await k.product(40), await k.product(40)];
+  const of = async (who, product) => {
+    const [{ sku }] = await k.rows('SELECT sku FROM invex.products WHERE id = $1', [product]);
+    return (await read(who)).recentActivity.filter((m) => m.sku === sku).map((m) => [m.source_type, m.quantity_change, m.uncounted]);
+  };
+  const out = async (who) => (await read(who)).charts.stockMovementSeries.reduce((sum, day) => sum + day.out, 0);
+  const before = { admin: await out('admin'), a: await out('a') };
+  const sending = k.saved(await k.send([[p, 31]]));
+  assert.deepEqual([await of('admin', p), await of('boss', p), await of('a', p)],
+    [[['TRANSFER_OUT', null, 'in_transit']], [['TRANSFER_OUT', null, 'in_transit']], [['TRANSFER_OUT', -31, null]]]);
+  assert.deepEqual([await out('admin') - before.admin, await out('a') - before.a], [0, 31]);
+  k.saved(await k.receive(sending.id, [[p, 31]]));
+  assert.deepEqual([await of('admin', p), await out('admin') - before.admin], [[['TRANSFER_IN', 31, null], ['TRANSFER_OUT', -31, null]], 31]);
+
+  const stopped = k.saved(await k.send([[q, 23]]));
+  await k.step('admin', stopped.id, 'cancel', { reason: 'x' });
+  await k.step('a', stopped.id, 'confirm-back');
+  assert.deepEqual([await of('admin', q), await out('admin') - before.admin], [[['TRANSFER_IN', null, 'cancelled'], ['TRANSFER_OUT', null, 'cancelled']], 31]);
 });

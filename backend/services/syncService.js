@@ -413,7 +413,7 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
     if (!review || !seesSite(user, review.location_id)) throw new HttpError(404, 'Review not found.');
     const status = reviewModel.statusAfter(review.kind, action);
     if (!status) throw new HttpError(400, 'Choose what to do with this one.', { code: 'INVALID_ACTION' });
-    if (review.status !== 'waiting') throw new HttpError(409, 'Someone already decided this one.', { code: 'ALREADY_DECIDED' });
+    if (review.status !== 'waiting') throw new HttpError(409, await reviewModel.decision(client, review, user.id), { code: 'ALREADY_DECIDED' });
     if (review.kind === 'held' && action === 'refuse' && !note) {
       throw new HttpError(400, 'Say why this record is not saved.', { code: 'NOTE_REQUIRED' });
     }

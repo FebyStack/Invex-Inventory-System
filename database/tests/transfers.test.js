@@ -588,6 +588,7 @@ test('stock in of a product that is on its way is stopped once, and a separate d
   assert.deepEqual([one.details.transfers.map((x) => x.id), one.details.items.map((x) => x.quantity)], [[id], [4]]);
   assert.equal((await k.decide(one.id, { action: 'checked' })).body.code, 'INVALID_ACTION');
   assert.equal((await k.decide(one.id, { action: 'accept' })).body.data.status, 'approved');
+  assert.match(k.no(await k.decide(one.id, { action: 'refuse' }), 409, 'ALREADY_DECIDED').message, / already accepted this delivery\.$/);
   await k.whole(p, 5);
 
   const no = await bring({}, later);
@@ -596,6 +597,7 @@ test('stock in of a product that is on its way is stopped once, and a separate d
   const refusal = await k.decide((await k.reviews(no))[0].id, { action: 'refuse', note: 'It was the transfer' });
   assert.deepEqual([refusal.status, refusal.body.data.status], [200, 'refused'], refusal.text);
   assert.equal(await k.stock(p, storeB), 4);
+  assert.match(k.no(await k.decide((await k.reviews(no))[0].id, { action: 'accept' }), 409, 'ALREADY_DECIDED').message, / already refused this delivery\. Reason: It was the transfer$/);
   k.no(await k.t.call(k.token.admin, 'POST', `/records/stock_in/${no.record.id}/undo`, {}), 409, 'ALREADY_UNDONE');
   await k.whole(p, 5);
 

@@ -194,8 +194,9 @@ A site asks for stock (optional), the other one sends it, and the first one coun
 - **On the way.** Sent pieces leave the stock at once and are at neither site until somebody receives them, with their lot and date.
   A box whose label was scanned travels as a box.
 - **Counted, not read.** People at the receiving site are never told how many were sent before they counted; no route, list, alert or
-  answer of Ask Invex says it. `database/tests/transferBlind.test.js` walks all of them. Transfers does not tell admins either, unless they
-  press **Show the number sent** (`GET /api/transfers/:id/sent`).
+  answer of Ask Invex says it. `database/tests/transferBlind.test.js` walks all of them. Nor does Invex tell admins by itself: they press
+  **Show the number sent** (`GET /api/transfers/:id/sent`), or look it up in Records, the movement log, the history of a product, the audit
+  log or Ask Invex.
 - **Two people.** Who sent it does not receive it, and nobody sends what they asked for. An admin may receive with a reason. The database refuses it too.
 - **Missing pieces** keep the transfer open until an admin says found, returned or lost. After 24 hours on the way both sites get a reminder every day.
 - **It does not come.** When a request is declined, or an admin stops a request or a transfer, the site that waits for it is told, in the bell and by push.

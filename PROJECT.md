@@ -566,5 +566,11 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     it saves through `useSaveList.ts`, like the scan pages, so a list without an answer has one set of rules. An unread message about
     a saved count is only compared with a count of the same transfer (`maybeSame`). A form in a dialog over one of these pages
     needs `stopPropagation`, or Done of the page is pressed too. The device database is version 4: `db.ts` cannot go back.
+  - **The app half of clinic 8** (branch `clinic-8-app`): Count in the + sheet (`/scan/count/:product?`), the Counts page (today's list from the
+    snapshot, history from the server), Lots instead of Batches with the expired ones and the write-off totals, both kinds of count reviews,
+    the dashboard card, "Products to count each day" on Sites. The Adjustments and Reason codes pages are gone; `/adjustments` and
+    `/batches` lead to Counts and Lots. The rules are in `frontend/src/lib/counts.ts`. A product to be counted has no number for who may count
+    it: the server sends `null`, the device stores `null` (`isCounted`), pages show "Count it first" (`CountFirst.tsx`); never turn that
+    `null` into 0. A count is saved through `useSaveList.ts` like every list. Device database version 5.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

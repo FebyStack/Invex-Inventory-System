@@ -753,6 +753,9 @@ CREATE INDEX IF NOT EXISTS idx_stock_reviews_order ON invex.stock_reviews (order
 CREATE INDEX IF NOT EXISTS idx_stock_reviews_rest_of ON invex.stock_reviews ((details ->> 'rest_of')) WHERE details ->> 'rest_of' IS NOT NULL;
 
 -- The lots of a product at a site. With the site alone (004b) an import read every lot of the site for each of its rows.
+-- The name of a deleted category is free again.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_categories_name ON invex.categories (name) WHERE is_deleted = FALSE;
+ALTER TABLE invex.categories DROP CONSTRAINT IF EXISTS categories_name_key;
 CREATE INDEX IF NOT EXISTS idx_batches_site_product ON invex.product_batches (location_id, product_id) WHERE is_deleted = FALSE;
 DROP INDEX IF EXISTS invex.idx_invex_batches_location;
 

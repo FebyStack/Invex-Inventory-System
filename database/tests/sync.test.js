@@ -874,11 +874,16 @@ test('one ended session hands over at most 1,000 records; the same one sent agai
 test('somebody signed in hands over at most 1,000 records of others that no admin has decided yet', async () => {
   const id = await addUser(t.db, 'eager', 'staff', ids.storeA);
   const token = await signIn(t.db, id);
-  const many = () => handover({}, Array.from({ length: 200 }, () => ({ id: randomUUID(), kind: 'stock_out', live: false })), { from_user_id: staffId }, token);
-  for (let i = 0; i < 5; i += 1) assert.equal((await many()).status, 200);
+  const many = (records = Array.from({ length: 200 }, () => ({ id: randomUUID(), kind: 'stock_out', live: false }))) => handover({}, records, { from_user_id: staffId }, token);
+  const first = Array.from({ length: 200 }, () => ({ id: randomUUID(), kind: 'stock_out', live: false }));
+  assert.equal((await many(first)).status, 200);
+  for (let i = 1; i < 5; i += 1) assert.equal((await many()).status, 200);
   const r = await many();
   assert.deepEqual([r.status, r.body.code], [429, 'TOO_MANY_HELD']);
   assert.match(r.body.message, /An admin decides them/);
+  // What Invex has already may leave the device: the answer to it was lost before.
+  const again = await many(first);
+  assert.deepEqual([again.status, again.body.results?.every((x) => x.status === 'held' && x.duplicate)], [200, true]);
   assert.equal((await t.call(token, 'GET', '/auth/me')).status, 200); // still signed in, and their own records go on
   await t.db.query("UPDATE invex.stock_reviews SET status = 'refused', decided_at = now(), decided_by = $2 WHERE details->>'sent_by' = $1", [String(id), ids.admin]);
   assert.equal((await many()).status, 200);

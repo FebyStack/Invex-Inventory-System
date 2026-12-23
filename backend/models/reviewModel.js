@@ -77,10 +77,14 @@ const refuseHeld = async (client, filter, { upTo, user_id, note }) => (await cli
     WHERE id IN (SELECT r.id FROM invex.stock_reviews r WHERE ${FILTER} AND r.id <= $6 ORDER BY r.id FOR UPDATE)`,
   [...filled({ ...filter, status: 'waiting', kind: 'held' }), upTo, user_id, note])).rowCount;
 
-/** How many records of others that `user` (a person or a shared device) handed over still wait for an admin. */
-const leftBy = async ({ id, device }) => (await query(
-  `SELECT count(*)::int AS n FROM invex.stock_reviews
-    WHERE status = 'waiting' AND kind = 'held' AND details->>'sent_by' IS NOT DISTINCT FROM $1::text AND ($1::text IS NOT NULL OR details->>'sent_by_name' = $2)`,
-  [id == null ? null : String(id), device?.name ?? null])).rows[0].n;
+/**
+ * How many records of others that `user` (a person or a shared device) handed over still `wait` for an admin, and how many
+ * of `keys` are `new` to Invex. Counted before saving, so requests at the same moment may go a little over the limit.
+ */
+const leftBy = async ({ id, device }, keys) => (await query(
+  `SELECT (SELECT count(*)::int FROM invex.stock_reviews
+            WHERE status = 'waiting' AND kind = 'held' AND details->>'sent_by' IS NOT DISTINCT FROM $1::text AND ($1::text IS NOT NULL OR details->>'sent_by_name' = $2)) AS wait,
+          (SELECT count(*)::int FROM unnest($3::text[]) k WHERE NOT EXISTS (SELECT 1 FROM invex.submissions s WHERE s.key = k AND s.result IS NOT NULL)) AS new`,
+  [id == null ? null : String(id), device?.name ?? null, keys])).rows[0];
 
 module.exports = { statusAfter, insert, lock, decide, get, count, list, refuseHeld, leftBy };

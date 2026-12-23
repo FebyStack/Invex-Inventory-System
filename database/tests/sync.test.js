@@ -757,7 +757,7 @@ test('the snapshot holds the stock of one site and nothing a device should not k
   const away = await product([['FAR-LOT', day(20), 7777]], { site: ids.storeB });
   const r = await snapshot(staff);
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(Object.keys(r.body).sort(), ['labels', 'products', 'restock_orders', 'server_time', 'site', 'sites', 'success', 'transfers']);
+  assert.deepEqual(Object.keys(r.body).sort(), ['counts', 'labels', 'products', 'restock_orders', 'server_time', 'site', 'sites', 'success', 'transfers']);
   assert.deepEqual(r.body.site, { id: ids.storeA, name: 'Store A' });
   assert.deepEqual(r.body.sites, [{ id: ids.storeA, name: 'Store A' }, { id: ids.storeB, name: 'Store B' }]);
   const mine = r.body.products.find((p) => p.id === id);

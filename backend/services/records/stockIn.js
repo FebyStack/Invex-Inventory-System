@@ -39,7 +39,7 @@ function findLot(product, name, expiry) {
 /** Refuses a lot that is there with another date. `admin`: whoever reads this can change that date. */
 const lotDiffers = (product, lot, admin, extra) => new HttpError(409,
   `Lot ${lot.lot} of ${product.name} is saved here with ${showDate(lot.expiry)}. Check the date and the lot. If the saved date is wrong, ${
-    admin ? 'change it on the Batches page.' : 'ask an admin to change it.'}`,
+    admin ? 'change it on the Lots page.' : 'ask an admin to change it.'}`,
   { code: 'LOT_DATE_DIFFERS', product_id: product.id, lot: lot.lot, expiry: lot.expiry, ...extra });
 
 /** The new lot, empty; saveOrder puts the pieces in. An empty one of that name with another date makes room, a deleted one with this date starts again. */
@@ -147,4 +147,4 @@ async function apply(client, { user, record, mode, now, approver }) {
   };
 }
 
-module.exports = { capability: 'stock.move', validate, apply, findLot, addLot, lotDiffers };
+module.exports = { capability: 'stock.move', validate, apply };

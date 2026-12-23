@@ -140,7 +140,7 @@ function SendForm({ stock }: { stock: Snapshot }) {
         })} />}
         <ErrorText message={error || (own ? 'You asked for this yourself. Someone else has to send it.' : '')} />
         <ItemList rows={rows} products={stock.products} onChange={list.setRow} onRemove={list.remove}
-          pieces={({ label }) => (label ? { max: boxNow(stock, label.code)?.pieces_left ?? label.pieces_left } : {})}
+          pieces={({ label }) => (label ? { max: (boxNow(stock, label.code) ?? label).pieces_left ?? undefined } : {})}
           detail={(row, product) => (row.label ? <Box row={row} stock={stock} product={product} />
             : <LotChoice row={row} product={product} reason="used" advice={EXPIRED} onChange={(lot) => list.setRow(row.key, { lot, error: undefined })} />)} />
       </fieldset>
@@ -164,7 +164,7 @@ function Box({ row, stock, product }: { row: Row; stock: Snapshot; product: Stoc
   return (
     <>
       <LabelledBox row={row} label={label} product={product} reason="used" advice={EXPIRED} onChange={() => {}} />
-      <p className="field-hint" role="status">{Number(row.quantity) < label.pieces_left! ? 'The label stays on this box. Send the pieces loose.' : 'Send the whole box, with its label on it.'}</p>
+      <p className="field-hint" role="status">{label.pieces_left === null ? 'If you take pieces out of the box, its label stays on it.' : Number(row.quantity) < label.pieces_left! ? 'The label stays on this box. Send the pieces loose.' : 'Send the whole box, with its label on it.'}</p>
     </>
   );
 }

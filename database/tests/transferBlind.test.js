@@ -4,9 +4,8 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { inflateSync } = require('node:zlib');
 const { kit, GOOD } = require('./transferKit');
-const { routes } = require('./api');
+const { routes, pdfText } = require('./api');
 const { shareDevice, setPin } = require('./pins');
 const { pushBox } = require('./pushBox');
 const transferReminder = require('../../backend/services/transferReminder');
@@ -20,8 +19,11 @@ const DAY = 86_400_000;
 
 let k; let box; let transfer; let p; let q; let label; let device; let other;
 const socket = {};
-// Without the time of day: its microseconds can be any digits.
-const quiet = (what, text) => assert.doesNotMatch((typeof text === 'string' ? text : JSON.stringify(text)).replace(/\d\d:\d\d:\d\d[.,]\d+/g, ''), SECRET, what);
+// Without the time of day and the random ids: their digits can be anything.
+const quiet = (what, text) => {
+  const said = (typeof text === 'string' ? text : JSON.stringify(text)).replace(/\d\d:\d\d:\d\d[.,]\d+|\b[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}\b/gi, '');
+  assert.equal(said.match(new RegExp(`.{0,40}(${SECRET.source}).{0,20}`))?.[0], undefined, what);
+};
 
 before(async () => {
   k = await kit();
@@ -95,11 +97,6 @@ test('nor does it come to them on any other page: the number is only where it is
     assert.deepEqual([...loud].sort(), LOOKED_UP, who);
   }
 });
-
-/** What is written in a PDF, as far as numbers go. */
-const pdfText = (bytes) => bytes.toString('latin1').split(/\nstream\r?\n/).slice(1).map((part) => {
-  try { return inflateSync(Buffer.from(part.split('\nendstream')[0], 'latin1')).toString('latin1'); } catch { return ''; }
-}).join('\n');
 
 test('no page, list, file or search of the receiving side holds the number', async () => {
   const { storeA, storeB } = k.ids;

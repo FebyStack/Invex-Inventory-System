@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { apiJson, ApiError } from '@/lib/api';
 import { labelsPdf, PER_PDF } from '@/lib/download';
 import { useLoad } from '@/lib/useLoad';
@@ -9,12 +10,15 @@ import { can } from '@/lib/session';
 import { ErrorText, Modal } from '@/components/Modal';
 import { toast } from '@/components/Toast';
 import { Skeleton, TableSkeletonRows } from '@/components/Skeleton';
+import CountFirst from '@/components/stock/CountFirst';
+import ExpiredLots from '@/components/stock/ExpiredLots';
+import WriteOffs from '@/components/stock/WriteOffs';
 import StatusBadge from '../components/StatusBadge';
 import { fmtDate } from '@/lib/format';
 
 // Field names follow GET /api/batches. `expiry` is the date as it is stored ("2028-03-31").
 type Batch = {
-  id: number; batch_no: string | null; product_name: string | null; sku: string | null; quantity: number | null;
+  id: number; product_id: number; batch_no: string | null; product_name: string | null; sku: string | null; quantity: number | null;
   manufacture_date?: string | null; created_at?: string | null; expiry_date: string | null; expiry?: string | null; location_name: string | null;
 };
 type Status = 'active' | 'expiring' | 'expired' | 'needs a date';
@@ -31,8 +35,9 @@ function statusOf(b: Batch): Status {
 // "Active" means not expired, so it includes expiring batches.
 const matches = (filter: string, status: Status) => filter === 'all' || (filter === 'active' ? status !== 'expired' : status === filter);
 
-export default function BatchesPage() {
-  const [filter, setFilter] = useState<string>('all');
+export default function LotsPage() {
+  const [params, setParams] = useSearchParams();
+  const filter = FILTERS.find(([key]) => key === params.get('status'))?.[0] ?? 'all';
   const [search, setSearch] = useState('');
   const [changing, setChanging] = useState<Batch | null>(null);
   const corrects = can('stock.correct');
@@ -47,37 +52,37 @@ export default function BatchesPage() {
     <>
       <header className="top-header">
         <div className="header-title">
-          <div className="header-eyebrow"><span>Lots &middot; Expiry watch</span></div>
-          <h1>Batches</h1>
-          <p>Lot numbers, receipt dates, and shelf-life monitoring</p>
+          <h1>Lots</h1>
+          <p>Lot numbers and expiry dates. How many there are changes with stock in, stock out and counts.</p>
         </div>
       </header>
 
       <section className="page-shell">
+        <div className="page-pad lots-top"><ExpiredLots />{can('analytics.view') && <WriteOffs />}</div>
         {!data && !error ? (
           <>
             <div className="tab-bar" aria-hidden="true">
               {FILTERS.map(([key, label]) => (
-                <button key={key} className={key==='all' ? 'active' : ''} type="button" tabIndex={-1}>
+                <button key={key} className={key === filter ? 'active' : ''} type="button" tabIndex={-1}>
                   {label} <span className="count-pill"><span className="skel" style={{display:'inline-block',width:10,height:10,borderRadius:3,verticalAlign:'middle'}} /></span>
                 </button>
               ))}
               <div style={{ flex: 1 }} />
               <div className="search"><Skeleton width={280} height={36} radius={6} /></div>
             </div>
-            <div className="list-wrap"><table className="list-table"><thead><tr><th>Batch #</th><th>Product</th><th className="num">Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:'65%',lines:2},{w:'70%',lines:2},{w:36,right:true},{w:'60%'},{w:'60%'},{w:52},{w:72,pill:72}]} /></tbody></table></div>
+            <div className="list-wrap"><table className="list-table"><thead><tr><th>Lot</th><th>Product</th><th className="num">Qty</th><th>Made</th><th>Expires</th><th>Site</th><th>Status</th></tr></thead><tbody><TableSkeletonRows rows={7} cols={[{w:'65%',lines:2},{w:'70%',lines:2},{w:36,right:true},{w:'60%'},{w:'60%'},{w:52},{w:72,pill:72}]} /></tbody></table></div>
           </>
         ) : (
           <>
             <div className="tab-bar">
               {FILTERS.map(([key, label]) => (
-                <button key={key} className={filter === key ? 'active' : ''} onClick={() => setFilter(key)}>
+                <button key={key} className={filter === key ? 'active' : ''} onClick={() => setParams(key === 'all' ? {} : { status: key }, { replace: true })}>
                   {label} <span className="count-pill">{batches.filter((b) => matches(key, b.status)).length}</span>
                 </button>
               ))}
               <div style={{ flex: 1 }} />
               <div className="search">
-                <input type="text" placeholder="Search product or code…" aria-label="Search batches" value={search} onChange={(e) => setSearch(e.target.value)} />
+                <input type="text" placeholder="Search product or code…" aria-label="Search lots" value={search} onChange={(e) => setSearch(e.target.value)} />
                 <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
               </div>
             </div>
@@ -85,16 +90,16 @@ export default function BatchesPage() {
             <div className="list-wrap">
               <table className="list-table stack-table">
                 <thead>
-                  <tr><th>Batch #</th><th>Product</th><th className="num">Qty</th><th>Manufactured</th><th>Expires</th><th>Loc</th><th>Status</th></tr>
+                  <tr><th>Lot</th><th>Product</th><th className="num">Qty</th><th>Made</th><th>Expires</th><th>Site</th><th>Status</th></tr>
                 </thead>
                 <tbody>
                   {!data && error && <tr><td colSpan={7}><ErrorText message={error} onRetry={reload} /></td></tr>}
-                  {data && data.length > 0 && shown.length === 0 && <tr><td colSpan={7} className="list-loading">No batches match the current filter.</td></tr>}
+                  {data && data.length > 0 && shown.length === 0 && <tr><td colSpan={7} className="list-loading">No lots match this filter.</td></tr>}
                   {shown.map((b) => (
                     <tr key={b.id}>
-                      <td data-label="Batch" className="mono" style={{ fontSize: 12, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
-                      <td data-label="Product"><div><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></div></td>
-                      <td data-label="Qty" className="num">{b.quantity ?? 0}</td>
+                      <td data-label="Lot" className="mono" style={{ fontSize: 12, color: 'var(--fg-2)' }}>{b.batch_no || '—'}</td>
+                      <td data-label="Product"><div className="lot-product"><div className="name">{b.product_name || 'Unknown'}</div><div className="sub">{b.sku || ''}</div></div></td>
+                      <td data-label="Qty" className="num">{b.quantity ?? <CountFirst id={b.product_id} />}</td>
                       <td data-label="Made" className="muted">{fmtDate(b.manufacture_date || b.created_at)}</td>
                       <td data-label="Expires" className="mono" style={{ fontSize: 12, color: b.status === 'expired' ? 'var(--danger)' : b.status === 'expiring' ? 'var(--warning)' : 'var(--fg-3)' }}>{fmtDate(b.expiry_date)}</td>
                       <td data-label="Site" className="mono" style={{ fontSize: 12, color: 'var(--fg-3)' }}>{b.location_name || '—'}</td>
@@ -106,8 +111,8 @@ export default function BatchesPage() {
               </table>
               {data?.length === 0 && (
                 <div className="list-empty">
-                  <div className="title">No batches yet</div>
-                  <div>New batches appear here when you receive stock.</div>
+                  <div className="title">No lots yet</div>
+                  <div>A lot appears here when a product with an expiry date comes in.</div>
                 </div>
               )}
             </div>

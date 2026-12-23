@@ -15,12 +15,14 @@ const stockModel = require('../src/models/stockModel');
 const labelModel = require('../models/labelModel');
 const barcodeModel = require('../models/productBarcodeModel');
 const productModel = require('../models/productModel');
+const countModel = require('../models/countModel');
 const reviewModel = require('../models/reviewModel');
 const transferModel = require('../models/transferModel');
 const userModel = require('../models/userModel');
 const notificationService = require('./notificationService');
 const { confirm } = require('./pinService');
 const { undoIn } = require('./recordService');
+const countService = require('./countService');
 const records = require('./records');
 
 const MINUTE = 60_000;
@@ -72,8 +74,11 @@ async function check(client, who, raw) {
 const writtenOff = (reviews) => reviews.filter((review) => review.kind === 'write_off')
   .reduce((sums, { product_id, quantity }) => sums.set(product_id, (sums.get(product_id) ?? 0) + quantity), new Map());
 
-/** Takes the pieces of a write-off review out of the stock, as a stock adjustment by `userId`. 409 when they are gone. */
-async function writeOff(client, review, userId, note) {
+/**
+ * Takes the pieces of a write-off review out of the stock, as a stock adjustment by `userId`. 409 when they are gone. `at`: when they left,
+ * if not now.
+ */
+async function writeOff(client, review, userId, { note, at } = {}) {
   const { product_id, location_id, batch_id, label_id, quantity } = review;
   const [{ quantity: stock }] = await stockModel.lockStock(client, [product_id], [location_id]);
   const { rows: [lots] } = await client.query(
@@ -89,6 +94,7 @@ async function writeOff(client, review, userId, note) {
     'SELECT id FROM invex.reason_codes WHERE code = $1 ORDER BY is_deleted, id LIMIT 1', [review.reason.toUpperCase()]);
   const { p_adjustment_id } = await call(client, 'sp_adjust_stock',
     [product_id, location_id, 'DECREASE', quantity, reason.id, userId, review.note, batch_id, null]);
+  if (at) await client.query('UPDATE invex.stock_adjustments SET adjustment_date = $2::timestamptz::timestamp WHERE id = $1', [p_adjustment_id, at]);
   await reviewModel.decide(client, review.id, { status: 'approved', user_id: userId, note, adjustment_id: p_adjustment_id });
 }
 
@@ -126,9 +132,21 @@ async function leaveOut(client, raw, live, work) {
  * applies a held record (`held`; `picked`: who was chosen for it, not confirmed; `override_reason`: why one person may send and
  * receive). Returns { status, record, reviews, left_out?, back? }, and `after`: { order_id, transfer_id, log } for the caller only.
  * `back`: the names of deleted products that are in Products again, because this left pieces of them. `rest_of`: the order
- * this is the rest of, when it is one that was partly saved before.
+ * this is the rest of, when it is one that was partly saved before. What was made earlier may be from before a count: that one is compared
+ * again (countService.around).
  */
-async function apply(client, { user, who, raw, key, live, held, override_reason, now, made_at, clock, unconfirmed, sent_by, picked, rest_of }) {
+async function apply(client, sent) {
+  if (sent.live) return save(client, sent);
+  const { raw, user, held, who, made_at } = sent;
+  const items = Array.isArray(raw.data?.items) ? raw.data.items : [];
+  const { done, changed } = await countService.around(client, {
+    user: held ? who : user, location_id: toId(raw.location_id), ids: [...new Set(items.map((item) => toId(item?.product_id)).filter(Boolean))], made_at,
+  }, () => save(client, sent));
+  if (changed) Object.assign(done, { status: 'review', reviews: [...done.reviews, 'count_changed'] });
+  return done;
+}
+
+async function save(client, { user, who, raw, key, live, held, override_reason, now, made_at, clock, unconfirmed, sent_by, picked, rest_of }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
   const mode = held ? 'held' : live ? 'live' : 'later';
   const { record, done, back, left_out } = await leaveOut(client, raw, live, async (some) => {
@@ -147,7 +165,9 @@ async function apply(client, { user, who, raw, key, live, held, override_reason,
       note: record.data.note, ...review, order_id: order?.id, transfer_id: transfer?.id, submission_id: key, location_id: record.location_id,
       user_id: user.id, device_id: user.device?.id, made_at,
     });
-    if (approver && review.kind === 'write_off') await writeOff(client, row, approver);
+    if (review.kind === 'count_difference') await countModel.update(client, review.details.count_id, { review_id: row.id });
+    // Of an admin themselves they left when it was made, also when that arrives late: a count since then did not see them.
+    if (approver && review.kind === 'write_off') await writeOff(client, row, approver, { at: user.id === approver ? made_at : null });
     else if (!aboutBarcode) waiting.add(review.kind);
   }
   if (left_out.length) {
@@ -163,13 +183,14 @@ async function apply(client, { user, who, raw, key, live, held, override_reason,
     record: {
       kind: record.kind, ...done.result,
       // What POST /api/records/:kind/:id/undo wants to know.
-      undo: order ? { kind: record.kind, id: String(order.id) }
+      undo: done.result.undo !== undefined ? done.result.undo : order ? { kind: record.kind, id: String(order.id) }
         : done.reviews.some((review) => review.kind === 'write_off') ? { kind: 'write_off', id: key } : null,
     },
     reviews: [...waiting],
-    after: (order || transfer) && {
+    after: (order || transfer || record.kind === 'count') && {
       order_id: order?.id, transfer_id: transfer?.id,
-      log: [user.id, done.log, order ? 'orders' : 'transfers', (order || transfer).id, { reference_no: order?.reference_no, itemCount: done.result.items.length }],
+      log: [user.id, done.log, order ? 'orders' : transfer ? 'transfers' : 'counts', order?.id ?? transfer?.id ?? done.result.items[0].count_id,
+        { reference_no: order?.reference_no, itemCount: done.result.items.length }],
     },
   };
 }
@@ -188,6 +209,7 @@ async function hold(client, { user, sent, raw, key, made_at, clock, unconfirmed 
     return {
       product_id, name: names.get(product_id) ?? null,
       quantity: Number.isSafeInteger(item?.quantity) ? item.quantity : null,
+      ...(raw.kind === 'count' && { counted: Number.isSafeInteger(item?.counted) ? item.counted : null }),
       lot: typeof item?.lot === 'string' ? clean(item.lot.slice(0, 50)) : null,
       ...(typeof item?.label_code === 'string' && { label_code: clean(item.label_code.slice(0, 50)) }),
       ...wrong.get(i),
@@ -249,7 +271,7 @@ const settle = (user, key) => withTransaction(async (client) => {
   await client.query(`INSERT INTO invex.submissions (user_id, device_id, key, request_hash) VALUES ($1, $2, $3, 'closed') ON CONFLICT DO NOTHING`, own);
   const { rows: [{ result }] } = await client.query('SELECT result FROM invex.submissions WHERE (user_id = $1 OR device_id = $2) AND key = $3', own);
   return result && { id: key, ...result };
-});
+}).then(async (result) => result && (await forEars(user, [result]))[0]);
 
 /** The number under which a record is held when its own belongs to something else: the same each time it is sent. */
 const otherKey = ({ user, key, hash }) => sha256(JSON.stringify([ownerOf(user), key, hash]));
@@ -330,7 +352,7 @@ async function saveShared(record) {
   return saveAs({ ...record, user });
 }
 
-const save = (record) => (record.user.device ? saveShared(record) : saveAs(record));
+const saveOne = (record) => (record.user.device ? saveShared(record) : saveAs(record));
 
 /** Saves a record as made by `record.user`: the audit trail and the activity log name them, and the device. */
 const saveAs = (record) => actor.run({ user_id: record.user.id, device_id: record.user.device?.id ?? null }, async () => {
@@ -385,8 +407,36 @@ async function each(values, user, device_time, one) {
   return results.map(({ after, ...result }) => result);
 }
 
+/** A first answer can be given again after an admin decided the count: undoing it is not for `user` then. */
+async function withoutDecided(user, results) {
+  const ids = results.flatMap((result) => (result.record?.kind === 'count' ? result.record.items : [])).filter((item) => item.undo).map((item) => item.count_id);
+  const decided = ids.length && !can(user.role, 'records.undo') ? await countModel.decidedOf(ids) : new Set();
+  if (!decided.size) return results;
+  return results.map((result) => {
+    if (result.record?.kind !== 'count') return result;
+    const items = result.record.items.map((item) => (decided.has(item.count_id) ? { ...item, undo: null } : item));
+    return { ...result, record: { ...result.record, items, undo: items.some((item) => item.undo) ? result.record.undo : null } };
+  });
+}
+
+/** These results as `user` may hear them: not how many there are of what is still to be counted (countModel.hidden). */
+async function forEars(user, answers) {
+  const results = await withoutDecided(user, answers);
+  const closed = await countModel.hidden(user);
+  if (!closed.size) return results;
+  return results.map((result) => {
+    if (closed.has(result.product_id)) {
+      const message = result.code === 'NOT_ENOUGH' ? `There are not that many pieces of ${closed.get(result.product_id)} here. Count it first.` : result.message;
+      return countModel.told('refusal', { ...result, message });
+    }
+    if (!Array.isArray(result.record?.items)) return result;
+    const items = result.record.items.map((item) => (closed.has(item.product_id) ? countModel.told('item', { ...item, too_many: item.short > 0 }) : item));
+    return { ...result, record: { ...result.record, items } };
+  });
+}
+
 /** Saves the records of the signed-in person. Returns one result for each, in order. */
-const saveAll = (user, values, device_time) => each(values, user, device_time, save);
+const saveAll = async (user, values, device_time) => forEars(user, await each(values, user, device_time, saveOne));
 
 /** Keeps records for an admin without saving any: `why` is { code, message, sent_by? }. Answers id and status only, and the code of a refused one. */
 const holdAll = async (user, values, device_time, why) =>
@@ -405,7 +455,8 @@ const withDates = (raw, dates = []) => {
 
 /**
  * An admin decides a review; `pack_size` corrects the number of a `pack_size` review, `dates` see withDates, `override_reason`: why one
- * person may send and receive a transfer. Returns what an applied record did, or undefined.
+ * person may send and receive a transfer. Returns what an applied record did, the `correction` of an approved count, `counts` that say
+ * something else now that pieces stay or a delivery is undone (countService.around), or undefined.
  */
 async function decide(id, { action, note, override_reason, pack_size, dates }, user) {
   const result = await withTransaction(async (client) => {
@@ -423,9 +474,22 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
       if (!barcode) throw new HttpError(409, 'This barcode is no longer on the product. Mark it as checked.', { code: 'BARCODE_GONE' });
       if (barcode.pack_size !== pack_size) await barcodeModel.setPackSize(client, barcode.id, pack_size);
     }
-    if (action === 'approve') return void await writeOff(client, review, user.id, note);
-    if (review.kind === 'separate_delivery' && action === 'refuse') await undoIn(client, user, 'stock_in', String(review.order_id), note);
     let applied;
+    if (review.kind === 'count_difference') {
+      if (action === 'approve') return countService.approve(client, review, user, note);
+      applied = { counts: await countService.refuse(client, review, user) };
+    }
+    if (action === 'approve') return void await writeOff(client, review, user.id, { note });
+    // Pieces that stay after all, and counts since that left them out.
+    if (review.kind === 'write_off') {
+      const { counts } = await countService.around(client, { user, location_id: review.location_id, ids: [review.product_id], made_at: review.made_at },
+        () => reviewModel.decide(client, id, { status, user_id: user.id, note }));
+      return { counts };
+    }
+    if (review.kind === 'separate_delivery' && action === 'refuse') {
+      const { counts } = await undoIn(client, user, 'stock_in', String(review.order_id), note);
+      applied = { counts };
+    }
     if (action === 'apply') {
       const raw = review.details.record && typeof review.details.record === 'object' ? review.details.record : {};
       applied = await apply(client, {
@@ -442,7 +506,7 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
   });
   void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size, ...(dates?.length && { dates }) });
   if (action !== 'checked') notificationService.requestScan();
-  if (!result) return undefined;
+  if (!result?.record) return result;
   const { after, record, reviews, left_out, back, maker } = result;
   if (after) {
     const [who, what, table, recordId, details] = after.log;

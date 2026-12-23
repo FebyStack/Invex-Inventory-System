@@ -106,5 +106,5 @@ test('what an older Invex kept on the device still opens', () => {
 test('an Invex with labels and levels keeps them; only its transfers are fetched again', () => {
   const order = { id: 1, product_id: 1, quantity: 9, received: 0, expected_date: '2090-01-01', ordered_at: '2026-01-01T00:00:00Z' };
   const old = { ...S(P({ low_level: 5, fill_level: 30 }), { restock_orders: [order], labels: [L()] }), sites: [], etag: 'x' };
-  assert.deepEqual(fromOlder(old, 3), { ...old, transfers: [], etag: null });
+  assert.deepEqual(fromOlder(old, 3), { ...old, transfers: [], counts: { day: '', items: [] }, etag: null });
 });

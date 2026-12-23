@@ -1,9 +1,11 @@
 const { query } = require('../src/config/db');
+const { tookAll } = require('./countModel');
 
-// One line per lot. `quantity` is what left or entered the stock; `short` is what was taken beyond that.
+// One line per lot. `quantity` is what left or entered the stock; `short` is what was taken beyond that. `too_many`: see countModel.tookAll.
 const ITEMS = `(SELECT COALESCE(json_agg(json_build_object(
               'product_id', i.product_id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku, 'quantity', i.quantity, 'short', i.short_quantity,
-              'lot', b.batch_no, 'expiry', b.expiry_date) ORDER BY i.id), '[]')
+              'lot', b.batch_no, 'expiry', b.expiry_date,
+              'too_many', ${tookAll('i.product_id', 'COALESCE(o.source_location_id, o.destination_location_id)', "'ORDER'", 'o.id')}) ORDER BY i.id), '[]')
      FROM invex.order_items i
      JOIN invex.products p ON p.id = i.product_id
      LEFT JOIN invex.product_batches b ON b.id = i.batch_id
@@ -20,14 +22,6 @@ const ORDERS = `
     JOIN invex.users u ON o.user_id = u.id
    WHERE NOT o.is_deleted`;
 
-const total = (items, field) => items.reduce((sum, item) => sum + item[field], 0);
-const withTotals = (order) => ({
-  ...order,
-  item_count: new Set(order.items.map((item) => item.product_id)).size,
-  total_quantity: total(order.items, 'quantity'),
-  total_short: total(order.items, 'short'),
-});
-
 /** Stock in, stock out and older transfer orders, newest first. Every filter is optional. */
 const getAllOrders = async ({ order_type, location_id, date_from, date_to }) => {
   const { rows } = await query(
@@ -35,12 +29,12 @@ const getAllOrders = async ({ order_type, location_id, date_from, date_to }) => 
        AND ($2::int IS NULL OR $2 IN (o.source_location_id, o.destination_location_id))
        AND ($3::timestamp IS NULL OR o.order_date >= $3) AND ($4::timestamp IS NULL OR o.order_date <= $4)
      ORDER BY o.order_date DESC, o.id DESC`, [order_type || null, location_id, date_from || null, date_to || null]);
-  return rows.map(withTotals);
+  return rows;
 };
 
 const getOrderById = async (id) => {
   const { rows: [order] } = await query(`${ORDERS} AND o.id = $1`, [id]);
-  return order ? withTotals(order) : null;
+  return order;
 };
 
 module.exports = { getAllOrders, getOrderById };

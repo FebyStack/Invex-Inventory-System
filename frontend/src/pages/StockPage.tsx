@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { fmtDay, fullName } from '@/lib/format';
 import type { Snapshot } from '@/lib/offline/db';
-import { expiredOf, findProducts, isExpired, lotKey } from '@/lib/offline/stock';
+import { expiredOf, findProducts, isCounted, isExpired, lotKey } from '@/lib/offline/stock';
 import { can } from '@/lib/session';
+import CountFirst from '@/components/stock/CountFirst';
 import ProductPhoto from '@/components/ProductPhoto';
 import Pager from '@/components/Pager';
 import StatusBadge, { stockTone } from '@/components/StatusBadge';
@@ -48,18 +49,18 @@ function StockTable({ stock }: { stock: Snapshot }) {
           <thead><tr><th>Product</th><th className="num">On hand</th><th>Level</th><th>Lots</th></tr></thead>
           <tbody>
             {found.slice(page * PAGE, (page + 1) * PAGE).map((p) => {
-              const tone = stockTone(p.on_hand - expiredOf(p), p);
+              const tone = p.on_hand === null ? 'neutral' : stockTone(p.on_hand - expiredOf(p), p);
               return (
                 <tr key={p.id}>
                   <td><div className="with-photo"><ProductPhoto product={p} /><div><Link to={`/products/${p.id}`} className="name">{fullName(p)}</Link><div className="sub">{p.sku}</div></div></div></td>
-                  <td data-label="On hand" className="num">{p.on_hand}{p.unit_of_measure && <span className="unit"> {p.unit_of_measure}</span>}</td>
-                  <td data-label="Level"><StatusBadge tone={tone}>{WORDS[tone]}</StatusBadge></td>
+                  <td data-label="On hand" className="num">{p.on_hand === null ? <CountFirst id={p.id} counted={isCounted(stock.counts, p.id)} /> : <>{p.on_hand}{p.unit_of_measure && <span className="unit"> {p.unit_of_measure}</span>}</>}</td>
+                  <td data-label="Level">{p.on_hand === null ? '—' : <StatusBadge tone={tone}>{WORDS[tone]}</StatusBadge>}</td>
                   <td data-label="Lots">
                     {p.lots.length ? (
                       <ul className="lots">
                         {p.lots.map((l) => (
                           <li key={lotKey(l)} className={isExpired(l) ? 'expired' : undefined}>
-                            <b>{l.quantity}</b> in {l.lot}{l.expiry && `, ${isExpired(l) ? 'expired' : 'expires'} ${fmtDay(l.expiry)}`}
+                            {l.quantity === null ? 'Lot ' : <><b>{l.quantity}</b> in </>}{l.lot}{l.expiry && `, ${isExpired(l) ? 'expired' : 'expires'} ${fmtDay(l.expiry)}`}
                           </li>
                         ))}
                       </ul>

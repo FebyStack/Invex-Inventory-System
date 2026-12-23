@@ -60,8 +60,24 @@ test('after an undo it is said what stays, and which product came back', () => {
   assert.match(texts.undoneText({ saved_later: [], back: ['ITEM'] }), /ITEM was deleted\. It is back in Products/);
 });
 
+test('after a refusal or an undo it is said what becomes of a count that did not find the pieces', () => {
+  const waits = { name: 'Gauze', status: 'waiting', counted: 15, difference: -5 };
+  const corrected = { ...waits, status: 'corrected' };
+  assert.equal(texts.countsText([]), '');
+  assert.equal(texts.countsText([waits]), 'A count of Gauze found 15, 5 fewer than Invex expects now. That count now waits in To review for an admin.');
+  assert.equal(texts.countsText([corrected]), 'A count of Gauze found 15, 5 fewer than Invex expects now. The stock is corrected to that count.');
+  assert.match(texts.countsText([{ ...corrected, counted: 1, difference: 1 }]), /found 1, 1 more than /);
+  assert.equal(texts.countsText([{ ...waits, status: 'matched', difference: 0 }]), 'A count of Gauze found 15, as many as Invex expects now. The stock is corrected to that count.');
+  assert.equal(texts.countsText([waits, { ...corrected, name: 'Tape' }].map((c) => ({ ...c, counted: null, difference: null }))),
+    'A count of Gauze was compared again. That count now waits in To review for an admin. A count of Tape was compared again. The stock is corrected to that count.', 'no number before it is counted again');
+  assert.match(texts.undoneText({ saved_later: [], counts: [waits] }), /^The stock is as it was before\. A count of Gauze/);
+  assert.match(texts.undoneText({ saved_later: [], counts: [corrected] }), /^A count of Gauze/, 'a corrected stock is not as it was');
+});
+
 test('a transfer is counted once: a second count, or what was left out of the first, cannot be applied', () => {
   const held = (kind, reason, more) => ({ reason, details: { kind, items: [{ name: 'Gloves', quantity: 2 }], ...more } });
+  // Held for another reason, and counted by somebody else meanwhile.
+  for (const [status, can] of [['in_transit', true], ['received', false], ['short', false], ['reversed', false]]) assert.equal(texts.canApply({ ...held('transfer_receive', 'same_person'), transfer_status: status }), can, status);
   for (const reason of ['already_received', 'already_reversed']) {
     assert.equal(texts.canApply(held('transfer_receive', reason)), false, reason);
     assert.equal(texts.canApply(held('transfer_send', reason)), true, reason); // then it goes without its request

@@ -16,18 +16,6 @@ const getStockByProduct = async (productId, locationId) => {
   return result.rows;
 };
 
-/** Add to a stock row, creating it the first time the product is stocked there. */
-const incrementStock = async (client, productId, locationId, qty) => {
-  await client.query(
-    `INSERT INTO invex.product_stock (product_id, location_id, quantity)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (product_id, location_id)
-     DO UPDATE SET quantity = invex.product_stock.quantity + EXCLUDED.quantity,
-                   last_updated = CURRENT_TIMESTAMP`,
-    [productId, locationId, qty]
-  );
-};
-
 /**
  * Sets what is low and what to fill up to at some sites: [{ location_id, low_level, fill_level }]. A site that never had the
  * product gets a stock row only when there is a level to keep.
@@ -67,19 +55,6 @@ const lockStock = async (client, productIds, locationIds) => {
   return rows;
 };
 
-/** Refuses a chosen batch that is not this product's at this site, or has fewer pieces than `quantity`. */
-const requireBatch = async (client, batchId, productId, locationId, quantity = 0) => {
-  const { rows: [batch] } = await client.query(
-    'SELECT batch_no, quantity FROM invex.product_batches WHERE id = $1 AND product_id = $2 AND location_id = $3 AND is_deleted = FALSE',
-    [batchId, productId, locationId]);
-  if (!batch) throw new HttpError(400, 'That batch is not of this product at this site. Choose another one.');
-  if (batch.quantity < quantity) {
-    throw new HttpError(409, `Lot ${batch.batch_no} has only ${batch.quantity} here. Take those, then the rest from another lot.`, { code: 'NOT_ENOUGH', left: batch.quantity });
-  }
-};
-
-const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE'];
-
 /**
  * Batches of a tracked product (track_expiry) follow its stock: after every movement the non-deleted batches at a
  * location add up to product_stock.quantity there. The rules live in the database (migrations 015 and 024:
@@ -101,12 +76,9 @@ const syncBatches = async (client, op, productId, locationId, qty, hint) => {
 const undatedLots = (client, productId) => client.query('SELECT invex.fn_undated_lots($1)', [productId]);
 
 module.exports = {
-  ADJUSTMENT_TYPES,
   syncBatches,
   getStockByProduct,
-  incrementStock,
   setLevels,
   undatedLots,
   lockStock,
-  requireBatch,
 };

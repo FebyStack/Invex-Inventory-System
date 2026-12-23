@@ -136,7 +136,7 @@ function sentence(t: TransferDetails) {
     case 'requested': return `${t.to.name} asked ${t.from.name} for this. Nothing was sent yet.`;
     case 'declined': return `${t.from.name} does not send this.`;
     case 'in_transit': return `${t.on_the_way === null ? 'The pieces are' : `${t.on_the_way} ${t.on_the_way === 1 ? 'piece is' : 'pieces are'}`} on the way${t.late ? ' for more than a day' : ''}. ${t.to.name} counts what comes.`;
-    case 'short': return `${missing} ${missing === 1 ? 'piece is' : 'pieces are'} missing. An admin says what became of ${missing === 1 ? 'it' : 'them'}.`;
+    case 'short': return !missing ? 'Pieces are missing. An admin says what became of them.' : `${missing} ${missing === 1 ? 'piece is' : 'pieces are'} missing. An admin says what became of ${missing === 1 ? 'it' : 'them'}.`;
     case 'cancelling': return `The transfer was cancelled. The pieces have to come back to ${t.from.name}.`;
     case 'cancelled': return t.sent_at ? `The pieces are back in the stock of ${t.from.name}.` : 'The request was withdrawn.';
     case 'reversed': return `The pieces are back in the stock of ${t.from.name}.`;
@@ -155,7 +155,7 @@ function Items({ t, asking, onAsk }: { t: TransferDetails; asking: boolean; onAs
         <tbody>
           {t.items.map((i) => (
             <tr key={i.product_id}>
-              <td><div className="with-photo"><ProductPhoto product={{ id: i.product_id, name: i.product_name, photo_version: i.photo_version }} /><div><span className="name">{i.product_name}</span><div className="sub">{i.sku}</div></div></div></td>
+              <td><div className="with-photo"><ProductPhoto product={{ id: i.product_id, name: i.product_name, photo_version: i.photo_version }} /><div><span className="name">{i.product_name}</span><div className="sub">{i.sku}</div>{i.too_many && <div className="sub warn">More was sent than Invex had</div>}</div></div></td>
               {requested && <td data-label="Asked for" className="num">{i.requested ?? '—'}</td>}
               {sent && <td data-label="Sent" className="num">{i.sent ?? '—'}</td>}
               {received && <td data-label="Received" className="num">{i.received ?? '—'}</td>}

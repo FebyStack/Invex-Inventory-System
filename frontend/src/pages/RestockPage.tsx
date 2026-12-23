@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { apiJson, newSubmitKey } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { fmtDay, fullName } from '@/lib/format';
 import type { Site } from '@/lib/offline/db';
-import { today, type OpenOrder, type RestockRow } from '@/lib/offline/stock';
+import { toCount, today, type OpenOrder, type RestockRow } from '@/lib/offline/stock';
 import { syncNow, useSync } from '@/lib/offline/sync';
+import { useStock } from '@/lib/offline/useStock';
 import { useOnline } from '@/lib/online';
 import { RESTOCK_EVENT, useRestock } from '@/lib/restock';
 import { can, isShared } from '@/lib/session';
@@ -16,6 +17,7 @@ import ProductPhoto from '@/components/ProductPhoto';
 import Select from '@/components/Select';
 import { Skeleton } from '@/components/Skeleton';
 import StatusBadge, { type Tone } from '@/components/StatusBadge';
+import CountFirst from '@/components/stock/CountFirst';
 import { AsOf } from '@/components/stock/SiteStock';
 import { toast } from '@/components/Toast';
 
@@ -28,6 +30,7 @@ export default function RestockPage() {
   const online = useOnline();
   const shared = isShared();
   const { snapshot, error: syncError } = useSync();
+  const stock = useStock();
   const { rows, orders, fromDevice, error, reload } = useRestock();
   const allSites = can('sites.all');
   const [site, setSite] = useState('');
@@ -47,6 +50,7 @@ export default function RestockPage() {
   const at = fromDevice ? '' : site; // the device keeps one site
   const shown = rows?.filter((r) => !at || r.location_id === Number(at));
   const otherOrders = orders.filter((o) => (!at || o.location_id === Number(at)) && !rows?.some((r) => r.order_id === o.id));
+  const uncounted = fromDevice && stock ? toCount(stock) : [];
   const actions = can('restock.order') && !shared;
   const severalSites = !fromDevice && allSites && !at;
 
@@ -78,6 +82,7 @@ export default function RestockPage() {
             <Select id="restock-site" value={site} onChange={setSite} options={[{ value: '', label: 'All sites' }, ...sites.data.map((s) => ({ value: String(s.id), label: s.name }))]} />
           </div>
         )}
+        {!!uncounted.length && <p className="field-hint">Count first: {uncounted.map((p, i) => <Fragment key={p.id}>{i > 0 && ', '}{can('stock.count') ? <Link to={`/scan/count/${p.id}`} className="link">{fullName(p)}</Link> : fullName(p)}</Fragment>)}. What is low after that comes on this list.</p>}
         {!shown ? (
           fromDevice && !online ? <p className="list-empty">This device has no stock list yet. Connect to the internet once{allSites && ' and choose a site on the Stock page'} to get it.</p>
             : fromDevice && !error && syncError ? <ErrorText message={syncError} onRetry={() => { void syncNow(); }} />
@@ -100,9 +105,9 @@ export default function RestockPage() {
                       <Link to={`/products/${r.product.id}`} className="name">{name}</Link>
                       <div className="sub">{[r.product.sku, severalSites && r.location_name].filter(Boolean).join(' · ')}</div>
                     </div></div></td>
-                    <td data-label="On hand" className="num"><div>{r.on_hand}{r.product.unit_of_measure && <span className="unit"> {r.product.unit_of_measure}</span>}{r.expired > 0 && <div className="sub">{r.expired} expired</div>}</div></td>
+                    <td data-label="On hand" className="num"><div>{r.on_hand === null ? <CountFirst id={r.product.id} /> : <>{r.on_hand}{r.product.unit_of_measure && <span className="unit"> {r.product.unit_of_measure}</span>}</>}{!!r.expired && <div className="sub">{r.expired} expired</div>}</div></td>
                     <td data-label="Low / fill up to" className="num">{r.low_level} / {r.fill_level}</td>
-                    <td data-label="To order" className="num"><div><b>{r.amount}</b>{r.on_order > 0 && <div className="sub">{r.on_order} on the way</div>}</div></td>
+                    <td data-label="To order" className="num"><div><b>{r.amount ?? '—'}</b>{r.on_order > 0 && <div className="sub">{r.on_order} on the way</div>}</div></td>
                     <td data-label="State"><div className="restock-state">
                       <StatusBadge tone={STATE[r.state][1]}>{STATE[r.state][0]}</StatusBadge>
                       {r.expected_date && <div className="sub">Expected {fmtDay(r.expected_date)}{r.state === 'late' && ', not here yet'}{r.ordered_by && `. Ordered by ${r.ordered_by}`}</div>}

@@ -10,6 +10,7 @@ export type TransferStatus = 'requested' | 'declined' | 'in_transit' | 'received
 export type TransferItem = {
   product_id: number; product_name: string; sku: string; unit_of_measure: string | null; photo_version: string | null;
   requested: number | null; sent: number | null; received: number | null; missing: number | null; outcome: Outcome | null;
+  /** Only while the numbers are not told: more was sent than there was. */ too_many?: boolean;
 };
 export type Transfer = {
   id: number; status: TransferStatus; from: Site; to: Site; note: string | null;

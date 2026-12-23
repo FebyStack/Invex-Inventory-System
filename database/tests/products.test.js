@@ -3,7 +3,7 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { Client } = require('pg');
-const { addUser, signIn, setStock } = require('./setup');
+const { correct, addUser, signIn, setStock } = require('./setup');
 const { start } = require('./api');
 const { jpeg, side, photos } = require('./photos');
 
@@ -254,7 +254,7 @@ test('only an admin may send photos, and nothing large is read for anyone else',
   refused(await post({ notes: 'x'.repeat(6_300_000) }), 413, 'TOO_LARGE');
   // Every other route keeps its small limit.
   const wide = { note: 'x'.repeat(150_000) };
-  for (const [method, url] of [['POST', '/adjustments'], ['POST', '/scan/code'], ['PUT', `/products/${p.id}/barcodes/1/pack-size`], ['POST', '/categories']]) {
+  for (const [method, url] of [['POST', '/transfers/request'], ['POST', '/scan/code'], ['PUT', `/products/${p.id}/barcodes/1/pack-size`], ['POST', '/categories']]) {
     refused(await t.call(tokens.admin, method, url, wide), 413, 'TOO_LARGE');
   }
 });
@@ -355,8 +355,7 @@ test('where only a name is shown, two strengths can be told apart', async () => 
     made_at: new Date().toISOString(), live: true, data: { items: [{ product_id: p.id, quantity: 5, lot: 'L1', expiry: soon }] } }] })).body;
   assert.equal(record.items[0].name, label);
   await ok('POST', '/transfers/request', { from_location_id: storeA, to_location_id: storeB, items: [{ product_id: p.id, quantity: 2 }] });
-  const { id: reason } = (await t.db.query(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`)).rows[0];
-  await ok('POST', '/adjustments', { product_id: p.id, location_id: storeA, adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: reason });
+  await correct(t.db, { product_id: p.id, location_id: storeA, adjustment_type: 'DECREASE', quantity_change: 1, user_id: t.ids.admin });
   await t.db.query(`INSERT INTO invex.stock_reviews (kind, location_id, product_id, user_id) VALUES ('write_off', $1, $2, $3)`, [storeA, p.id, t.ids.admin]);
   assert.equal((await t.call(tokens.super_admin, 'POST', '/notifications/scan')).status, 200);
   for (const url of ['/orders', '/adjustments', '/transfers', '/batches', '/batches/expiring', '/reviews', '/reports/low-stock', '/reports/expiring',
@@ -778,6 +777,20 @@ test('what was wrong in a row is no longer said once it is changed, one by one o
   const site = 'location_id is required and must reference an active site';
   assert.deepEqual([left([site], { location_id: '1' }), left([site], { supplier_id: '1' })], [{ 2: [PICK] }, { 0: [site], 2: [PICK] }]);
   assert.deepEqual(stillWrong({ 0: [PICK], 1: [PICK] }, [row, row], [row, row].map((r) => ({ ...r, location_id: '1', category_id: '2' }))), {});
+});
+
+test('the review of an import says for each row that the product exists and to how many the pieces are added', async () => {
+  const { whatHappens } = await import('../../frontend/src/lib/importRows.ts');
+  const gauze = { id: 7, stock: { 1: 100, 2: null } };
+  const row = (product, initial_quantity, location_id, more) => ({ name: 'Gauze', strength: null, initial_quantity, location_id, product, ...more });
+  const says = (...rows) => whatHappens(rows, rows);
+  assert.deepEqual(says(row(gauze, 5, '1'), row(gauze, '1', '1'), row(gauze, 5, '')),
+    ['In Products already: 5 pieces are added to 100.', 'In Products already: 1 piece is added to 105.', 'In Products already: 5 pieces are added to it.']);
+  assert.deepEqual(says(row(gauze, 5, '2'), row(gauze, 5, '3')), ['In Products already: 5 pieces are added to what is there.', 'In Products already: 5 pieces are added to 0.'], 'no number before it is counted');
+  assert.deepEqual(says(row(gauze, 0, '1'), row(gauze, 'five', '1'), row(null, 5, '1')), ['In Products already: no pieces are added.', 'In Products already: no pieces are added.', 'New product.']);
+  const changed = 'If Invex has a product with this name, the pieces are added to it.';
+  assert.deepEqual(whatHappens([row(null, 5, '1', { name: 'Gauze 2' }), row(gauze, 5, '1', { strength: '5 cm' }), row(gauze, 5, '1', { strength: '' })], [row(null, 5, ''), row(gauze, 5, ''), row(gauze, 5, '')]),
+    [changed, changed, 'In Products already: 5 pieces are added to 100.'], 'compared with Products again when it is imported');
 });
 
 test('a file that is downloaded can be opened, whatever characters a name has', async () => {

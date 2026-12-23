@@ -3,6 +3,7 @@ const stockModel = require('../src/models/stockModel');
 const locationModel = require('../models/locationModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
+const countModel = require('../models/countModel');
 const { can } = require('../src/utils/capabilities');
 const { requireId, wholeNumber } = require('../src/utils/input');
 const { SIDES, readFields, readLevels, readPhotos, readBarcodes, packSize } = require('../src/utils/productInput');
@@ -13,7 +14,7 @@ const photoModel = require('../models/productPhotoModel');
 const barcodeModel = require('../models/productBarcodeModel');
 const reviewModel = require('../models/reviewModel');
 const { readBox } = require('../services/photoReadService');
-const { packSizeReview } = require('../services/records/stock');
+const { packSizeReview, movePieces, deliver } = require('../services/records/stock');
 const notificationService = require('../services/notificationService');
 
 const CODE_MESSAGE = 'The code must have 1 to 50 characters.';
@@ -56,7 +57,7 @@ exports.getAllProducts = async (req, res, next) => {
       supplier_id,
       location_id: scope.locationId,
     });
-    return res.json({ success: true, data: products });
+    return res.json({ success: true, data: await countModel.hide(req.user, products, ['location_stock', 'total_stock'].filter((field) => field in (products[0] ?? {}))) });
   } catch (err) {
     return next(err);
   }
@@ -74,7 +75,8 @@ exports.getProductById = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
 
-    return res.json({ success: true, data: product });
+    const [data] = await countModel.hide(req.user, [product], ['total_stock']);
+    return res.json({ success: true, data });
   } catch (err) {
     return next(err);
   }
@@ -155,6 +157,8 @@ exports.createProduct = async (req, res, next) => {
       await photoModel.save(client, created.id, photos, req.user.id);
 
       if (locationId) {
+        // Also at 0: the product then shows at this site, as out of stock.
+        await stockModel.lockStock(client, [created.id], [locationId]);
         // If an expiry date was provided, create an initial batch (with 0 quantity)
         // to "auto-track" that specific expiry date for this product at this location.
         const first = firstExpiry && await productModel.insertInitialBatch(client, {
@@ -163,9 +167,10 @@ exports.createProduct = async (req, res, next) => {
           sku: created.sku,
           expiry_date: firstExpiry,
         });
-        // Also at 0: the product then shows at this site, as out of stock.
-        await stockModel.incrementStock(client, created.id, locationId, initQty);
-        await stockModel.syncBatches(client, 'add', created.id, locationId, initQty, first);
+        const batch_id = first?.id ?? (created.track_expiry && initQty ? await countModel.undatedLot(client, created.id, locationId) : null);
+        const lines = [{ location_id: locationId, product_id: created.id, batch_id, quantity: initQty }];
+        await movePieces(client, lines, locationId, 1);
+        await deliver(client, req.user, 'First stock', lines, new Map([[created.id, created]]));
       }
       await saveLevels(client, created.id, levels);
 
@@ -205,7 +210,7 @@ exports.updateProduct = async (req, res, next) => {
     const date = fields.track_expiry && req.body.expiry_date;
     const shown = date && await productModel.getProductById(id);
     if (shown && shown.initial_expiry_date !== date) {
-      throw new HttpError(409, 'Nothing was saved: the expiry date of a lot is changed on the Batches page.', { code: 'CHANGE_LOT_DATE' });
+      throw new HttpError(409, 'Nothing was saved: the expiry date of a lot is changed on the Lots page.', { code: 'CHANGE_LOT_DATE' });
     }
 
     await withTransaction(async (client) => {
@@ -313,7 +318,7 @@ exports.getProductStock = async (req, res, next) => {
     }
 
     const stock = await stockModel.getStockByProduct(id, locationId);
-    return res.json({ success: true, data: stock });
+    return res.json({ success: true, data: await countModel.hide(req.user, stock, ['quantity']) });
   } catch (err) {
     return next(err);
   }

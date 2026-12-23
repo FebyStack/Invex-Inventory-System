@@ -66,6 +66,17 @@ const take = async (client, id, quantity) => (await client.query(
   `UPDATE invex.box_labels SET pieces_left = pieces_left - $2, status = CASE WHEN status = 'in_stock' AND pieces_left = $2 THEN 'empty' ELSE status END
     WHERE id = $1 AND pieces_left >= $2`, [id, quantity])).rowCount === 1;
 
+/** No box of a product at a site has more than its lot, or than the pieces in no lot when it is in none. Returns what this took off: [{ id, quantity }]. */
+const fit = async (client, productId, locationId) => (await client.query(
+  `WITH boxes AS (
+     SELECT b.id, b.pieces_left, COALESCE(l.quantity, GREATEST(0, s.quantity - (SELECT COALESCE(sum(quantity), 0) FROM invex.product_batches
+              WHERE product_id = $1 AND location_id = $2 AND NOT is_deleted)))::int AS room
+       FROM invex.box_labels b JOIN invex.product_stock s ON s.product_id = b.product_id AND s.location_id = b.location_id
+       LEFT JOIN invex.product_batches l ON l.id = b.batch_id
+      WHERE b.product_id = $1 AND b.location_id = $2 AND b.status = 'in_stock' ORDER BY b.id FOR UPDATE OF b)
+   UPDATE invex.box_labels b SET pieces_left = boxes.room, status = CASE boxes.room WHEN 0 THEN 'empty' ELSE b.status END
+     FROM boxes WHERE b.id = boxes.id AND boxes.pieces_left > boxes.room RETURNING b.id, boxes.pieces_left - boxes.room AS quantity`, [productId, locationId])).rows;
+
 /** What is left of a box at this site: nothing when it was sent to another one. */
 const left = async (client, id, locationId) => {
   const { rows: [box] } = await client.query('SELECT pieces_left, status, location_id FROM invex.box_labels WHERE id = $1 FOR UPDATE', [id]);
@@ -80,7 +91,7 @@ const reported = async (client, ids) => new Map((await client.query(
 /**
  * Undo of what was taken: `boxes` [{ id, quantity }], the pieces are in the box again, unless it never came in or is at another site
  * since. Goes after the stock: a box never has more than its lot, which can be another one by now. A box that was in no lot, of a
- * product that keeps lots since, is where recordService put its pieces.
+ * product that keeps lots since, is where services/putBack put its pieces.
  */
 const putBack = (client, boxes, locationId) => client.query(
   `WITH held AS (SELECT id, pieces_left, batch_id FROM invex.box_labels WHERE id IN (SELECT id FROM jsonb_to_recordset($1::jsonb) AS x(id int)) ORDER BY id FOR UPDATE),
@@ -125,4 +136,4 @@ async function cancel(client, id) {
   return (await client.query(`${LABEL} ${FROM} WHERE b.id = $1`, [id])).rows[0];
 }
 
-module.exports = { readCode, create, list, find, forPrint, lock, receive, labelled, inLot, take, left, reported, putBack, depart, arrive, allThere, sendBack, cancel };
+module.exports = { readCode, create, list, find, forPrint, lock, receive, labelled, inLot, take, fit, left, reported, putBack, depart, arrive, allThere, sendBack, cancel };

@@ -6,7 +6,8 @@ const SUPER_ADMIN = 'super_admin'; // accounts and settings; sees every site, mo
 
 const CAPABILITIES = {
   'stock.move': [STAFF, ADMIN],
-  'stock.correct': [ADMIN], // straight into the stock, without the second look a write-off gets
+  'stock.count': [STAFF, ADMIN], // a small difference is corrected at once, a bigger one of staff waits for an admin
+  'stock.correct': [ADMIN], // the expiry date of a lot
   'transfers.move': [STAFF, ADMIN], // ask, send, decline, receive and confirm that it is back, each at their own site
   'transfers.manage': [ADMIN], // cancel, decide about missing pieces, take back, and receive what they sent themselves
   'records.view': [STAFF, ADMIN, SUPER_ADMIN],

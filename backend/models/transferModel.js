@@ -1,5 +1,6 @@
 const { query } = require('../src/config/db');
 const photoModel = require('./productPhotoModel');
+const { tookAll } = require('./countModel');
 
 // Transfers between two sites (migration 025). requested → in_transit → received, or short while pieces are missing; the
 // other ends are declined, cancelled (by way of cancelling when it was sent) and reversed. The transfer row is locked before
@@ -22,7 +23,8 @@ const ROWS = `
          ${device('r.sent_device_id')} AS reversed_device,
          (SELECT COALESCE(json_agg(json_build_object('product_id', p.id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
                    'unit_of_measure', p.unit_of_measure, 'photo_version', photo.version, 'requested', i.requested, 'sent', i.sent, 'received', i.received,
-                   'outcome', i.missing_outcome, 'resolved_by', ${person('i.resolved_by')}, 'resolved_at', i.resolved_at) ORDER BY p.name, p.strength, p.id), '[]')
+                   'outcome', i.missing_outcome,
+                   'too_many', ${tookAll('i.product_id', 't.from_location_id', "'TRANSFER'", 't.id')}, 'resolved_by', ${person('i.resolved_by')}, 'resolved_at', i.resolved_at) ORDER BY p.name, p.strength, p.id), '[]')
             FROM invex.transfer_items i JOIN invex.products p ON p.id = i.product_id ${photoModel.JOIN} WHERE i.transfer_id = t.id) AS items
     FROM invex.transfers t LEFT JOIN invex.transfers r ON r.reversal_of = t.id`;
 

@@ -11,7 +11,8 @@ const { toId } = require('../src/utils/ids');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 const notificationService = require('./notificationService');
 const transferReminder = require('./transferReminder');
-const { putBack, used } = require('./recordService');
+const { putBack, used } = require('./putBack');
+const { readable } = require('./recordService');
 const { readItems, readText, invalid } = require('./records/stock');
 
 const DAY = 24 * 60 * 60_000;
@@ -79,9 +80,9 @@ const seesNumbers = (user, t) => (user.location_id === t.from.id && !everySite(u
 function show(user, t, asked = false) {
   const hidden = Boolean(t.sent_at) && !asked && !seesNumbers(user, t);
   // Asked for but not sent: nothing to count, so it is not on the list of who receives (nor in the snapshot).
-  const items = t.items.filter((i) => !hidden || i.sent !== null).map(({ resolved_by, resolved_at, ...i }) => ({
+  const items = readable(user, t.from.id, t.items.filter((i) => !hidden || i.sent !== null).map(({ resolved_by, resolved_at, ...i }) => ({
     ...i, requested: hidden ? null : i.requested, sent: hidden ? null : i.sent, missing: i.received === null ? null : i.sent - i.received,
-  }));
+  })));
   const away = (i) => (ON_THE_WAY.includes(t.status) ? i.sent : t.status === 'short' && !i.outcome ? i.sent - i.received : 0);
   return {
     id: t.id, status: t.status, from: t.from, to: t.to, note: t.note,
@@ -90,7 +91,7 @@ function show(user, t, asked = false) {
     received_by: t.received_by, received_by_id: t.received_by_id, received_at: t.received_at,
     reversal_of: t.reversal_of, reversed_by: t.reversed_by,
     late: t.status === 'in_transit' && Date.now() - t.sent_at >= DAY,
-    on_the_way: hidden ? null : t.items.reduce((sum, i) => sum + away(i), 0),
+    on_the_way: hidden || items.some((i) => i.too_many) ? null : t.items.reduce((sum, i) => sum + away(i), 0),
     items, actions: actionsOf(user, t),
   };
 }

@@ -1,4 +1,4 @@
-/* .form-grid and .combobox* are also defined in locations.css / adjustments.css: scope them to this page. */
+/* .form-grid is also defined in locations.css: scope it to this page. */
 .products-page .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));

@@ -2,7 +2,7 @@
 // Drives the real Express app on a local port against the throwaway test database. Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { DB, rebuild, seed, connect, setStock, signIn } = require('./setup');
+const { correct, DB, rebuild, seed, connect, setStock, signIn } = require('./setup');
 const { photos } = require('./photos');
 
 Object.assign(process.env, {
@@ -68,7 +68,6 @@ before(async () => {
   // Untracked product with a batch that must never move.
   await db.query(`INSERT INTO invex.product_batches (product_id, location_id, batch_no, quantity, expiry_date)
                   VALUES ($1, $2, 'G-1', 3, '2027-02-01')`, [ids.gadget, ids.storeA]);
-  ids.reason = (await one(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`)).id;
 
   token = await signIn(db, ids.admin);
   config.supabase.url = '';
@@ -83,10 +82,9 @@ after(async () => {
 });
 
 // Stock in and out by lot: sync.test.js. Changing dates, switching tracking on, expired lots: lots.test.js. Here: every other way stock moves, where the lot is a hint or not given at all.
-const adjust = (adjustment_type, location_id, product_id, quantity_change, extra) => ok('POST', '/adjustments',
-  { adjustment_type, location_id, product_id, quantity_change, reason_code_id: ids.reason, ...extra });
+const adjust = (adjustment_type, location_id, product_id, quantity_change, extra) => correct(db, { adjustment_type, location_id, product_id, quantity_change, user_id: ids.admin, ...extra });
 
-const undo = (created) => ok('POST', `/records/correction/${created.data.id}/undo`, {});
+const undo = (id) => ok('POST', `/records/correction/${id}/undo`, {});
 
 test('starts in step', async () => { await noDrift(); });
 
@@ -119,19 +117,13 @@ test('taking away never leaves a batch below 0 and does not fail when batches ar
 
 test('a chosen batch is the one that is taken from, and stays on the record', async () => {
   const created = await adjust('DECREASE', ids.storeA, ids.med, 3, { batch_id: ids.init });
-  assert.equal(created.data.batch_id, ids.init);
+  assert.equal((await one('SELECT batch_id FROM invex.stock_adjustments WHERE id = $1', [created])).batch_id, ids.init);
   assert.deepEqual(await batches(ids.med, ids.storeA), { 'INIT-MED': 8, 'LOT-E': 4 }, 'LOT-E expires first, but was not the one chosen');
   await noDrift();
 });
 
-test('a batch_id of another product is refused', async () => {
-  const r = await api('POST', '/adjustments', { product_id: ids.med, location_id: ids.storeA,
-    batch_id: ids.batch, adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: ids.reason });
-  assert.equal(r.status, 400);
-  await noDrift();
-  // Without a batch named, the earliest goes first.
-  const created = await ok('POST', '/adjustments', { product_id: ids.med, location_id: ids.storeA,
-    adjustment_type: 'DECREASE', quantity_change: 1, reason_code_id: ids.reason });
+test('without a batch named, the earliest goes first', async () => {
+  const created = await adjust('DECREASE', ids.storeA, ids.med, 1);
   assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 3);
   await undo(created);
   assert.equal((await batches(ids.med, ids.storeA))['LOT-E'], 4);

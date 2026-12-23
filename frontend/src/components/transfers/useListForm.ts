@@ -16,12 +16,12 @@ const MAX_ITEMS = 100;
 const ABOUT_PIN = /^(PIN_|WHO_)/;
 
 /**
- * What the pages to send and to receive share: a list of scanned boxes, kept in memory under `listKey`, asked about before
+ * What the pages to send, to receive and to count share: a list of scanned boxes (when counting, one product), kept in memory under `listKey`, asked about before
  * it is lost or taken over by somebody else, and saved once. `cannot`: this box may not be on it; the page then says why.
  * `dataOf`: the list as Invex gets it from this person.
  */
 export function useListForm<F extends Form>({ kind, siteId, listKey, empty, counting = false, cannot, dataOf }: {
-  kind: 'transfer_send' | 'transfer_receive'; siteId: number; listKey: string; empty: F; counting?: boolean; cannot: (box: Box) => boolean; dataOf: (who?: number) => object;
+  kind: 'transfer_send' | 'transfer_receive' | 'count'; siteId: number; listKey: string; empty: F; counting?: boolean; cannot: (box: Box) => boolean; dataOf: (who?: number) => object;
 }) {
   const [form, change] = useDraft<F>(listKey, empty);
   const { rows } = form;
@@ -31,7 +31,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
   const [removed, setRemoved] = useState(0);
   const [asking, setAsking] = useState(false);
   const last = useRef<{ before: Row[]; after: Row[]; product: number }>(null); // a box read better a moment later is not counted twice
-  const unsaved = rows.length > 0;
+  const unsaved = kind === 'count' ? !!rows[0]?.quantity : rows.length > 0;
   useEffect(() => {
     if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => { if (!isLeaving()) e.preventDefault(); }; // then there is a message with the items
@@ -72,7 +72,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
       if (after.length > MAX_ITEMS) { setError(`One record holds up to ${MAX_ITEMS} items. Press Done, then add the rest.`); return f; }
       last.current = { before, after, product: box.product.id };
       const row = after.find((r) => !before.includes(r))!;
-      setStatus(`${fullName(box.product)}: ${!box.label ? `${row.quantity || 0} on the list` : counting ? 'the box is on the list. Count what is inside' : `the box with ${box.label.pieces_left} left is on the list`}.`);
+      setStatus(`${fullName(box.product)}: ${!box.label ? `${row.quantity || 0} on the list` : counting ? 'the box is on the list. Count what is inside' : `the box${box.label.pieces_left === null ? '' : ` with ${box.label.pieces_left} left`} is on the list`}.`);
       return { ...f, rows: after, started: f.rows.length ? f.started : Date.now() };
     });
   }
@@ -116,7 +116,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
       if (!refused) return;
       void syncNow(); // the numbers on this screen, or the names, were old
       if (pin && ABOUT_PIN.test(refused.code)) return refused.message;
-      const row = refused.item === undefined ? undefined : rows[refused.item];
+      const row = refused.item === undefined || kind === 'count' ? undefined : rows[refused.item];
       if (row) { setRow(row.key, { error: refused.message }); setTimeout(() => document.getElementById(`quantity-${row.key}`)?.scrollIntoView({ block: 'center' })); } // after the error above the list came into view
       setError(row ? 'Not saved. Check the item marked below.' : `Not saved. ${refused.message}`);
       setAsking(false);
@@ -128,7 +128,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
 
   const [question] = questions;
   return {
-    form, change, setRow, remove, add, onBox, save, decide, found,
+    kind, form, change, setRow, remove, add, onBox, save, decide, found,
     /** Going to another page with items on the list. */
     leaves: blocker.state === 'blocked', leave, stay,
     saving, error, setError, status, removed, asking, setAsking, saved, closeSaved, twin, answerTwin,

@@ -3,7 +3,7 @@
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { addUser, signIn, setStock } = require('./setup');
+const { correct, addUser, signIn, setStock } = require('./setup');
 const { start } = require('./api');
 const { shareDevice, setPin } = require('./pins');
 
@@ -74,12 +74,7 @@ const refused = async (what, status, code, token, body) => {
 };
 const list = async (query = '', token = admin) => { const r = await t.call(token, 'GET', `/records${query}`); assert.equal(r.status, 200, r.text); return r.body; };
 const find = async (what, token) => (await list('?limit=200', token)).data.find((r) => r.kind === what.kind && r.id === what.id);
-const adjust = async (body) => {
-  const { id } = await one(`SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'`);
-  const r = await t.call(admin, 'POST', '/adjustments', { location_id: ids.storeA, reason_code_id: id, ...body });
-  assert.equal(r.status, 201, r.text);
-  return { kind: 'correction', id: String(r.body.data.id) };
-};
+const adjust = async (body) => ({ kind: 'correction', id: String(await correct(t.db, { location_id: ids.storeA, user_id: ids.admin, ...body })) });
 const reviewId = async (key, kind = 'write_off') => (await one('SELECT id FROM invex.stock_reviews WHERE submission_id = $1 AND kind = $2 ORDER BY id LIMIT 1', [key, kind])).id;
 const decide = async (id, action, body) => { const r = await t.call(admin, 'POST', `/reviews/${id}/decide`, { action, ...body }); assert.equal(r.status, 200, r.text); };
 
@@ -594,14 +589,12 @@ test('pieces that come back after their empty lot was filled again with another 
   await undo('stock_in', came.record);
   assert.deepEqual(await lotsOf(id), { [`L1 (${day(40)})`]: [day(40), 4] });
 
-  // The same on the Adjustments page, and when the lot was filled and emptied twice.
+  // The same for an old correction, and when the lot was filled and emptied twice.
   const two = await product([['L1', 40, 3]]);
   const first = await sync('stock_out', { reason: 'used', items: [{ product_id: two, quantity: 3 }] });
   await sync('stock_in', { items: [{ product_id: two, quantity: 2, lot: 'L1', expiry: day(200) }] });
   const second = await sync('stock_out', { reason: 'used', items: [{ product_id: two, quantity: 2 }] });
-  const { id: reason } = await one("SELECT id FROM invex.reason_codes WHERE adjustment_type IN ('INCREASE', 'BOTH') AND NOT is_deleted ORDER BY id LIMIT 1");
-  const more = await t.call(admin, 'POST', '/adjustments', { product_id: two, location_id: ids.storeA, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: reason, lot: 'L1', expiry_date: day(300) });
-  assert.equal(more.status, 201, more.text);
+  await adjust({ product_id: two, quantity_change: 1, lot: 'L1', expiry_date: day(300) });
   await undo('stock_out', second.record);
   await undo('stock_out', first.record);
   assert.deepEqual(await lotsOf(two), { L1: [day(300), 1], [`L1 (${day(200)})`]: [day(200), 2], [`L1 (${day(40)})`]: [day(40), 3] });

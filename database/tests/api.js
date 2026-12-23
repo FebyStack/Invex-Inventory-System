@@ -1,5 +1,6 @@
 // Runs the real app on the throwaway test database, for tests that go through HTTP.
 // Require it before anything from backend/: it sets the database the backend connects to.
+const { inflateSync } = require('node:zlib');
 const WebSocket = require('ws');
 const { DB, rebuild, seed, connect } = require('./setup');
 
@@ -86,4 +87,9 @@ const routes = (stack = app._router.stack, prefix = '') => stack.flatMap((layer)
   return layer.handle.stack ? routes(layer.handle.stack, prefix + mountOf(layer)) : [];
 });
 
-module.exports = { start, routes };
+/** What is written in a PDF, as far as numbers go. */
+const pdfText = (bytes) => bytes.toString('latin1').split(/\nstream\r?\n/).slice(1).map((part) => {
+  try { return inflateSync(Buffer.from(part.split('\nendstream')[0], 'latin1')).toString('latin1'); } catch { return ''; }
+}).join('\n');
+
+module.exports = { start, routes, pdfText };

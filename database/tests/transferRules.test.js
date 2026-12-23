@@ -215,9 +215,16 @@ test('records left on a device when somebody signed out wait for an admin, who c
   assert.deepEqual([await k.stock(p), await k.stock(p, k.ids.storeB)], [5, 0]);
   const reviews = await Promise.all(records.map(heldOf));
   assert.deepEqual(reviews.map((x) => [x.details.kind, x.transfer_id]), [['transfer_send', null], ['transfer_receive', id]]);
+  // The list says how each transfer is by now: one that somebody else counted cannot be counted again.
+  const states = async () => {
+    const { data } = (await k.t.call(k.token.admin, 'GET', '/reviews?limit=200')).body;
+    return reviews.map((x) => data.find((r) => r.id === x.id).transfer_status);
+  };
+  assert.deepEqual(await states(), [null, 'in_transit']);
   const applied = [];
   for (const review of reviews) applied.push((await k.decide(review.id, { action: 'apply' })).body.result.record);
   assert.deepEqual(applied.map((x) => x.status), ['in_transit', 'received']);
+  assert.deepEqual(await states(), ['in_transit', 'received']);
   const names = await k.details('admin', id);
   assert.deepEqual([names.sent_by, names.received_by, (await k.details('admin', applied[0].id)).sent_by], ['staff-a', 'staff-b', 'staff-a']);
   // The list of records says who handed the sending over.
@@ -395,11 +402,8 @@ test('loose pieces taken from the lot of a box: the box never says more than the
   await k.whole(p, 5);
 });
 
-test('the instant transfer is gone, also as an adjustment', async () => {
+test('the instant transfer is gone', async () => {
   const p = await k.product(5);
-  const [{ id: reason_code_id }] = await k.rows(`SELECT id FROM invex.reason_codes WHERE code = 'TRANSFER'`);
-  const r = await post('admin', '/adjustments', { product_id: p, location_id: k.ids.storeA, to_location_id: k.ids.storeB, adjustment_type: 'TRANSFER', quantity_change: 2, reason_code_id });
-  assert.deepEqual([r.status, r.body.message], [400, 'adjustment_type must be INCREASE or DECREASE.']);
   assert.equal((await post('admin', '/transfers', { product_id: p, from_location_id: k.ids.storeA, to_location_id: k.ids.storeB, quantity: 2 })).status, 404);
   assert.deepEqual([await k.stock(p), await k.stock(p, k.ids.storeB)], [5, 0]);
 });

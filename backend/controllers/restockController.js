@@ -1,4 +1,5 @@
 const restockModel = require('../models/restockModel');
+const countModel = require('../models/countModel');
 const productModel = require('../models/productModel');
 const locationModel = require('../models/locationModel');
 const activityLogModel = require('../models/activityLogModel');
@@ -19,6 +20,12 @@ const SUGGEST = { days: 28, least: 14, low: 7, fill: 21 };
 const log = (client, req, action, { id, location_id, ...details }) => activityLogModel.insertLog(client, {
   user_id: req.user.id, action, entity_type: 'restock_orders', entity_id: id, location_id, details: JSON.stringify(details) });
 
+/** The restock list, without the numbers of what `user` has to count first. */
+const listFor = async (user, locationId) => {
+  const closed = await countModel.hidden(user);
+  return (await restockModel.list(locationId)).map((row) => (closed.has(row.product.id) ? { ...row, on_hand: null, expired: null, amount: null } : row));
+};
+
 const requireSite = (raw) => {
   const id = siteId(raw);
   if (!id) throw new HttpError(400, 'Choose a site.', { code: 'INVALID_SITE' });
@@ -29,7 +36,7 @@ const requireSite = (raw) => {
 exports.list = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
   if (!scope) return undefined;
-  const [data, orders] = await Promise.all([restockModel.list(scope.locationId), restockModel.openOrders(scope.locationId)]);
+  const [data, orders] = await Promise.all([listFor(req.user, scope.locationId), restockModel.openOrders(scope.locationId)]);
   return res.json({ success: true, data, orders });
 };
 
@@ -38,7 +45,7 @@ exports.pdf = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
   if (!scope) return undefined;
   const now = new Date();
-  const pdf = await restockPdf(await restockModel.list(scope.locationId), now);
+  const pdf = await restockPdf(await listFor(req.user, scope.locationId), now);
   res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="restock-${manilaToday(now)}.pdf"` });
   return res.send(pdf);
 };

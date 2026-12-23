@@ -39,7 +39,6 @@ before(async () => {
   db = await connect();
   ids = await seed(db);
   await setStock(db, ids.widget, ids.storeB, 20);
-  ids.recount = (await one("SELECT id FROM invex.reason_codes WHERE code = 'RECOUNT'")).id;
   token = await signIn(db, await addUser(db, 'staff-a', 'staff', ids.storeA));
   config.supabase.url = '';
   config.supabase.secretKey = '';
@@ -55,13 +54,9 @@ after(async () => {
 const send = async (location_id, to_location_id, quantity) => (await api('POST', '/sync', { records: [{ id: randomUUID(), kind: 'transfer_send',
   location_id, made_at: new Date().toISOString(), live: true, data: { to_location_id, items: [{ product_id: ids.widget, quantity }] } }] })).body.results[0];
 
-test('staff at A cannot pull stock from B with a transfer, and make no adjustments at all', async () => {
+test('staff at A cannot pull stock from B with a transfer', async () => {
   const pull = await send(ids.storeB, ids.storeA, 20);
   assert.deepEqual([pull.status, pull.code], ['refused', 'LOCATION_FORBIDDEN']);
-  for (const location_id of [ids.storeA, ids.storeB]) {
-    const r = await api('POST', '/adjustments', { product_id: ids.widget, location_id, adjustment_type: 'INCREASE', quantity_change: 1, reason_code_id: ids.recount });
-    assert.deepEqual([r.status, r.body.code], [403, 'NOT_ALLOWED']);
-  }
   assert.equal(await stockAt(ids.widget, ids.storeB), 20);
 });
 

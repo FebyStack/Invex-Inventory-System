@@ -10,6 +10,7 @@ router.use(requireCan('records.view'));
 
 router.get('/', asyncHandler(batchController.getAllBatches));
 router.get('/expiring', asyncHandler(batchController.getExpiringBatches));
+router.get('/expired', asyncHandler(batchController.getExpiredBatches));
 router.get('/:id', asyncHandler(batchController.getBatchById));
 router.put('/:id/expiry', requireCan('stock.correct'), asyncHandler(batchController.changeExpiry));
 

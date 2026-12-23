@@ -62,15 +62,3 @@ test('callProcedure answers 400 when a CHECK constraint refuses the row', async 
 test('callProcedure answers 409 when a referenced row does not exist', async () => {
   await assert.rejects(callProcedure('sp_adjust_stock', adjust('INCREASE', 1, 999999)), { name: 'HttpError', statusCode: 409 });
 });
-
-test('callProcedure runs `before` in the same transaction, so a refusal undoes it too', async () => {
-  const before = (client) => client.query("INSERT INTO invex.categories (name) VALUES ('written by before')");
-
-  await assert.rejects(callProcedure('sp_adjust_stock', take(999), { before }), { statusCode: 400 });
-  const left = (await db.query("SELECT count(*)::int AS n FROM invex.categories WHERE name = 'written by before'")).rows[0].n;
-  assert.equal(left, 0);
-
-  await callProcedure('sp_adjust_stock', take(1), { before });
-  const kept = (await db.query("SELECT count(*)::int AS n FROM invex.categories WHERE name = 'written by before'")).rows[0].n;
-  assert.equal(kept, 1);
-});

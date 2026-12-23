@@ -1,8 +1,9 @@
 const locationModel = require('../models/locationModel');
+const countModel = require('../models/countModel');
 const { logActivity } = require('../src/utils/logger');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { siteId } = require('../src/utils/ids');
-const { checkText } = require('../src/utils/input');
+const { checkText, wholeNumber } = require('../src/utils/input');
 const { HttpError, withTransaction } = require('../src/utils/transaction');
 
 const LIMITS = { name: 100, code: 20, address_line: 255, barangay: 100, city: 100, province: 100, postal_code: 10, color: 7 };
@@ -12,6 +13,9 @@ const readTime = (raw, label) => {
   if (raw === undefined || (typeof raw === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw))) return raw;
   throw new HttpError(400, `The ${label} time must be a time like 09:00.`);
 };
+
+/** How many products the site counts a day, when it was sent. */
+const readDaily = (raw) => (raw === undefined ? undefined : wholeNumber(raw, 'How many to count a day', 0, 50));
 
 const normalizeLocationType = (type) => {
   if (type === undefined || type === null) return type;
@@ -68,6 +72,7 @@ exports.createLocation = async (req, res, next) => {
     const normalizedType = normalizeLocationType(type) || 'storeroom';
     checkText(req.body, LIMITS);
     const hours = { open_time: readTime(req.body.open_time, 'opening'), close_time: readTime(req.body.close_time, 'closing') };
+    const daily_counts = readDaily(req.body.daily_counts);
 
     if (!name) {
       return res.status(400).json({ success: false, message: 'name is required.' });
@@ -96,6 +101,7 @@ exports.createLocation = async (req, res, next) => {
       type: normalizedType,
       color: color || '#6c757d',
       ...hours,
+      daily_counts,
     });
 
     void logActivity(req.user.id, 'CREATE_LOCATION', 'locations', location.id, {
@@ -121,6 +127,7 @@ exports.updateLocation = async (req, res, next) => {
     const normalizedType = normalizeLocationType(type);
     checkText(req.body, LIMITS);
     const hours = { open_time: readTime(req.body.open_time, 'opening'), close_time: readTime(req.body.close_time, 'closing') };
+    const daily_counts = readDaily(req.body.daily_counts);
 
     if (normalizedType && !['warehouse', 'store', 'storeroom'].includes(normalizedType)) {
       return res.status(400).json({
@@ -140,6 +147,7 @@ exports.updateLocation = async (req, res, next) => {
       type: normalizedType,
       color: color === undefined ? undefined : color || '#6c757d',
       ...hours,
+      daily_counts,
     });
 
     if (!updated) {
@@ -164,7 +172,7 @@ exports.updateLocation = async (req, res, next) => {
 
 exports.getSummary = async (req, res, next) => {
   try {
-    const summary = await locationModel.getLocationSummary(scopeLocation(req, res).locationId);
+    const summary = await locationModel.getLocationSummary(scopeLocation(req, res).locationId, (await countModel.hidden(req.user)).size > 0);
     return res.json({ success: true, data: summary });
   } catch (err) {
     return next(err);
@@ -173,7 +181,9 @@ exports.getSummary = async (req, res, next) => {
 
 exports.getInventoryMatrix = async (req, res, next) => {
   try {
-    const matrix = await locationModel.getInventoryMatrix(scopeLocation(req, res).locationId);
+    const closed = await countModel.hidden(req.user);
+    const matrix = (await locationModel.getInventoryMatrix(scopeLocation(req, res).locationId)).map((row) => (closed.has(row.id)
+      ? { ...row, total: null, by_location: Object.fromEntries(Object.keys(row.by_location).map((site) => [site, null])) } : row));
     return res.json({ success: true, data: matrix });
   } catch (err) {
     return next(err);
@@ -184,7 +194,7 @@ exports.getInventoryMatrix = async (req, res, next) => {
 const IN_USE = {
   accounts: ['account', 'accounts', 'Move or disable the accounts under Staff (Accounts for a super admin).'],
   devices: ['shared iPad', 'shared iPads', 'Remove the shared iPads on the Shared iPads page.'],
-  products: ['product in stock', 'products in stock', 'Ask an admin to transfer the stock or adjust it to 0.'],
+  products: ['product in stock', 'products in stock', 'Transfer the stock, or count it: 0 when nothing is there.'],
   orders: ['open order', 'open orders', 'Ask an admin to cancel the open orders on the Restock page.'],
   transfers: ['transfer that is not finished', 'transfers that are not finished', 'Ask an admin to finish or cancel the transfers on the Transfers page.'],
   reviews: ['record to review', 'records to review', 'Ask an admin to decide the records on the To review page.'],

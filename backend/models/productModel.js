@@ -140,11 +140,11 @@ const COLUMNS = ['name', 'strength', 'form', 'maker', 'sku', 'category_id', 'sup
   'unit_of_measure', 'track_expiry', 'is_controlled', 'notes', 'front_text', 'back_text'];
 const given = (data) => COLUMNS.filter((column) => data[column] !== undefined);
 
-/** Saves a new product: { id, name, sku }. A column left undefined gets the database's default. */
+/** Saves a new product: { id, name, sku, track_expiry }. A column left undefined gets the database's default. */
 const createProduct = async (client, data) => {
   const columns = given(data);
   return (await client.query(
-    `INSERT INTO invex.products (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id, name, sku`,
+    `INSERT INTO invex.products (${columns.join(', ')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id, name, sku, track_expiry`,
     columns.map((column) => data[column]))).rows[0];
 };
 
@@ -192,10 +192,10 @@ const bringBack = async (client, lines, locationId, userId, leaving = new Map())
   for (const p of back) {
     const no = (code, message) => new HttpError(409, message, { code, product_id: p.id, item: lines.find((line) => line.product_id === p.id).item });
     if (await findSame(client, p)) {
-      throw no('PRODUCT_NAME_TAKEN', `${p.label} was deleted, and another product has this name now. Change the name of that one first, or enter these pieces by hand under it.`);
+      throw no('PRODUCT_NAME_TAKEN', `${p.label} was deleted, and another product has this name now. Change the name of that one first, or count these pieces under it.`);
     }
     if (p.category_deleted) {
-      throw no('CATEGORY_DELETED', `${p.label} was deleted, and its category ${p.category} too. Add the product again and enter these pieces by hand.`);
+      throw no('CATEGORY_DELETED', `${p.label} was deleted, and its category ${p.category} too. Add the product again and count its pieces.`);
     }
     await client.query(
       `UPDATE invex.products p SET is_deleted = FALSE, deleted_at = NULL,
@@ -206,10 +206,6 @@ const bringBack = async (client, lines, locationId, userId, leaving = new Map())
   }
   return back.map((p) => p.label);
 };
-
-/** Just a product's name with its strength, where loading the full row would be wasteful (activity log). */
-const getProductName = async (id, client) =>
-  (await client.query('SELECT invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = $1', [id])).rows[0]?.name;
 
 /**
  * Insert a product_batches row for an initial expiry tracker. Used by
@@ -258,7 +254,6 @@ module.exports = {
   findSame,
   lockIfDeleted,
   bringBack,
-  getProductName,
   insertInitialBatch,
   getActiveImportReferenceIds,
 };

@@ -32,22 +32,7 @@ async function call(client, name, params = []) {
   }
 }
 
-/**
- * Run one stored procedure in its own transaction: `before(client)` → CALL → `after(client, out)`.
- * `before` takes the locks (stockModel.lockStock). `after` reads back or logs in the same transaction; what it returns
- * is the result (without it, the INOUT values are, e.g. `{ p_transfer_id: 7 }`).
- * A refusal anywhere undoes all three and comes back as an HttpError carrying the database's message.
- */
-async function callProcedure(name, params = [], { before, after } = {}) {
-  try {
-    return await withTransaction(async (client) => {
-      if (before) await before(client);
-      const out = await call(client, name, params);
-      return after ? after(client, out) : out;
-    });
-  } catch (err) {
-    throw asHttp(err);
-  }
-}
+/** The same in a transaction of its own. */
+const callProcedure = (name, params) => withTransaction((client) => call(client, name, params));
 
 module.exports = { callProcedure, call };

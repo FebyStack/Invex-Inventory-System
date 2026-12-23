@@ -62,3 +62,39 @@
 .request-form { display: flex; min-height: 0; }
 .request-to { margin-bottom: 12px; font-size: 14px; color: var(--fg-2); }
 .request-to b { color: var(--fg-1); }
+
+/* ---------- Counts ---------- */
+.counts-today { font-size: 18px; }
+.counts-today + .field-hint { margin-bottom: 16px; }
+.count-tasks li > * { flex-direction: row; align-items: center; gap: 12px; }
+.count-tasks li > * > span:nth-child(2) { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.count-tasks .product-photo { flex: none; margin: 0; }
+.count-tasks .status-badge { align-self: flex-start; margin-top: 4px; }
+.count-form { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.count-form .item-head { margin: 0; }
+.count-form .item-head .product-photo { width: 72px; height: 72px; }
+.count-form h2 { font-size: 18px; }
+.count-form .stepper .btn { width: 64px; height: 64px; }
+.count-form .stepper .form-control { width: 120px; height: 64px; font-size: 26px; }
+.check-line { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; padding: 8px 0; color: var(--fg-1); font-size: 14px; cursor: pointer; }
+.check-line input { flex: none; width: 22px; height: 22px; }
+.check-line small { display: block; color: var(--fg-3); font-size: 12px; }
+
+/* ---------- Lots ---------- */
+.expired-lots { margin: 0 0 24px; padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
+.expired-lots h2 { font-size: 16px; }
+.expired-lots ul { list-style: none; }
+.expired-lots li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--border); font-size: 14px; color: var(--fg-1); }
+.expired-lots li:last-child { padding-bottom: 0; }
+.expired-lots li > div { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.expired-lots .sub { color: var(--fg-3); font-size: 13px; }
+.lot-product { min-width: 120px; }
+.write-offs { margin-bottom: 24px; }
+.write-offs summary { display: flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--fg-1); cursor: pointer; text-decoration: underline; }
+.write-offs .invex-select { max-width: 220px; margin-bottom: 12px; }
+
+/* ---------- Counts on the dashboard and on To review ---------- */
+.count-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: 24px; padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); font-size: 14px; color: var(--fg-1); }
+.count-card h2 { margin-bottom: 4px; font-size: 16px; }
+.count-card .btn { min-height: 44px; }
+.movements summary, .more-items summary { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--fg-1); cursor: pointer; text-decoration: underline; }

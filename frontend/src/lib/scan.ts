@@ -107,7 +107,7 @@ export function labelTrouble({ status, pieces_left }: Pick<StockLabel, 'status' 
   if (status === 'in_transit') return 'This box comes with a transfer. Press Close, then + and Receive, and count it there.';
   if (!out) return status === 'printed' ? '' : 'This box was already received. If it is another box, it needs its own label.';
   if (status === 'printed') return 'This box was not received yet. Record it as stock in first. If it was here already, ask an admin to print a label for it with “Already in stock”.';
-  return pieces_left! > 0 ? '' : 'Invex has nothing left in this box. If there is more in it, search for the product by name.';
+  return status !== 'empty' && pieces_left !== 0 ? '' : 'Invex has nothing left in this box. If there is more in it, search for the product by name.';
 }
 
 /** The same for the count of a transfer: only a box that is on its way here belongs in it. */
@@ -115,6 +115,11 @@ export const receiveTrouble = ({ status }: Pick<StockLabel, 'status'>): string =
   : status === 'void' ? 'This label was cancelled. Search for the product by name and count what is inside.'
   : status === 'printed' ? 'This box does not come with a transfer. If it is a delivery, record it with Stock in.'
   : 'This box is in the stock here already. Count only what came with the transfer.');
+
+/** And for a count of what is here: a box that is not in the stock yet does not belong in it. */
+export const countTrouble = ({ status }: Pick<StockLabel, 'status'>): string => (status === 'in_transit' ? 'This box comes with a transfer. Receive it first, then count.'
+  : status === 'printed' ? 'This box was not received yet. Record it as stock in first, then count.'
+  : '');
 
 /** Invex refused a label: what to do now. A box on its way is never entered by its name, that would count it twice. */
 export function refusedLabel({ code, message, location_name }: { code?: string; message: string; location_name?: string }, here: string): string {
@@ -182,7 +187,7 @@ export function addBox(rows: Row[], box: Box, { out, pack = 1, asked = false, ap
   if (!same) {
     const dated = !out && product.track_expiry;
     return [{
-      key: ++lastKey, product_id: product.id, quantity: String(!label ? pieces : !out ? label.pieces : whole ? label.pieces_left : pieces), raw, label, pack_size: asked ? pack : null, lot: null, box: label ? null : onBox,
+      key: ++lastKey, product_id: product.id, quantity: String((!label ? pieces : !out ? label.pieces : whole ? label.pieces_left : pieces) ?? ''), raw, label, pack_size: asked ? pack : null, lot: null, box: label ? null : onBox,
       lotNo: (dated && lot) || '', expiry: (dated && expiry) || '', photo: dated && (box.photo ?? (!raw && !!(lot || expiry))), chosen: box.chosen,
     }, ...rows];
   }

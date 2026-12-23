@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const { tookAll, decided } = require('./countModel');
 
 // Everything that changed the stock, as one list. Each row comes from one place (`source`, `row_id`):
 //   orders                   stock in, stock out, older transfers
@@ -47,11 +48,14 @@ const RECORDS = `
          min(r.decision_note) FILTER (WHERE r.status = 'undone')
     FROM invex.stock_reviews r WHERE r.kind = 'write_off' GROUP BY r.submission_id`;
 
+const SOURCE = `CASE r.source WHEN 'orders' THEN 'ORDER' WHEN 'transfers' THEN 'TRANSFER' WHEN 'stock_adjustments' THEN 'ADJUSTMENT' ELSE 'WRITE_OFF' END`;
+// `too_many`: see countModel.tookAll.
+const TOO_MANY = (product) => tookAll(product, 'r.location_id', SOURCE, `CASE r.source WHEN 'stock_reviews' THEN r.id ELSE r.row_id::text END`);
 // What was in record `r`. A correction shows what it added or took away; a write-off how far each lot is; a transfer what was
 // sent, by lot, and what of it arrived.
 const ITEMS = `
   SELECT COALESCE(jsonb_agg(jsonb_build_object('product_id', i.product_id, 'product_name', invex.fn_product_label(p.name, p.strength), 'sku', p.sku,
-                    'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date, 'label_code', x.code)
+                    'quantity', i.quantity, 'short', i.short, 'lot', b.batch_no, 'expiry', b.expiry_date, 'label_code', x.code, 'too_many', ${TOO_MANY('i.product_id')})
                   || CASE WHEN i.status IS NULL THEN '{}' ELSE jsonb_build_object('status', i.status) END
                   || CASE WHEN r.source = 'transfers' THEN jsonb_build_object('received', i.received) ELSE '{}' END ORDER BY i.id), '[]') AS items
     FROM (SELECT id, product_id, batch_id, label_id, quantity, short_quantity AS short, NULL AS status, NULL::int AS received FROM invex.order_items
@@ -85,20 +89,22 @@ const REST = `
              AND ((r.source = 'orders' AND h.details ->> 'rest_of' = r.row_id::text) OR (r.source = 'stock_reviews' AND h.submission_id = r.id)
                OR (r.source = 'transfers' AND h.transfer_id = r.row_id AND h.details ? 'partly' AND h.details ->> 'kind' = 'transfer_send'))) AS not_saved,
          (SELECT COALESCE(jsonb_agg(jsonb_build_object('kind', r.kind, 'id', o.id::text, 'reference_no', o.reference_no, 'items',
-                    (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', invex.fn_product_label(p.name, p.strength), 'quantity', i.quantity) ORDER BY i.id), '[]')
+                    (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', invex.fn_product_label(p.name, p.strength), 'quantity', i.quantity, 'too_many', ${tookAll('p.id', 'r.location_id', "'ORDER'", 'o.id')}) ORDER BY i.id), '[]')
                        FROM invex.order_items i JOIN invex.products p ON p.id = i.product_id WHERE i.order_id = o.id AND i.quantity > 0)) ORDER BY o.id), '[]')
             FROM invex.stock_reviews h JOIN invex.orders o ON o.id = h.order_id AND NOT o.is_deleted
            WHERE r.source = 'orders' AND h.kind = 'held' AND h.status = 'approved' AND h.details ->> 'rest_of' = r.row_id::text) AS saved_later`;
 
 /**
- * The records that match `where`, with names and items. `source`, `row_id` and `uncounted` (sent, and not received) are for the server
- * only. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
+ * The records that match `where`, with names and items. `source`, `row_id`, `uncounted` (sent, and not received) and `too_many` of an item
+ * are for the server only, as is `decided`: the correction of a count that an admin approved. What its reviews know about who made it: `picked_by`, chosen on a shared device but not confirmed, and `sent_by`, who handed
  * it over for them.
  */
 const rowsOf = (where, page = '') => `
   SELECT r.kind, r.id, r.source, r.row_id, r.at, r.made_at, r.location_id, l.name AS location_name, r.to_location_id, tl.name AS to_location_name,
          ${name('u')} AS by, r.by_id, CASE WHEN r.by_id IS NULL THEN w.picked_by END AS picked_by, w.sent_by, v.name AS device, r.reference_no, r.reason, r.note, x.items, k.not_saved, k.saved_later, r.status,
-         ${name('d')} AS undone_by, r.undone_at, r.undo_reason, t.id AS transfer_id, t.id IS NOT NULL AND t.received_at IS NULL AS uncounted
+         ${name('d')} AS undone_by, r.undone_at, r.undo_reason, t.id AS transfer_id, t.id IS NOT NULL AND t.received_at IS NULL AS uncounted,
+         EXISTS (SELECT 1 FROM invex.counts c WHERE ((r.source = 'orders' AND c.order_id = r.row_id) OR (r.source = 'stock_adjustments' AND c.adjustment_id = r.row_id))
+                    AND ${decided('c')}) AS decided
     FROM (SELECT * FROM (${RECORDS}) r WHERE ${where} ${ORDER} ${page}) r
     LEFT JOIN invex.transfers t ON r.source = 'transfers' AND t.id = r.row_id
     LEFT JOIN invex.locations l ON l.id = r.location_id
@@ -139,7 +145,7 @@ const ADJUSTMENTS = {
 };
 
 /**
- * What a record did to the stock of its site: [{ type, product_id, batch_id, quantity, lots }], for services/recordService.
+ * What a record did to the stock of its site: [{ type, product_id, batch_id, quantity, lots }], for services/putBack.
  * `lots`: [{ batch_id, quantity }], with its sign; null when nobody noted it (records from before migrations 020 and 022).
  */
 const movesOf = async (client, { source, row_id, id }) => (await client.query(source === 'orders'
@@ -155,11 +161,16 @@ const movesOf = async (client, { source, row_id, id }) => (await client.query(so
   : `SELECT adjustment_type AS type, product_id, batch_id, quantity_change AS quantity, lots FROM invex.stock_adjustments
       WHERE ${ADJUSTMENTS[source]} ORDER BY id`, [source === 'stock_reviews' ? id : row_id])).rows;
 
-/** The boxes a record moved pieces of: [{ id, quantity }]. */
+/** The boxes a record moved pieces of: [{ id, quantity }]; those of a correction are in its count. */
 const boxesOf = async (client, { source, row_id, id }) => (await client.query(source === 'stock_reviews'
   ? `SELECT label_id AS id, quantity FROM invex.stock_reviews WHERE submission_id = $1 AND kind = 'write_off' AND status = 'approved' AND label_id IS NOT NULL`
-  : `SELECT label_id AS id, quantity FROM invex.order_items WHERE $1 = 'orders' AND order_id = $2 AND label_id IS NOT NULL`,
+  : `SELECT label_id AS id, quantity FROM invex.order_items WHERE $1 = 'orders' AND order_id = $2 AND label_id IS NOT NULL
+     UNION ALL SELECT b.id, b.quantity FROM invex.counts c, jsonb_to_recordset(c.boxes) AS b(id int, quantity int)
+      WHERE $2 = CASE $1 WHEN 'orders' THEN c.order_id WHEN 'stock_adjustments' THEN c.adjustment_id END`,
 source === 'stock_reviews' ? [id] : [source, row_id])).rows;
+
+/** Leaves an order or an adjustment out of the movements (`aside`) while its pieces are back, or puts it in again. */
+const setAside = (client, { source, row_id }, aside) => client.query(`UPDATE invex.${source} SET is_deleted = $2 WHERE id = $1`, [row_id, aside]);
 
 /** Marks a record undone, with its adjustments and with the reviews nobody has to look at any more, those of its rest too. */
 const markUndone = async (client, { source, row_id, id }, userId, reason) => {
@@ -174,4 +185,4 @@ const markUndone = async (client, { source, row_id, id }, userId, reason) => {
     [source === 'orders' ? row_id : id, userId, reason]);
 };
 
-module.exports = { KINDS, list, get, lock, movesOf, boxesOf, markUndone };
+module.exports = { KINDS, list, get, lock, movesOf, boxesOf, setAside, markUndone };

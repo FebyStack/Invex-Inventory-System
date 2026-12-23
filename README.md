@@ -117,6 +117,7 @@ after it, in name order.
 | 023 | Stock levels per site (`low_level`, `fill_level`) instead of `products.reorder_level`; the restock list (`fn_restock`, `restock_orders`), opening hours, `restock_sends`, notifications read per person, `push_subscriptions`, `box_labels` |
 | 024 | What can be used (`vw_usable_stock`) behind the restock list, forecast and Ask Invex; orders stay open until all of it came (`open_restock_orders`); a product in use cannot be deleted; another date is another lot (`fn_lot_for`), also in a transfer; lots without a date yet (`fn_undated_lots`); "today" is the date in Manila; barcodes on more than one product; more kinds of review; a deleted site stays empty (`trg_site_open`); records that come late may name a deleted product; when a PIN was changed (`users.pin_changed_at`), `devices.pin_contents_since`, `sessions.handed_over`, the alert `WRONG_PINS` |
 | 025 | Transfers in steps (`transfers`, `transfer_items`, `transfer_lots`): request, send, receive. The database refuses that one person sends and receives. The one-step transfer goes: `sp_transfer_stock`, `fn_move_batches`, type `TRANSFER` in `sp_adjust_stock`. Reviews and alerts of transfers, boxes on their way |
+| 026 | Counts (`counts`, `count_tasks`, `locations.daily_counts`): the only way to correct the stock. `open_counts` and `open_shorts` say what staff may not see yet; reason code `COUNT`; a correction can be without a person (`stock_adjustments.user_id`), keeps its lots and the device |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
@@ -124,7 +125,7 @@ PostgreSQL). Later migrations are applied one file at a time by whoever owns the
 **019, 020, 023 and 025 each go live together with the code that uses them**: older code reads columns 019 and 023 remove, and calls
 the procedures 020 and 025 drop. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
 Uploads are no longer written to disk: empty `backend/uploads` once on a server that ran an earlier version.
-**021, 022 and 024 go first, then their code**, which needs them. Products from before it have no photos until an admin adds them.
+**021, 022, 024 and 026 go first, then their code**, which needs them. Products from before it have no photos until an admin adds them.
 
 ### Stored procedures
 
@@ -133,11 +134,11 @@ does, so a refusal undoes everything.
 
 | Procedure | Used by |
 |---|---|
-| `sp_adjust_stock` | `POST /api/adjustments`, an approved write-off |
+| `sp_adjust_stock` | an approved write-off |
 | `sp_soft_delete_product` | `DELETE /api/products/:id` |
 
-Stock in, stock out and transfers are saved in JavaScript (`backend/services/records`, `transferService.js`), because each line names its lots. So are
-undoing a record (`backend/src/models/stockModel.js`) and the product import (`backend/models/importModel.js`).
+Stock in, stock out, transfers and counts are saved in JavaScript (`backend/services/records`, `transferService.js`, `countService.js`), because each line names its lots. So are
+undoing a record (`backend/src/models/stockModel.js`) and the product import (`backend/models/importModel.js`), which writes its pieces down as a delivery.
 
 ### Audit trail
 
@@ -257,9 +258,9 @@ scripts/                clinic set-up, checks and evaluation runs
 
 | Role | Can |
 |---|---|
-| `super_admin` | Adds and disables admins and staff, manages sites and reason codes, sees every site, the reports and the logs, undoes a record. Moves no stock. |
-| `admin` | All inventory work at every site: products, stock, undo, reports, logs. Adds and disables staff. |
-| `staff` | Day-to-day stock work and records at their own site |
+| `super_admin` | Adds and disables admins and staff, manages sites, sees every site, the reports and the logs, undoes a record. Moves no stock. |
+| `admin` | All inventory work at every site: products, stock, counts, undo, reports, logs. Adds and disables staff. |
+| `staff` | Day-to-day stock work, counts and records at their own site |
 
 `backend/src/utils/capabilities.js` is the only place that says what a role may do.
 

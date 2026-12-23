@@ -1073,6 +1073,7 @@ test('a location named in the question overrides the pick: another branch is for
     refused(await run(boss(), 'hotdog sa cafeteria ug sa lab 1?'), 'which_location');
   } finally {
     await db.query('DELETE FROM invex.ask_history');
+    await db.query('DELETE FROM invex.count_tasks');
     await db.query('DELETE FROM invex.product_stock WHERE location_id = ANY($1) OR product_id = $2', [[lab1, lab2, cafe], hotdog]);
     await db.query('DELETE FROM invex.products WHERE id = $1', [hotdog]);
     await db.query('DELETE FROM invex.locations WHERE id = ANY($1)', [[lab1, lab2, cafe]]);

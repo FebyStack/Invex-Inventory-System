@@ -15,5 +15,6 @@ router.get('/low-stock', requireCan('records.view'), reportController.getLowStoc
 router.get('/expiring', requireCan('analytics.view'), reportController.getExpiringBatches);
 router.get('/stock-summary', requireCan('analytics.view'), reportController.getStockSummary);
 router.get('/movement-log', requireCan('analytics.view'), reportController.getMovementLog);
+router.get('/write-offs', requireCan('analytics.view'), reportController.getWriteOffs);
 
 module.exports = router;

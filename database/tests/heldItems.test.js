@@ -284,8 +284,8 @@ test('a deleted product does not come back next to another one of its name, or w
   const done = await decide(held.id, 'apply');
   assert.deepEqual([done.status, done.body.result.back, done.body.result.left_out.map((l) => [l.item, l.product_id, l.code])],
     [200, [await name(a)], [[1, gone, 'PRODUCT_NAME_TAKEN'], [2, lost, 'CATEGORY_DELETED']]], done.text);
-  assert.match(done.body.result.left_out[0].message, /another product has this name now.*by hand/);
-  assert.match(done.body.result.left_out[1].message, /category Old.*by hand/);
+  assert.match(done.body.result.left_out[0].message, /another product has this name now.*count these pieces/);
+  assert.match(done.body.result.left_out[1].message, /category Old.*count its pieces/);
   assert.deepEqual([await stock(a), await stock(gone), await stock(lost), await isGone(gone), await isGone(lost)], [5, 0, 0, true, true]);
 
   // Once the other one is called something else, it can come back.

@@ -8,13 +8,15 @@ import { isResting } from './waiting';
 // waiting to be sent.
 
 export type Site = { id: number; name: string };
+/** How many there are. Null: nobody may know before somebody counted them; then it is null for the product, its lots and its boxes. */
+export type Pieces = number | null;
 /** `id` is null for a lot made on this device by a stock in that has not been sent yet. `expiry` is YYYY-MM-DD. */
-export type Lot = { id: number | null; lot: string; expiry: string | null; quantity: number };
+export type Lot = { id: number | null; lot: string; expiry: string | null; quantity: Pieces };
 export type Barcode = { id: number; code: string; pack_size: number | null };
 export type StockProduct = {
   id: number; name: string; strength: string | null; form: string | null; maker: string | null; sku: string;
   unit_of_measure: string | null; track_expiry: boolean; is_controlled: boolean; photo_version: string | null;
-  barcodes: Barcode[]; on_hand: number; lots: Lot[];
+  barcodes: Barcode[]; on_hand: Pieces; lots: Lot[];
   /** On the restock list at `low_level` or less, to be filled up to `fill_level`. Both 0: never on it. */
   low_level: number; fill_level: number;
 };
@@ -22,7 +24,7 @@ export type StockProduct = {
 export type RestockOrder = { id: number; product_id: number; quantity: number; received: number; expected_date: string; ordered_at: string };
 /** The Invex label on one box: not received yet (`printed`), in stock at this site, or on its way here: then nobody here knows how many are in it. */
 export type StockLabel = {
-  code: string; product_id: number; pieces?: number; pieces_left?: number; lot: string | null; expiry: string | null;
+  code: string; product_id: number; pieces?: Pieces; pieces_left?: Pieces; lot: string | null; expiry: string | null;
   status: 'printed' | 'in_stock' | 'in_transit' | 'empty' | 'void';
 };
 /** On its way to this site (`in_transit`): what comes, never how much. Or `requested`: another site asked this one for it. */
@@ -31,9 +33,11 @@ export type OpenTransfer = {
   requested_by_id: number | null; requested_at: string | null; sent_by_id: number | null; sent_at: string | null;
   items: { product_id: number; requested?: number }[];
 };
+/** What the site counts on that day (YYYY-MM-DD, Manila). */
+export type DayCounts = { day: string; items: { product_id: number; done: boolean }[] };
 /** `people`: who can enter a PIN here, and `pin_key`: what it is encrypted with (lib/pin.ts). Both only on a shared device. */
 export type Snapshot = {
-  site: Site; products: StockProduct[]; restock_orders: RestockOrder[]; labels: StockLabel[]; transfers: OpenTransfer[]; sites: Site[];
+  site: Site; products: StockProduct[]; restock_orders: RestockOrder[]; labels: StockLabel[]; transfers: OpenTransfer[]; counts: DayCounts; sites: Site[];
   people?: Person[]; pin_key?: string; etag: string | null;
 };
 /** `username` only when somebody else on the list has the same name. */
@@ -84,7 +88,7 @@ const STORES: StoreName[] = ['meta', 'snapshot', 'outbox', 'photos'];
 let opening: Promise<IDBDatabase> | null = null;
 
 const open = () => (opening ||= new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open('invex', 4);
+  const request = indexedDB.open('invex', 5);
   request.onupgradeneeded = ({ oldVersion }) => {
     const db = request.result;
     if (oldVersion < 1) {

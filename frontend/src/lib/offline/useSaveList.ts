@@ -4,8 +4,8 @@ import type { Pin } from '@/lib/pin';
 import { isLeaving } from '@/lib/session';
 import { playSaved } from '@/lib/sound';
 import type { Entry } from './db';
-import { beforeSaving, saveRecord, tell, transferOf, useSync, type Refused, type Saved } from './sync';
-import { forget, type Sent } from './unanswered';
+import { beforeSaving, saveRecord, tell, useSync, type Refused, type Saved } from './sync';
+import { aboutOf, forget, wordsOf, type Sent } from './unanswered';
 import { tickNote, type Note } from './waiting';
 
 /**
@@ -36,10 +36,10 @@ export function useSaveList<F extends { sent?: Sent }>({ kind, siteId, sent, cha
   const outcome = useSync().sent[list?.id ?? ''];
   useEffect(() => {
     if (!list || !outcome) return;
-    if (outcome.status === 'refused') { // never saved: Done sends it as a new one
+    if (outcome.status === 'refused') { // never saved: Done or Save sends it as a new one
       forget(list.id);
       change((f) => (f.sent === list ? { ...f, sent: undefined } : f));
-      if (!busy.current) say('This list was not saved. Press Done again.');
+      if (!busy.current) say(`This ${wordsOf(kind).list} was not saved. Press ${wordsOf(kind).button} again.`);
       return;
     }
     const { data, who } = now();
@@ -58,7 +58,7 @@ export function useSaveList<F extends { sent?: Sent }>({ kind, siteId, sent, cha
     setSaving(true);
     const { signal } = leaving.current = new AbortController();
     try {
-      const before = await beforeSaving(kind, siteId, pin?.user_id, list, transferOf(data));
+      const before = await beforeSaving(kind, siteId, pin?.user_id, list, aboutOf(kind, data));
       if (signal.aborted || isLeaving() || before === 'known') return null; // known: the effect above says it
       if (before) { say(''); setTwin(before); return null; }
       change((f) => ({ ...f, sent: true }));
@@ -91,6 +91,6 @@ export function useSaveList<F extends { sent?: Sent }>({ kind, siteId, sent, cha
 }
 
 /** What becomes of the list when somebody goes to another page now. */
-export const leaveText = (sent?: Sent) => (!sent ? 'The items on this list are not saved. Nothing leaves or enters the stock.'
-  : needsHomeScreen() ? 'Invex did not answer yet, so this list may be saved already. Invex tells you as soon as it knows.'
-  : 'This list is saved on this device and is sent by itself.');
+export const leaveText = (kind: string, sent?: Sent) => (!sent ? kind === 'count' ? 'What you counted is not saved.' : 'The items on this list are not saved. Nothing leaves or enters the stock.'
+  : needsHomeScreen() ? `Invex did not answer yet, so this ${wordsOf(kind).list} may be saved already. Invex tells you as soon as it knows.`
+  : `This ${wordsOf(kind).list} is saved on this device and is sent by itself.`);

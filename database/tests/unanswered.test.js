@@ -125,10 +125,10 @@ test('refused after the person left the page: the message gives the reason', asy
 });
 
 /** The list on the screen as a page has it, with React and the app's own hook. `rows`: how many of which product. `about`: what else is sent. */
-function pageOf({ browser, page }, { kind = 'stock_out', title = 'Stock out', about = { reason: 'used' } } = {}) {
+function pageOf({ browser, page }, { kind = 'stock_out', title = 'Stock out', about = { reason: 'used' }, item = (product_id, quantity) => ({ product_id, quantity }) } = {}) {
   const on = { said: [] };
   const drawn = () => new Promise((r) => { setTimeout(r, 20); });
-  const dataOf = (rows) => ({ ...about, items: rows.map(([product_id, quantity]) => ({ product_id, quantity })) });
+  const dataOf = (rows) => ({ ...about, items: rows.map((row) => item(...row)) });
   on.close = browser.show(() => {
     const [form, change] = page.drafts.useDraft(LIST(kind), NO_ROWS);
     Object.assign(on, { form, change }, page.saveList.useSaveList({
@@ -442,6 +442,7 @@ for (const [name, open] of [['on their own phone', phone], ['on a shared iPad', 
 
 for (const [kind, moved, title, text] of [
   ['transfer_send', false, 'Your list to send was not saved', /signed out before/], ['transfer_receive', true, 'Your count of a transfer was not saved', /another site now/],
+  ['count', false, 'Your count was not saved', /Count it again/], ['count', true, 'Your count was not saved', /Somebody there has to count it/],
   ['transfer_request', false, 'Your request for stock was not sent', /ask again/], ['transfer_request', true, 'Your request for stock was not sent', /someone there has to ask/],
 ]) {
   test(`${title}: said when they are ${moved ? 'moved' : 'signed out'}`, async () => {
@@ -451,7 +452,7 @@ for (const [kind, moved, title, text] of [
     const owner = session.ownerId();
     session.startsAgain(moved);
     const [note, ...more] = waiting.notesOf(owner);
-    assert.deepEqual([more.length, note.title, note.lines], [0, title, ['GADGET: 2', 'GADGET: no amount']]);
+    assert.deepEqual([more.length, note.title, note.lines], [0, title, kind === 'count' ? ['GADGET: 2'] : ['GADGET: 2', 'GADGET: no amount']]);
     assert.match(note.text, text);
   });
 }
@@ -541,6 +542,72 @@ test('a sending without an answer leaves the stock once: shown when it is what i
   await again.drawn();
   assert.deepEqual([again.form.rows, await stock(), notes(it.page)], [[], 92, []]);
   again.close();
+});
+
+// ---- counting ----
+
+const COUNT = { kind: 'count', title: 'Count', about: {}, item: (product_id, counted) => ({ product_id, counted }) };
+/** Nothing was counted yet; `daily`: how many products Store A counts a day. */
+const nothingCounted = async (daily) => {
+  await t.db.query('DELETE FROM invex.count_tasks; DELETE FROM invex.counts; DELETE FROM invex.stock_reviews');
+  await t.db.query('UPDATE invex.locations SET daily_counts = $2 WHERE id = $1', [ids.storeA, daily]);
+};
+const counts = async () => (await rows('SELECT product_id, counted, status FROM invex.counts ORDER BY id')).map((c) => `${c.product_id === ids.gadget ? 'gadget' : 'widget'} ${c.counted} ${c.status}`);
+
+for (const [name, open, person] of [['their own phone', phone], ['a shared iPad', ipad, 'ana']]) {
+  test(`${name}: a count without an answer counts once, and nothing on the way says how many Invex expected`, async () => {
+    await nothingCounted(5);
+    await setStock(t.db, ids.gadget, ids.storeA, 9393);
+    const it = await open('safari');
+    let on = pageOf(it, COUNT);
+    const blind = () => assert.doesNotMatch(JSON.stringify([...it.browser.kept, on.said, on.form, on.error, notes(it.page), it.page.sync.getSync().snapshot]), /\b9393\b/);
+    blind(); // it is one of the products to count today
+    await on.put([ids.gadget, 9390]);
+    loses(it);
+    assert.match(await on.done(person), person ? /this count may be saved already.*enter your PIN again/ : /this count may be saved already.*press Save again/);
+    blind();
+    await on.put([ids.gadget, 9391]); // counted once more meanwhile
+    assert.match(await on.done(person), /may be saved already/);
+    blind();
+    it.browser.net.down = false;
+    await on.done(person);
+    assert.deepEqual([on.saved, on.form.rows, await stock(), await counts()], [null, [], 9390, ['gadget 9390 corrected']]);
+    const [note, ...more] = notes(it.page);
+    assert.deepEqual([more.length, note.title, note.lines], [0, person ? 'The count of ana is saved' : 'Your count is saved', ['9390 × Gadget']]);
+    assert.match(note.text, /^Count, .*Invex has this count\. Look at the result under Counts\.$/);
+    assert.doesNotMatch(JSON.stringify(note), /9393/);
+    on.close();
+
+    // Another product cannot be the same count, so nobody is asked. The same product can.
+    on = pageOf(it, COUNT);
+    await on.put([ids.widget, 0]);
+    assert.equal(await on.done(person), undefined);
+    assert.equal(on.twin, null);
+    on.closeSaved();
+    await on.put([ids.gadget, 9390]);
+    await on.done(person);
+    assert.deepEqual([on.twin?.lines, on.saved, (await counts()).length], [['9390 × Gadget'], null, 2]);
+    on.answerTwin(true);
+    await on.drawn();
+    assert.deepEqual([on.form.rows, notes(it.page), (await counts()).length], [[], [], 2]);
+    on.close();
+    await nothingCounted(0);
+  });
+}
+
+test('a count that never arrived: it says so, and Save sends it', async () => {
+  await nothingCounted(0);
+  const it = await phone('safari');
+  const on = pageOf(it, COUNT);
+  await on.put([ids.gadget, 99]);
+  it.browser.net.never = 1;
+  assert.match(await on.done(), /did not answer/);
+  await it.page.sync.syncNow();
+  await on.drawn();
+  assert.equal(on.said.at(-1), 'This count was not saved. Press Save again.');
+  assert.equal(await on.done(), undefined);
+  assert.deepEqual([on.saved.result.record.items[0].expected, await counts()], [100, ['gadget 99 corrected']]);
+  on.close();
 });
 
 // ---- deleting what waits ----

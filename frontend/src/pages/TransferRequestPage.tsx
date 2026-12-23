@@ -92,7 +92,7 @@ function RequestForm({ stock }: { stock: Snapshot }) {
           if (box) add(box.product); else setError('Invex does not know this code. Search for the product by name.');
         }} />
         <ErrorText message={error} />
-        <ItemList rows={rows} products={stock.products} detail={(_, p) => <span className="unit">{p.on_hand} here now</span>}
+        <ItemList rows={rows} products={stock.products} detail={(_, p) => p.on_hand !== null && <span className="unit">{p.on_hand} here now</span>}
           onChange={(key, next) => change((f) => ({ ...f, rows: f.rows.map((r) => (r.key === key ? { ...r, ...next } : r)) }))}
           onRemove={(key) => change((f) => ({ ...f, rows: f.rows.filter((r) => r.key !== key) }))} />
         <div className="form-group">

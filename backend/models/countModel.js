@@ -1,0 +1,223 @@
+const { query } = require('../src/config/db');
+const { withTransaction } = require('../src/utils/transaction');
+const { everySite } = require('../src/utils/capabilities');
+const photoModel = require('./productPhotoModel');
+
+// Counts (migration 026) and what each site counts on a day.
+const TODAY = `(now() AT TIME ZONE 'Asia/Manila')::date`;
+const name = (table) => `COALESCE(NULLIF(${table}.full_name, ''), ${table}.username)`;
+
+// ---------------------------------------------------------------- today's
+
+/**
+ * Chooses what a site counts today, the first time anybody asks: what moved most in the last 30 days and was not counted for the longest
+ * time, of what the site has or had. Everybody who asks at the same moment gets the same list.
+ */
+async function choose(locationId) {
+  const chosen = async (db) => (await db.query(`SELECT 1 FROM invex.count_tasks WHERE location_id = $1 AND day = ${TODAY} LIMIT 1`, [locationId])).rowCount > 0;
+  if (await chosen({ query })) return;
+  await withTransaction(async (client) => {
+    const { rows: [site] } = await client.query('SELECT daily_counts FROM invex.locations WHERE id = $1 AND NOT is_deleted FOR NO KEY UPDATE', [locationId]);
+    if (!site?.daily_counts || await chosen(client)) return;
+    await client.query(
+      `INSERT INTO invex.count_tasks (location_id, day, product_id)
+       SELECT $1, ${TODAY}, p.id
+         FROM invex.active_products p
+         JOIN invex.product_stock s ON s.product_id = p.id AND s.location_id = $1
+         LEFT JOIN (SELECT product_id, sum(abs(quantity_change)) FILTER (WHERE movement_date::timestamptz > now() - INTERVAL '30 days') AS pieces
+                      FROM invex.stock_movements WHERE location_id = $1 GROUP BY 1) moved ON moved.product_id = p.id
+         LEFT JOIN (SELECT product_id, max(made_at) AS at, bool_or(status = 'waiting') AS waits FROM invex.counts
+                     WHERE location_id = $1 AND status NOT IN ('refused', 'undone') GROUP BY 1) counted ON counted.product_id = p.id
+        WHERE (s.quantity > 0 OR moved.product_id IS NOT NULL) AND counted.waits IS NOT TRUE
+          AND (counted.at AT TIME ZONE 'Asia/Manila')::date IS DISTINCT FROM ${TODAY}
+        ORDER BY (1 + ln(1 + COALESCE(moved.pieces, 0))) * LEAST(365, COALESCE(extract(epoch FROM now() - counted.at) / 86400, 365)) DESC, p.id
+        LIMIT $2`, [locationId, site.daily_counts]);
+  });
+}
+
+/** What a site counts today: { day, items }, without any number. */
+async function today(locationId) {
+  await choose(locationId);
+  const { rows: [{ day }] } = await query(`SELECT ${TODAY}::text AS day`);
+  const { rows: items } = await query(
+    `SELECT p.id AS product_id, invex.fn_product_label(p.name, p.strength) AS name, p.sku, p.unit_of_measure, p.is_controlled, photo.version AS photo_version,
+            c.id IS NOT NULL AS done, c.status, CASE WHEN c.id IS NOT NULL THEN COALESCE(${name('u')}, v.name) END AS counted_by, c.made_at AS counted_at
+       FROM invex.count_tasks t JOIN invex.active_products p ON p.id = t.product_id ${photoModel.JOIN}
+       LEFT JOIN invex.counts c ON c.id = t.count_id LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id
+      WHERE t.location_id = $1 AND t.day = $2 ORDER BY p.name, p.id`, [locationId, day]);
+  return { day, items };
+}
+
+/** The task of the day this count was made is done, unless another count did it before. */
+const doTask = (client, { id, product_id, location_id, made_at }) => client.query(
+  `UPDATE invex.count_tasks SET count_id = $1 WHERE product_id = $2 AND location_id = $3 AND day = ($4::timestamptz AT TIME ZONE 'Asia/Manila')::date AND count_id IS NULL`,
+  [id, product_id, location_id, made_at]);
+
+/** A count that does not stand: 'refused' or 'undone'. Its product can be counted again today. */
+async function drop(client, id, status) {
+  await client.query('UPDATE invex.counts SET status = $2 WHERE id = $1', [id, status]);
+  await client.query('UPDATE invex.count_tasks SET count_id = NULL WHERE count_id = $1', [id]);
+}
+
+/** A record (recordModel) is undone: so is the count whose correction it was. */
+async function markUndone(client, { source, row_id }) {
+  const column = { orders: 'order_id', stock_adjustments: 'adjustment_id' }[source];
+  const { rows: [count] } = column ? await client.query(`SELECT id FROM invex.counts WHERE ${column} = $1`, [row_id]) : { rows: [] };
+  if (count) await drop(client, count.id, 'undone');
+}
+
+// ---------------------------------------------------------------- who may see how many there should be
+
+/**
+ * The products whose number `user` may not know now: what their site still has to count today. A Map of id, and of SKU, to the name, for
+ * rows that have only one of them. Empty for who sees every site.
+ */
+async function hidden(user) {
+  if (everySite(user) || !user.location_id) return new Map();
+  await choose(user.location_id);
+  const { rows } = await query(
+    `SELECT p.id, p.sku, invex.fn_product_label(p.name, p.strength) AS name FROM invex.open_counts o JOIN invex.products p ON p.id = o.product_id WHERE o.location_id = $1`, [user.location_id]);
+  return new Map(rows.flatMap(({ id, sku, name }) => [[id, name], [sku, name]]));
+}
+
+/** These rows (with a product_id or a sku), with null for `fields` where the product is `closed` (see hidden). */
+const blank = (rows, closed, fields) => rows.map((row) => (closed.has(row.product_id ?? row.sku) ? { ...row, ...Object.fromEntries(fields.map((field) => [field, null])) } : row));
+
+/** The same for rows on their way to `user`. */
+const hide = async (user, rows, fields) => blank(rows, await hidden(user), fields);
+
+const keys = (names, more) => ({ ...Object.fromEntries(names.split(' ').map((key) => [key, true])), ...more });
+const LOTS = keys('lot expiry');
+// What people may be told of a product they still have to count today: what somebody said or did, never how many Invex had. A field that is
+// not here comes as null, so a new one stays hidden until it is added.
+const TOLD = {
+  // of an item in the answer to a record: `quantity` is what was asked for
+  item: keys('product_id name quantity too_many sent received missing extra count_id as_used status undo', { lots: LOTS }),
+  refusal: keys('id status code message item product_id lot expiry label_code location_name transfers left_out duplicate'),
+  review: keys(`id kind status location_id location_name product_id product_name sku unit_of_measure lot expiry label_code reason note order_id reference_no transfer_id transfer_status
+    adjustment_id submission_id user_id made_by device_id device made_at created_at decided_by decided_by_name decided_at decision_note pack_size comes_back`.replace(/\s+/g, ' '), {
+    details: keys(`asked asked_lot saved_lot expiry saved_expiry products barcode_id code pack_size saved others count_id as_used product_name label_code received_at location_name
+      device_time made_at arrived_at picked picked_name why back`.replace(/\s+/g, ' '), { lots: LOTS }),
+  }),
+  // of a line in a list of records that took all there was
+  line: keys('product_id product_name name sku unit_of_measure photo_version lot expiry label_code status requested outcome too_many'),
+};
+const only = (spec, value) => {
+  if (Array.isArray(value)) return value.map((one) => only(spec, one));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, spec[key] === true ? one : spec[key] ? only(spec[key], one) : null]));
+};
+/** `value` (an item, refusal, review or line) as people hear it who still have to count its product. */
+const told = (what, value) => only(TOLD[what], value);
+
+/**
+ * In SQL: did this record take all there was, and more was asked, of a product that its site still has to count today? What it took is then
+ * how many there were. `source`: 'ORDER', 'TRANSFER', 'ADJUSTMENT' or 'WRITE_OFF'.
+ */
+const tookAll = (product, location, source, id) => `EXISTS (SELECT 1 FROM invex.open_shorts z WHERE z.product_id = ${product} AND z.location_id = ${location} AND z.source = ${source} AND z.id = ${id}::text)`;
+/** The same for a row of stock_movements, when `param` is true. */
+const movedAll = (row, param) => `(${param}::boolean AND ${tookAll(`${row}.product_id`, `${row}.location_id`, `split_part(${row}.source_type, '_', 1)`, `${row}.source_id`)})`;
+
+/** In SQL, for sums: true unless `param` is true and the product of `row` is still to be counted at its site today. */
+const known = (row, param) => `NOT (${param}::boolean AND EXISTS (SELECT 1 FROM invex.open_counts o WHERE o.product_id = ${row}.product_id AND o.location_id = ${row}.location_id))`;
+
+// ---------------------------------------------------------------- counts
+
+/** In SQL: an admin approved this row of `counts` once, whoever has its correction in their name now. */
+const decided = (count) => `EXISTS (SELECT 1 FROM invex.stock_reviews v WHERE v.submission_id = ${count}.submission_id AND v.kind = 'count_difference'
+  AND v.status = 'approved' AND v.details ->> 'count_id' = ${count}.id::text)`;
+
+/** Which of these counts an admin approved once: a Set of ids. */
+const decidedOf = async (ids) => new Set((await query(`SELECT c.id FROM invex.counts c WHERE c.id = ANY($1::int[]) AND ${decided('c')}`, [ids])).rows.map((c) => c.id));
+
+const insert = async (client, count) => (await client.query(
+  `INSERT INTO invex.counts (location_id, product_id, made_at, counted, stock, reported, as_used, status, submission_id, counted_by, device_id)
+   VALUES ($1, $2, $3, $4, $5, $6, $7, 'matched', $8, $9, $10) RETURNING *`,
+  [count.location_id, count.product_id, count.made_at, count.counted, count.stock, count.reported, count.as_used, count.submission_id, count.counted_by, count.device_id])).rows[0];
+
+/** Changes some columns of a count and returns it, with what follows from them. */
+const update = async (client, id, changes) => (await client.query(
+  `UPDATE invex.counts SET ${Object.keys(changes).map((column, i) => `${column} = $${i + 2}`).join(', ')} WHERE id = $1 RETURNING *`, [id, ...Object.values(changes)])).rows[0];
+
+const get = async (client, id) => (await client.query('SELECT * FROM invex.counts WHERE id = $1 FOR UPDATE', [id])).rows[0];
+
+/** The correction itself, for the books; the pieces are moved by the caller. `lots`: what it did to each lot. Returns its id. */
+const insertCorrection = async (client, { product_id, location_id, difference, made_at, lots, user }) => (await client.query(
+  `INSERT INTO invex.stock_adjustments (product_id, location_id, adjustment_type, quantity_change, reason_code_id, user_id, device_id, adjustment_date, lots, batch_id)
+   VALUES ($1, $2, CASE WHEN $3::int > 0 THEN 'INCREASE' ELSE 'DECREASE' END, abs($3::int), (SELECT id FROM invex.reason_codes WHERE code = 'COUNT'), $4, $5,
+           $6::timestamptz::timestamp, $7, $8) RETURNING id`,
+  [product_id, location_id, difference, user.id, user.device?.id, made_at, JSON.stringify(lots), lots.length === 1 ? lots[0].batch_id : null])).rows[0].id;
+
+/** Where extra pieces of a product with lots go: nobody knows their date. */
+const undatedLot = async (client, productId, locationId) => (await client.query(`SELECT invex.fn_lot_for($1, $2, 'No date', NULL) AS id`, [productId, locationId])).rows[0].id;
+
+const waits = async (client, productId, locationId) => (await client.query(
+  `SELECT 1 FROM invex.counts WHERE product_id = $1 AND location_id = $2 AND status = 'waiting'`, [productId, locationId])).rowCount > 0;
+
+/**
+ * What a site had of a product at a moment, by what Invex knows now ('infinity': what it has now), and how many of those waited to be
+ * written off then: { stock, reported }. Those that were refused or taken back since never left. Two records of one moment were made in the
+ * order in which they were saved.
+ */
+const stockAt = async (client, { product_id, location_id }, at) => (await client.query(
+  `SELECT (s.quantity - COALESCE((SELECT sum(m.quantity_change) FROM invex.stock_movements m
+             WHERE m.product_id = $1 AND m.location_id = $2 AND m.movement_date::timestamptz > $3::timestamptz), 0))::int AS stock,
+          (SELECT COALESCE(sum(r.quantity), 0)::int FROM invex.stock_reviews r LEFT JOIN invex.stock_adjustments a ON a.id = r.adjustment_id WHERE r.kind = 'write_off' AND r.product_id = $1 AND r.location_id = $2
+             AND r.made_at <= $3::timestamptz AND (r.status = 'waiting' OR (r.status = 'approved' AND COALESCE(a.adjustment_date::timestamptz, r.decided_at) > $3::timestamptz))) AS reported
+     FROM invex.product_stock s WHERE s.product_id = $1 AND s.location_id = $2`, [product_id, location_id, at])).rows[0];
+
+/**
+ * Holds the stock of these products at a site, and returns the counts of them that stand or wait and were made after `at`, oldest first.
+ * `approved_by`: whose correction it is when an admin decided it, `approved`: the difference that they saw.
+ */
+const COUNT = `SELECT c.*, CASE c.status WHEN 'approved' THEN r.decided_by END AS approved_by, (r.details ->> 'difference')::int AS approved FROM invex.counts c LEFT JOIN invex.stock_reviews r ON r.id = c.review_id`;
+async function after(client, ids, locationId, at) {
+  await client.query('SELECT 1 FROM invex.product_stock WHERE product_id = ANY($1::int[]) AND location_id = $2 ORDER BY product_id FOR UPDATE', [ids, locationId]);
+  return (await client.query(
+    `${COUNT} WHERE c.product_id = ANY($1::int[]) AND c.location_id = $2 AND c.made_at > $3 AND c.status NOT IN ('refused', 'undone')
+      ORDER BY c.made_at, c.id FOR UPDATE OF c`, [ids, locationId, at])).rows;
+}
+
+/**
+ * The last count of each of these products that stands, if pieces it left out were not written off after all (`returned`) and no count of
+ * the product waits. `role`: of who counted, `on_hand`: how many there are.
+ */
+const unsettled = async (client, ids, locationId) => (await client.query(
+  `SELECT x.*, u.role, s.quantity AS on_hand FROM (SELECT DISTINCT ON (c.product_id) c.* FROM (${COUNT}) c
+           WHERE c.product_id = ANY($1::int[]) AND c.location_id = $2 AND c.status NOT IN ('refused', 'undone') ORDER BY c.product_id, c.made_at DESC, c.id DESC) x
+     JOIN invex.product_stock s ON s.product_id = x.product_id AND s.location_id = x.location_id LEFT JOIN invex.users u ON u.id = x.counted_by
+    WHERE x.returned > 0 AND NOT EXISTS (SELECT 1 FROM invex.counts w WHERE w.product_id = x.product_id AND w.location_id = x.location_id AND w.status = 'waiting')`,
+  [ids, locationId])).rows;
+
+/** Those of `counts`, as they were, that say something else now: [{ count_id, product_id, name, status, counted, expected, difference }]. */
+const different = async (client, counts) => (await client.query(
+  `SELECT c.id AS count_id, c.product_id, invex.fn_product_label(p.name, p.strength) AS name, c.status, c.counted, c.expected, c.difference
+     FROM jsonb_to_recordset($1::jsonb) AS was(id int, status text, difference int)
+     JOIN invex.counts c ON c.id = was.id JOIN invex.products p ON p.id = c.product_id
+    WHERE (c.status, c.difference) IS DISTINCT FROM (was.status, was.difference) ORDER BY c.made_at, c.id`,
+  [JSON.stringify(counts.map(({ id, status, difference }) => ({ id, status, difference })))])).rows;
+
+/** "Count this item" was asked for (a `short` review) and it was counted. */
+const answerShort = (client, { product_id, location_id, made_at, counted_by }) => client.query(
+  `UPDATE invex.stock_reviews SET status = 'checked', decided_by = $4, decided_at = now(), decision_note = 'Counted.'
+    WHERE kind = 'short' AND status = 'waiting' AND product_id = $1 AND location_id = $2 AND made_at <= $3`, [product_id, location_id, made_at, counted_by]);
+
+// A filter that is empty is left out. `from` and `to` are days in Manila, both included.
+const FILTER = `($1::int IS NULL OR c.location_id = $1) AND ($2::int IS NULL OR c.product_id = $2) AND ($3::text IS NULL OR c.status = $3)
+  AND ($4::date IS NULL OR (c.made_at AT TIME ZONE 'Asia/Manila')::date >= $4) AND ($5::date IS NULL OR (c.made_at AT TIME ZONE 'Asia/Manila')::date <= $5)`;
+
+/** Newest first: { total, data }. `by_id`: whose correction it is, `decided`: see above. */
+async function list({ locationId, productId, status, from, to }, { limit, offset }) {
+  const filter = [locationId, productId, status, from, to];
+  const { rows: [{ total }] } = await query(`SELECT count(*)::int AS total FROM invex.counts c WHERE ${FILTER}`, filter);
+  const { rows: data } = await query(
+    `SELECT c.id, c.product_id, invex.fn_product_label(p.name, p.strength) AS product_name, p.sku, p.unit_of_measure, c.location_id, l.name AS location_name,
+            c.counted, c.expected, c.difference, c.stock - c.expected AS reported, c.as_used, c.status, c.made_at, ${name('u')} AS counted_by, v.name AS device,
+            c.review_id, c.order_id, c.adjustment_id, CASE c.status WHEN 'approved' THEN r.decided_by ELSE c.counted_by END AS by_id, ${decided('c')} AS decided
+       FROM invex.counts c JOIN invex.products p ON p.id = c.product_id JOIN invex.locations l ON l.id = c.location_id
+       LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id LEFT JOIN invex.stock_reviews r ON r.id = c.review_id
+      WHERE ${FILTER} ORDER BY c.made_at DESC, c.id DESC LIMIT $6 OFFSET $7::bigint`, [...filter, limit, offset]);
+  return { total, data };
+}
+
+module.exports = { choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, answerShort, list };

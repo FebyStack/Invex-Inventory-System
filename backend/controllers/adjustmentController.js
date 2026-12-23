@@ -137,7 +137,7 @@ exports.createAdjustment = async (req, res, next) => {
       {
         before: async (client) => {
           await stockModel.lockStock(client, [product_id], [location_id, toLocation].filter(Boolean));
-          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, location_id);
+          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, location_id, adjustment_type === 'INCREASE' ? 0 : qty);
           else if (adjustment_type === 'INCREASE') params[7] = await lotToFill(client, product_id, location_id, req.body.lot?.trim(), expiry);
         },
         after: async (client, { p_adjustment_id }) => ({

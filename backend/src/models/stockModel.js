@@ -67,12 +67,15 @@ const lockStock = async (client, productIds, locationIds) => {
   return rows;
 };
 
-/** Refuses a chosen batch that is not this product's at this site. */
-const requireBatch = async (client, batchId, productId, locationId) => {
-  const { rowCount } = await client.query(
-    'SELECT 1 FROM invex.product_batches WHERE id = $1 AND product_id = $2 AND location_id = $3 AND is_deleted = FALSE',
+/** Refuses a chosen batch that is not this product's at this site, or has fewer pieces than `quantity`. */
+const requireBatch = async (client, batchId, productId, locationId, quantity = 0) => {
+  const { rows: [batch] } = await client.query(
+    'SELECT batch_no, quantity FROM invex.product_batches WHERE id = $1 AND product_id = $2 AND location_id = $3 AND is_deleted = FALSE',
     [batchId, productId, locationId]);
-  if (!rowCount) throw new HttpError(400, 'That batch is not of this product at this site. Choose another one.');
+  if (!batch) throw new HttpError(400, 'That batch is not of this product at this site. Choose another one.');
+  if (batch.quantity < quantity) {
+    throw new HttpError(409, `Lot ${batch.batch_no} has only ${batch.quantity} here. Take those, then the rest from another lot.`, { code: 'NOT_ENOUGH', left: batch.quantity });
+  }
 };
 
 const ADJUSTMENT_TYPES = ['INCREASE', 'DECREASE', 'TRANSFER'];

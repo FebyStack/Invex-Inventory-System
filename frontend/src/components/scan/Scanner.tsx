@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { apiJson, type ApiError } from '@/lib/api';
 import { codeText, readCodes } from '@/lib/barcode';
 import { fullName } from '@/lib/format';
@@ -24,6 +24,8 @@ type Props = {
   paused: boolean;
   /** What the page did with the last box, in words. */
   status: string;
+  /** A button about that box, next to those words. */
+  action?: ReactNode;
   /** The product somebody just took off the list: its box counts again at once. */
   removed: number;
 };
@@ -51,7 +53,7 @@ const link = (code: string) => /^https?:/i.test(code);
  * Finds out which product somebody holds: the barcode in view, a photo to confirm, a hand scanner, or the name. Photos
  * and what was read from them are only in memory. For every page that scans.
  */
-export default function Scanner({ stock, onBox, refuse, paused, status, removed }: Props) {
+export default function Scanner({ stock, onBox, refuse, paused, status, action, removed }: Props) {
   const { products } = stock;
   const [step, setStep] = useState<'box' | 'barcode'>('box');
   const [note, setNote] = useState('');
@@ -212,9 +214,12 @@ export default function Scanner({ stock, onBox, refuse, paused, status, removed 
 
   return (
     <div className="scanner">
-      <p className="scan-step" role="status">
-        {busy || (step === 'barcode' ? <><strong>Scan the barcode</strong>{note}</> : note || status || 'Hold the barcode in view, or take a photo of the box.')}
-      </p>
+      <div className="scan-said">
+        <p className="scan-step" role="status">
+          {busy || (step === 'barcode' ? <><strong>Scan the barcode</strong>{note}</> : note || status || 'Hold the barcode in view, or take a photo of the box.')}
+        </p>
+        {!busy && step === 'box' && !note && status && action}
+      </div>
       <Camera onCodes={inView} onPicture={step === 'box' ? onPicture : undefined} />
       <ItemSearch products={products} onPick={byName} onCode={typed} />
       {card && (card.sure

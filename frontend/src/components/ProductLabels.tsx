@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { apiJson, newSubmitKey } from '@/lib/api';
-import { downloadFile } from '@/lib/download';
+import { labelsPdf, PER_PDF } from '@/lib/download';
 import { fmtDate, fmtDay } from '@/lib/format';
 import type { StockLabel } from '@/lib/offline/db';
 import { today } from '@/lib/offline/stock';
@@ -21,9 +21,7 @@ type Product = Pick<ProductDetails, 'id' | 'track_expiry' | 'barcodes'> & Partia
 type Lot = { id: number; product_id: number; batch_no: string; quantity: number; expiry_date: string | null };
 
 const SHOWN = 10;
-const PER_PDF = 100;
 const STATE: Record<Label['status'], [string, Tone]> = { printed: ['Not received yet', 'neutral'], in_stock: ['In stock', 'ok'], empty: ['Empty', 'neutral'], void: ['Cancelled', 'neutral'] };
-const openPdf = (ids: number[]) => downloadFile(`/labels.pdf?ids=${ids.join(',')}`, 'labels.pdf');
 
 /** The QR labels for the boxes of one product: print them, see where each box is, and cancel one. */
 export default function ProductLabels({ product }: { product: Product }) {
@@ -39,7 +37,7 @@ export default function ProductLabels({ product }: { product: Product }) {
 
   async function printAgain(labels: Label[]) {
     setBusy(true); setPdfError('');
-    try { await openPdf(labels.map((l) => l.id)); } catch (e: any) { setPdfError(e.message); }
+    try { await labelsPdf(labels.map((l) => l.id)); } catch (e: any) { setPdfError(e.message); }
     setBusy(false);
   }
   return (
@@ -108,7 +106,7 @@ function PrintDialog({ product, onMade, onClose }: { product: Product; onMade: (
         ids = data.map((l) => l.id);
         setMade(ids);
       }
-      await openPdf(ids);
+      await labelsPdf(ids);
       toast(`${ids.length} label${ids.length === 1 ? '' : 's'} ready to print`);
       onClose();
     } catch (err: any) { setError(ids ? `The labels are made, but not the PDF. ${err.message}` : err.message); setBusy(false); }

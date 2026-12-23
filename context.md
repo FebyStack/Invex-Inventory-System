@@ -160,9 +160,11 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   Never look for "the" product of a code: there can be several, and then a person chooses. A controlled product counts as scanned only
   when somebody `chosen` it. A record with a code that is only on another product now is saved, with a review (`other_product`).
 - **How many are inside** a barcode is saved at once when staff answer it, with a review (`pack_size`) that does not touch the status of
-  the record and stays when the record is undone. Deciding it with another `pack_size` corrects the barcode, not the stock.
+  the record and stays when the record is undone. Deciding it with another `pack_size` corrects the barcode, not the stock. The first
+  answer stays; another number goes into the review that waits (`details.others`) with who said it, or into a new one.
 - **Expiry dates at stock in.** A code without a date never takes the date of the line on the list by itself: the app asks once for each
-  date. A date read from a photo says so on the line until somebody changes it.
+  date. After that the count names the date, and `Another date` puts the last box on a line of its own. A date read from a photo says so
+  on the line until somebody changes it.
 - **What the AI reads is a suggestion.** `readBox` (`backend/services/photoReadService.js`) checks every field, saves nothing
   but the count, and answers within 8 seconds or says why not. It never stops anyone.
 - **What a photo matches** is decided by `matchService`: one product only when name and strength are certainly the same and no
@@ -173,6 +175,8 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   An empty lot takes the new date. Expired lots do not travel. Every added piece of a product that tracks lots names its lot; when
   tracking is switched on, what is in no lot goes to the lot `No date` (`invex.fn_undated_lots`).
 - **The date of a lot** is changed in one place: `PUT /api/batches/:id/expiry`, by an admin, with a reason, in the activity log.
+  Pieces without a date can get it in parts; boxes with a label stay with the lot of their label. The page sends the date it showed, so
+  nobody overwrites a date they have not seen, and offers to print the labels that show the old date.
 - **Today** is the date in Manila: `(now() AT TIME ZONE 'Asia/Manila')::date`, never `CURRENT_DATE`.
 - **Stock in and stock out** come only through `POST /api/sync` (`backend/services/syncService.js`): saved once, never lost,
   person and site from the session. `live` records can be refused; earlier ones are saved with a review, or held.

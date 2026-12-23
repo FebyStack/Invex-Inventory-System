@@ -24,7 +24,7 @@ function usedLabel(line, live) {
 }
 
 /** What a lot is called when its name is taken by one with another date (invex.fn_lot_for in migration 024 does the same). */
-const datedName = (name, expiry) => `${name.slice(0, 37).toWellFormed()} (${expiry})`;
+const datedName = (name, expiry) => `${[...name].slice(0, 37).join('')} (${expiry})`;
 
 /** The lot of this name and date, else one of that name that holds pieces with another date. None: addLot makes it. */
 function findLot(product, name, expiry) {
@@ -61,7 +61,7 @@ async function apply(client, { user, record, mode, now, approver }) {
   const today = manilaToday(now); // when it arrives, whatever time the record gives
   const stock = await openStock(client, record.location_id, items, mode);
   await openLabels(client, items);
-  const reviews = await readCodes(client, items, stock, live);
+  const reviews = await readCodes(client, items, stock, live, user);
 
   let total = items.reduce((sum, line) => sum + line.quantity, 0);
   for (const line of items) {

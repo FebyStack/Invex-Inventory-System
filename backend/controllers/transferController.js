@@ -91,7 +91,7 @@ exports.createTransfer = async (req, res, next) => {
       {
         before: async (client) => {
           await stockModel.lockStock(client, [product_id], [from_location_id, to_location_id]);
-          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, from_location_id);
+          if (batch_id) await stockModel.requireBatch(client, batch_id, product_id, from_location_id, transferQuantity);
         },
         after: async (client, { p_transfer_id }) => {
           const created = await transferModel.getTransferLog(client, p_transfer_id);

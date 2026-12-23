@@ -8,7 +8,7 @@ import { finishedList, isLeft, touchList, useLeftList } from '@/lib/offline/left
 import { isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
 import { getSync, mayBeSaved, saveRecord, syncNow, type Saved } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
-import { addBox, datedLine, isPast, labelTrouble, lotOf, packOf, withDate, type Box, type Row } from '@/lib/scan';
+import { addBox, datedLine, isPast, labelTrouble, lotOf, packOf, takeOff, withDate, type Box, type Row } from '@/lib/scan';
 import { can, isShared } from '@/lib/session';
 import { playSaved, wakeSound } from '@/lib/sound';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -29,6 +29,8 @@ type Kind = 'stock_out' | 'stock_in';
 type Form = { rows: Row[]; reason: Reason; note: string; expired: Row[]; same: Record<number, string>; started: number };
 /** A box that waits for an answer. `line`: does it have the date of this line? */
 type Question = { box: Box; again: boolean; pack?: number; asked?: boolean; line?: Row };
+/** The last box, when it got the date of the line it went to (`key`). `box`: as it was read, without that date. */
+type Taken = { key: number; box: Box; pack: number; asked: boolean };
 
 const EMPTY: Form = { rows: [], reason: 'used', note: '', expired: [], same: {}, started: 0 };
 const startOf = (f: Form) => (f.rows.length + f.expired.length ? f.started : Date.now());
@@ -36,6 +38,8 @@ const REASONS: [Reason, string][] = [['used', 'Used'], ['damaged', 'Damaged'], [
 const MAX_ITEMS = 100;
 const ABOUT_PIN = /^(PIN_|WHO_)/;
 
+/** "3 on the list, all expire Mar 31, 2028", so that a box with another date is noticed. */
+const countText = ({ quantity, expiry }: Row) => `${quantity || 0} on the list${expiry && `, ${quantity === '1' ? 'expires' : 'all expire'} ${fmtDay(expiry)}`}`;
 const lotText = ({ lot, expiry }: { lot: string | null; expiry: string | null }) => [lot && `lot ${lot}`, expiry && `${isExpired({ expiry }) ? 'expired' : 'expires'} ${fmtDay(expiry)}`].filter(Boolean).join(', ');
 
 export default function ScanPage({ kind }: { kind: Kind }) {
@@ -67,7 +71,8 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   const [removed, setRemoved] = useState(0);
   const [asking, setAsking] = useState(false);
   const [saved, setSaved] = useState<{ result: Saved; lines: string[] } | null>(null);
-  const last = useRef<{ before: Row[]; after: Row[]; product: number }>(null); // so that a box read better a moment later is not counted twice
+  const [taken, setTaken] = useState<Taken | null>(null);
+  const last = useRef<{ before: Row[]; after: Row[]; product: number; apart: boolean }>(null); // so that a box read better a moment later is not counted twice
   const busy = useRef(false); // a double tap comes before React has disabled the button
   const leaving = useRef<AbortController | null>(null);
   useEffect(() => () => leaving.current?.abort(), []);
@@ -101,15 +106,19 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   /** Off the list again, when nothing else changed since. */
   const takeOffLast = () => change((f) => (f.rows === last.current?.after ? { ...f, rows: last.current.before } : f));
 
-  function put(box: Box, again: boolean, pack: number, asked = false, apart = false) {
+  /** `own`: this box, before it got the date of its line. `from`: the line it is on already, with a date it does not have. */
+  function put(box: Box, again: boolean, pack: number, asked = false, { apart = false, own, from }: { apart?: boolean; own?: Box; from?: number } = {}) {
     change((f) => {
-      const before = again && f.rows === last.current?.after && last.current.product === box.product.id ? last.current.before : f.rows;
+      const before = from ? takeOff(f.rows, from, pack * (box.count || 1)) : again && f.rows === last.current?.after && last.current.product === box.product.id ? last.current.before : f.rows;
       if (again && before === f.rows && !box.label) return f; // counted already, and changed by hand since
-      const after = addBox(before, box, { out, pack, asked, apart });
+      const alone = apart || (again && !box.expiry && !!last.current?.apart); // read better, it still has another date
+      const after = addBox(before, box, { out, pack, asked, apart: alone });
       if (after.length > MAX_ITEMS) { setError(`One record holds up to ${MAX_ITEMS} items. Press Done, then add the rest.`); return f; }
-      last.current = { before, after, product: box.product.id };
+      last.current = { before, after, product: box.product.id, apart: alone };
       const row = after.find((r) => !before.includes(r))!;
-      setStatus(`${fullName(box.product)}: ${box.label ? `${out ? `the box with ${box.label.pieces_left} left` : `a box of ${box.label.pieces}`} is` : row.quantity} on the list.`);
+      const now = box.label ? `${out ? `the box with ${box.label.pieces_left} left` : `a box of ${box.label.pieces}`} is on the list` : countText(row);
+      setStatus(`${fullName(box.product)}: ${now}.${!out && !box.label && box.product.track_expiry && !row.expiry ? ' Enter the expiry date.' : ''}`);
+      setTaken(own ? { key: row.key, box: own, pack, asked } : null);
       return { ...f, rows: after, started: startOf(f) };
     });
   }
@@ -119,8 +128,17 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     const lines = !again ? rows : rows === last.current?.after ? rows.filter((r) => !last.current!.before.includes(r)) : [];
     const line = out ? null : datedLine(lines, box);
     if (!line) put(box, again, pack, asked);
-    else if (again || same[box.product.id] === line.expiry || (box.lot && box.lot === line.lotNo)) put(withDate(box, line), again, pack, asked);
+    else if (again || same[box.product.id] === line.expiry || (box.lot && box.lot === line.lotNo)) put(withDate(box, line), again, pack, asked, { own: box });
     else setQuestions((q) => [...q, { box, again, pack, asked, line }]);
+  }
+  /** It has another date than the one it was asked about, or was counted under (`from`): a line of its own, and there the date is next. */
+  function putApart({ box, again = false, pack = 1, asked, from }: Partial<Question> & { box: Box; from?: number }) {
+    put(box, again, pack, asked, { apart: true, from });
+    setTimeout(() => {
+      const date = document.querySelector<HTMLElement>('.item-list > li input[type="date"]'); // the new line is on top
+      date?.scrollIntoView({ block: 'center' });
+      date?.focus({ preventScroll: true });
+    });
   }
   function onBox(box: Box, again: boolean) {
     if (unsaved && isLeft(listKey)) return setStatus('Scan this box again.'); // first the question about the list
@@ -214,10 +232,12 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   }
 
   const [question] = questions;
+  const takenRow = taken && rows.find((r) => r.key === taken.key && r.expiry);
+  const otherDate = takenRow && <button type="button" className="btn btn-secondary other-date" onClick={() => putApart({ ...taken, from: taken.key })}>Another date</button>;
   return (
     <form onSubmit={done} className="scan-form">
       <fieldset disabled={saving} className="scan-find">
-        <Scanner stock={stock} onBox={onBox} refuse={(label) => labelTrouble(label, out)} status={status} removed={removed} paused={saving || asking || found || !!question || !!saved || blocker.state === 'blocked'} />
+        <Scanner stock={stock} onBox={onBox} refuse={(label) => labelTrouble(label, out)} status={status} action={otherDate} removed={removed} paused={saving || asking || found || !!question || !!saved || blocker.state === 'blocked'} />
       </fieldset>
       <fieldset disabled={saving} className="scan-list">
         {out && (
@@ -246,7 +266,12 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
             ? <LabelledBox row={row} label={stock.labels.find((l) => l.code === row.label!.code) ?? row.label} product={product} reason={out ? reason : null} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />
             : out
             ? <LotChoice row={row} product={product} reason={reason} onChange={(lot) => setRow(row.key, { lot, error: undefined })} />
-            : product.track_expiry && <LotEntry row={row} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />)} />
+            : product.track_expiry && (
+              <>
+                <LotEntry row={row} onChange={(next) => { if (next.expiry !== undefined) setStatus(''); setRow(row.key, { ...next, error: undefined }); }} />
+                {row === takenRow && <div className="scan-said counted"><p>{countText(row)}.</p>{otherDate}</div>}
+              </>
+            ))} />
         {expired.length > 0 && <p className="field-hint warn">{expired.length === 1 ? '1 expired item comes' : `${expired.length} expired items come`} next. Press Done for this list first.</p>}
       </fieldset>
       <DoneBar items={rows.length} busy={saving} />
@@ -258,9 +283,9 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
         <SameDateDialog box={question.box} expiry={question.line.expiry} onClose={() => answered()}
           onYes={() => answered(() => {
             change((f) => ({ ...f, same: { ...f.same, [question.box.product.id]: question.line!.expiry } }));
-            put(withDate(question.box, question.line!), question.again, question.pack!, question.asked);
+            put(withDate(question.box, question.line!), question.again, question.pack!, question.asked, { own: question.box });
           })}
-          onOther={() => answered(() => put(question.box, question.again, question.pack!, question.asked, true))} />
+          onOther={() => answered(() => putApart(question))} />
       ) : <PackSizeDialog box={question.box} onClose={() => answered()} onSave={(pack) => answered(() => add(question.box, question.again, pack, true))} />)}
       {asking && !found && <WhoAreYou people={stock.people ?? []} onPerson={takesOver} onPin={save} onClose={() => setAsking(false)} />}
       {saved && <SavedSheet saved={saved.result} lines={saved.lines} onAnother={() => { setSaved(null); document.querySelector('.scanner')?.scrollIntoView({ block: 'center' }); }} onClose={() => { if (unsaved) setSaved(null); else navigate('/stock'); }} />}

@@ -215,8 +215,13 @@ add('Batches', '/batches/expiring', 'get', 'List expiring batches', { parameters
 add('Batches', '/batches/{id}', 'get', 'Get a batch', { failures: [404] });
 add('Batches', '/batches/{id}/expiry', 'put', 'Change the date of a batch', {
   needs: 'stock.correct',
-  description: 'The only way a batch is changed by hand. 409 LOT_EXISTS when it would be the same lot and date as another one.',
-  requestBody: body(object({ expiry_date: date, reason: { ...text, maxLength: 500 } }, ['expiry_date', 'reason'])), failures: [400, 404, 409],
+  description: 'The only way a batch is changed by hand. A batch without a date can get it for some of its pieces (quantity): they go to the batch with that date, the rest stays. '
+    + 'Answers the batch with the date, and in old_labels the ids of the labels on its boxes, which show the date of before. 409 LOT_EXISTS when a batch with a date would be the same lot and '
+    + 'date as another one, DATE_CHANGED when its date is not old_expiry_date any more, NOT_ENOUGH when it has fewer pieces, IN_LABELLED_BOX when a part would need pieces of a box with a label.',
+  requestBody: body(object({
+    expiry_date: date, reason: { ...text, maxLength: 500 }, quantity: { ...id, description: 'Without it: all pieces.' },
+    old_expiry_date: { ...date, nullable: true, description: 'The date that was on the screen (expiry in the list), null for none.' },
+  }, ['expiry_date', 'reason'])), failures: [400, 404, 409],
 });
 
 const dates = [query('date_from', date), query('date_to', date)];
@@ -232,7 +237,7 @@ const stockItem = object({
   batch_id: { ...id, description: 'Stock out: the lot, by its id in the snapshot.' },
   expiry: { ...date, description: 'Stock in: needed for a product that tracks expiry.' },
   code: { ...text, maxLength: 500, description: 'The barcode as scanned. A controlled product cannot be taken out without it.' },
-  pack_size: { ...packSize, nullable: false, description: 'With code: how many are inside, kept when nobody has said it yet. An admin gets a review (pack_size) of what staff say.' },
+  pack_size: { ...packSize, nullable: false, description: 'With code: how many are inside, kept when nobody has said it yet. An admin gets a review (pack_size) of what staff say, with every other number somebody gave.' },
   chosen: { ...boolean, description: 'With code: several products have this barcode, and somebody chose this one. Needed when it is a controlled product.' },
   label_code: { ...text, example: 'IVX-ABCDEFGHIKMNPQRS', description: 'The box label. Stock in: the whole box, so quantity, lot and expiry come from the label. Stock out: at most what is left in that box.' },
 }, ['product_id']);
@@ -333,7 +338,7 @@ add('Adjustments', '/adjustments/{id}', 'get', 'Get a stock adjustment', { failu
 add('Adjustments', '/adjustments', 'post', 'Increase, decrease or transfer stock', {
   needs: 'stock.correct',
   description: 'TRANSFER requires to_location_id. Use a reason code valid for the adjustment type. INCREASE of a product that tracks expiry needs batch_id, or expiry_date '
-    + '(with lot, when the box has one) for a new batch: else 400 LOT_REQUIRED, and 409 LOT_DATE_DIFFERS when that lot is there with another date.',
+    + '(with lot, when the box has one) for a new batch: else 400 LOT_REQUIRED, and 409 LOT_DATE_DIFFERS when that lot is there with another date. DECREASE with batch_id takes from that batch only: 409 NOT_ENOUGH when it has fewer.',
   status: 201, failures: [400, 404, 409],
   requestBody: body(object({
     product_id: id, location_id: id, to_location_id: id, batch_id: id,

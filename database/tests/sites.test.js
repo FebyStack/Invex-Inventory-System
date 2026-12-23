@@ -55,7 +55,7 @@ test('a site in use is not deleted, and the answer says what is there and what t
   const r = await remove();
   assert.deepEqual([r.status, r.body.code], [409, 'SITE_IN_USE']);
   assert.equal(r.body.message, 'This site is still in use: 2 accounts, 1 shared iPad, 1 product in stock, 1 open order, 1 record to review. '
-    + 'Move or disable the accounts on the Accounts page. Remove the shared iPads on the Shared iPads page. Ask an admin to transfer the stock or adjust it to 0. '
+    + 'Move or disable the accounts under Staff (Accounts for a super admin). Remove the shared iPads on the Shared iPads page. Ask an admin to transfer the stock or adjust it to 0. '
     + 'Ask an admin to cancel the open orders on the Restock page. Ask an admin to decide the records on the To review page.');
   assert.equal(await gone(), false);
 });

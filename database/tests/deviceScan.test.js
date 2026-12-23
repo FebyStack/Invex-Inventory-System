@@ -138,6 +138,20 @@ test('stock in: a box without a date in its code may have the date of the line o
     [dated, byLabel(L())], [app.addBox([], byLabel(L({ status: 'printed' })), { out: false }), box()]]) assert.equal(app.datedLine(list, b), null);
 });
 
+test('stock in: a box that was counted under a date it does not have goes to a line of its own', () => {
+  const own = box();
+  const dated = app.addBox([], box(GS1), { out: false, pack: 10 });
+  const three = [1, 2].reduce((list) => app.addBox(list, app.withDate(own, list[0]), { out: false, pack: 10 }), dated);
+  assert.deepEqual(rows(three), ['30 LX2027A 2028-03-31']);
+  const { key } = three[0];
+  const rest = app.takeOff(three, key, 10);
+  assert.deepEqual(rows(rest), ['20 LX2027A 2028-03-31']);
+  assert.deepEqual(rows(app.addBox(rest, own, { out: false, pack: 10, apart: true })), ['10', '20 LX2027A 2028-03-31']);
+  assert.deepEqual(rows(app.takeOff(dated, dated[0].key, 10)), [], 'nothing is left on the line');
+  assert.deepEqual(rows(app.takeOff([{ ...three[0], quantity: '' }], key, 10)), [], 'or somebody emptied it');
+  assert.deepEqual(app.takeOff(three, -1, 10), three);
+});
+
 test('stock in: a line says when its lot or date was read from a photo', () => {
   const photo = (lot, expiry) => app.addBox([], { ...box(), raw: null, barcode: null, lot, expiry }, { out: false })[0].photo;
   assert.deepEqual([photo('LX2027A', '2028-03-31'), photo(null, '2028-03-31'), photo('LX2027A', null), photo(null, null)], [true, true, true, false]);

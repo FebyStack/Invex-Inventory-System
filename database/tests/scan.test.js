@@ -299,6 +299,30 @@ test('a barcode that is on another product now: the record is saved, and an admi
   assert.equal((await save(record([{ product_id: was, quantity: 1, code }]))).status, 'saved');
 });
 
+test('how many are inside, said differently on two devices: the admin sees both, and who said what', async () => {
+  const code = '04800000000095';
+  const id = await add('Twonumber', '10 mg', { code });
+  const other = await signIn(t.db, await addUser(t.db, 'bea', 'staff', ids.storeA));
+  const waiting = async () => (await t.call(admin, 'GET', '/reviews?status=waiting&kind=pack_size')).body.data.filter((r) => r.product_id === id);
+  const size = async () => (await one('SELECT pack_size FROM invex.product_barcodes WHERE product_id = $1', [id])).pack_size;
+  const answer = (pack_size, token) => save(record([{ product_id: id, quantity: 1, code, pack_size }], { live: false }), token);
+  const seen = (r) => [r.details.pack_size, r.made_by, r.details.others];
+  await answer(30, staff);
+  assert.equal((await answer(12, other)).status, 'saved');
+  await answer(12, other); await answer(30, other); // said already
+  assert.equal(await size(), 30, 'the first one stays');
+  const [review, ...more] = await waiting();
+  assert.deepEqual([more, seen(review)], [[], [30, 'ana', [{ pack_size: 12, made_by: 'bea' }]]]);
+
+  // Decided already: another number is a question of its own.
+  assert.equal((await t.call(admin, 'POST', `/reviews/${review.id}/decide`, { action: 'checked', pack_size: 12 })).status, 200);
+  await answer(12, staff);
+  assert.deepEqual(await waiting(), []);
+  await answer(30, staff);
+  assert.deepEqual((await waiting()).map((r) => [r.details, r.made_by, r.pack_size]), [[{ barcode_id: review.details.barcode_id, code, pack_size: 30, saved: 12 }, 'ana', 12]]);
+  assert.equal(await size(), 12);
+});
+
 test('how many are inside, said by staff: saved at once, and an admin sees it and can correct it', async () => {
   const code = '04800000000088';
   const id = await add('Loratex', '10 mg', { code });
@@ -310,7 +334,7 @@ test('how many are inside, said by staff: saved at once, and an admin sees it an
 
   const first = await answer(1);
   assert.equal(first.status, 'saved', 'nothing is wrong with the record itself');
-  await answer(5); // answered already: nothing new to look at
+  await answer(1); // the same again: nothing new to look at
   const [review, ...more] = await waiting();
   assert.deepEqual([more, review.product_name, review.details.pack_size, review.details.code, review.pack_size, review.made_by], [[], 'Loratex 10 mg', 1, code, 1, 'ana']);
   assert.equal((await t.call(staff, 'POST', `/records/stock_out/${first.record.undo.id}/undo`, {})).status, 200);

@@ -164,7 +164,7 @@ test('/api/transfers with and without batch_id, into an empty batch of that numb
   assert.equal(missing.status, 400);
   const tooMany = await api('POST', '/transfers', { from_location_id: ids.storeA, to_location_id: ids.storeB,
     product_id: ids.med, batch_id: lotE, quantity: 1 });
-  assert.equal(tooMany.status, 400);
+  assert.deepEqual([tooMany.status, tooMany.body.code], [409, 'NOT_ENOUGH']);
   await noDrift();
 });
 

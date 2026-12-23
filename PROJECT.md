@@ -611,5 +611,9 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   is still to be counted, except for its Count card. The scan pages got another layout, not another way to save: `ListSheet.tsx`,
   `Sheet.tsx` and `useSheet.ts` hold the card and the list, `ModeBar.tsx` the five modes (`lib/modes.ts`: + starts with Stock out, a list
   with items asks before another mode). A swipe never changes stock. The super admin moves no stock, so no Today and no +.
+  A list that is not saved survives a closed app (`lib/offline/drafts.ts`): it is in the store `meta` under `list …`, with its owner, no
+  photos, no PIN and no stock numbers. Saving takes it away in the same step as the record is kept (`addEntry`, `settle` puts a refused one
+  back); one tab keeps them (the lock `invex-lists`); a request for stock keeps its submission key. A task of another site changes the
+  site of an admin's device only until its page is left (`lib/detour.ts`).
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

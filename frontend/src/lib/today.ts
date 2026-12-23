@@ -107,7 +107,9 @@ function fromServer(t: Transfer, here?: number): Card {
   if (t.actions.includes('receive') || t.actions.includes('override')) return { ...card, title: `Receive from ${t.from.name}`, text: `${t.to.id === here ? '' : `For ${t.to.name}. `}${sentLine(t.sent_at, t.sent_by)}`, button: 'Receive', to: `/scan/receive/${t.id}`, site: t.to.id };
   if (t.actions.includes('send')) return { ...card, title: `${t.to.name} asks for stock`, text: `${t.from.id === here ? '' : `For ${t.from.name} to send. `}${askedLine(t.note)}`, button: 'Send it', to: `/scan/send/${t.id}`, site: t.from.id };
   const back = t.status === 'cancelling';
-  return { ...card, title: back ? `Is it back at ${t.from.name}?` : 'Pieces are missing', button: 'Open the transfer', to: `/transfers/${t.id}`,
+  // An admin decides about these, and nobody has decided yet. Without a number: to be counted first.
+  const missing = t.items.filter((i) => !i.outcome && (i.missing || i.sent === null)).map((i) => (i.missing ? `${i.missing} × ${i.product_name}` : i.product_name));
+  return { ...card, ...(!back && { items: itemsOf(missing) }), title: back ? `Is it back at ${t.from.name}?` : 'Pieces are missing', button: 'Open the transfer', to: `/transfers/${t.id}`,
     text: back ? `The transfer to ${t.to.name} was cancelled on its way.` : `From ${t.from.name} to ${t.to.name}. Say what became of them.` };
 }
 

@@ -29,7 +29,7 @@ export default function Sheet({ open, all, onClose, children }: { open: boolean;
     if (far) onClose?.();
   }
   return (
-    <div ref={sheet} className={`scan-sheet ${open ? 'open' : ''} ${all ? 'all' : ''}`}>
+    <div ref={sheet} role={open ? 'region' : undefined} aria-label={open ? all ? 'The list' : 'Last item' : undefined} className={`scan-sheet ${open ? 'open' : ''} ${all ? 'all' : ''}`}>
       <div className="sheet-grip" onPointerDown={(e) => { from.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={pull} onPointerUp={letGo} onPointerCancel={letGo} />
       {children}
     </div>

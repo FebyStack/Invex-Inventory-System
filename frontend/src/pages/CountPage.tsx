@@ -18,6 +18,7 @@ import Scanner from '@/components/scan/Scanner';
 import Sheet from '@/components/scan/Sheet';
 import { Skeleton } from '@/components/Skeleton';
 import DoneBar from '@/components/stock/DoneBar';
+import KeptNote from '@/components/stock/KeptNote';
 import SavedSheet from '@/components/stock/SavedSheet';
 import SiteStock from '@/components/stock/SiteStock';
 import Stepper from '@/components/stock/Stepper';
@@ -98,6 +99,7 @@ function Count({ id, stock }: { id: number; stock: Snapshot }) {
         <Sheet open onClose={row.quantity ? undefined : notThis}>
           {product && (
             <fieldset disabled={list.saving} className="count-form">
+              {!list.form.sent && <KeptNote listKey={listKey} />}
               <HowMany product={product} value={row.quantity} onChange={(quantity) => list.setRow(row.key, { quantity })} />
               <label className="check-line">
                 <input type="checkbox" checked={!!as_used} onChange={(e) => change((f) => ({ ...f, as_used: e.target.checked }))} />

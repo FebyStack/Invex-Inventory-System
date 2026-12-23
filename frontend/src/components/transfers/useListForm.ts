@@ -17,7 +17,7 @@ const MAX_ITEMS = 100;
 const ABOUT_PIN = /^(PIN_|WHO_)/;
 
 /**
- * What the pages to send, to receive and to count share: a list of scanned boxes (when counting, one product), kept in memory under `listKey`, asked about before
+ * What the pages to send, to receive and to count share: a list of scanned boxes (when counting, one product), kept under `listKey`, asked about before
  * it is lost or taken over by somebody else, and saved once. `cannot`: this box may not be on it; the page then says why.
  * `dataOf`: the list as Invex gets it from this person.
  */
@@ -45,7 +45,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
   useEffect(() => () => { if (isEmpty.current) change(null); }, [change]);
   const who = useRef<number>(undefined); // entered their PIN last
   const { send, saving, saved, closeSaved, twin, answerTwin } = useSaveList<F>({
-    kind, siteId, sent: form.sent, change, now: () => ({ data: dataOf(who.current), who: who.current }),
+    kind, siteId, listKey, sent: form.sent, change, now: () => ({ data: dataOf(who.current), who: who.current }),
     takeOff: () => {
       finishedList(listKey);
       change(null);
@@ -62,6 +62,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
     blocker.proceed?.();
   }
   const stay = () => { if (!left.current) blocker.reset?.(); };
+  useEffect(() => { if (blocker.state === 'blocked' && (saved || !unsaved) && !left.current) blocker.reset(); }, [blocker, saved, unsaved]); // saved while it was asked
   const [found, goOn] = useLeftList(listKey, unsaved, saving || !!saved || !!twin || blocker.state === 'blocked');
 
   const setRow = (key: number, next: Partial<Row>) => change((f) => ({ ...f, rows: f.rows.map((r) => (r.key === key ? { ...r, ...next } : r)) }));
@@ -129,10 +130,10 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
 
   const [question] = questions;
   return {
-    kind, form, change, setRow, remove, add, onBox, save, decide, found,
+    listKey, kind, form, change, setRow, remove, add, onBox, save, decide, found,
     /** Going to another page with items on the list. */
     leaves: blocker.state === 'blocked', leave, stay,
-    saving, error, setError, status, removed, asking, setAsking, saved, closeSaved, twin, answerTwin,
+    saving, error, setError, status, setStatus, removed, asking, setAsking, saved, closeSaved, twin, answerTwin,
     /** A box that waits for an answer. */
     question, answered: () => setQuestions((q) => q.slice(1)),
     /** Something else is on screen than the list. */

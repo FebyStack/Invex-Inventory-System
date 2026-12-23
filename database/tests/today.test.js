@@ -63,6 +63,10 @@ test('each transfer has the button for what this person can do with it', () => {
   assert.deepEqual(at('requested', 'send', { from: A, to: B }), ['/scan/send/7', 1]);
   assert.deepEqual(at('cancelling', 'confirm_back'), ['/transfers/7', undefined]);
   assert.deepEqual(at('short', 'resolve'), ['/transfers/7', undefined]);
+  // Only what is missing, how many, and no number that this person may not know.
+  const item = (product_name, sent, received, over) => ({ product_name, requested: null, sent, received, missing: sent === null ? null : sent - received, outcome: null, ...over });
+  const items = [item('Gloves', 12, 10), item('Vials', 4, 4), item('Gauze', 5, 4, { outcome: 'lost' }), item('Saline', null, null)];
+  assert.deepEqual(cards({ transfers: [T({ status: 'short', actions: ['resolve'], items })], can: as('admin') })[0].items, ['2 × Gloves', 'Saline']);
   const mixed = [T({ status: 'short', actions: ['resolve'] }), T({ id: 8, status: 'requested', actions: ['send'], from: A, to: B }), T({ id: 9 })];
   assert.deepEqual(cards({ transfers: mixed, can: as('admin') }).map((c) => c.button), ['Receive', 'Send it', 'Open the transfer']);
   assert.deepEqual(cards({ transfers: [T({ actions: ['cancel'] })] }), []); // may, but does not have to

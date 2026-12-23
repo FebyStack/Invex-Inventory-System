@@ -5,6 +5,7 @@ import { fieldError } from '@/lib/formErrors';
 import type { OpenTransfer, Person, Snapshot, StockProduct } from '@/lib/offline/db';
 import { syncNow, useSync } from '@/lib/offline/sync';
 import { useWayBack } from '@/lib/phone';
+import { wordsOf } from '@/lib/offline/unanswered';
 import type { Pin } from '@/lib/pin';
 import { isPast, labelTrouble, type Row } from '@/lib/scan';
 import { can, getUser, isShared } from '@/lib/session';
@@ -16,6 +17,7 @@ import Scanner from '@/components/scan/Scanner';
 import { useSheet } from '@/components/scan/useSheet';
 import Select from '@/components/Select';
 import ItemList from '@/components/stock/ItemList';
+import KeptNote from '@/components/stock/KeptNote';
 import SavedSheet from '@/components/stock/SavedSheet';
 import SiteStock from '@/components/stock/SiteStock';
 import Checklist from '@/components/transfers/Checklist';
@@ -140,12 +142,13 @@ function SendForm({ stock }: { stock: Snapshot }) {
         <Scanner stock={stock} onBox={list.onBox} refuse={(label) => labelTrouble(label, true)} status={list.status} removed={list.removed} paused={list.paused || sheet.view === 'list'} />
       </fieldset>
       <ListSheet sheet={sheet} items={rows.length} busy={list.saving}>
+        {!sent && <KeptNote listKey={list.listKey} button={wordsOf(list.kind).button} />}
         {asked && <Checklist title={`What ${asked.to.name} asked for`} lines={asked.items.map((i) => {
           const n = rows.filter((r) => r.product_id === i.product_id).reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
           return { id: i.product_id, name: nameOf(stock, i.product_id), done: n >= i.requested!, text: `${n} of ${i.requested}` };
         })} />}
         <ErrorText message={trouble} />
-        <ItemList rows={rows} now={sheet.now} products={stock.products} onChange={list.setRow} onRemove={list.remove}
+        <ItemList rows={rows} now={sheet.now} products={stock.products} onChange={(key, next) => { list.setStatus(''); list.setRow(key, next); }} onRemove={list.remove}
           pieces={({ label }) => (label ? { max: (boxNow(stock, label.code) ?? label).pieces_left ?? undefined } : {})}
           detail={(row, product) => (row.label ? <Box row={row} stock={stock} product={product} />
             : <LotChoice row={row} product={product} reason="used" advice={EXPIRED} onChange={(lot) => list.setRow(row.key, { lot, error: undefined })} />)} />

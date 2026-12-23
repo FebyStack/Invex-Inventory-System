@@ -236,7 +236,7 @@ test('two tabs, a list that never arrived: entered again in the other one, it is
   const it = await phone('safari');
   const sent = await unanswered(it, 'never', 5);
   onScreen(it, { rows: [{}], sent });
-  const other = await it.browser.load();
+  const other = await it.browser.load({ tab: true });
   assert.match(notes(other)[0].title, /was not saved/);
   assert.equal((await done(other, 5)).status, 'saved');
   await assert.rejects(done(it.page, 5, { sent }), /was not saved\. If you did not enter it again since, press Done again/);
@@ -246,7 +246,7 @@ test('two tabs, a list that never arrived: entered again in the other one, it is
 
 test('a second tab is opened while the first one saves: the first says that nothing was saved, and why', async () => {
   const it = await phone('safari');
-  it.browser.net.meanwhile = () => it.browser.load();
+  it.browser.net.meanwhile = () => it.browser.load({ tab: true });
   const { status, message } = await done(it.page, 5);
   assert.deepEqual([status, await taken()], ['refused', []]);
   assert.match(message, /^Another tab .*press Done again/);

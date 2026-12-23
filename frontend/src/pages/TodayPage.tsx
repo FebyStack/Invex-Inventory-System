@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { recordExpired, type ExpiredLot } from '@/lib/expired';
-import { chooseSite, syncNow, useSync } from '@/lib/offline/sync';
+import { syncNow, useSync } from '@/lib/offline/sync';
+import { siteDetour } from '@/lib/detour';
 import { useStock } from '@/lib/offline/useStock';
 import { useOnline } from '@/lib/online';
 import { usePhone } from '@/lib/phone';
@@ -47,7 +48,7 @@ function Today() {
     try {
       if (card.lot) return await recordExpired(card.lot, navigate);
       if (!card.to) return setSyncOpen(true);
-      if (card.site && can('sites.all') && site !== card.site) await chooseSite(card.site);
+      if (card.site && can('sites.all')) await siteDetour(card.site, card.to.replace(/\/\d+$/, ''));
       navigate(card.to);
     } catch (e: any) { toast(e.message, 'error'); } finally { setBusy(''); }
   }

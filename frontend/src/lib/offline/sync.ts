@@ -14,7 +14,7 @@ import {
 } from './db';
 import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
-import { openDrafts } from './drafts';
+import { answeredUnseen, emptyAll, isNew, keepAll, keepSent, linesOf, listChanges, openDrafts, openLists, putDraft } from './drafts';
 import { aboutOf, forget, isKept, keepList, maybeSame, outcomeNote, unansweredOf, wordsOf, type Sent, type SentList } from './unanswered';
 import { addNote, compareWaiting, isResting, notesOf, restUntil, type Note } from './waiting';
 
@@ -124,7 +124,7 @@ export type Refused = { id: string; status: 'refused'; code: string; message: st
 export type Saved = Result | { id: string; status: 'waiting' };
 
 /** Someone at the screen waiting for the answer to one record. `claim` is true once: whoever gets it says the outcome. */
-type Live = { seq: number; signal: AbortSignal; isOpen: () => boolean; claim: () => boolean; tell: (saved: Saved) => void };
+type Live = { seq: number; signal: AbortSignal; isOpen: () => boolean; claim: () => boolean; tell: (saved: Saved) => void; /** Its list, for when it is refused. */ list?: Parameters<typeof settle>[3] };
 
 async function post(path: string, body: object, signal = AbortSignal.timeout(SEND_MS)): Promise<{ results: Result[] }> {
   const data = await apiJson(path, { method: 'POST', body: JSON.stringify({ device_time: new Date().toISOString(), ...body }), signal });
@@ -238,9 +238,10 @@ async function drain(userId: number, live?: Live) {
     }
     // The stock kept here follows at once: the numbers must not jump back until the new ones arrive.
     const approves = can('reviews.decide');
+    const back = (answer as Saved | null)?.status === 'refused' ? live!.list : undefined;
     try {
-      await settle(done, notes, (stock) => ({ ...applyRecords(stock, applied.filter((r) => r.location_id === stock.site.id), approves), etag: null }))
-        .catch(() => settle(done, notes)); // full: taking records off still works
+      await settle(done, notes, (stock) => ({ ...applyRecords(stock, applied.filter((r) => r.location_id === stock.site.id), approves), etag: null }), back)
+        .catch(() => settle(done, notes, undefined, back)); // full: taking records off still works
     } catch (e) {
       // It is still on the device and is sent again, so that is what the person must hear.
       if (answer) live!.tell({ status: 'waiting', id: answer.id });
@@ -382,10 +383,16 @@ export function tell(list: SentList, result: Result) {
  */
 async function settleLists(onScreen?: SentList) {
   const lists = unansweredOf(ownerId());
+  // Closed between the answer and taking the list off the device: nobody else asks about it.
+  for (const [key, draft] of openDrafts()) {
+    const { sent } = draft as { sent?: SentList };
+    if (isNew(key) && sent?.id && !lists.some((l) => l.id === sent.id)) { keepList(sent); lists.push(sent); }
+  }
   if (onScreen && !lists.some((l) => l.id === onScreen.id)) lists.push(onScreen);
   for (const list of lists.filter((l) => !state.sent[l.id])) { // else the page is about to say it
     const { record } = await apiJson<{ record: Result | null }>('/sync/settle', { method: 'POST', body: JSON.stringify({ id: list.id }), signal: AbortSignal.timeout(LIVE_MS) });
     const result: Result = record ?? { id: list.id, status: 'refused', code: 'NOT_SAVED', message: '' };
+    if (answeredUnseen(list, result.status !== 'refused') && result.status === 'refused') { forget(list.id); tellListsBack(); continue; }
     const shown = openDrafts().some(([, draft]) => (draft as { sent?: SentList }).sent?.id === list.id);
     if (!shown && isKept(list.id)) tell(list, result); // else another tab did
     set({ sent: { ...state.sent, [list.id]: result } });
@@ -409,7 +416,7 @@ export async function beforeSaving(kind: string, site: number, who?: number, sen
 }
 
 /** In Invex now, or an error that says what to do. `beforeSaving` comes first. */
-async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | 'data'>, label: Entry['label'], left: AbortSignal, pin?: Pin): Promise<Saved> {
+async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | 'data'>, label: Entry['label'], left: AbortSignal, pin?: Pin, listKey?: string): Promise<Saved> {
   const id = newSubmitKey();
   const made_at = new Date().toISOString();
   const name = state.snapshot?.people?.find((p) => p.id === pin?.user_id)?.full_name ?? '';
@@ -422,6 +429,7 @@ async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | '
   keepList(list);
   sending = id;
   try {
+    await keepSent(listKey, { ...list, data: JSON.stringify(record.data) });
     let who: OfflineRecord['who'];
     try {
       await apiJson('/health', { signal: AbortSignal.timeout(LIVE_MS) }).catch(() => {
@@ -453,18 +461,20 @@ async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | '
  * Saves one daily action. Resolves with the server's answer when it comes within a few seconds, else with `waiting`: it
  * is on the device and is sent by itself. `refused` was saved nowhere. Throws StorageError when the device could not
  * keep it; then nothing was saved either. `left`: the person went to another page, so nobody would see a refusal; the
- * record then stays and is sent like one made earlier. `pin`: on a shared device, who made it.
+ * record then stays and is sent like one made earlier. `pin`: on a shared device, who made it. `listKey`: its list, which
+ * leaves the device in the same step.
  */
-export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal, pin?: Pin): Promise<Saved> {
-  if (needsHomeScreen()) return saveOnline({ kind, location_id, data }, label, left, pin);
+export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal, pin?: Pin, listKey?: string): Promise<Saved> {
+  if (needsHomeScreen()) return saveOnline({ kind, location_id, data }, label, left, pin, listKey);
   const id = newSubmitKey();
   const made_at = new Date().toISOString();
   const who = pin && await sealPin(state.snapshot?.pin_key, pin, id, [kind, location_id, made_at, data]); // good for exactly this
   const online = isOnline();
+  const changes = left.aborted ? null : listChanges(listKey); // left: it is thrown away already
   const seq = await addEntry({
     user_id: ownerId(), record: { id, kind, location_id, made_at, v: 1, data, who }, label,
     tries: 0, message: null, live_until: online ? Date.now() + LIVE_MS : 0,
-  });
+  }, changes?.rest);
   await deviceChanged();
   if (!online || left.aborted) { void syncNow(); return { status: 'waiting', id }; }
 
@@ -475,7 +485,7 @@ export async function saveRecord(kind: string, location_id: number, data: object
     const giveUp = () => { if (claim()) resolve({ status: 'waiting', id }); };
     const timer = setTimeout(() => { giveUp(); stop.abort(); }, LIVE_MS);
     left.addEventListener('abort', giveUp);
-    const live: Live = { seq, signal: stop.signal, isOpen: () => open, claim, tell: (saved) => { clearTimeout(timer); resolve(saved); } };
+    const live: Live = { seq, list: changes?.list, signal: stop.signal, isOpen: () => open, claim, tell: (saved) => { clearTimeout(timer); resolve(saved); } };
     inTurn(() => run(live), stop.signal).catch(() => {}).then(async () => {
       clearTimeout(timer);
       giveUp();
@@ -542,10 +552,14 @@ const askToKeep = async () => { if (!await navigator.storage?.persisted?.()) awa
 export async function openDevice() {
   const kept = await readAgain();
   const before = getUser();
+  const whose = kept?.user ? ownerId(kept.user) : kept?.endedUserId ?? 0;
+  if (whose) await openLists(whose, isOver); // before the server says that somebody else is here: then they are gone
   const refresh = refreshSession();
   // On a network that swallows requests, someone known here does not wait for the time-out.
   const outcome = await (kept?.user ? Promise.race([refresh, new Promise<'unavailable'>((r) => { setTimeout(r, OPEN_MS, 'unavailable'); })]) : refresh);
   if (outcome === 'ok') {
+    if (kept?.user && ownerId() === whose && kept.user.location_id !== getUser()!.location_id) { tellListsGone(true); emptyAll(); }
+    else if (ownerId() === whose) keepAll(); // the device forgets everything when somebody gets another role
     await readAgain(); // another person or site: what was kept for the old one is gone
     // The server knows this device, but the device knows nobody: the browser threw its storage away.
     if (kept && !kept.user && !kept.endedUserId && lastSyncAt && !needsHomeScreen() && !notesOf(ownerId()).length) addNote({
@@ -557,6 +571,7 @@ export async function openDevice() {
     if (tooLong()) return lock();
   } else if (getUser() === before) await closeDevice(outcome === 'ended'); // else someone signed in meanwhile
   set({ phase: 'ready' });
+  if (getUser()) tellListsBack();
   if (outcome === 'ok') renewPush().catch(() => {}); // tried again at the next start
   if (getUser()) askToKeep().catch(() => {});
   void syncNow();
@@ -566,6 +581,7 @@ export async function openDevice() {
 export async function signedIn(token: string, user: InvexUser) {
   setSession(token, user);
   await keepUser(user).catch(() => {}); // without storage the app still works online
+  await openLists(ownerId(), isOver);
   await deviceChanged();
   setNotice('');
   renewPush().catch(() => {});
@@ -579,6 +595,7 @@ const closeDevice = (ended: boolean) => inTurn(async () => {
   if (!kept) return;
   if (kept.user || getUser()) signOutAllTabs();
   const userId = kept.user ? ownerId(kept.user) : kept.endedUserId;
+  if (userId) tellListsGone(false, userId);
   const theirs = () => (ended ? state.waiting.filter((e) => e.user_id === userId) : []);
   const before = theirs().length;
   let over = false; // Invex takes no more of them this way
@@ -633,21 +650,39 @@ export async function signOut(deleting: Entry[] = []) {
 }
 
 const LISTS: Record<string, string> = { stock_in: 'stock in list', stock_out: 'stock out list', transfer_send: 'list to send', transfer_receive: 'count of a transfer', transfer_request: 'request for stock', count: 'count' };
+/** A request for stock that was sent, and no answer came (TransferRequestPage.tsx). */
+type Asked = { asked?: object };
+/** Somebody else counted this transfer while the app was closed. */
+const isOver = (key: string, draft: { sent?: Sent }) => key.startsWith('transfer_receive ') && !draft.sent && !!state.snapshot
+  && !state.snapshot.transfers.some((t) => t.id === Number(key.split(' ')[2]));
+/** Says once that there are lists from before the app was closed. */
+function tellListsBack() {
+  const lists = openDrafts().filter(([key, draft]) => isNew(key) && !(draft as { sent?: Sent }).sent);
+  if (!lists.length) return;
+  const [[key, draft]] = lists;
+  const [kind] = key.split(' ');
+  toast(lists.length > 1 ? `${lists.length} lists from before are still here. Look at them and save them.`
+    : `A ${LISTS[kind]} from before is still here. ${(draft as Asked).asked ? 'It may be sent already.' : `It is not ${kind === 'transfer_request' ? 'sent' : 'saved'} yet.`}`, 'error');
+}
+
 /** The lists on the screen are gone when the app starts again. `moved`: they are for the site this person belonged to until now. */
-function tellListsGone(moved: boolean) {
+function tellListsGone(moved: boolean, owner = ownerId()) {
   const { site, products } = state.snapshot ?? {};
-  for (const [key, draft] of openDrafts()) {
-    const { rows = [], expired = [], sent } = draft as { rows?: { product_id: number; quantity: string }[]; expired?: { product_id: number; quantity: string }[]; sent?: Sent };
+  for (const [key, draft] of openDrafts(owner)) {
+    const { sent } = draft as { sent?: Sent };
     const [kind] = key.split(' ');
     const list = LISTS[kind];
-    const lost = [...(sent ? [] : kind === 'count' ? rows.filter((r) => r.quantity) : rows), ...expired]; // one that was sent: Invex says what became of it (settleLists)
+    const lost = linesOf(key, sent ? { ...draft as object, rows: [] } : draft); // one that was sent: Invex says what became of it (settleLists)
     if (!list || !site || !lost.length) continue;
     const asks = kind === 'transfer_request';
+    const maybe = !!(draft as Asked).asked;
+    const title = maybe ? `Your ${list} may be sent or not` : `Your ${list} was not ${asks ? 'sent' : 'saved'}`;
+    const lines = lost.map((r) => `${products!.find((p) => p.id === r.product_id)?.name ?? 'A product'}: ${r.quantity || 'no amount'}`);
+    putDraft(key, () => ({}));
+    if (notesOf(owner).some((n) => n.title === title && String(n.lines) === String(lines))) continue; // said before the app started again
     addNote({
-      owner: ownerId(),
-      title: `Your ${list} was not ${asks ? 'sent' : 'saved'}`,
-      lines: lost.map((r) => `${products!.find((p) => p.id === r.product_id)?.name ?? 'A product'}: ${r.quantity || 'no amount'}`),
-      text: asks ? `It was for ${site.name}. If that site still needs it, ${moved ? 'someone there has to ask' : 'ask again'}.`
+      owner, title, lines,
+      text: asks ? `It was for ${site.name}. ${maybe ? 'Look in Transfers first. ' : ''}If that site still needs it, ${moved ? 'someone there has to ask' : 'ask again'}.`
         : kind === 'count' ? (moved ? `You belong to another site now, and this count was for ${site.name}. Somebody there has to count it.` : `You were signed out before this count for ${site.name} was saved. Count it again.`)
         : moved ? `You belong to another site now, and this list was for ${site.name}. If these pieces really moved there, ask an admin to record it.`
         : `You were signed out before this list for ${site.name} was saved. Enter it again, or ask an admin to record it.`,

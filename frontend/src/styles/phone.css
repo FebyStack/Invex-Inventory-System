@@ -7,7 +7,8 @@
 
   /* The bell is Inbox in the bar, so the headers do not make room for it. */
   .top-header .header-title { padding-right: 0 !important; }
-  .top-header:has(+ .stock-form) .header-actions { margin-right: 0 !important; }
+  .top-header:has(+ :is(.stock-form, .request-page)) .header-actions { margin-right: 0 !important; }
+  .request-page .item-search > .btn { display: none; } /* the search does not lie over a camera here */
   .main-content > .page-note { margin-right: var(--content-pad); }
 
   .bottom-bar {
@@ -15,6 +16,9 @@
     background: var(--bg); border-top: 1px solid var(--border);
   }
   .bottom-bar[hidden] { display: none; }
+  /* It comes back a moment after somebody stops typing: else what they tap at that moment moves away from under the finger. */
+  .bottom-bar { transition: visibility 0s 300ms; }
+  .done-bar { transition: bottom 0s 300ms; }
   .bottom-bar > * { flex: 1 1 0; min-width: 0; }
   .bar-item {
     position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 100%; height: 100%; padding: 0;
@@ -52,7 +56,8 @@
 
   /* What sits at the bottom of a page sits above the bar; while somebody types the bar is not there. */
   body:has(:is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"])):focus) { --above-bar: 0px; }
-  body:has(:is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"])):focus) .bottom-bar { display: none; }
+  body:has(:is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"])):focus) .bottom-bar { visibility: hidden; transition: none; }
+  body:has(:is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"])):focus) .done-bar { transition: none; }
   .done-bar { bottom: var(--above-bar); }
   .update-bar { bottom: calc(var(--above-bar) + 12px); }
   body:has(.mode-bar) .update-bar { display: none; } /* it can wait until the camera is closed */
@@ -70,6 +75,7 @@
   .today-head .site-picker .field-hint { margin: 0; font-size: 12px; }
   .today-head .site-picker .field-hint:empty { display: none; }
   .today-cards { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scroll-snap-type: y mandatory; scroll-behavior: smooth; list-style: none; scrollbar-width: none; }
+  .today > .error-text { margin: 0 16px 8px; }
   .today-cards:last-child { margin-bottom: 12px; }
   .today-cards:focus-visible { outline: 2px solid var(--accent-cool); outline-offset: -2px; }
   .today-cards > li { display: flex; min-height: 100%; padding: 0 16px; scroll-snap-align: start; scroll-snap-stop: always; }
@@ -164,7 +170,7 @@
   /* The list, and what was scanned last, come up from the bottom. */
   .scan-sheet { display: flex; flex-direction: column; flex: none; min-height: 0; background: var(--bg); transition: translate 160ms ease; }
   .scan-sheet .done-bar { position: static; flex: none; margin: 0; padding: 10px 16px; gap: 10px; }
-  .scan-sheet .done-bar .btn { flex: 1 1 0; min-width: 0; padding: 0 10px; font-size: 15px; }
+  .scan-sheet .done-bar .btn { flex: 1 1 0; min-width: 0; padding: 0 10px; font-size: 15px; white-space: normal; line-height: 1.2; }
   .scan-sheet .done-bar .btn-primary { flex-grow: 1.15; }
   .scan-sheet:not(.open) .scan-list { display: none; }
   .scan-sheet:not(.open):not(:has(.item-list > li, .checklist)) { display: none; }
@@ -207,6 +213,6 @@
   .scan-form .scan-about { max-height: 26dvh; }
   .scanner .shutter { width: 60px; height: 60px; bottom: 10px; }
   .scan-form .scanner :is(.camera-torch, .scan-search, .camera-file).btn { min-height: 58px; bottom: 6px; }
-  .scan-form .scanner .scan-search.btn { bottom: 70px; }
-  .scan-form .scanner .camera-torch.btn { bottom: 134px; min-height: 48px; }
+  .scan-form .scanner .scan-search.btn { bottom: 84px; }
+  .scan-form .scanner .camera-torch.btn { bottom: 162px; min-height: 48px; }
 }

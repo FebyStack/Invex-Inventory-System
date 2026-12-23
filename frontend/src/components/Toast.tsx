@@ -5,11 +5,13 @@ type Kind = 'success' | 'error';
 type Item = { id: number; text: string; kind: Kind };
 
 let push: ((t: Item) => void) | null = null;
+let early: Item[] = []; // said while the app opens
 let seq = 0;
 
 /** Brief confirmation after a save or delete, e.g. toast('Product added'). Needs <Toaster /> mounted (AppLayout). */
 export function toast(text: string, kind: Kind = 'success') {
-  push?.({ id: ++seq, text, kind });
+  const item = { id: ++seq, text, kind };
+  if (push) push(item); else early.push(item);
 }
 
 export function Toaster() {
@@ -21,6 +23,8 @@ export function Toaster() {
       setItems((l) => [...l.filter((x) => x.text !== t.text).slice(-2), t]); // at most three on screen, each once
       setTimeout(() => dismiss(t.id), Math.max(4000, t.text.length * 60)); // a long one takes longer to read
     };
+    early.forEach(push);
+    early = [];
     return () => { push = null; };
   }, []);
 

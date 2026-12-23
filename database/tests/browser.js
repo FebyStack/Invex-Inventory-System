@@ -101,7 +101,7 @@ const DEVICES = {
  * A browser on `device` (see DEVICES) that is signed in with `cookie`, talking to the server on `port`:
  * - `net.lose` / `net.never`: how many of the next POSTs to /sync are saved without an answer / never arrive. `net.down`: nothing gets through. `net.asked`: every request.
  * - `net.meanwhile`: called once, while the next POST to /sync is on its way.
- * - `load()`: opens the page, again too. Gives the app's modules: { sync, waiting, session, drafts, saveList }.
+ * - `load()`: opens the page, again too; what the page before it had in memory is gone. `load({ tab: true })`: in a second tab. Gives the app's modules: { sync, waiting, session, drafts, saveList, db, leftList, step }.
  * - `show(component)`: draws a component that has only hooks, with React itself. Gives what takes it off the screen.
  * - `clear({ all })`: the browser throws away IndexedDB, or all it kept but the cookie.
  */
@@ -130,17 +130,29 @@ function openBrowser(device, port, cookie) {
   define('matchMedia', () => ({ matches: Boolean(DEVICES[device].standalone) }));
   define('BroadcastChannel', class { postMessage() {} });
   define('document', Object.assign(new EventTarget(), { visibilityState: 'visible', querySelectorAll: () => [] }));
-  define('toasts', []);
+  // One tab keeps the lists (drafts.ts), and one sends at a time.
+  let held = false;
+  let turn = Promise.resolve();
+  navigator.locks = { request: (name, ...rest) => {
+    const work = rest.at(-1);
+    if (name !== 'invex-lists') return (turn = turn.then(work, work));
+    if (held) return new Promise(() => {});
+    held = true;
+    return Promise.resolve().then(work);
+  } };
 
-  const load = async () => {
+  const load = async ({ tab = false } = {}) => {
+    held &&= tab;
+    turn = Promise.resolve();
+    define('toasts', []);
     define('window', Object.assign(new EventTarget(), { location: { replace() {}, reload() {} }, HTMLIFrameElement: class {} }));
     const page = `?page=${load.pages = (load.pages ?? openBrowser.pages ?? 0) + 1}`;
     openBrowser.pages = load.pages;
     const get = (file) => import(`${SRC}lib/${file}.ts${page}`);
-    const [sync, waiting, session, drafts, saveList] = await Promise.all(['offline/sync', 'offline/waiting', 'session', 'offline/drafts', 'offline/useSaveList'].map(get));
+    const [sync, waiting, session, drafts, saveList, db, leftList, step] = await Promise.all(['offline/sync', 'offline/waiting', 'session', 'offline/drafts', 'offline/useSaveList', 'offline/db', 'offline/leftList', 'useTransferStep'].map(get));
     await sync.openDevice();
     await sync.syncNow();
-    return { sync, waiting, session, drafts, saveList };
+    return { sync, waiting, session, drafts, saveList, db, leftList, step };
   };
   const show = (component) => {
     const { createElement } = frontend('react');

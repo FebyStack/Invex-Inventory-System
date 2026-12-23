@@ -4,10 +4,11 @@ import { fmtDay, fmtRecent, fullName } from '@/lib/format';
 import { fieldError } from '@/lib/formErrors';
 import { asksFirst } from '@/lib/modes';
 import type { Lot, Person, Snapshot, StockLabel, StockProduct } from '@/lib/offline/db';
-import { useDraft } from '@/lib/offline/drafts';
+import { restOf, useDraft } from '@/lib/offline/drafts';
 import { finishedList, isLeft, touchList, useLeftList } from '@/lib/offline/leftList';
 import { expiredOf, isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
 import { getSync, syncNow } from '@/lib/offline/sync';
+import { wordsOf } from '@/lib/offline/unanswered';
 import { leaveText, useSaveList } from '@/lib/offline/useSaveList';
 import type { Pin } from '@/lib/pin';
 import { useWayBack } from '@/lib/phone';
@@ -23,6 +24,7 @@ import { useSheet } from '@/components/scan/useSheet';
 import WhoAreYou from '@/components/scan/WhoAreYou';
 import Select from '@/components/Select';
 import ItemList from '@/components/stock/ItemList';
+import KeptNote from '@/components/stock/KeptNote';
 import SameList from '@/components/stock/SameList';
 import SavedSheet from '@/components/stock/SavedSheet';
 import SiteStock from '@/components/stock/SiteStock';
@@ -100,11 +102,12 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     return false;
   }
   const { send, saving, saved, closeSaved, twin, answerTwin } = useSaveList<StockList>({
-    kind, siteId: stock.site.id, sent, change, takeOff: takeOffScreen,
+    kind, siteId: stock.site.id, listKey, sent, change, takeOff: takeOffScreen,
     now: () => ({ data: dataOf(), who: chosen.current?.id }), say: (text) => { setAsking(false); setError(text); },
   });
   const left = useRef(false);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => !left.current && asksFirst(Number(unsaved), currentLocation.pathname, nextLocation.pathname));
+  useEffect(() => { if (blocker.state === 'blocked' && (saved || !unsaved) && !left.current) blocker.reset(); }, [blocker, saved, unsaved]); // saved while it was asked
   const [found, goOn] = useLeftList(listKey, unsaved, saving || !!saved || !!twin || blocker.state === 'blocked');
 
   const setRow = (key: number, next: Partial<Row>) => change((f) => ({ ...f, rows: f.rows.map((r) => (r.key === key ? { ...r, ...next } : r)) }));
@@ -185,7 +188,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   /** This list is in Invex. Expired boxes found among the others come next. */
   function takeOffScreen() {
     finishedList(listKey);
-    change((f) => (f.expired.length ? { ...emptyList, reason: 'expired', rows: f.expired, started: f.started } : emptyList));
+    change((f) => restOf(f) ?? emptyList);
     last.current = null; chosen.current = null; setSeparate('');
     setAsking(false); setStatus(''); setError('');
   }
@@ -259,6 +262,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
         <Scanner stock={stock} onBox={onBox} refuse={(label) => labelTrouble(label, out)} status={status} action={otherDate} removed={removed} paused={saving || asking || found || !!question || !!saved || !!twin || !!coming.length || blocker.state === 'blocked' || sheet.view === 'list'} />
       </fieldset>
       <ListSheet sheet={sheet} items={rows.length} busy={saving}>
+        {!sent && <KeptNote listKey={listKey} button={wordsOf(kind).button} />}
         {out && (
           <fieldset className="reasons">
             <legend>Reason</legend>
@@ -279,7 +283,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
           </div>
         )}
         <ErrorText message={error} />
-        <ItemList rows={rows} now={sheet.now} products={stock.products} onChange={setRow} onRemove={onRemove}
+        <ItemList rows={rows} now={sheet.now} products={stock.products} onChange={(key, next) => { setStatus(''); setRow(key, next); }} onRemove={onRemove}
           pieces={({ label }) => (label ? out ? { max: (stock.labels.find((l) => l.code === label.code) ?? label).pieces_left ?? undefined } : { fixed: true } : {})}
           detail={(row, product) => (row.label
             ? <LabelledBox row={row} label={stock.labels.find((l) => l.code === row.label!.code) ?? row.label} product={product} reason={out ? reason : null} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />
@@ -313,7 +317,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
       {twin && <SameList note={twin} onSame={() => answerTwin(true)} onOther={() => { answerTwin(false); if (isShared()) setAsking(true); else void save(); }} />}
       {found && <FoundList started={started} rows={[...rows, ...expired]} products={stock.products} onDecide={decide} />}
       {blocker.state === 'blocked' && (
-        <ConfirmDialog title="Leave without saving?" danger confirmLabel="Leave"
+        <ConfirmDialog title={sent ? 'Leave this page?' : 'Leave without saving?'} danger confirmLabel="Leave"
           text={leaveText(kind, sent)}
           onConfirm={() => { left.current = true; change(null); blocker.proceed(); }} onClose={() => { if (!left.current) blocker.reset(); }} />
       )}
@@ -322,7 +326,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
 }
 
 /** On a shared device: a list somebody started and left. Only one of the two buttons answers, so neither has the focus. */
-export function FoundList({ what = 'list', started, rows, products, onDecide }: { what?: string; started: number; rows: Row[]; products: StockProduct[]; onDecide: (keep: boolean) => void }) {
+export function FoundList({ what = 'list', started, rows, products, onDecide }: { what?: string; started: number; rows: Pick<Row, 'product_id' | 'quantity'>[]; products: StockProduct[]; onDecide: (keep: boolean) => void }) {
   const items = rows.map((r) => {
     const product = products.find((p) => p.id === r.product_id);
     return `${r.quantity || 0} ${product ? fullName(product) : 'Unknown product'}`;

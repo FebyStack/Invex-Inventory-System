@@ -4,17 +4,18 @@ import type { Pin } from '@/lib/pin';
 import { isLeaving } from '@/lib/session';
 import { playSaved } from '@/lib/sound';
 import type { Entry } from './db';
+import { draftsKept } from './drafts';
 import { beforeSaving, saveRecord, tell, useSync, type Refused, type Saved } from './sync';
 import { aboutOf, forget, wordsOf, type Sent } from './unanswered';
 import { tickNote, type Note } from './waiting';
 
 /**
  * Saves the list on the screen, and does what is right when Invex did not answer for it (unanswered.ts). The form keeps
- * `sent`, which only this hook changes. `now`: the list as it is, with who entered their PIN last. `takeOff`: it is in
+ * `sent`, which only this hook changes, under `listKey` (drafts.ts). `now`: the list as it is, with who entered their PIN last. `takeOff`: it is in
  * Invex, so it leaves the screen. `say`: closes the PIN and shows this text, or none, on the page.
  */
-export function useSaveList<F extends { sent?: Sent }>({ kind, siteId, sent, change, now, takeOff, say }: {
-  kind: string; siteId: number; sent?: Sent; change: (next: (form: F) => F) => void;
+export function useSaveList<F extends { sent?: Sent }>({ kind, siteId, listKey, sent, change, now, takeOff, say }: {
+  kind: string; siteId: number; listKey: string; sent?: Sent; change: (next: (form: F) => F) => void;
   now: () => { data: object; who?: number }; takeOff: () => void; say: (text: string) => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -61,10 +62,11 @@ export function useSaveList<F extends { sent?: Sent }>({ kind, siteId, sent, cha
       const before = await beforeSaving(kind, siteId, pin?.user_id, list, aboutOf(kind, data));
       if (signal.aborted || isLeaving() || before === 'known') return null; // known: the effect above says it
       if (before) { say(''); setTwin(before); return null; }
+      await draftsKept(); // nothing puts it back on the device after it is saved
       change((f) => ({ ...f, sent: true }));
       let next: Sent | undefined;
       try {
-        const result = await saveRecord(kind, siteId, data, label, signal, pin);
+        const result = await saveRecord(kind, siteId, data, label, signal, pin, listKey);
         if (result.status === 'refused') return signal.aborted ? null : result;
         if (!signal.aborted) show(result, label.lines); // else what is on this page now is another list
         return null;

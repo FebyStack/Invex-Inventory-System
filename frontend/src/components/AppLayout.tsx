@@ -9,6 +9,7 @@ import { guideDue, guideSeen, tellGuideSeen } from '@/lib/guideSeen';
 import { roleLabel } from '@/lib/format';
 import { useSync } from '@/lib/offline/sync';
 import { TRANSFERS_EVENT } from '@/lib/transfers';
+import { endDetour } from '@/lib/detour';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import BottomBar, { type BarLink } from '@/components/BottomBar';
 import Guide from '@/components/Guide';
@@ -132,7 +133,7 @@ export default function AppLayout() {
     return () => document.removeEventListener('keydown', onKey);
   }, [mobileOpen]);
   // Account menu: closes on outside click, Escape, or navigation.
-  useEffect(() => { setMenuOpen(false); }, [pathname]);
+  useEffect(() => { setMenuOpen(false); endDetour(pathname); }, [pathname]);
   useEffect(() => {
     if (!menuOpen) return;
     const onDown = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false); };

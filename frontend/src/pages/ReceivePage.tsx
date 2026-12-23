@@ -4,6 +4,7 @@ import { fmtRecent, fullName } from '@/lib/format';
 import type { Person, Snapshot } from '@/lib/offline/db';
 import { syncNow, useSync } from '@/lib/offline/sync';
 import { useWayBack } from '@/lib/phone';
+import { wordsOf } from '@/lib/offline/unanswered';
 import type { Pin } from '@/lib/pin';
 import { receiveTrouble } from '@/lib/scan';
 import { getUser, isShared } from '@/lib/session';
@@ -18,6 +19,7 @@ import ItemList from '@/components/stock/ItemList';
 import SiteStock from '@/components/stock/SiteStock';
 import Checklist from '@/components/transfers/Checklist';
 import ListDialogs from '@/components/transfers/ListDialogs';
+import KeptNote from '@/components/stock/KeptNote';
 import ReceivedSheet from '@/components/transfers/ReceivedSheet';
 import { cannotCount, whyNot } from '@/components/transfers/sender';
 import { useListForm, type Form } from '@/components/transfers/useListForm';
@@ -137,6 +139,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
         <Scanner stock={stock} counting="receive" only={products} onBox={list.onBox} refuse={receiveTrouble} status={list.status} removed={list.removed} paused={list.paused || !!nothing || sheet.view === 'list'} />
       </fieldset>
       <ListSheet sheet={sheet} items={rows.length} busy={list.saving}>
+        {!sent && <KeptNote listKey={list.listKey} button={wordsOf(list.kind).button} />}
         <Checklist title="In this transfer" lines={t.product_ids.map((id) => {
           const n = rows.filter((r) => r.product_id === id).reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
           return { id, name: nameOf(stock, id), done: n > 0, text: n ? `${n} counted` : 'Not counted' };
@@ -149,7 +152,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
             <p className="field-hint" id="receive-reason-hint">{t.sent_by_id === null ? 'Invex does not know who sent it. Say why you receive it.' : isShared() ? 'Only an admin can send and receive. Say why one person does both.' : 'You sent it yourself. Say why you also receive it.'} The reason stays with the transfer. Do not enter patient details.</p>
           </div>
         )}
-        <ItemList rows={rows} now={sheet.now} products={stock.products} onChange={list.setRow} onRemove={list.remove}
+        <ItemList rows={rows} now={sheet.now} products={stock.products} onChange={(key, next) => { list.setStatus(''); list.setRow(key, next); }} onRemove={list.remove}
           detail={(row) => (row.label ? <p className="field-hint">Box with an Invex label{row.lotNo && `, lot ${row.lotNo}`}. Count what is inside.</p> : row.lotNo && <p className="field-hint">Lot {row.lotNo}</p>)} />
       </ListSheet>
 

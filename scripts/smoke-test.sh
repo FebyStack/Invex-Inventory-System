@@ -212,7 +212,7 @@ if [[ -n "${PRODUCT_ID:-}" && "$PRODUCT_ID" != "null" ]]; then
   if [[ -n "$LOC_ID" && -n "$REASON_ID" ]]; then
     correction() {
       jq -n --argjson p "$PRODUCT_ID" --argjson l "$LOC_ID" --argjson r "$REASON_ID" --argjson q "$1" \
-        '{product_id:$p,location_id:$l,reason_code_id:$r,adjustment_type:"INCREASE",quantity_change:$q}'
+        '{product_id:$p,location_id:$l,reason_code_id:$r,adjustment_type:"INCREASE",quantity_change:$q,lot:"CHECK",expiry_date:"2099-01-31"}'
     }
     last "$(api POST /api/adjustments "$(correction 1)")"
     expect_ok "POST /api/adjustments (+1)"

@@ -1,6 +1,6 @@
 const { query } = require('../src/config/db');
 
-// One row per backup (migration 026). Its unique indexes let one backup run at a time, and one nightly one per day, over all
+// One row per backup (migration 027). Its unique indexes let one backup run at a time, and one nightly one per day, over all
 // servers that share the database.
 const RUN = `id, day IS NULL AS manual, started_at, finished_at, ok, bytes::float8 AS bytes, file, message`;
 

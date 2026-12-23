@@ -48,7 +48,7 @@ const waiting = async () => (await query(
 
 // The database keeps no list of its migrations, so the newest is told by something it made. A new migration goes on top.
 const MIGRATIONS = [
-  ['026_system_health', 'invex.backup_runs'], ['023_restock_push_labels', 'invex.restock_sends'], ['022_scan_undo_devices', 'invex.devices'],
+  ['027_system_health', 'invex.backup_runs'], ['023_restock_push_labels', 'invex.restock_sends'], ['022_scan_undo_devices', 'invex.devices'],
   ['021_product_photos_barcodes', 'invex.product_photos'], ['020_offline_sync', 'invex.stock_reviews'], ['019_roles_sites_signin', 'invex.sessions'],
 ];
 const migration = async () => (await query(

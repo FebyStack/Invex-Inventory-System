@@ -1,4 +1,4 @@
--- 026: what the super admin's System page shows, and the nightly backup.
+-- 027: what the super admin's System page shows, and the nightly backup.
 --   1. invex.security_events: wrong passwords and PINs. The name is kept only when an account has it, never what was typed.
 --   2. invex.server_errors: what went wrong inside the server, without anything that was sent to it.
 --      Both keep 90 days, and only so many rows an hour and a day (backend/models/eventModel.js).
@@ -10,8 +10,8 @@
 --   5. users.guide_seen_at: when someone closed the first-use guide.
 --   6. notifications: the type BACKUP, added to the types there are.
 -- One transaction, giving up after 5s of waiting for a lock (see 005). Idempotent.
--- Run it BEFORE deploying the code that uses it; the older code keeps working. It needs 023, not 024 or 025.
--- Tests: database/tests/migration026.test.js, system.test.js, backup.test.js (pnpm test).
+-- Run it BEFORE deploying the code that uses it; the older code keeps working. It needs 023, not 025 or 026.
+-- Tests: database/tests/migration027.test.js, system.test.js, backup.test.js (pnpm test).
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';

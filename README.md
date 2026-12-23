@@ -149,14 +149,14 @@ after it, in name order.
 | 021 | Products: strength, form, maker, photos (`product_photos`), barcodes (`product_barcodes`), the count of photo readings (`photo_reads`). `fn_product_label`: name and strength together. New products track expiry unless told otherwise |
 | 022 | Undo (who, when, why), shared devices (`devices`), PINs (`users.pin_hash`), which device made a record, the reviews `person` and `no_barcode` |
 | 023 | Stock levels per site (`low_level`, `fill_level`) instead of `products.reorder_level`; the restock list (`fn_restock`, `restock_orders`), opening hours, `restock_sends`, notifications read per person, `push_subscriptions`, `box_labels` |
-| 026 | The System page and backups: `security_events`, `server_errors`, `push_failures`, `backup_runs`, `users.guide_seen_at`, notifications of the type BACKUP |
+| 027 | The System page and backups: `security_events`, `server_errors`, `push_failures`, `backup_runs`, `users.guide_seen_at`, notifications of the type BACKUP |
 
 To set up an empty database: `pnpm db:migrate:supabase` (it reads `backend/.env`; despite the name it works on any
 PostgreSQL). Later migrations are applied one file at a time by whoever owns the shared database.
 
 **019, 020 and 023 each go live together with the code that uses them**: older code reads columns 019 and 023 remove, and calls
 the procedures 020 drops. Codes that a product had only at one site are not kept. After 019, never run an older migration again; the script above refuses to.
-**021, 022 and 026 go first, then their code**, which reads what they add. Products from before 021 have no photos until an admin adds them.
+**021, 022 and 027 go first, then their code**, which reads what they add. Products from before 021 have no photos until an admin adds them.
 
 ### Stored procedures
 

@@ -1,7 +1,7 @@
 const { pool } = require('../src/config/db');
 const { describeError } = require('../src/utils/describeError');
 
-// What the super admin sees about sign-ins, errors and messages that failed (migration 026). Nobody waits for these rows, and
+// What the super admin sees about sign-ins, errors and messages that failed (migration 027). Nobody waits for these rows, and
 // one that cannot be written disturbs nothing.
 const quietly = (work) => work.catch((err) => console.error('[events] not noted:', describeError(err)));
 

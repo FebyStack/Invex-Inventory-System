@@ -1,9 +1,9 @@
-// Migration 026 on a database that already holds data from the version before it. Run: pnpm test
+// Migration 027 on a database that already holds data from the version before it. Run: pnpm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { rebuild, connect, seed, applyMigration, addUser } = require('./setup');
 
-const FILE = '026_system_health.sql';
+const FILE = '027_system_health.sql';
 let db;
 let ids;
 let was;
@@ -17,7 +17,7 @@ const contents = async () => ({
 const note = (type) => db.query(`INSERT INTO invex.notifications (type, dedup_key, title, body) VALUES ($1, $1, 'x', 'x')`, [type]);
 
 before(async () => {
-  rebuild({ upTo: '025' });
+  rebuild({ upTo: '026' });
   db = await connect();
   ids = await seed(db);
   await note('RESTOCK');

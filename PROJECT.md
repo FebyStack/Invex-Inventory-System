@@ -524,14 +524,14 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   (`invex.box_labels`, `labelPdf.js`: QR stickers, 24 on an A4): a scanned box comes in whole, once, and stock out counts
   down what is left in it. Notifications are read per person. 023 is **not applied on Supabase**, goes live together with
   the code (it drops `reorder_level`), and 019 may not run after it.
-- Clinic 9 of 11, the server half (branch `clinic-9-system-exports-backups`, migration `026_system_health.sql`; the app half and what
+- Clinic 9 of 11, the server half (branch `clinic-9-system-exports-backups`, migration `027_system_health.sql`; the app half and what
   needs transfers and counts come after it): `GET /api/system/health` for the super admin (hourly messages, push, photo readings,
   wrong sign-ins, errors, database size, what waits, backups, devices that did not sync for a day; one block that fails leaves
   the others), wrong sign-ins and server errors noted without any value (`eventModel.js`, `describeError.js`), unlocking a PIN,
   `users.guide_seen_at`, `GET /api/export/records`, `GET /api/reports/site-comparison`, names for every log action
   (`actionNames.js`). Nightly backup at 02:00 (`backupService.js`): `pg_dump` of the schema, AES-256-GCM, read back, 30 days;
   `BACKUP_KEY` and `BACKUP_DIR` on the clinic's server, `BACKUP_HOUR=off` on every other. `scripts/restore-backup.js` puts one into
-  an empty database; README has the steps. Losing `BACKUP_KEY` loses the backups. 026 is **not applied on Supabase**; it goes
-  before the code, and does not need 024 or 025.
+  an empty database; README has the steps. Losing `BACKUP_KEY` loses the backups. 027 is **not applied on Supabase**; it goes
+  before the code, and does not need 025 or 026.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

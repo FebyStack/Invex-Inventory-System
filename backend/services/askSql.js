@@ -120,6 +120,8 @@ const askPool = () => {
       ...target, ssl: db.ssl, max: 2, connectionTimeoutMillis: 10_000, allowExitOnIdle: true,
     });
     readerPool.on('error', (err) => console.error('Ask: idle reader connection closed:', err.message));
+    // The same for a connection in use (see db.js).
+    readerPool.on('connect', (client) => client.on('error', (err) => console.error('Ask: reader connection closed:', err.message)));
   }
   return readerPool;
 };

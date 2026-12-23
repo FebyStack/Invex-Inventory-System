@@ -59,6 +59,11 @@ exports.getTransferById = async (req, res, next) => {
     if (!transfer) {
       return res.status(404).json({ success: false, message: 'Transfer not found.' });
     }
+    const scope = scopeLocation(req, res);
+    if (!scope) return;
+    if (scope.locationId && ![transfer.from_location_id, transfer.to_location_id].includes(scope.locationId)) {
+      return res.status(404).json({ success: false, message: 'Transfer not found.' });
+    }
     return res.json({ success: true, data: transfer });
   } catch (error) {
     return next(error);

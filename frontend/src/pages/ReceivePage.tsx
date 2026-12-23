@@ -7,7 +7,7 @@ import type { Pin } from '@/lib/pin';
 import { receiveTrouble } from '@/lib/scan';
 import { getUser, isShared } from '@/lib/session';
 import { wakeSound } from '@/lib/sound';
-import { incomingOf, notCounted, receiveData, type Incoming } from '@/lib/transfers';
+import { incomingOf, isSender, notCounted, receiveData, type Incoming } from '@/lib/transfers';
 import { ErrorText, Modal } from '@/components/Modal';
 import Scanner from '@/components/scan/Scanner';
 import { Skeleton } from '@/components/Skeleton';
@@ -17,7 +17,7 @@ import SiteStock from '@/components/stock/SiteStock';
 import Checklist from '@/components/transfers/Checklist';
 import ListDialogs from '@/components/transfers/ListDialogs';
 import ReceivedSheet from '@/components/transfers/ReceivedSheet';
-import { cannotCount, isSender, whyNot } from '@/components/transfers/sender';
+import { cannotCount, whyNot } from '@/components/transfers/sender';
 import { useListForm, type Form } from '@/components/transfers/useListForm';
 
 const EMPTY: Form = { rows: [], started: 0 };

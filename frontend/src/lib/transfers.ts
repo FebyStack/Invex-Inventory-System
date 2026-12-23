@@ -74,6 +74,9 @@ export function incomingOf({ site, sites, transfers }: Pick<Snapshot, 'site' | '
   ];
 }
 
+/** One person may not send and receive: only an admin can, with a reason. Also when Invex does not know who sent it. */
+export const isSender = (t: Pick<Incoming, 'sent_by_id'>, id: number | null | undefined) => t.sent_by_id === null || t.sent_by_id === id;
+
 /** What is on its way here with one of these products in it: a stock in of them can be that transfer. */
 export const comingWith = (stock: Parameters<typeof incomingOf>[0], waiting: Parameters<typeof incomingOf>[1], product_ids: number[]) =>
   incomingOf(stock, waiting).filter((t) => t.product_ids.some((id) => product_ids.includes(id)));

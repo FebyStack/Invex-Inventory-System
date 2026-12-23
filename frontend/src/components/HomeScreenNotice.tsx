@@ -8,7 +8,7 @@ export default function HomeScreenNotice() {
   const scanning = useLocation().pathname.startsWith('/scan/'); // there the camera comes first
   if (!needsHomeScreen()) return null;
   return (
-    <div className="home-screen-notice" role="note">
+    <div className="page-note" role="note">
       <p role="status"><b>{online ? 'Add Invex to the Home Screen.' : 'No internet, so nothing can be saved here.'}</b> {online
         ? 'In this browser it saves only with the internet. From the Home Screen it works without the internet too.'
         : 'Open Invex from the Home Screen: there it works without the internet. If it is not on it yet, wait for the connection.'}</p>

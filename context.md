@@ -119,6 +119,10 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   person and site from the session. `live` records can be refused; earlier ones are saved with a review, or held.
 - **Write-offs.** Pieces reported damaged or expired stay in stock until an admin approves; then a stock adjustment takes
   them out. An admin's own are approved at once.
+- **On the device** (`frontend/src/lib/offline/sync.ts`) records wait on an iPhone or iPad only in Invex on the Home Screen, not in the browser.
+  There a list is kept with its id (`unanswered.ts`) from before it is sent until somebody was told what became of it, and
+  nothing else is saved before `POST /api/sync/settle` said whether Invex has it. If it has not, that id is closed for good.
+  Every page that saves a list does it through `useSaveList.ts`.
 - **Transfers** happen two ways: `POST /api/transfers` and an adjustment of type TRANSFER.
   Staff can send only from their own site.
 - **Adjustments** need a reason code whose type is `BOTH` or equals the adjustment type.

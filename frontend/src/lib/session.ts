@@ -12,8 +12,16 @@ let user: InvexUser | null = null;
 
 export const getToken = () => token;
 export const getUser = () => user;
+/** Whose records are made here. 0 is nobody. */
+export const ownerId = () => user?.id ?? 0;
 /** Without a token the app was opened offline: the person is known from the device and the server has not confirmed it yet. */
-export const setSession = (newToken: string | null, newUser: InvexUser) => { token = newToken; user = newUser; };
+export const setSession = (newToken: string | null, newUser: InvexUser) => { token = newToken; user = newUser; leaving = false; };
+
+/** The app is about to start again: this person's role or site changed, or they are signed out. */
+let leaving = false;
+export const isLeaving = () => leaving;
+export const startsAgain = () => { leaving = true; };
+
 export const clearSession = () => {
   token = null;
   user = null;
@@ -24,6 +32,7 @@ export const clearSession = () => {
 const tabs = new BroadcastChannel('invex_session');
 tabs.onmessage = () => {
   if (!user) return;
+  startsAgain();
   clearSession();
   window.location.replace('/login');
 };

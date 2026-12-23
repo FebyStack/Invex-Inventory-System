@@ -57,14 +57,16 @@
   display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; white-space: nowrap; font-size: 13px;
   background: var(--surface-elev); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-md);
 }
-/* Left of the buttons that are pinned to the top of a page. */
-.main-content > .home-screen-notice { width: auto; margin: 12px 68px 0 var(--content-pad); padding: 12px 14px; border: 1px solid var(--warning); border-radius: 10px; background: var(--surface); color: var(--fg-2); font-size: 14px; line-height: 1.5; }
-.home-screen-notice b { color: var(--fg-1); }
-.home-screen-notice summary { display: flex; align-items: center; min-height: 44px; color: var(--fg-1); cursor: pointer; text-decoration: underline; }
-.home-screen-notice ol { padding-left: 20px; list-style: decimal; }
-.home-screen-notice li + li { margin-top: 4px; }
-.home-screen-notice svg { display: inline; vertical-align: -2px; }
-@media (min-width: 769px) { .main-content > .home-screen-notice { margin-right: 300px; } }
+/* Messages above a page, left of the buttons that are pinned to its top. */
+.main-content > .page-note { width: auto; margin: 12px 68px 0 var(--content-pad); padding: 12px 14px; border: 1px solid var(--warning); border-radius: 10px; background: var(--surface); color: var(--fg-2); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.page-note b { color: var(--fg-1); }
+.page-note summary { display: flex; align-items: center; min-height: 44px; color: var(--fg-1); cursor: pointer; text-decoration: underline; }
+.page-note ol { padding-left: 20px; list-style: decimal; }
+.page-note ul { margin: 4px 0; padding-left: 20px; list-style: disc; color: var(--fg-1); }
+.page-note li + li { margin-top: 4px; }
+.page-note svg { display: inline; vertical-align: -2px; }
+.page-note .btn { min-height: 44px; margin-top: 8px; }
+@media (min-width: 769px) { .main-content > .page-note { margin-right: 300px; } }
 .login-notice { margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); font-size: 13px; line-height: 1.5; }
 
 .main-content > .needs-internet { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 20vh; text-align: center; }
@@ -131,6 +133,7 @@
   margin-top: auto; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--border); font-size: 14px; color: var(--fg-2);
 }
 .done-bar .btn { height: 48px; min-width: 140px; font-size: 16px; }
+.twin-lines { margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
 .saved-sheet ul { list-style: none; margin-top: 12px; }
 .saved-sheet li { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 

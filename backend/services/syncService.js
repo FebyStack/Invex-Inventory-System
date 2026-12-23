@@ -168,6 +168,9 @@ async function hold(client, { user, sent, raw, key, made_at, clock }, { code, me
   return { status: 'held', code, message, reviews: ['held'] };
 }
 
+/** Instead of the hash of a record: nothing was saved under this number, and nothing will be. */
+const CLOSED = 'closed';
+
 /** Runs `work` for a record that was not saved before, and keeps its answer; else gives the first answer again. */
 async function once({ user, id, key, hash }, work) {
   return withTransaction(async (client) => {
@@ -176,7 +179,8 @@ async function once({ user, id, key, hash }, work) {
       `INSERT INTO invex.submissions (user_id, key, request_hash, result) VALUES ($1, $2, $3, '{}') ON CONFLICT DO NOTHING`, [user.id, key, hash]);
     if (!rowCount) {
       const { rows: [first] } = await client.query(
-        'SELECT user_id, request_hash, result FROM invex.submissions WHERE key = $1 AND (user_id = $2 OR result IS NOT NULL)', [key, user.id]);
+        `SELECT user_id, request_hash, result, request_hash = '${CLOSED}' AS closed FROM invex.submissions WHERE key = $1 AND (user_id = $2 OR result IS NOT NULL)`, [key, user.id]);
+      if (first.closed) return { id, status: 'refused', code: 'ID_TAKEN', message: 'This was not saved: Invex was asked about it before it arrived. Save it again.' };
       if (first.result && first.user_id === user.id && first.request_hash === hash) return { id, ...first.result, duplicate: true };
       return { id, status: 'refused', code: 'ALREADY_SAVED', message: 'This was already saved before. Check the records.' };
     }
@@ -186,11 +190,25 @@ async function once({ user, id, key, hash }, work) {
   });
 }
 
+/**
+ * What became of the record `key`, for whoever sent it without getting an answer: its first answer, or null. Then its
+ * number is used up, so that a request that is still on its way can no longer save it.
+ */
+const settle = (user, key) => withTransaction(async (client) => {
+  if (!isId(key)) throw new HttpError(400, 'This record has no valid id.', { code: 'INVALID_ID' });
+  // One that is being saved at this moment is waited for, as in `once`.
+  await client.query('INSERT INTO invex.submissions (user_id, key, request_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [user.id, key, CLOSED]);
+  const { rows: [{ result }] } = await client.query('SELECT result FROM invex.submissions WHERE user_id = $1 AND key = $2', [user.id, key]);
+  return result && { id: key, ...result };
+});
+
+const isId = (id) => typeof id === 'string' && /^[\w-]{16,64}$/.test(id);
+
 /** What the service needs to know about one record as it was sent. */
 function read(value, user, device_time, now) {
   const sent = clean(value);
   const raw = sent && typeof sent === 'object' && !Array.isArray(sent) ? sent : {};
-  const valid = typeof raw.id === 'string' && /^[\w-]{16,64}$/.test(raw.id);
+  const valid = isId(raw.id);
   const contents = JSON.stringify([raw.kind, raw.location_id, raw.made_at, raw.data]);
   return {
     user, sent, raw, valid, now, id: typeof raw.id === 'string' ? raw.id : null,
@@ -293,4 +311,4 @@ async function decide(id, action, note, user, dates) {
   return { record, reviews, ...(left_out && { left_out }) };
 }
 
-module.exports = { saveAll, holdAll, decide };
+module.exports = { saveAll, settle, holdAll, decide };

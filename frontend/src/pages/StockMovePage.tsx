@@ -1,23 +1,26 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { fmtDay, fullName } from '@/lib/format';
 import { fieldError } from '@/lib/formErrors';
 import type { Lot, Snapshot, StockProduct } from '@/lib/offline/db';
 import { useDraft } from '@/lib/offline/drafts';
 import { isExpired, lotKey, pickLots, today, type Reason } from '@/lib/offline/stock';
-import { saveRecord, syncNow, type Saved } from '@/lib/offline/sync';
+import { syncNow } from '@/lib/offline/sync';
+import type { Sent } from '@/lib/offline/unanswered';
+import { useSaveList } from '@/lib/offline/useSaveList';
 import { can } from '@/lib/session';
 import { ErrorText } from '@/components/Modal';
 import Select from '@/components/Select';
 import DoneBar from '@/components/stock/DoneBar';
 import ItemList, { type ItemRow } from '@/components/stock/ItemList';
 import ItemSearch from '@/components/stock/ItemSearch';
+import SameList from '@/components/stock/SameList';
 import SavedSheet from '@/components/stock/SavedSheet';
 import SiteStock from '@/components/stock/SiteStock';
 
 type Kind = 'stock_out' | 'stock_in';
 /** `lot`: the one somebody chose to take from; `lotNo` and `expiry`: what is written on a box that comes in. */
 type Row = ItemRow & { lot: Lot | null; lotNo: string; expiry: string };
-type Form = { rows: Row[]; reason: Reason; note: string };
+type Form = { rows: Row[]; reason: Reason; note: string; sent?: Sent };
 
 const EMPTY: Form = { rows: [], reason: 'used', note: '' };
 const REASONS: [Reason, string][] = [['used', 'Used'], ['damaged', 'Damaged'], ['expired', 'Expired'], ['other', 'Other']];
@@ -44,13 +47,11 @@ export default function StockMovePage({ kind }: { kind: Kind }) {
 
 function MoveForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   const out = kind === 'stock_out';
-  const [{ rows, reason, note }, change] = useDraft<Form>(`${kind} ${stock.site.id}`, EMPTY);
-  const [saving, setSaving] = useState(false);
+  const [{ rows, reason, note, sent }, change] = useDraft<Form>(`${kind} ${stock.site.id}`, EMPTY);
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState<{ result: Saved; lines: string[] } | null>(null);
-  const busy = useRef(false); // a double tap comes before React has disabled the button
-  const leaving = useRef<AbortController | null>(null);
-  useEffect(() => () => leaving.current?.abort(), []);
+  const { send, saving, saved, closeSaved, twin, answerTwin } = useSaveList<Form>({
+    kind, siteId: stock.site.id, sent, change, now: dataOf, takeOff: () => change(null), say: setError,
+  });
   useEffect(() => {
     if (!rows.length) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -68,16 +69,18 @@ function MoveForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     change((f) => ({ ...f, rows: [{ key: ++rowKey, product_id: product.id, quantity: '1', lot: null, lotNo: '', expiry: '' }, ...f.rows] }));
   }
 
-  async function done(e: FormEvent) {
-    e.preventDefault();
-    if (busy.current) return;
-    if (!rows.length) return fieldError('item-search', 'Add an item first.');
-    busy.current = true;
-    setSaving(true); setError('');
+  /** What Invex gets. */
+  function dataOf() {
     const items = rows.map((r) => ({
       product_id: r.product_id, quantity: Number(r.quantity),
       ...(out ? r.lot && { batch_id: r.lot.id ?? undefined, lot: r.lot.lot } : r.expiry && { lot: r.lotNo.trim() || undefined, expiry: r.expiry }),
     }));
+    return out ? { reason, ...(reason === 'other' && { note: note.trim() }), items } : { items };
+  }
+
+  async function done() {
+    if (!rows.length) return fieldError('item-search', 'Add an item first.');
+    setError('');
     const lines = rows.map((r) => {
       const product = stock.products.find((p) => p.id === r.product_id);
       const lot = out ? r.lot : r.expiry ? { lot: r.lotNo.trim(), expiry: r.expiry } : null;
@@ -85,24 +88,17 @@ function MoveForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     });
     const title = !out ? 'Stock in' : reason === 'used' ? 'Stock out' : `Stock out, ${reason}`;
     try {
-      leaving.current = new AbortController();
-      const result = await saveRecord(kind, stock.site.id, out ? { reason, ...(reason === 'other' && { note: note.trim() }), items } : { items }, { title, lines }, leaving.current.signal);
-      if (result.status !== 'refused') {
-        change(null);
-        setSaved({ result, lines });
-      } else {
-        const row = result.item === undefined ? undefined : rows[result.item];
-        if (row) { setRow(row.key, { error: result.message }); document.getElementById(`quantity-${row.key}`)?.scrollIntoView({ block: 'center' }); }
-        setError(row ? 'Not saved. Check the item marked below.' : `Not saved. ${result.message}`);
-        void syncNow(); // the numbers on this screen were old
-      }
+      const refused = await send(dataOf(), { title, lines });
+      if (!refused) return;
+      const row = refused.item === undefined ? undefined : rows[refused.item];
+      if (row) { setRow(row.key, { error: refused.message }); document.getElementById(`quantity-${row.key}`)?.scrollIntoView({ block: 'center' }); }
+      setError(row ? 'Not saved. Check the item marked below.' : `Not saved. ${refused.message}`);
+      void syncNow(); // the numbers on this screen were old
     } catch (err: any) { setError(err.message); }
-    busy.current = false;
-    setSaving(false);
   }
 
   return (
-    <form onSubmit={done}>
+    <form onSubmit={(e: FormEvent) => { e.preventDefault(); void done(); }}>
       <fieldset disabled={saving}>
         {out && (
           <fieldset className="reasons">
@@ -131,7 +127,8 @@ function MoveForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
             : product.track_expiry && <LotEntry row={row} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />)} />
       </fieldset>
       <DoneBar items={rows.length} busy={saving} />
-      {saved && <SavedSheet saved={saved.result} lines={saved.lines} onAnother={() => { setSaved(null); document.getElementById('item-search')?.focus(); }} />}
+      {saved && <SavedSheet saved={saved.result} lines={saved.lines} onAnother={() => { closeSaved(); document.getElementById('item-search')?.focus(); }} />}
+      {twin && <SameList note={twin} onSame={() => answerTwin(true)} onOther={() => { answerTwin(false); void done(); }} />}
     </form>
   );
 }

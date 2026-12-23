@@ -60,6 +60,10 @@ function MoveForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   }, [rows.length]);
 
   const setRow = (key: number, next: Partial<Row>) => change((f) => ({ ...f, rows: f.rows.map((r) => (r.key === key ? { ...r, ...next } : r)) }));
+  const onRemove = (key: number) => change((f) => {
+    const left = f.rows.filter((r) => r.key !== key);
+    return { ...f, rows: left, sent: left.length ? f.sent : undefined }; // emptied: what comes next is another list
+  });
 
   /** The same item again is one more of it; what comes in with an expiry date is a new line, because the date can differ. */
   function add(product: StockProduct) {
@@ -120,7 +124,7 @@ function MoveForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
         )}
         <ItemSearch products={stock.products} onPick={add} />
         <ErrorText message={error} />
-        <ItemList rows={rows} products={stock.products} onChange={setRow} onRemove={(key) => change((f) => ({ ...f, rows: f.rows.filter((r) => r.key !== key) }))}
+        <ItemList rows={rows} products={stock.products} onChange={setRow} onRemove={onRemove}
           detail={(row, product) => (out
             ? <LotChoice row={row} product={product} reason={reason} onChange={(lot) => setRow(row.key, { lot, error: undefined })} />
             : product.track_expiry && <LotEntry row={row} onChange={(next) => setRow(row.key, { ...next, error: undefined })} />)} />

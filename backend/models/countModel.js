@@ -1,6 +1,6 @@
 const { query } = require('../src/config/db');
 const { withTransaction } = require('../src/utils/transaction');
-const { everySite } = require('../src/utils/capabilities');
+const { everySite, rolesWith } = require('../src/utils/capabilities');
 const photoModel = require('./productPhotoModel');
 
 // Counts (migration 026) and what each site counts on a day.
@@ -189,13 +189,28 @@ const unsettled = async (client, ids, locationId) => (await client.query(
     WHERE x.returned > 0 AND NOT EXISTS (SELECT 1 FROM invex.counts w WHERE w.product_id = x.product_id AND w.location_id = x.location_id AND w.status = 'waiting')`,
   [ids, locationId])).rows;
 
-/** Those of `counts`, as they were, that say something else now: [{ count_id, product_id, name, status, counted, expected, difference }]. */
+/** Those of `counts`, as they were, that say something else now: [{ count_id, product_id, name, status, counted, expected, difference,
+ * taken_back }]. `taken_back`: what its correction was, if it waits now: the stock is without that until an admin decides. */
 const different = async (client, counts) => (await client.query(
-  `SELECT c.id AS count_id, c.product_id, invex.fn_product_label(p.name, p.strength) AS name, c.status, c.counted, c.expected, c.difference
+  `SELECT c.id AS count_id, c.product_id, invex.fn_product_label(p.name, p.strength) AS name, c.status, c.counted, c.expected, c.difference,
+          CASE WHEN c.status = 'waiting' AND was.status <> 'waiting' THEN was.difference ELSE 0 END AS taken_back
      FROM jsonb_to_recordset($1::jsonb) AS was(id int, status text, difference int)
      JOIN invex.counts c ON c.id = was.id JOIN invex.products p ON p.id = c.product_id
     WHERE (c.status, c.difference) IS DISTINCT FROM (was.status, was.difference) ORDER BY c.made_at, c.id`,
   [JSON.stringify(counts.map(({ id, status, difference }) => ({ id, status, difference })))])).rows;
+
+/**
+ * What the counts of the 7 days before this one changed, all together, since an admin last counted this product there or approved a count
+ * of it. The caller holds the stock.
+ */
+const recent = async (client, { id, product_id, location_id, made_at }) => (await client.query(
+  `WITH earlier AS (
+     SELECT c.id, c.made_at, c.difference, COALESCE(u.role = ANY($5::text[]), FALSE) OR ${decided('c')} AS seen FROM invex.counts c LEFT JOIN invex.users u ON u.id = c.counted_by
+      WHERE c.product_id = $1 AND c.location_id = $2 AND c.id <> $3 AND c.status IN ('matched', 'corrected', 'approved')
+        AND c.made_at <= $4 AND c.made_at > $4::timestamptz - INTERVAL '7 days')
+   SELECT COALESCE(sum(e.difference), 0)::float8 AS n FROM earlier e
+    WHERE NOT e.seen AND NOT EXISTS (SELECT 1 FROM earlier s WHERE s.seen AND (s.made_at, s.id) > (e.made_at, e.id))`,
+  [product_id, location_id, id, made_at, rolesWith('reviews.decide')])).rows[0].n;
 
 /** "Count this item" was asked for (a `short` review) and it was counted. */
 const answerShort = (client, { product_id, location_id, made_at, counted_by }) => client.query(
@@ -220,4 +235,4 @@ async function list({ locationId, productId, status, from, to }, { limit, offset
   return { total, data };
 }
 
-module.exports = { choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, answerShort, list };
+module.exports = { choose, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, insert, update, get, insertCorrection, undatedLot, waits, stockAt, after, unsettled, different, recent, answerShort, list };

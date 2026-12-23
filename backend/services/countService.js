@@ -16,6 +16,16 @@ const { HttpError } = require('../src/utils/transaction');
 const SMALL = { pieces: 5, part: 10 };
 const isSmall = ({ difference, expected }) => Math.abs(difference) <= SMALL.pieces && Math.abs(difference) * SMALL.part <= expected;
 
+/**
+ * Small differences add up: is this one still small together with those of the last 7 days that no admin has seen and that go the same way?
+ * { small, week }: `week` is all of them together, null when there is only this one.
+ */
+async function addUp(client, count) {
+  const before = await countModel.recent(client, count);
+  const week = before * count.difference > 0 ? before + count.difference : null;
+  return { small: isSmall({ ...count, difference: week ?? count.difference }), week };
+}
+
 /** What POST /api/records/:kind/:id/undo takes a count back with, or null. */
 const undoOf = ({ order_id, adjustment_id }) => (order_id ? { kind: 'stock_out', id: String(order_id) } : adjustment_id ? { kind: 'correction', id: String(adjustment_id) } : null);
 
@@ -116,8 +126,9 @@ async function compareAgain(client, count, { stock, reported, given, user, asks 
   const now = await countModel.update(client, count.id, { stock, reported });
   const { counted, expected, difference } = now;
   const was = { expected: count.expected, difference: count.difference };
+  const { small, week } = await addUp(client, now);
   if (count.status === 'waiting') {
-    if (difference) await reviewModel.change(client, count.review_id, Math.abs(difference), { expected, difference, reported: stock - expected });
+    if (difference) await reviewModel.change(client, count.review_id, Math.abs(difference), { expected, difference, reported: stock - expected, week });
     else {
       await countModel.update(client, count.id, { status: 'matched' });
       await reviewModel.decide(client, count.review_id, { status: 'checked', user_id: user.id, note: 'Records from before this count explain the difference.' });
@@ -129,7 +140,7 @@ async function compareAgain(client, count, { stock, reported, given, user, asks 
   if (count.difference < 0 && !given) await giveBack(client, count);
   const approved = count.approved_by && Math.sign(difference) === Math.sign(count.approved) && Math.abs(difference) <= Math.abs(count.approved);
   const own = can(count.role, 'reviews.decide') && count.counted_by === user.id;
-  const waits = asks && ((!isSmall(now) && !approved && !own) || count.on_hand + difference < count.difference);
+  const waits = asks && ((!small && !approved && !own) || count.on_hand + difference < count.difference);
   await correct(client, waits ? { ...now, difference: 0 } : now, { id: approved ? count.approved_by : count.counted_by, device: count.device_id && { id: count.device_id } }, {
     status: waits ? 'waiting' : !difference ? 'matched' : approved ? 'approved' : 'corrected',
     again: true,
@@ -141,7 +152,7 @@ async function compareAgain(client, count, { stock, reported, given, user, asks 
     const { id: review_id } = await reviewModel.insert(client, {
       kind: 'count_difference', location_id: count.location_id, product_id: count.product_id, submission_id: count.submission_id, quantity: Math.abs(difference),
       user_id: count.counted_by, device_id: count.device_id, made_at: count.made_at,
-      details: { count_id: count.id, counted, expected, difference, reported: stock - expected, as_used: count.as_used, was: { ...was, ...(count.approved_by && { approved: true }) } },
+      details: { count_id: count.id, counted, expected, difference, reported: stock - expected, as_used: count.as_used, week, was: { ...was, ...(count.approved_by && { approved: true }) } },
     });
     await countModel.update(client, count.id, { review_id });
   } else await reviewModel.countChanged(client, count, { count_id: count.id, counted, expected, difference, was });
@@ -190,7 +201,7 @@ async function around(client, { user, location_id, ids, made_at }, work) {
       await countModel.update(client, count.id, { returned: count.returned - reported }); // see settle
       reported = 0;
     }
-    if (!moved && !reported && !given.has(count)) continue;
+    if (!moved && !reported && !given.has(count) && count.status !== 'waiting') continue; // what waits also says what those before it add up to
     if (await compareAgain(client, count, { stock: count.stock + moved, reported: Math.max(0, count.reported + reported), given: given.has(count), user })) {
       changed = true;
       carried.set(count.product_id, (carried.get(count.product_id) ?? 0) + (await countModel.get(client, count.id)).difference - count.difference);
@@ -218,4 +229,4 @@ async function refuse(client, { product_id, location_id, details }, user) {
   return countModel.different(client, await settle(client, user, location_id, [product_id]));
 }
 
-module.exports = { isSmall, around, approve, refuse, correct, undoOf };
+module.exports = { isSmall, addUp, around, approve, refuse, correct, undoOf };

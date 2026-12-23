@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { apiJson, REVIEWS_EVENT } from '@/lib/api';
 import { codeText } from '@/lib/barcode';
 import { fmtDate, fmtDateTime, fmtDay, humanize } from '@/lib/format';
-import { amountOf, backText, canApply, countsText, doneText, maker, REVIEW_KIND, type CountAfter } from '@/lib/records';
+import { amountOf, backText, canApply, countOffText, countsText, doneText, maker, refuseCountText, REVIEW_KIND, type CountAfter } from '@/lib/records';
 import { can } from '@/lib/session';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText, Modal } from '@/components/Modal';
@@ -68,9 +68,7 @@ function sentence(r: Review) {
     case 'label_used': return d.status === 'void' ? `${who} received a box with a label that was cancelled. Nothing was added. Print a new label for the box, then record it as stock in.`
       : `${who} received a box that Invex already had${d.received_at ? `, since ${fmtDate(d.received_at)}` : ''}${d.location_name ? ` at ${d.location_name}` : ''}. Nothing was added. Check that the box was counted once.`;
     case 'transfer_difference': return `${d.counted === null ? `${who} counted more than was sent. What was not sent is` : `${who} counted ${d.counted}, but ${d.sent} ${d.sent === 1 ? 'was' : 'were'} sent. The other ${r.quantity} ${r.quantity === 1 ? 'is' : 'are'}`} not in the stock. Count this item: what is really there is then in the stock.`;
-    case 'count_difference': return d.counted === null ? `${who} counted this product, and the number was far from what Invex expected.`
-      : `${who} counted ${d.counted}. Invex expected ${d.was ? `${d.was.expected} then${d.was.approved ? `, and an admin approved ${Math.abs(d.was.difference)} ${d.was.difference < 0 ? 'fewer' : 'more'}` : ''}. A record from before the count was refused or undone later, so it is ${d.expected} now` : d.expected}${d.reported ? `, without ${d.reported} that ${d.reported === 1 ? 'waits' : 'wait'} to be written off` : ''}: ${r.quantity} ${d.difference < 0 ? 'fewer' : 'more'}.${r.status !== 'waiting' ? ''
-        : ` If you approve it, ${pieces(r.quantity)} ${d.difference < 0 ? `${r.quantity === 1 ? 'is' : 'are'} taken off${d.as_used ? ' and recorded as used' : ''}` : `${r.quantity === 1 ? 'is' : 'are'} added`}. Until then the stock stays as it is.`}`;
+    case 'count_difference': return countOffText(who, r);
     case 'count_changed': return d.counted === null ? `${who} counted this product. A record from before the count changed what Invex expected.`
       : `${who} counted ${d.counted}. Invex expected ${d.was.expected} then. A record from before the count was added, refused or undone later, so it is ${d.expected} now. The correction of the count was changed with it. Check that nothing was recorded twice.`;
     case 'separate_delivery': return `${who} recorded this delivery while a transfer with the same product was on its way${d.transfers?.length ? ` from ${[...new Set(d.transfers.map((t: any) => t.from.name))].join(' and ')}` : ''}. Make sure it is not counted twice.${r.note ? '' : ' No reason was given.'}`;
@@ -307,7 +305,7 @@ function RefuseDialog({ review, onRefuse, onClose }: { review: Review; onRefuse:
       <form onSubmit={submit}>
         <div className="modal-body">
           <ErrorText message={error} />
-          <p style={{ marginBottom: 12 }}>{delivery ? 'The whole stock in is undone: its pieces leave the stock again.' : count ? 'The stock stays as it is, and the product can be counted again.' : !held ? review.count_assumed ? 'A count since then did not find these pieces. If you refuse, the stock is corrected to that count, or the count waits here for you.' : 'The pieces stay in stock.' : all ? 'The stock stays as it is. The records are kept here with your reason.' : 'The stock stays as it is. The record is kept here with your reason.'}</p>
+          <p style={{ marginBottom: 12 }}>{delivery ? 'The whole stock in is undone: its pieces leave the stock again.' : count ? refuseCountText(review.details) : !held ? review.count_assumed ? 'A count since then did not find these pieces. If you refuse, the stock is corrected to that count, or the count waits here for you.' : 'The pieces stay in stock.' : all ? 'The stock stays as it is. The records are kept here with your reason.' : 'The stock stays as it is. The record is kept here with your reason.'}</p>
           {total > 1 && (
             <label className="refuse-all"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Refuse all {total} records of {review.made_by ?? review.device} that were not applied</label>
           )}

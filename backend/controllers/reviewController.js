@@ -15,6 +15,8 @@ exports.list = async (req, res) => {
   const filter = { locationId: siteId(location_id), userId: toId(user_id), deviceId: toId(device_id), ...visible(req.user), status: status || null, kind: kind || null };
   const { total, data } = await reviewModel.list(filter, { limit: Math.min(toId(limit) || 50, 200), offset: toId(offset) || 0 });
   const closed = await countModel.hidden(req.user);
+  // What the counts of others add up to is for admins.
+  if (!everySite(req.user)) data.forEach(({ details }) => { delete details?.week; });
   return res.json({ success: true, total, data: data.map((review) => (closed.has(review.product_id) ? countModel.told('review', review) : review)) });
 };
 

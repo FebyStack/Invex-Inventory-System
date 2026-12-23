@@ -95,7 +95,7 @@ async function undo(user, kind, id, reason) {
   }
   const { record, back, counts } = await withTransaction((client) => undoIn(client, user, kind, id, reason?.trim() || null));
   notificationService.requestScan();
-  return { ...show(user, record), ...(back.length && { back }), counts: await countModel.hide(user, counts, ['counted', 'expected', 'difference']) };
+  return { ...show(user, record), ...(back.length && { back }), counts: await countModel.hide(user, counts, ['counted', 'expected', 'difference', 'taken_back']) };
 }
 
 module.exports = { readable, mayUndo, show, undo, undoIn };

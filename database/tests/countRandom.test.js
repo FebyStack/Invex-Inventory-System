@@ -62,6 +62,14 @@ class Shelf {
     return stock + Math.max(0, -(next?.difference ?? 0));
   }
 
+  /** Is the difference of `e` small, with those of the counts before it that no admin made or approved? All of a random day is within 7 days. */
+  small(e) {
+    const before = this.events.filter((x) => x.type === 'count' && !x.waits && x.at < e.at);
+    const net = before.slice(before.findLastIndex((x) => x.by === 'admin' || x.approver) + 1).reduce((sum, x) => sum + x.difference, 0);
+    e.week = net * e.difference > 0 ? net + e.difference : e.difference;
+    return isSmall({ ...e, difference: e.week });
+  }
+
   waiting() { return this.events.find((e) => e.type === 'count' && e.waits); }
 
   drop(event) { this.events.splice(this.events.indexOf(event), 1); }
@@ -88,7 +96,7 @@ class Shelf {
     last.gone = 0;
     const stock = this.play();
     const seen = within(last.difference, approved) || (by === 'admin' && last.by === 'admin');
-    if (last.difference !== difference && ((!isSmall(last) && !seen) || stock < 0)) last.waits = true;
+    if (last.difference !== difference && ((!this.small(last) && !seen) || stock < 0)) last.waits = true;
   }
 }
 
@@ -138,7 +146,7 @@ async function run(seed, steps) {
       const e = { type: 'count', at, counted: item.counted, id: got.count_id, waits: true, gone: 0, by };
       s.events.push(e);
       s.play();
-      e.waits &&= !(free + e.difference >= 0 && (isSmall(e) || by === 'admin'));
+      e.waits &&= !(free + e.difference >= 0 && (s.small(e) || by === 'admin'));
       assert.deepEqual([got.expected, got.difference, got.status], [e.expected, e.difference, e.waits ? 'waiting' : e.difference ? 'corrected' : 'matched'], what);
       return seen(got.status);
     }
@@ -245,7 +253,8 @@ async function run(seed, steps) {
       assert.deepEqual(inOrder(books.map((c) => [c.id, c.user_id])),
         inOrder(s.events.filter((e) => e.type === 'count' && !e.waits && e.difference).map((e) => [e.id, k.people[e.approved ? e.approver : e.by]])));
       const open = (await k.waiting(s.p, 'count_difference')).filter((r) => saved.some((c) => c.id === r.details.count_id));
-      assert.deepEqual(open.map((r) => [r.details.count_id, r.details.difference]), s.events.filter((e) => e.type === 'count' && e.waits).map((e) => [e.id, e.difference]));
+      assert.deepEqual(open.map((r) => [r.details.count_id, r.details.difference, r.details.week ?? r.details.difference]),
+        s.events.filter((e) => e.type === 'count' && e.waits).map((e) => { s.small(e); return [e.id, e.difference, e.week]; }));
     }
   };
 

@@ -86,19 +86,19 @@ test('what does not touch the stock before the count changes nothing', async () 
 });
 
 test('of several counts only the first one after the record changes', async () => {
-  const p = await old({ L1: [30, GOOD] });
-  await k.count([[p, 28]], later(ago(30)));
-  await k.count([[p, 26]], later(ago(20)));
-  await k.count([[p, 27]], later(ago(10)));
-  await k.right(p, 27);
+  const p = await old({ L1: [60, GOOD] });
+  await k.count([[p, 58]], later(ago(30)));
+  await k.count([[p, 56]], later(ago(20)));
+  await k.count([[p, 57]], later(ago(10)));
+  await k.right(p, 57);
   await k.move('stock_out', [[p, 2]], { reason: 'used', by: 'a2', ...later(ago(40)) });
-  await k.right(p, 27);
-  assert.deepEqual((await k.counts(p)).map((c) => [c.stock, c.difference]), [[28, 0], [28, -2], [26, 1]]);
+  await k.right(p, 57);
+  assert.deepEqual((await k.counts(p)).map((c) => [c.stock, c.difference]), [[58, 0], [58, -2], [56, 1]]);
   assert.equal((await changed(p)).length, 1);
   // Between the first and the second.
   await k.move('stock_out', [[p, 1]], { reason: 'used', by: 'a2', ...later(ago(25)) });
-  await k.right(p, 27);
-  assert.deepEqual((await k.counts(p)).map((c) => [c.stock, c.difference]), [[28, 0], [27, -1], [26, 1]]);
+  await k.right(p, 57);
+  assert.deepEqual((await k.counts(p)).map((c) => [c.stock, c.difference]), [[58, 0], [57, -1], [56, 1]]);
 });
 
 test('a count from before another count changes that one, not the stock', async () => {

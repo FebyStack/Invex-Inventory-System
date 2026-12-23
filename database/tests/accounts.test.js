@@ -97,3 +97,38 @@ test('bad details are refused with a reason', async () => {
   assert.equal((await update(admin, 'abc', {})).status, 404);
   assert.equal((await t.db.query(`SELECT 1 FROM invex.users WHERE username = 'nurse2'`)).rowCount, 0);
 });
+
+// ---- two people change one account at the same moment ----
+
+const SET = 'UPDATE invex.users SET role = $2, location_id = $3 WHERE id = $1';
+
+test('an edit leaves alone what it does not name, also when somebody else changes that at the same moment', async () => {
+  const id = await addUser(t.db, 'busy', 'staff', t.ids.storeA);
+  const now = async () => { const u = await row(id); return [u.full_name, u.role, u.location_id]; };
+  const details = { full_name: 'Busy Person', password: PASSWORD };
+
+  assert.equal((await t.during(SET, [id, 'staff', t.ids.storeB], () => update(admin, id, details))).status, 200);
+  assert.deepEqual(await now(), ['Busy Person', 'staff', t.ids.storeB]); // moved meanwhile, and stays there
+  const moved = await t.during(SET, [id, 'admin', null], () => update(boss, id, { full_name: 'Busy Boss' }));
+  assert.deepEqual([moved.status, moved.body.data.role], [200, 'admin']);
+  assert.deepEqual(await now(), ['Busy Boss', 'admin', null]);
+  assert.equal((await t.during(SET, [id, 'staff', t.ids.storeA], () => update(boss, id, details))).status, 200);
+  assert.deepEqual(await now(), ['Busy Person', 'staff', t.ids.storeA]);
+});
+
+test('who may change an account is decided by the roles of that moment', async () => {
+  const id = await addUser(t.db, 'rising', 'staff', t.ids.storeA);
+  const before = (await row(id)).password;
+  // The account became an admin's: another admin has no say over it any more.
+  is(await t.during(SET, [id, 'admin', null], () => update(admin, id, { full_name: 'Changed', password: PASSWORD })), 403, 'NOT_ALLOWED');
+  assert.deepEqual([(await row(id)).password, (await row(id)).full_name], [before, 'rising']);
+  await t.db.query(SET, [id, 'staff', t.ids.storeA]);
+
+  // The admin who asks is one no longer, or was disabled.
+  const falling = await addUser(t.db, 'falling', 'admin');
+  const token = await signIn(t.db, falling);
+  is(await t.during(SET, [falling, 'staff', t.ids.storeA], () => update(token, id, { password: PASSWORD })), 403, 'NOT_ALLOWED');
+  await t.db.query(SET, [falling, 'admin', null]);
+  is(await t.during('UPDATE invex.users SET disabled_at = now() WHERE id = $1', [falling], () => update(token, id, { password: PASSWORD })), 403, 'NOT_ALLOWED');
+  assert.equal((await row(id)).password, before);
+});

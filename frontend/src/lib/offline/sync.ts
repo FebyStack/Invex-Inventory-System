@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { toast } from '@/components/Toast';
 import { ApiError, apiFetch, apiJson, friendlyError, newSubmitKey, refreshSession } from '@/lib/api';
+import { needsHomeScreen } from '@/lib/homeScreen';
 import { isOnline } from '@/lib/online';
 import { can, getToken, getUser, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
 import {
@@ -243,6 +244,27 @@ export function syncNow(): Promise<void> {
   return (next ||= running.then(() => { next = null; return syncNow(); }));
 }
 
+/** Sent to Invex without an answer, and its list is still on the screen: the next try is the same record. */
+let unanswered: Pick<OfflineRecord, 'id' | 'made_at'> | null = null;
+
+/** Where nothing may wait on the device (lib/homeScreen.ts): in Invex now, or an error that says what to do. */
+async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | 'data'>, left: AbortSignal): Promise<Saved> {
+  const noAnswer = 'Invex did not answer, so this list may be saved already. Keep this page open and press Done again when there is a connection: it is never counted twice.';
+  await apiJson('/health', { signal: AbortSignal.timeout(LIVE_MS) }).catch(() => {
+    throw new Error(unanswered ? noAnswer : 'Not saved: in this browser Invex saves only with a connection, and there is none. Open Invex from the Home Screen and enter it there, or press Done again when the connection is back.');
+  });
+  const { id, made_at } = (unanswered ??= { id: newSubmitKey(), made_at: new Date().toISOString() });
+  left.addEventListener('abort', () => { unanswered = null; });
+  const { results } = await post('/sync', { waiting: state.waiting.length, records: [{ ...record, id, made_at, v: 1, live: true }] })
+    .catch((e) => { throw e.status >= 400 && e.status < 500 ? e : new Error(noAnswer); });
+  const result = results.find((r) => r.id === id);
+  if (!result) throw new Error(noAnswer);
+  unanswered = null;
+  void syncNow();
+  return result.status === 'refused' && result.code === 'ALREADY_SAVED'
+    ? { ...result, message: 'Invex already has this list as it was before you changed it. Look in Records, then enter only what is missing.' } : result;
+}
+
 /**
  * Saves one daily action. Resolves with the server's answer when it comes within a few seconds, else with `waiting`: it
  * is on the device and is sent by itself. `refused` was saved nowhere. Throws StorageError when the device could not
@@ -250,6 +272,7 @@ export function syncNow(): Promise<void> {
  * record then stays and is sent like one made earlier.
  */
 export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal): Promise<Saved> {
+  if (needsHomeScreen()) return saveOnline({ kind, location_id, data }, left);
   void navigator.storage?.persist?.(); // so the browser does not clear records to free space
   const id = newSubmitKey();
   const online = isOnline();

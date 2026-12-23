@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { fmtDateTime, fmtRecent } from '@/lib/format';
+import { needsHomeScreen } from '@/lib/homeScreen';
 import { removeUnsent, type Entry } from '@/lib/offline/db';
 import { count, deviceChanged, syncNow, useSync } from '@/lib/offline/sync';
 import { useOnline } from '@/lib/online';
@@ -48,7 +49,7 @@ export function SyncSheet({ onClose }: { onClose: () => void }) {
     <Modal title="Sync" onClose={onClose} width={480}>
       <div className="modal-body">
         <p className="field-hint">
-          {!online && 'No connection. Records are saved on this device and sent by themselves when it is back. '}
+          {!online && (needsHomeScreen() ? 'No connection. Nothing can be saved in this browser until it is back. ' : 'No connection. Records are saved on this device and sent by themselves when it is back. ')}
           {syncedAt ? `Last synced ${fmtDateTime(syncedAt)}.` : 'Not synced yet.'}
         </p>
         <ErrorText message={online ? error : ''} />

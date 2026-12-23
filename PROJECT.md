@@ -530,5 +530,18 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   (`invex.box_labels`, `labelPdf.js`: QR stickers, 24 on an A4): a scanned box comes in whole, once, and stock out counts
   down what is left in it. Notifications are read per person. 023 is **not applied on Supabase**, goes live together with
   the code (it drops `reorder_level`), and 019 may not run after it.
+- Clinic 6b (branch `clinic-6b-what-if-security`, migration `024_what_if_fixes.sql`): fixes from a what-if hunt and a
+  security audit of parts 1 to 6; it also contains `security-quick-fixes`. What to know when adding code:
+  - **A route** reads a body only through `middleware/readInput.js`: text is cleaned, and a field that is a list or an object
+    must be named in `COMPOUND` there. Limits per person and device are in `middleware/limits.js`. `securityHeaders.js` holds the
+    content policy: a new outside address, inline script or font has to be allowed there.
+  - **The database** stops a query after 30 seconds (`db.js`); a longer one sets its own limits. 024 takes the right to run
+    functions from everybody: a later migration that adds a function does the same at its end.
+  - **Lots:** pieces of a tracked product are always in a lot; without a date that is the lot `No date`. Another date is
+    another lot (`fn_lot_for`). Usable stock is `vw_usable_stock` everywhere.
+  - **Late records** are saved as far as possible (`leaveOut` in `syncService.js`); the rest waits for an admin. A PIN is sealed
+    together with its record (`pinBox.js`, `pin.ts`); the old seal can go once no device has `pin_contents_since` empty.
+  - **Accounts and sites** are locked before a decision about them; only fields that were sent change.
+  - Uploads stay in memory; `backend/uploads` is not used any more. 024 is **not applied on Supabase**; it runs before the code.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

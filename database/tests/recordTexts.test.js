@@ -4,7 +4,7 @@ const { test, before } = require('node:test');
 const assert = require('node:assert/strict');
 
 let texts;
-before(async () => { texts = await import('../../frontend/src/lib/records.ts'); });
+before(async () => { texts = { ...await import('../../frontend/src/lib/records.ts'), ...await import('../../frontend/src/lib/format.ts') }; });
 
 const held = (codes, reason = codes[0]) => ({ reason: reason?.toLowerCase() ?? null, details: { items: codes.map((code) => ({ name: 'ITEM', quantity: 1, ...(code && { code }) })) } });
 
@@ -54,4 +54,10 @@ test('after an undo it is said what stays, and which product came back', () => {
   assert.match(text, /IN-A-00009 in Records/);
   assert.doesNotMatch(text, /The stock is as it was/);
   assert.match(texts.undoneText({ saved_later: [], back: ['ITEM'] }), /ITEM was deleted\. It is back in Products/);
+});
+
+test('the name of a field stands in a sentence without the signs around it', () => {
+  for (const [label, name] of [['Unit price (₱)', 'Unit price'], ['Name *', 'Name'], ['Reason:', 'Reason'], ['How many have this date?', 'How many have this date'], ['Low level', 'Low level'], ['', '']]) {
+    assert.equal(texts.labelText(label), name);
+  }
 });

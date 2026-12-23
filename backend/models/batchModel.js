@@ -3,7 +3,7 @@ const { query } = require('../src/config/db');
 // Every list below takes a `locationId` that keeps it to one site; null means every site.
 
 /**
- * Get all active product batches.
+ * Get all active product batches. One without a date and without pieces is none: they are all in lots with their date.
  */
 const getAllBatches = async (locationId) => {
   const result = await query(
@@ -16,6 +16,7 @@ const getAllBatches = async (locationId) => {
      JOIN invex.products p ON pb.product_id = p.id
      JOIN invex.locations l ON pb.location_id = l.id
      WHERE pb.is_deleted = FALSE AND p.is_deleted = FALSE AND ($1::int IS NULL OR pb.location_id = $1)
+       AND (pb.expiry_date IS NOT NULL OR pb.quantity > 0)
      ORDER BY pb.created_at DESC`,
     [locationId]
   );

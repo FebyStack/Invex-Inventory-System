@@ -21,7 +21,7 @@ type Status = 'active' | 'expiring' | 'expired' | 'needs a date';
 const FILTERS = [['all', 'All'], ['active', 'Active'], ['expiring', 'Expiring'], ['expired', 'Expired'], ['needs a date', 'Needs a date']] as const;
 
 function statusOf(b: Batch): Status {
-  if (!b.expiry_date) return b.quantity ? 'needs a date' : 'active';
+  if (!b.expiry_date) return 'needs a date';
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const exp = new Date(b.expiry_date); exp.setHours(0, 0, 0, 0);
   const days = Math.floor((exp.getTime() - today.getTime()) / 86400000);
@@ -191,7 +191,7 @@ function DateDialog({ batch, onClose, reload }: { batch: Batch; onClose: () => v
             </div>
           )}
           <div className="form-group">
-            <label htmlFor="lot-reason">Why does it change?</label>
+            <label htmlFor="lot-reason">Why it changes</label>
             <input id="lot-reason" type="text" className="form-control" required maxLength={500} placeholder={batch.expiry_date ? 'Day and month were swapped' : 'Read on the box'} value={reason} onChange={(e) => setReason(e.target.value)} />
           </div>
           {!online && <p className="field-hint warn" role="status">Changing a date needs the internet.</p>}

@@ -1,5 +1,6 @@
 import type { Who } from '@/lib/pin';
 import { ownerId, type InvexUser } from '@/lib/session';
+import type { Recent } from './entered';
 import { fromOlder } from './stock';
 import { isResting } from './waiting';
 
@@ -39,12 +40,14 @@ export type DayCounts = { day: string; items: { product_id: number; done: boolea
 /** `people`: who can enter a PIN here, and `pin_key`: what it is encrypted with (lib/pin.ts). Both only on a shared device. */
 export type Snapshot = {
   site: Site; products: StockProduct[]; restock_orders: RestockOrder[]; labels: StockLabel[]; transfers: OpenTransfer[]; counts: DayCounts; sites: Site[];
+  /** What the site recorded in the last half day. An older Invex did not keep it. */ recent?: Recent[];
   people?: Person[]; pin_key?: string; etag: string | null;
 };
 /** `username` only when somebody else on the list has the same name. */
 export type Person = { id: number; full_name: string; username?: string };
 
-export type OfflineRecord = { id: string; kind: string; location_id: number; made_at: string; v: number; data: any; who?: Who; /** Whose it is, for when Invex does not know the account any more. */ made_as?: string };
+export type OfflineRecord = { id: string; kind: string; location_id: number; made_at: string; v: number; data: any; who?: Who; /** Whose it is, for when Invex does not know the account any more. */ made_as?: string;
+  /** The records somebody saw that may be the same, and said that this is something else (entered.ts). */ again?: string[] };
 export type Entry = {
   seq: number;
   /** Whose it is: see ownerId in lib/session.ts. */

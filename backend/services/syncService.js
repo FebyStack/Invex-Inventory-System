@@ -24,6 +24,8 @@ const notificationService = require('./notificationService');
 const { confirm } = require('./pinService');
 const { undoIn } = require('./recordService');
 const countService = require('./countService');
+const enteredModel = require('../models/enteredModel');
+const entered = require('./entered');
 const records = require('./records');
 const { kept } = require('./records/fields');
 
@@ -118,11 +120,13 @@ async function leaveOut(client, raw, live, work) {
       const done = await work(left_out.length ? { ...raw, data: { ...raw.data, items: items.map((i) => i.value) } } : raw);
       return { ...done, left_out: left_out.sort((a, b) => a.item - b.item) };
     } catch (err) {
-      const bad = !live && err instanceof HttpError && items[err.extra?.item];
-      if (!bad) throw err;
+      // One item, or `each` of several that belong together.
+      const bad = live || !(err instanceof HttpError) ? [] : (err.extra?.each ?? [{ item: err.extra?.item, message: err.message }])
+        .flatMap(({ item, ...why }) => (items[item] ? [{ ...items[item], why }] : []));
+      if (!bad.length) throw err;
       first ??= err;
-      left_out.push({ item: bad.item, product_id: toId(bad.value?.product_id), code: err.extra.code, message: err.message });
-      items = items.filter((i) => i !== bad);
+      for (const { item, value, why } of bad) left_out.push({ item, product_id: toId(value?.product_id), code: err.extra.code, ...why });
+      items = items.filter((i) => !bad.some(({ item }) => item === i.item));
       if (!items.length) {
         first.extra.left_out = left_out.sort((a, b) => a.item - b.item);
         throw first;
@@ -141,6 +145,7 @@ async function leaveOut(client, raw, live, work) {
  * again (countService.around).
  */
 async function apply(client, sent) {
+  if (entered.KINDS.has(sent.raw.kind) && toId(sent.raw.location_id)) await enteredModel.oneAtATime(client, toId(sent.raw.location_id));
   if (sent.live) return save(client, sent);
   const { raw, user, held, who, made_at } = sent;
   const items = Array.isArray(raw.data?.items) ? raw.data.items : [];
@@ -157,11 +162,20 @@ async function apply(client, sent) {
   return done;
 }
 
+/** The records that whoever made this one saw, and said that it is something else (entered.js). */
+const toldOf = (again) => (Array.isArray(again) ? again.filter((id) => typeof id === 'string' && id.length <= 64).slice(0, 500) : []);
+
 async function save(client, { user, who, raw, key, live, held, override_reason, now, made_at, clock, unconfirmed, sent_by, made_as, picked, rest_of }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
   const mode = held ? 'held' : live ? 'live' : 'later';
   const { record, done, back, left_out } = await leaveOut(client, raw, live, async (some) => {
     const { handler, record: checked } = await check(client, who, some);
+    // An older app cannot ask whether it is the same one: it sends no `again`.
+    if (entered.KINDS.has(checked.kind) && (!live || Array.isArray(raw.again))) {
+      // As sent: `checked` puts equal lines together.
+      const items = some.data.items.map((item) => ({ ...item, product_id: toId(item?.product_id) }));
+      await entered.refuseTwice(client, { ...checked, made_at, items, to: checked.data.to_location_id, told: toldOf(raw.again), key });
+    }
     const saved = await handler.apply(client, { user, who, record: { ...checked, id: key, made_at }, mode, now, approver, override_reason, sent_by, made_as });
     const back = saved.back ?? (held ? await productModel.bringBack(client, checked.data.items, checked.location_id, who.id, writtenOff(saved.reviews)) : []);
     return { record: checked, done: saved, back };
@@ -217,7 +231,7 @@ async function hold(client, { user, raw, key, made_at, clock, unconfirmed }, { c
   const { rows } = await client.query('SELECT id, invex.fn_product_label(name, strength) AS name FROM invex.products WHERE id = ANY($1::int[])',
     [list.map((item) => toId(item?.product_id)).filter(Boolean)]);
   const names = new Map(rows.map((p) => [p.id, p.name]));
-  const wrong = new Map(left_out.map((left) => [left.item, { code: left.code, message: left.message }]));
+  const wrong = new Map(left_out.map((left) => [left.item, { code: left.code, message: left.message, twice: left.twice }]));
   const items = list.map((item, i) => {
     const product_id = toId(item?.product_id);
     return {
@@ -237,7 +251,7 @@ async function hold(client, { user, raw, key, made_at, clock, unconfirmed }, { c
       transfer_id: toId(about.transfer_id ?? about.request_id), send_id: typeof about.send_id === 'string' ? about.send_id : null, location_id }), reason: code.toLowerCase(),
     user_id: user.id, device_id: user.device?.id, made_at,
     details: {
-      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: kept(raw, records.find(raw.kind)?.fields), ...(partly && { partly }), ...(rest_of && { rest_of }), ...unconfirmed,
+      kind: word(raw.kind), reason: word(raw.data?.reason), items, message, record: { ...kept(raw, records.find(raw.kind)?.fields), ...(toldOf(raw.again).length && { again: toldOf(raw.again) }) }, ...(partly && { partly }), ...(rest_of && { rest_of }), ...unconfirmed,
       ...(clock && { clock: { reason: clock.reason, ...clock.details } }), ...(sent_by && { sent_by: sent_by.id, sent_by_name: sent_by.full_name || sent_by.username || sent_by.device?.name }),
       ...(made_as && { made_as }),
     },
@@ -481,10 +495,10 @@ const withDates = (raw, dates = []) => {
 
 /**
  * An admin decides a review; `pack_size` corrects the number of a `pack_size` review, `dates` see withDates, `override_reason`: why one
- * person may send and receive a transfer. Returns what an applied record did, the `correction` of an approved count, `counts` that say
+ * person may send and receive a transfer, `again`: see toldOf; those that this review names are told already. Returns what an applied record did, the `correction` of an approved count, `counts` that say
  * something else now that pieces stay or a delivery is undone (countService.around), or undefined.
  */
-async function decide(id, { action, note, override_reason, pack_size, dates }, user) {
+async function decide(id, { action, note, override_reason, pack_size, dates, again }, user) {
   const result = await withTransaction(async (client) => {
     const review = await reviewModel.lock(client, id);
     if (!review || !seesSite(user, review.location_id)) throw new HttpError(404, 'Review not found.');
@@ -521,7 +535,8 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
     if (action === 'apply') {
       const raw = review.details.record && typeof review.details.record === 'object' ? review.details.record : {};
       applied = await apply(client, {
-        user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user, raw: withDates(raw, dates), key: review.submission_id, held: true, override_reason, now: review.created_at, made_at: review.made_at,
+        user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user,
+        raw: { ...withDates(raw, dates), again: [...toldOf(raw.again), ...toldOf(again), ...(review.details.items ?? []).flatMap((item) => item.twice ?? [])] }, key: review.submission_id, held: true, override_reason, now: review.created_at, made_at: review.made_at,
         picked: 'picked' in review.details && { picked: review.details.picked, picked_name: review.details.picked_name },
         rest_of: review.details.rest_of,
         sent_by: 'sent_by_name' in review.details && { id: review.details.sent_by ?? null, full_name: review.details.sent_by_name }, made_as: review.details.made_as,

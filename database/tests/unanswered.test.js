@@ -6,7 +6,7 @@ const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash, randomBytes } = require('node:crypto');
 const { addUser, setStock, signIn } = require('./setup');
-const { start } = require('./api');
+const { start, noDoubles } = require('./api');
 const { openBrowser } = require('./browser');
 const { shareDevice, setPin } = require('./pins');
 
@@ -27,6 +27,7 @@ before(async () => {
 });
 after(() => t.stop());
 beforeEach(async () => {
+  noDoubles(false);
   await setStock(t.db, ids.gadget, ids.storeA, 100);
   await t.db.query('DELETE FROM invex.order_items; DELETE FROM invex.orders');
 });
@@ -133,23 +134,131 @@ function pageOf({ browser, page }, { kind = 'stock_out', title = 'Stock out', ab
     const [form, change] = page.drafts.useDraft(LIST(kind), NO_ROWS);
     Object.assign(on, { form, change }, page.saveList.useSaveList({
       kind, siteId: ids.storeA, sent: form.sent, change, now: () => ({ data: dataOf(on.form.rows), who: on.who }),
-      takeOff: () => change(null), say: (text) => on.said.push(text),
+      takeOff: () => change(null), drop: (lines) => change((f) => ({ ...f, rows: f.rows.filter((_, i) => !lines.includes(i)) })), say: (text) => on.said.push(text),
     }));
     return null;
   });
   on.put = async (...rows) => { on.change((f) => ({ ...f, rows })); await drawn(); };
-  /** Done, with the PIN of `name` on a shared device. Gives what went wrong. */
+  /** Done, with the PIN of `name` on a shared device. Gives what went wrong. Whether it is recorded already is answered with "No", unless `on.answers` is false. */
   on.done = async (name) => {
     const pin = name && { user_id: { ana, ben }[name], pin: PIN[name] };
     on.who = pin?.user_id;
     const wrong = await on.send(dataOf(on.form.rows), { title, lines: on.form.rows.map(([id, quantity]) => `${quantity} × ${id === ids.gadget ? 'Gadget' : 'Widget'}`) }, pin).then((r) => r?.message, (e) => e.message);
     await drawn();
-    return wrong;
+    if (!on.twice || on.answers === false) return wrong;
+    on.answerTwice(false);
+    return on.done(name);
   };
   on.drawn = drawn;
   return on;
 }
 const NO_ROWS = { rows: [] };
+
+/** The question whether something is recorded already: who, and what. */
+const asked = (on) => on.twice?.map((r) => [r.by, r.items.map((i) => `${i.quantity} × ${i.name}`)]) ?? null;
+
+test('entered twice without a connection: asked before it is saved on the device, and "No" is not asked again by anybody', async () => {
+  noDoubles(true);
+  const it = await phone('homeScreen');
+  const on = pageOf(it);
+  on.answers = false;
+  it.browser.net.down = true;
+  await on.put([ids.gadget, 3]);
+  await on.done();
+  assert.equal(on.saved?.result.status, 'waiting');
+  on.closeSaved();
+
+  await on.put([ids.gadget, 3]);
+  await on.done();
+  assert.deepEqual(asked(on), [['ana', ['3 × GADGET']]]);
+  assert.deepEqual([on.twice[0].here, on.saved, it.page.sync.getSync().waiting.length], [true, null, 1]);
+  assert.equal(on.answerTwice(true), false); // the same: off the screen, nothing saved
+  await on.drawn();
+  assert.deepEqual([on.form.rows, it.page.sync.getSync().waiting.length], [[], 1]);
+
+  await on.put([ids.gadget, 3]);
+  await on.done();
+  assert.equal(on.answerTwice(false), true);
+  await on.done();
+  assert.equal(on.saved?.result.status, 'waiting');
+  assert.deepEqual(await taken(), []);
+  it.browser.net.down = false;
+  await it.page.sync.syncNow();
+  assert.deepEqual([await taken(), await stock()], [['ana 3', 'ana 3'], 94]);
+  assert.deepEqual(await rows("SELECT 1 FROM invex.stock_reviews WHERE kind = 'held' AND status = 'waiting'"), []);
+  on.close();
+});
+
+for (const [name, open, person] of [['their own phone', phone, undefined], ['a shared iPad', ipad, 'ana']]) {
+  test(`${name}: what a colleague recorded since the last sync is asked about before it is taken again; the rest of the list stays`, async () => {
+    noDoubles(true);
+    const it = await open('homeScreen');
+    const on = pageOf(it);
+    on.answers = false;
+    const colleague = { id: randomBytes(12).toString('hex'), kind: 'stock_out', location_id: ids.storeA, made_at: new Date().toISOString(), live: true, data: { reason: 'used', items: [{ product_id: ids.gadget, quantity: 4 }] } };
+    const { body } = await t.call(await signIn(t.db, ben), 'POST', '/sync', { device_time: new Date().toISOString(), waiting: 0, records: [colleague] });
+    assert.equal(body.results[0].status, 'saved');
+
+    await setStock(t.db, ids.widget, ids.storeA, 50);
+    await on.put([ids.gadget, 4], [ids.widget, 2]);
+    assert.equal(await on.done(person), undefined);
+    assert.deepEqual([asked(on), on.saved, await stock()], [[['ben', ['4 × GADGET']]], null, 96]);
+    assert.equal(on.answerTwice(null), false); // closed: back to the list
+    await on.drawn();
+    assert.equal(on.form.rows.length, 2);
+    await on.done(person);
+    on.answerTwice(true);
+    await on.drawn();
+    assert.deepEqual(on.form.rows, [[ids.widget, 2]]);
+    assert.match(on.said.at(-1), /off the list/);
+    await on.done(person);
+    assert.equal(on.saved?.result.status, 'saved');
+    assert.equal(await stock(), 96);
+    on.close();
+  });
+}
+
+test('two records that say parts of the list: asked one by one, so that yes to one says nothing about the other', async () => {
+  noDoubles(true);
+  await setStock(t.db, ids.widget, ids.storeA, 50);
+  const it = await phone('homeScreen');
+  const on = pageOf(it);
+  on.answers = false;
+  for (const row of [[ids.gadget, 2], [ids.widget, 5]]) { await on.put(row); await on.done(); on.closeSaved(); }
+  const before = await taken();
+  await on.put([ids.gadget, 2], [ids.widget, 5]);
+  await on.done();
+  assert.deepEqual(asked(on), [['ana', ['5 × WIDGET']]], 'the newest first');
+  assert.equal(on.answerTwice(false), false, 'the other one is asked now');
+  await on.drawn();
+  assert.deepEqual(asked(on), [['ana', ['2 × GADGET']]]);
+  on.answerTwice(true);
+  await on.drawn();
+  assert.deepEqual([on.form.rows, await taken()], [[[ids.widget, 5]], before]);
+  await on.done(); // not asked about the widgets again
+  assert.equal(on.saved?.result.status, 'saved', JSON.stringify(asked(on)));
+  assert.equal((await rows('SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [ids.widget, ids.storeA]))[0].quantity, 40);
+  on.close();
+});
+
+test('"No, another one" is about that list: with another number it is asked again', async () => {
+  noDoubles(true);
+  const it = await phone('chrome');
+  const on = pageOf(it);
+  on.answers = false;
+  await on.put([ids.gadget, 3]);
+  await on.done();
+  await on.put([ids.gadget, 2]);
+  await on.done();
+  await on.put([ids.gadget, 3]);
+  await on.done();
+  assert.equal(on.answerTwice(false), true);
+  await on.put([ids.gadget, 2]);
+  await on.done();
+  assert.deepEqual(asked(on), [['ana', ['2 × GADGET']]]);
+  assert.deepEqual(await taken(), ['ana 3', 'ana 2']);
+  on.close();
+});
 
 for (const [name, open, person] of [['', phone, undefined], ['shared iPad, ', ipad, 'ana']]) {
   for (const [what, ...rows] of [['an item is added', 5, 2], ['the amount is changed', 6]]) {

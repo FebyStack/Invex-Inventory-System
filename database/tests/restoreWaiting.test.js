@@ -88,7 +88,7 @@ before(async () => {
   const out = (product_id, quantity) => record('stock_out', ids.storeA, { reason: 'used', items: [{ product_id, quantity }] });
   const receive = (transfer_id, quantity) => record('transfer_receive', ids.storeB, { transfer_id, items: [{ product_id: there.known, quantity }] });
   Object.assign(waiting, {
-    lostProduct: out(there.product, 4), known: out(there.known, 2), lostTransfer: receive(there.transfer, 5), known2: receive(there.sent, 6), dan: out(there.known, 3), stolen: out(there.known, 9) });
+    lostProduct: out(there.product, 4), known: out(there.known, 8), lostTransfer: receive(there.transfer, 5), known2: receive(there.sent, 6), dan: out(there.known, 3), stolen: out(there.known, 9) });
   waiting.stolen.who = await there.lost.sign(waiting.stolen, people.a, PIN);
 
   pg('dropdb', '--if-exists', '--force', COPY);
@@ -203,7 +203,7 @@ test('what waits on devices reaches what it was made for, or an admin, and never
   const [{ reference_no }] = await read('SELECT reference_no FROM invex.orders ORDER BY id DESC LIMIT 1');
   assert.match(reference_no, /^OUT-MOVE001-\d{7}$/);
   assert.notEqual(reference_no, there.reference);
-  assert.deepEqual([await stock(other, ids.storeA), await stock(there.known, ids.storeA)], [30, before - 2]);
+  assert.deepEqual([await stock(other, ids.storeA), await stock(there.known, ids.storeA)], [30, before - 8]);
 
   const [gone, came] = await send(b, waiting.lostTransfer, waiting.known2);
   assert.deepEqual([gone.status, gone.code, came.status], ['held', 'TRANSFER_NOT_FOUND', 'saved']);
@@ -214,7 +214,7 @@ test('what waits on devices reaches what it was made for, or an admin, and never
   const lostPerson = await call(a, 'POST', '/sync/handover', { device_time: new Date().toISOString(), from_user_id: there.dan, records: [waiting.dan] });
   assert.deepEqual([lostPerson.status, lostPerson.body.code], [400, 'INVALID_PERSON']);
   assert.deepEqual(await read('SELECT id FROM invex.stock_reviews WHERE user_id = $1 UNION ALL SELECT id FROM invex.orders WHERE user_id = $1', [fay]), []);
-  assert.equal(await stock(there.known, ids.storeA), before - 2);
+  assert.equal(await stock(there.known, ids.storeA), before - 8);
 
   const reviews = (await call(await signIn(copy, ids.admin), 'GET', '/reviews')).body.data.filter((r) => r.kind === 'held');
   assert.deepEqual(reviews.map((r) => [r.reason, Boolean(r.details.message)]).sort().slice(0, 2), [['product_not_found', true], ['transfer_not_found', true]]);

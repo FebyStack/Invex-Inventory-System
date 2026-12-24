@@ -50,11 +50,11 @@ exports.refuseHeld = async (req, res) => {
 const isDateFor = (value) => Number.isInteger(value?.item) && value.item >= 0 && isDate(value.expiry);
 
 /**
- * POST /api/reviews/:id/decide { action, note?, override_reason?, pack_size?, items?, who? }. `items`: expiry dates that were missing in
- * a held record, [{ item, expiry }]. `override_reason`: why one person may send and receive a transfer.
+ * POST /api/reviews/:id/decide { action, note?, override_reason?, pack_size?, items?, again?, who? }. `items`: expiry dates that were missing in
+ * a held record, [{ item, expiry }]. `again`: records that may be the same, which this admin saw (services/entered.js). `override_reason`: why one person may send and receive a transfer.
  */
 exports.decide = async (req, res) => {
-  const { action, note, override_reason, pack_size, items } = req.body;
+  const { action, note, override_reason, pack_size, items, again } = req.body;
   const id = toId(req.params.id);
   if (!id) return res.status(404).json({ success: false, message: 'Review not found.' });
   if (badNote(note, res) || badNote(override_reason, res)) return undefined;
@@ -62,7 +62,7 @@ exports.decide = async (req, res) => {
     return res.status(400).json({ success: false, code: 'INVALID_ITEMS', message: 'Enter a real expiry date.' });
   }
   const result = await syncService.decide(id, {
-    action, note: note?.trim() || null, override_reason: override_reason?.trim() || null, pack_size: pack_size == null ? undefined : packSize(pack_size), dates: items?.map(({ item, expiry }) => ({ item, expiry })),
+    action, note: note?.trim() || null, override_reason: override_reason?.trim() || null, pack_size: pack_size == null ? undefined : packSize(pack_size), dates: items?.map(({ item, expiry }) => ({ item, expiry })), again,
   }, req.user);
   return res.json({ success: true, data: await reviewModel.get(id), ...(result && { result }) });
 };

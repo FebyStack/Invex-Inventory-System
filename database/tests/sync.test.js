@@ -764,7 +764,7 @@ test('the snapshot holds the stock of one site and nothing a device should not k
   const away = await product([['FAR-LOT', day(20), 7777]], { site: ids.storeB });
   const r = await snapshot(staff);
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(Object.keys(r.body).sort(), ['counts', 'labels', 'products', 'restock_orders', 'server_time', 'site', 'sites', 'success', 'transfers']);
+  assert.deepEqual(Object.keys(r.body).sort(), ['counts', 'labels', 'products', 'recent', 'restock_orders', 'server_time', 'site', 'sites', 'success', 'transfers']);
   assert.deepEqual(r.body.site, { id: ids.storeA, name: 'Store A' });
   assert.deepEqual(r.body.sites, [{ id: ids.storeA, name: 'Store A' }, { id: ids.storeB, name: 'Store B' }]);
   const mine = r.body.products.find((p) => p.id === id);
@@ -772,7 +772,10 @@ test('the snapshot holds the stock of one site and nothing a device should not k
     sku: `ITEM${n - 1}`, unit_of_measure: 'pcs', track_expiry: true, low_level: 0, fill_level: 0, on_hand: 5,
     lots: [{ id: await lotId(id, 'OLD'), lot: 'OLD', expiry: day(-3), quantity: 1 }, { id: await lotId(id, 'L2'), lot: 'L2', expiry: day(20), quantity: 4 }] });
   assert.deepEqual([r.body.products.find((p) => p.id === away).on_hand, r.body.products.find((p) => p.id === away).lots], [0, []]);
-  assert.doesNotMatch(r.text, /price|supplier|12\.5|7777|FAR-LOT|email|@|ana|manager|notes/i);
+  // Who recorded what lately is the one place for names (entered.test.js).
+  const { recent, ...rest } = r.body;
+  assert.doesNotMatch(JSON.stringify(rest), /price|supplier|12\.5|7777|FAR-LOT|email|@|ana|manager|notes/i);
+  assert.doesNotMatch(JSON.stringify(recent.map((r) => ({ ...r, made_at: null }))), /price|supplier|12\.5|7777|FAR-LOT|email|@|lots|short|note/i);
   const { count } = await one('SELECT count(*)::int FROM invex.active_products');
   assert.equal(r.body.products.length, count);
 });

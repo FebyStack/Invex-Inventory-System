@@ -91,6 +91,7 @@ function SendForm({ stock }: { stock: Snapshot }) {
     if (!to) { sheet.setView('camera'); return fieldError('send-to', 'Choose a site.'); } // on a phone the list may cover it
     if (!rows.length) return fieldError('item-search', 'Add an item first.');
     wakeSound();
+    if (list.asks()) return;
     if (isShared()) list.setAsking(true);
     else void save();
   }

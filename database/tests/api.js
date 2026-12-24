@@ -13,10 +13,17 @@ Object.assign(process.env, {
 const app = require('../../backend/src/app');
 const { pool } = require('../../backend/src/config/db');
 const realtime = require('../../backend/services/realtimeService');
+const entered = require('../../backend/services/entered');
 
 if (pool.options.host !== DB.host || pool.options.database !== DB.database) {
   throw new Error(`Backend pool points at ${pool.options.host}/${pool.options.database}, not the test database.`);
 }
+
+// Tests record the same again and again, and mean it. Only those about that let Invex refuse it: noDoubles(true).
+let refuses = false;
+const { refuseTwice } = entered;
+entered.refuseTwice = async (...record) => (refuses ? refuseTwice(...record) : undefined);
+const noDoubles = (on) => { refuses = on; };
 
 /** Rebuilds and seeds the database and starts the app: { db, ids, port, call, raw, page, openSocket, during, stop }. */
 async function start() {
@@ -94,4 +101,4 @@ const pdfText = (bytes) => bytes.toString('latin1').split(/\nstream\r?\n/).slice
   try { return inflateSync(Buffer.from(part.split('\nendstream')[0], 'latin1')).toString('latin1'); } catch { return ''; }
 }).join('\n');
 
-module.exports = { start, routes, pdfText };
+module.exports = { start, routes, pdfText, noDoubles };

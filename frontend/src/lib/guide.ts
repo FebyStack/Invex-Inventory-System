@@ -43,7 +43,7 @@ const SHARED: GuideCard[] = [
 ];
 
 const ADMIN: GuideCard[] = [
-  plus('A mistake? Press Undo in Records, on any record.'),
+  plus('A mistake? Press Undo in Records. For a transfer press See the transfer there, then Reverse. When pieces of it were used since, count the product instead.'),
   { title: 'To review waits for you', lines: [
     'Write-offs, counts that are far off, and records that Invex could not save. The number in the menu says how many.',
     'Those change nothing until you decide. With "Not enough", "Expired lot" and the like the stock has changed already: look what happened, and correct it with a count.',

@@ -84,6 +84,8 @@ export const isNew = (key: string) => back.get(key) === 'new';
 
 /** Every form that is being filled in, with its key. */
 export const openDrafts = (id?: number) => [...mine(id)];
+/** How many lists are not saved yet. */
+export const unsaved = () => openDrafts().filter(([key, draft]) => linesOf(key, draft).length).length;
 /** The list that was sent as `list`, when no page shows it: it leaves the screen here. */
 export function answeredUnseen(list: SentList, saved: boolean) {
   const [key, draft] = openDrafts().find(([k, d]) => isNew(k) && ((d as List).sent as SentList | undefined)?.id === list.id) ?? [];

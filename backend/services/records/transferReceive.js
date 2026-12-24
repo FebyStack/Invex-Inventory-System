@@ -3,6 +3,7 @@
 const { HttpError } = require('../../src/utils/transaction');
 const { toId } = require('../../src/utils/ids');
 const { can } = require('../../src/utils/capabilities');
+const countModel = require('../../models/countModel');
 const transferModel = require('../../models/transferModel');
 const labelModel = require('../../models/labelModel');
 const transferService = require('../transferService');
@@ -77,13 +78,17 @@ async function apply(client, { user, who, record, mode, override_reason }) {
     const quantity = lines.reduce((sum, line) => sum + line.quantity, 0);
     const extra = countIn(own, lines);
     const received = quantity - extra;
-    if (extra) reviews.push({ kind: 'transfer_difference', product_id, quantity: extra, details: { product_name: name, counted: quantity, sent: was } });
+    if (extra) {
+      reviews.push({ kind: 'transfer_difference', product_id, quantity: extra, details: { product_name: name, counted: quantity, sent: was } });
+      // More left than was recorded, so the site that sent it has too many in Invex, and this one too few.
+      await countModel.ask(client, { product_id, location_ids: [t.from_location_id, t.to_location_id], at: record.made_at });
+    }
     results.push({ product_id, name, quantity, sent: was, received, missing: was - received, extra, on_hand: on_hand + received,
       lots: own.filter((row) => row.received).map((row) => shown({ ...row, quantity: row.received })) });
   }
 
   const parts = rows.filter((row) => row.received).map((row) => ({ row, pieces: row.received }));
-  const back = await transferService.bring(client, t.to_location_id, parts, 'to_batch_id', who.id);
+  const back = await transferService.bring(client, t, t.to_location_id, parts, 'to_batch_id', who.id, live ? undefined : record.made_at); // live: somebody may have counted since it was sent
   await transferModel.noteArrived(client, rows);
   await labelModel.arrive(client, transferService.boxes(parts, 'to_batch_id'), t.to_location_id);
   await transferModel.saveReceived(client, t.id, sent.map((i) => ({ product_id: i.product_id, quantity: results.find((r) => r.product_id === i.product_id).received })));

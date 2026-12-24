@@ -20,17 +20,19 @@ test('the file of Records has the filters of the page, with the names the server
   assert.equal(app.recordsFile({ ...NONE, kind: 'stock_in' }), '/export/records?kind=in');
   assert.equal(app.recordsFile({ ...NONE, kind: 'stock_out', location_id: '2', user_id: '7', from: '2026-01-01', to: '2026-01-31' }),
     '/export/records?location_id=2&user_id=7&from=2026-01-01&to=2026-01-31&kind=out');
-  for (const kind of ['write_off', 'correction']) assert.equal(app.recordsFile({ ...NONE, kind }), `/export/records?kind=${kind}`);
+  for (const kind of ['write_off', 'correction', 'count']) assert.equal(app.recordsFile({ ...NONE, kind }), `/export/records?kind=${kind}`);
 });
 
 test('with only transfers on the page it is the file of transfers, and none when that file cannot follow a filter', () => {
   assert.equal(app.recordsFile({ ...NONE, kind: 'transfer', location_id: '2' }), '/export/transfers?location_id=2');
-  for (const other of [{ from: '2026-01-01' }, { to: '2026-01-01' }, { user_id: '7' }]) assert.equal(app.recordsFile({ ...NONE, kind: 'transfer', ...other }), null);
+  assert.equal(app.recordsFile({ ...NONE, kind: 'transfer', from: '2026-01-01', to: '2026-01-31' }), '/export/transfers?from=2026-01-01&to=2026-01-31');
+  assert.equal(app.recordsFile({ ...NONE, kind: 'transfer', user_id: '7' }), null);
 });
 
-test('the file of transfers has the statuses of the tab and the site', () => {
+test('the file of transfers has the statuses of the tab, the site and the period', () => {
   assert.equal(app.transfersFile({ status: 'in_transit,short', location_id: '' }), '/export/transfers?status=in_transit%2Cshort');
   assert.equal(app.transfersFile({ status: 'received', location_id: '1' }), '/export/transfers?status=received&location_id=1');
+  assert.equal(app.transfersFile({ status: 'received', location_id: '', from: '2026-01-01', to: '' }), '/export/transfers?status=received&from=2026-01-01');
 });
 
 // ---- The guide ----
@@ -112,7 +114,7 @@ test('the accuracy of the counts: never 100% with one that was off, and no numbe
 });
 
 test('every kind of review the server makes has a name on the page', () => {
-  for (const kind of ['short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held', 'person', 'no_barcode', 'label_used', 'other_product', 'pack_size', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed']) {
+  for (const kind of ['short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held', 'person', 'no_barcode', 'label_used', 'other_product', 'pack_size', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed', 'counted_twice']) {
     assert.ok(app.REVIEW_KIND[kind], kind);
   }
 });

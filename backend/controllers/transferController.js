@@ -1,10 +1,10 @@
 const transferModel = require('../models/transferModel');
 const transferService = require('../services/transferService');
-const { empty, requireId } = require('../src/utils/input');
+const { empty, isDate, optional, requireId } = require('../src/utils/input');
 const { toId } = require('../src/utils/ids');
 const { scopeLocation } = require('../src/utils/locationScope');
 
-/** GET /api/transfers?location_id=&status=requested,in_transit&page=&limit= */
+/** GET /api/transfers?location_id=&status=requested,in_transit&from=&to=&page=&limit= */
 exports.list = async (req, res) => {
   const scope = scopeLocation(req, res, req.query.location_id);
   if (!scope) return undefined;
@@ -14,7 +14,8 @@ exports.list = async (req, res) => {
   }
   const page = toId(req.query.page) || 1;
   const limit = Math.min(toId(req.query.limit) || 50, 200);
-  const { total, data } = await transferService.list(req.user, { locationId: scope.locationId, statuses }, { limit, offset: (page - 1) * limit });
+  const [from, to] = [optional(req.query.from, isDate, 'Choose a real start date.'), optional(req.query.to, isDate, 'Choose a real end date.')];
+  const { total, data } = await transferService.list(req.user, { locationId: scope.locationId, statuses, from, to }, { limit, offset: (page - 1) * limit });
   return res.json({ success: true, total, page, limit, data });
 };
 

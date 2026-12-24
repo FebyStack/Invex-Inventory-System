@@ -328,7 +328,7 @@ body:has(.plus-button) .toast-region, body:has(.done-bar) .toast-region { bottom
 .review-list { list-style: none; }
 .review-list > li { display: flex; flex-direction: column; gap: 6px; max-width: 760px; padding: 16px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .review-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-.review-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.review-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .pack-size-form { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 8px 12px; }
 .pack-size-form .form-group { margin: 0; }
 .review-date { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; color: var(--fg-3); }

@@ -157,7 +157,7 @@ test('stock in: a number that somebody typed goes along to the line of its own',
   const add = (list, b, more) => app.addBox(list, b, { out: false, pack: 30, ...more });
   const [line] = add([], box(GS1));
   // [typed, boxes of 30 in one scan] → what stays on the line, what is on the new one
-  for (const [typed, count, stays, moves] of [['20', 1, null, '20'], ['30', 1, null, '30'], ['45', 1, '15', '30'], ['45', 2, null, '45'], ['', 1, null, '30'], ['0', 1, null, '30'], ['x', 1, null, '30']]) {
+  for (const [typed, count, stays, moves] of [['20', 1, null, '20'], ['30', 1, null, '30'], ['45', 1, '15', '30'], ['45', 2, null, '45'], ['', 1, null, ''], ['0', 1, null, ''], ['0', 2, null, '']]) {
     const list = [{ ...line, quantity: typed }];
     const pieces = app.piecesApart(list, line.key, 30 * count);
     const after = add(app.takeOff(list, line.key, 30 * count), { ...own, count }, { apart: true, pieces });

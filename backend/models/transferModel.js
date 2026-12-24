@@ -34,17 +34,20 @@ const rowsOf = (more = '') => `
 
 const get = async (id) => (await query(`${rowsOf()} WHERE t.id = $1`, [id])).rows[0];
 
-// A filter that is empty is left out.
-const FILTER = '($1::int IS NULL OR $1 IN (t.from_location_id, t.to_location_id)) AND ($2::text[] IS NULL OR t.status = ANY($2))';
+// A filter that is empty is left out. The day (Manila) is the one it was sent, or asked for while nothing was sent.
+const DAY = "(COALESCE(t.sent_at, t.requested_at) AT TIME ZONE 'Asia/Manila')::date";
+const FILTER = `($1::int IS NULL OR $1 IN (t.from_location_id, t.to_location_id)) AND ($2::text[] IS NULL OR t.status = ANY($2))
+  AND ($3::date IS NULL OR ${DAY} >= $3) AND ($4::date IS NULL OR ${DAY} <= $4)`;
+const filterValues = ({ locationId, statuses, from, to }) => [locationId, statuses, from, to];
 /** Newest first: { total, data }. */
-const list = async ({ locationId, statuses }, { limit, offset }) => {
-  const { rows: [{ total }] } = await query(`SELECT count(*)::int AS total FROM invex.transfers t WHERE ${FILTER}`, [locationId, statuses]);
-  const { rows: data } = await query(`${rowsOf()} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $3 OFFSET $4::bigint`, [locationId, statuses, limit, offset]);
+const list = async (filter, { limit, offset }) => {
+  const { rows: [{ total }] } = await query(`SELECT count(*)::int AS total FROM invex.transfers t WHERE ${FILTER}`, filterValues(filter));
+  const { rows: data } = await query(`${rowsOf()} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $5 OFFSET $6::bigint`, [...filterValues(filter), limit, offset]);
   return { total, data };
 };
 
 /** At most `limit` transfers for a file, newest first, with the lots of each item. */
-const forExport = async ({ locationId, statuses }, limit) => (await query(`${rowsOf(LOTS)} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $3`, [locationId, statuses, limit])).rows;
+const forExport = async (filter, limit) => (await query(`${rowsOf(LOTS)} WHERE ${FILTER} ORDER BY t.id DESC LIMIT $5`, [...filterValues(filter), limit])).rows;
 
 /** Transfers that wait for somebody at this site: asked of it, coming to it, or coming back to it. */
 const waitingAt = async (locationId) => (await query(
@@ -116,6 +119,42 @@ const comingTo = async (client, locationId, productIds, at) => (await client.que
   [locationId, productIds, at])).rows;
 
 /**
+ * The transfers of a product that had pieces to come to a site, or back to it, at `made_at` ('infinity': that have some now), and were not
+ * settled then: on their way, cancelled and not back yet, or missing: [{ id, from, to, sent_at, pieces }]. Such pieces can stand on the shelf already.
+ */
+const openAt = async (client, { product_id, location_id, made_at }) => (await client.query(
+  `SELECT t.id, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to", t.sent_at, x.pieces
+     FROM invex.transfers t JOIN invex.transfer_items i ON i.transfer_id = t.id AND i.product_id = $1
+    CROSS JOIN LATERAL (VALUES
+      (t.to_location_id, i.sent, t.sent_at, COALESCE(t.received_at, t.back_at)),
+      (t.from_location_id, i.sent, t.stopped_at, COALESCE(t.received_at, t.back_at)),
+      (t.to_location_id, i.sent - i.received, t.received_at, i.resolved_at),
+      (t.from_location_id, i.sent - i.received, t.received_at, i.resolved_at)) x(site, pieces, since, until)
+    WHERE x.site = $2 AND x.pieces > 0 AND x.since <= $3::timestamptz AND (x.until IS NULL OR x.until > $3::timestamptz) ORDER BY t.id`,
+  [product_id, location_id, made_at])).rows;
+
+/** When pieces of a product that this site sent, or that were sent to it, before `at` came into a stock after `at`: [{ from_location_id, to_location_id, sent_at, site, pieces, at }]. */
+const broughtAfter = async (client, { product_id, location_id }, at) => (await client.query(
+  `SELECT t.from_location_id, t.to_location_id, t.sent_at, x.site, x.pieces, x.at
+     FROM invex.transfers t JOIN invex.transfer_items i ON i.transfer_id = t.id AND i.product_id = $1 LEFT JOIN invex.transfers r ON r.reversal_of = t.id
+    CROSS JOIN LATERAL (VALUES
+      (t.to_location_id, i.received, t.received_at),
+      (t.from_location_id, i.sent, t.back_at),
+      (CASE i.missing_outcome WHEN 'found' THEN t.to_location_id WHEN 'returned' THEN t.from_location_id END, i.sent - i.received, i.resolved_at),
+      (t.from_location_id, i.sent, r.sent_at)) x(site, pieces, at)
+    WHERE $2 IN (t.from_location_id, t.to_location_id) AND t.sent_at < $3 AND x.at > $3 AND x.site IS NOT NULL AND x.pieces > 0 ORDER BY x.at`,
+  [product_id, location_id, at])).rows;
+
+/** The other site of a sending or a receipt that a device sends, and what is in it: { location_id, ids }, or undefined. */
+const otherSite = async (client, { kind, data }, ids) => {
+  if (kind === 'transfer_send') return { location_id: data.to_location_id, ids };
+  if (kind !== 'transfer_receive') return undefined;
+  return (await client.query(
+    `SELECT t.from_location_id AS location_id, array_agg(i.product_id) AS ids FROM invex.transfers t JOIN invex.transfer_items i ON i.transfer_id = t.id
+      WHERE t.id = $1 OR t.submission_id = $2 GROUP BY t.id ORDER BY t.id LIMIT 1`, [data.transfer_id, data.send_id])).rows[0];
+};
+
+/**
  * Claims the transfers that were sent a day or more before `now` and are not received, and that nobody was reminded of for a
  * day: [{ id, from, to }]. Two servers never get the same one.
  */
@@ -126,5 +165,5 @@ const claimLate = async (client, now) => (await client.query(
 
 module.exports = {
   STATUSES, get, list, forExport, waitingAt, waitingForAdmin, lock, idFor, insert, update, saveItems, saveReceived, sentItems, lots, saveLots, noteArrived, resolveItem,
-  comingTo, claimLate,
+  comingTo, openAt, broughtAfter, otherSite, claimLate,
 };

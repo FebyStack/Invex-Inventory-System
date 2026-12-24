@@ -24,7 +24,7 @@ type CountRow = Counted & {
 };
 type Option = { id: number; name: string };
 const STATUS: Record<CountStatus, [string, Tone]> = {
-  matched: ['As expected', 'ok'], corrected: ['Corrected', 'ok'], waiting: ['Waiting for an admin', 'warn'], approved: ['Approved', 'ok'], refused: ['Refused', 'neutral'], undone: ['Undone', 'neutral'],
+  matched: ['As expected', 'ok'], corrected: ['Corrected', 'ok'], waiting: ['Waiting for an admin', 'warn'], approved: ['Approved', 'ok'], refused: ['Refused', 'neutral'], closed: ['Closed', 'neutral'], undone: ['Undone', 'neutral'],
 };
 /** Such a count changed nothing, so the product can be counted again. */
 const isOpen = ({ status }: CountRow) => status === 'refused' || status === 'undone';

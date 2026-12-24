@@ -61,17 +61,21 @@ test('after an undo it is said what stays, and which product came back', () => {
 });
 
 test('after a refusal or an undo it is said what becomes of a count that did not find the pieces', () => {
-  const waits = { name: 'Gauze', status: 'waiting', counted: 15, difference: -5 };
+  const waits = { name: 'Gauze', status: 'waiting', counted: 15, difference: -5, taken_back: 0 };
   const corrected = { ...waits, status: 'corrected' };
   assert.equal(texts.countsText([]), '');
   assert.equal(texts.countsText([waits]), 'A count of Gauze found 15, 5 fewer than Invex expects now. That count now waits in To review for an admin.');
   assert.equal(texts.countsText([corrected]), 'A count of Gauze found 15, 5 fewer than Invex expects now. The stock is corrected to that count.');
   assert.match(texts.countsText([{ ...corrected, counted: 1, difference: 1 }]), /found 1, 1 more than /);
   assert.equal(texts.countsText([{ ...waits, status: 'matched', difference: 0 }]), 'A count of Gauze found 15, as many as Invex expects now. The stock is corrected to that count.');
-  assert.equal(texts.countsText([waits, { ...corrected, name: 'Tape' }].map((c) => ({ ...c, counted: null, difference: null }))),
+  assert.equal(texts.countsText([waits, { ...corrected, name: 'Tape' }].map((c) => ({ ...c, counted: null, difference: null, taken_back: null }))),
     'A count of Gauze was compared again. That count now waits in To review for an admin. A count of Tape was compared again. The stock is corrected to that count.', 'no number before it is counted again');
   assert.match(texts.undoneText({ saved_later: [], counts: [waits] }), /^The stock is as it was before\. A count of Gauze/);
   assert.match(texts.undoneText({ saved_later: [], counts: [corrected] }), /^A count of Gauze/, 'a corrected stock is not as it was');
+  // It had changed the stock before: that is taken back until an admin decides.
+  assert.match(texts.countsText([{ ...waits, taken_back: -3 }]), /for an admin\. Until then the 3 pieces it took off before are in stock again\.$/);
+  assert.match(texts.countsText([{ ...waits, taken_back: 1 }]), /for an admin\. Until then the 1 piece it added before is not in stock\.$/);
+  assert.match(texts.undoneText({ saved_later: [], counts: [{ ...waits, taken_back: -3 }] }), /^A count of Gauze/);
 });
 
 test('a transfer is counted once: a second count, or what was left out of the first, cannot be applied', () => {
@@ -92,4 +96,41 @@ test('the name of a field stands in a sentence without the signs around it', () 
   for (const [label, name] of [['Unit price (₱)', 'Unit price'], ['Name *', 'Name'], ['Reason:', 'Reason'], ['How many have this date?', 'How many have this date'], ['Low level', 'Low level'], ['', '']]) {
     assert.equal(texts.labelText(label), name);
   }
+});
+
+test('an undo says where the pieces go', () => {
+  assert.equal(texts.undoWhat('stock_in'), 'These pieces leave the stock again.'); // an import too
+  assert.equal(texts.undoWhat('correction'), 'What it changed in the stock is taken back.');
+  assert.equal(texts.undoWhat('count'), 'This count then changes nothing, and the product can be counted again.'); // it waits still
+  for (const kind of ['stock_out', 'write_off']) assert.equal(texts.undoWhat(kind), 'The pieces go back to where they were.');
+});
+
+test('a count that waits: what was found, why it waits and what the stock is until then', () => {
+  const review = (details, more) => ({ quantity: Math.abs(details.difference), status: 'waiting', details: { counted: 495, expected: 500, difference: -5, reported: 0, as_used: false, week: null, ...details }, ...more });
+  const plain = 'Ana counted 495. Invex expected 500: 5 fewer. If you approve it, 5 pieces are taken off. Until then the stock stays as it is.';
+  assert.equal(texts.countOffText('Ana', review({ difference: -5 })), plain);
+  const twice = [{ counted: 60, expected: 100, counted_by: 'Ben', device: null, made_at: '2026-06-02T01:00:00Z', taken_back_at: '2026-06-02T01:02:00Z' }];
+  const before = /^Ben counted 60 on .+, when Invex expected 100, and took it back on .+\. /;
+  assert.match(texts.countOffText('Ana', review({ difference: -5, twice })), new RegExp(`${before.source}Then Ana counted 495\\. Invex expected 500: 5 fewer`));
+  assert.match(texts.countedTwiceText('Ana', { counted: 100, expected: 100, twice }), new RegExp(`${before.source}Then Ana counted 100, and Invex expected 100\\.`));
+  assert.match(texts.countedTwiceText('Ana', { twice }), new RegExp(`${before.source}Nobody counted it again by the end of the next day\\. Count this item\\.$`));
+  assert.equal(texts.countOffText('Ana', review({ difference: -5, week: -12 })), plain.replace('5 fewer.', '5 fewer. With the counts of the last 7 days: 12 fewer.'));
+  assert.equal(texts.countOffText('Ana', review({ difference: -5, week: -12 }, { status: 'approved' })), 'Ana counted 495. Invex expected 500: 5 fewer. With the counts of the last 7 days: 12 fewer.');
+  assert.match(texts.countOffText('Ana', review({ counted: 60, expected: 50, difference: 10, reported: 50 })), /expected 50, without 50 that wait to be written off: 10 more\. If you approve it, 10 pieces are added\./);
+  // It had changed the stock before.
+  const again = (was, difference = -8) => texts.countOffText('Ana', review({ difference, was: { expected: 498, ...was } }));
+  assert.match(again({ difference: -3, approved: true }), /an admin approved 3 fewer\. .*8 fewer\. If you approve it, 8 pieces are taken off\. Until then the 3 pieces it took off before are in stock again\.$/);
+  assert.match(again({ difference: 2 }), /Until then the 2 pieces it added before are not in stock\.$/);
+  assert.match(again({ difference: 0 }), /Until then the stock stays as it is\.$/);
+  // Pieces of a transfer can stand there already: what the review says of it, and what to do.
+  const transfers = [{ id: 7, from: { name: 'Site A' }, to: { name: 'Site B' }, pieces: 5 }];
+  assert.equal(texts.countOffText('Ana', review({ counted: 505, difference: 5, transfers })), 'Ana counted 505. Invex expected 500: 5 more. 5 pieces of transfer 7 from Site A to Site B were not in any stock then. '
+    + 'If the extra pieces are those, the transfer puts them in the stock, now or already: choose "Those of the transfer", and they are not added twice. If they are really extra, add them. Until then the stock stays as it is.');
+  assert.match(texts.countOffText('Ana', review({ counted: 503, difference: 3, transfers })), /really extra, add them\. The two numbers are not the same, so count this item again once the transfer is done\. Until/);
+  // Only the transfer is new: what Invex expected then is the same.
+  assert.match(texts.countOffText('Ana', review({ counted: 502, difference: 2, transfers, was: { expected: 500, difference: 2 } })), /^Ana counted 502\. Invex expected 500: 2 more\. .*Until then the 2 pieces it added before are not in stock\.$/);
+  assert.equal(texts.countOffText('Ana', review({ counted: null, difference: null })), 'Ana counted this product, and the number was far from what Invex expected.');
+  // Before it is refused.
+  assert.equal(texts.refuseCountText(review({ difference: -5 }).details), 'This count then changes nothing, and the product can be counted again.');
+  assert.match(texts.refuseCountText({ was: { difference: -3 } }), /^The 3 pieces it took off before stay in stock, and/);
 });

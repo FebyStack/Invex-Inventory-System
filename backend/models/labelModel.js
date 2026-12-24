@@ -57,6 +57,11 @@ const labelled = async (client, productId, locationId, batchId) => (await client
   `SELECT COALESCE(sum(pieces_left), 0)::int AS pieces FROM invex.box_labels
     WHERE product_id = $1 AND location_id = $2 AND batch_id IS NOT DISTINCT FROM $3 AND status = 'in_stock'`, [productId, locationId, batchId])).rows[0].pieces;
 
+/** How many pieces of a lot (null: in no lot) at a site wait to be written off, without those of a box with a label. */
+const waiting = async (client, productId, locationId, batchId) => (await client.query(
+  `SELECT COALESCE(sum(quantity), 0)::int AS pieces FROM invex.stock_reviews WHERE kind = 'write_off' AND status = 'waiting' AND label_id IS NULL
+      AND product_id = $1 AND location_id = $2 AND batch_id IS NOT DISTINCT FROM $3`, [productId, locationId, batchId])).rows[0].pieces;
+
 /** The boxes with a label that are in stock in a lot. */
 const inLot = async (client, batchId) => (await client.query(
   `SELECT id, pieces_left FROM invex.box_labels WHERE batch_id = $1 AND status = 'in_stock' ORDER BY id`, [batchId])).rows;
@@ -127,6 +132,20 @@ async function sendBack(client, ids, locationId) {
   return true;
 }
 
+/**
+ * Undo of a stock in of pieces in no lot: full boxes that were marked as in stock (`here` in create) and have no room any more, the newest
+ * first, can come in again. A box that came with a record stays.
+ */
+const unmark = (client, productId, locationId) => client.query(
+  `WITH here AS (SELECT * FROM invex.box_labels WHERE product_id = $1 AND location_id = $2 AND batch_id IS NULL AND status = 'in_stock' ORDER BY id FOR UPDATE),
+        marked AS (SELECT here.*, NOT EXISTS (SELECT 1 FROM invex.order_items i JOIN invex.orders o ON o.id = i.order_id AND o.order_type = 'IN' AND NOT o.is_deleted WHERE i.label_id = here.id)
+                          AND NOT EXISTS (SELECT 1 FROM invex.transfer_lots x WHERE x.label_id = here.id) AS only_marked FROM here),
+        boxes AS (SELECT *, sum(pieces_left) OVER (ORDER BY only_marked, id) AS upto FROM marked)
+   UPDATE invex.box_labels b SET status = 'printed', location_id = NULL, received_at = NULL
+     FROM boxes WHERE b.id = boxes.id AND only_marked AND boxes.pieces_left = boxes.pieces
+      AND upto > (SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2)
+                 - (SELECT COALESCE(sum(quantity), 0) FROM invex.product_batches WHERE product_id = $1 AND location_id = $2 AND NOT is_deleted)`, [productId, locationId]);
+
 /** The voided label; null when it was void already, undefined when there is none. */
 async function cancel(client, id) {
   const { rows: [label] } = await client.query('SELECT status FROM invex.box_labels WHERE id = $1 FOR UPDATE', [id]);
@@ -136,4 +155,4 @@ async function cancel(client, id) {
   return (await client.query(`${LABEL} ${FROM} WHERE b.id = $1`, [id])).rows[0];
 }
 
-module.exports = { readCode, create, list, find, forPrint, lock, receive, labelled, inLot, take, fit, left, reported, putBack, depart, arrive, allThere, sendBack, cancel };
+module.exports = { readCode, create, list, find, forPrint, lock, receive, labelled, waiting, inLot, take, fit, left, reported, putBack, depart, arrive, allThere, sendBack, unmark, cancel };

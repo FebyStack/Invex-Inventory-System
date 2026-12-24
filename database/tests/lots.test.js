@@ -301,11 +301,11 @@ test('the first pieces of a new product with tracking and no date are in a lot w
   assert.deepEqual(await lots(data.id), { 'No date': [null, 8] });
 });
 
-test('an import row with a date switches tracking on the same way', async () => {
+test('an import row with a date does not switch tracking on', async () => {
   const id = await product([], { tracked: false, loose: 40 });
   ok(await t.call(admin, 'POST', '/import/products/commit', { rows: [{ name: `LOT${n}`, unit_price: 1, category_id: category, location_id: ids.storeA, initial_quantity: 3,
     expiry_date: day(90) }] }), 201);
-  assert.deepEqual(await lots(id), { 'No date': [null, 40], [`INIT-LOT${n}`]: [day(90), 3] });
+  assert.deepEqual([await lots(id), await one('SELECT track_expiry FROM invex.products WHERE id = $1', [id])], [{}, { track_expiry: false }]);
 });
 
 test('stock in that was made without a date before tracking was on is not lost', async () => {

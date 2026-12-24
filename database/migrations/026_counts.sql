@@ -63,7 +63,8 @@ ALTER TABLE invex.stock_reviews
     DROP CONSTRAINT IF EXISTS stock_reviews_kind_check,
     ADD CONSTRAINT stock_reviews_kind_check
         CHECK (kind IN ('short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held', 'person', 'no_barcode', 'label_used',
-                        'other_product', 'pack_size', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed'));
+                        'other_product', 'pack_size', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed',
+                        'counted_twice')); -- of 028, so that this file can run again after it
 
 -- ---------------------------------------------------------------- what to count today
 
@@ -259,6 +260,18 @@ BEGIN
     EXECUTE format('REVOKE ALL ON invex.counts, invex.count_tasks, invex.open_counts, invex.open_shorts FROM %I', api_role);
     EXECUTE format('REVOKE ALL ON SEQUENCE invex.counts_id_seq FROM %I', api_role);
   END LOOP;
+END $$;
+
+-- Run again on a database that has later parts, this file puts older versions back: say which files have to follow.
+DO $$
+DECLARE
+  later text;
+BEGIN
+  SELECT string_agg(file, ', ' ORDER BY file) INTO later
+    FROM (VALUES ('027_system_health.sql', 'invex.backup_runs'), ('028_count_between.sql', 'invex.idx_stock_reviews_write_offs')) AS f(file, makes) WHERE to_regclass(makes) IS NOT NULL;
+  IF later IS NOT NULL THEN
+    RAISE NOTICE 'Older versions are back. Run these again now, in this order: %', later;
+  END IF;
 END $$;
 
 COMMIT;

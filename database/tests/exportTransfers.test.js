@@ -64,6 +64,33 @@ test('the filters and the site rules of the Transfers page', async () => {
   for (const query of ['?status=gone', '?format=pdf', '?location_id=x', '?status=short&status=received']) assert.equal((await get('admin', query)).status, 400, query);
 });
 
+test('a period: the days in Manila on which they were sent, or asked for while nothing was sent; the same on the page', async () => {
+  const at = (id, column, time) => k.db.query(`UPDATE invex.transfers SET ${column} = $2 WHERE id = $1`, [id, time]);
+  const { rows: [before] } = await k.db.query('SELECT sent_at FROM invex.transfers WHERE id = $1', [done]);
+  const { rows: [open] } = await k.db.query('SELECT requested_at FROM invex.transfers WHERE id = $1', [asked]);
+  await at(done, 'sent_at', '2026-03-10T00:00:00+08'); // asked for today: the day it was sent counts
+  await at(asked, 'requested_at', '2026-03-11T23:59:00+08');
+  for (const [query, wanted] of [['from=2026-03-10&to=2026-03-10', [done]], ['from=2026-03-11&to=2026-03-11', [asked]], ['from=2026-03-10&to=2026-03-11', [asked, done]],
+    ['to=2026-03-09', []], ['from=2026-03-12', [away]], ['from=2026-03-10&to=2026-03-11&status=received', [done]]]) {
+    assert.deepEqual([...new Set((await csv('admin', `?${query}`)).map((r) => Number(r.Transfer)))], wanted, query);
+    const list = (await k.t.call(k.token.admin, 'GET', `/transfers?${query}`)).body;
+    assert.deepEqual([list.data.map((t) => t.id), list.total], [wanted, wanted.length], query);
+  }
+  for (const query of ['?from=2026-02-30', '?to=soon', '?from=1999-01-01']) assert.equal((await get('admin', query)).status, 400, query);
+  await at(done, 'sent_at', before.sent_at);
+  await at(asked, 'requested_at', open.requested_at);
+});
+
+test('more than fit in a file: a shorter period does', async () => {
+  await k.db.query(`INSERT INTO invex.transfers (from_location_id, to_location_id, status, requested_by, requested_at)
+    SELECT $1, $2, 'requested', $3, '2026-04-01T12:00:00+08'::timestamptz + make_interval(days => n % 2) FROM generate_series(1, 5001) n`, [storeA, storeB, k.ids.admin]);
+  const r = await get('admin');
+  k.no(r, 400, 'TOO_MANY_ROWS');
+  assert.equal(r.body.message, 'That is more than 5,000 transfers. Choose a shorter period.');
+  assert.equal((await get('admin', '?from=2026-04-01&to=2026-04-01')).status, 200);
+  await k.db.query(`DELETE FROM invex.transfers WHERE requested_at BETWEEN '2026-04-01' AND '2026-04-03'`);
+});
+
 test('a formula somebody typed is text in Excel too', async () => {
   const res = await k.t.page('/api/export/transfers?format=xlsx', { headers: { Authorization: `Bearer ${k.token.admin}` } });
   assert.match(res.headers.get('content-disposition'), /filename="transfers\.xlsx"/);

@@ -1,5 +1,6 @@
 // Transfers: what somebody may see and do, and every step that needs a connection. Sending and receiving are records
 // (services/records/transferSend, transferReceive). Between the two the pieces are at neither site: `bring` puts them in one.
+const countModel = require('../models/countModel');
 const transferModel = require('../models/transferModel');
 const labelModel = require('../models/labelModel');
 const activityLogModel = require('../models/activityLogModel');
@@ -132,9 +133,11 @@ async function lockProducts(client, parts, sites) {
  * Puts pieces of a transfer in the stock of one of its sites: in the lot they were in there (hidden meanwhile, it shows again),
  * unless its date was corrected since; else in the one with their name and date, made when it is new. `parts`: [{ row
  * (transferModel.lots), pieces }]; notes the lot in `row[lot]`: `to_batch_id` at the receiving site, `batch_id` back at the sending
- * one. Returns the names of deleted products that are in Products again (productModel.bringBack). The caller holds the transfer.
+ * one. `at`: when that was, for the counts of both sites (countModel.askAgain);
+ * without it now, once nobody else can count these products. Returns the names of deleted products that are in
+ * Products again (productModel.bringBack). The caller holds the transfer `t`.
  */
-async function bring(client, locationId, parts, lot, userId) {
+async function bring(client, t, locationId, parts, lot, userId, at) {
   await lockProducts(client, parts, [locationId]);
   for (const { row } of parts) {
     const name = row.lot ?? (row.track_expiry ? 'No date' : null);
@@ -145,7 +148,15 @@ async function bring(client, locationId, parts, lot, userId) {
     }
   }
   await putBack(client, { location_id: locationId }, parts.map(({ row, pieces }) => moved('OUT', row, row[lot], pieces)));
+  await countModel.askAgain(client, t, { site: locationId, parts: sums(parts), at: at ?? new Date() });
   return productModel.bringBack(client, parts.map(({ row }) => row), locationId, userId);
+}
+
+/** How many pieces of each product: [{ product_id, pieces }]. */
+function sums(parts) {
+  const sum = new Map();
+  for (const { row, pieces } of parts) sum.set(row.product_id, (sum.get(row.product_id) ?? 0) + pieces);
+  return [...sum].map(([product_id, pieces]) => ({ product_id, pieces }));
 }
 
 const boxes = (parts, lot) => parts.filter(({ row }) => row.label_id).map(({ row, pieces }) => ({ id: row.label_id, batch_id: row[lot], pieces }));
@@ -247,7 +258,7 @@ const confirmBack = (user, id) => change(user, id, 'CONFIRM_TRANSFER_BACK', asyn
   if (t.status === 'cancelled') throw wrongState(t);
   if (t.status !== 'cancelling') throw new HttpError(409, 'This transfer is not being cancelled.', { code: 'NOT_CANCELLING' });
   const parts = (await transferModel.lots(client, t.id)).map((row) => ({ row, pieces: row.sent }));
-  const back = await bring(client, t.from_location_id, parts, 'batch_id', user.id);
+  const back = await bring(client, t, t.from_location_id, parts, 'batch_id', user.id);
   await labelModel.arrive(client, boxes(parts, 'batch_id'), t.from_location_id);
   await transferModel.update(client, t.id, { status: 'cancelled', back_by: user.id, back_device_id: user.device?.id ?? null, back_at: new Date() });
   return { back };
@@ -277,13 +288,13 @@ async function resolve(user, id, { items }) {
     const [found, returned, lost] = OUTCOMES.map((outcome) => parts.filter(({ row }) => outcomes.get(row.product_id) === outcome));
     // A box of which something arrived is at the receiving site already; one of which nothing did goes where its pieces go.
     const closed = (some) => some.filter(({ row }) => !row.received);
-    const back = await bring(client, t.to_location_id, found, 'to_batch_id', user.id);
+    const back = await bring(client, t, t.to_location_id, found, 'to_batch_id', user.id);
     if (found.length) {
       await transferModel.noteArrived(client, found.map(({ row }) => row));
       await labelModel.arrive(client, boxes(closed(found), 'to_batch_id'), t.to_location_id);
       await labelModel.putBack(client, found.filter(({ row }) => row.received && row.label_id).map(({ row, pieces }) => ({ id: row.label_id, quantity: pieces })), t.to_location_id);
     }
-    back.push(...await bring(client, t.from_location_id, returned, 'batch_id', user.id));
+    back.push(...await bring(client, t, t.from_location_id, returned, 'batch_id', user.id));
     await labelModel.arrive(client, [...boxes(closed(returned), 'batch_id'), ...boxes(closed(lost), 'batch_id').map((box) => ({ ...box, pieces: 0 }))], t.from_location_id);
     for (const i of open) if (outcomes.has(i.product_id)) await transferModel.resolveItem(client, i.id, outcomes.get(i.product_id), user.id);
     if (outcomes.size === open.length) await transferModel.update(client, t.id, { status: 'received' });
@@ -297,13 +308,19 @@ async function reverse(user, id, body) {
   return change(user, id, 'REVERSE_TRANSFER', async (client, t) => {
     if (t.reversal_of) throw new HttpError(409, 'This transfer took another one back. Send the stock again instead.', { code: 'CANNOT_REVERSE' });
     if (t.status !== 'received') throw wrongState(t);
-    const outcomes = new Map((await transferModel.sentItems(client, t.id)).map((i) => [i.product_id, i.missing_outcome]));
+    const sent = await transferModel.sentItems(client, t.id);
+    const outcomes = new Map(sent.map((i) => [i.product_id, i.missing_outcome]));
     const parts = (await transferModel.lots(client, t.id))
       .map((row) => ({ row, pieces: outcomes.get(row.product_id) === 'found' ? row.sent : row.received })).filter((part) => part.pieces);
     if (!parts.length) throw new HttpError(409, 'Nothing of this transfer arrived.', { code: 'CANNOT_REVERSE' });
     await lockProducts(client, parts, [t.from_location_id, t.to_location_id]);
+    for (const { product_id, name } of sent.filter((i) => parts.some(({ row }) => row.product_id === i.product_id))) { // its pieces may be among those that the count found, or missed
+      if (await countModel.waits(client, product_id, t.to_location_id)) {
+        throw new HttpError(409, `A count of ${name} at ${t.to.name} waits for an admin. Decide that one first.`, { code: 'COUNT_WAITING', product_id });
+      }
+    }
     await putBack(client, { location_id: t.to_location_id, at: t.received_at }, parts.map(({ row, pieces }) => moved('IN', row, row.to_batch_id, pieces)));
-    const back = await bring(client, t.from_location_id, parts, 'batch_id', user.id);
+    const back = await bring(client, t, t.from_location_id, parts, 'batch_id', user.id);
     const labelled = boxes(parts, 'batch_id');
     if (!await labelModel.allThere(client, labelled, t.to_location_id)) throw used();
     await labelModel.arrive(client, labelled, t.from_location_id);
@@ -312,9 +329,7 @@ async function reverse(user, id, body) {
     const added = await transferModel.insert(client, {
       from_location_id: t.to_location_id, to_location_id: t.from_location_id, status: 'received', reversal_of: t.id, override_by: user.id, override_reason: reason,
       sent_by: user.id, sent_device_id: device, sent_at: now, received_by: user.id, received_device_id: device, received_at: now });
-    const sums = new Map();
-    for (const { row, pieces } of parts) sums.set(row.product_id, (sums.get(row.product_id) ?? 0) + pieces);
-    const items = [...sums].map(([product_id, quantity]) => ({ product_id, quantity }));
+    const items = sums(parts).map(({ product_id, pieces }) => ({ product_id, quantity: pieces }));
     await transferModel.saveItems(client, added, 'sent', items);
     await transferModel.saveReceived(client, added, items);
     await transferModel.saveLots(client, added, parts.map(({ row, pieces }) => (

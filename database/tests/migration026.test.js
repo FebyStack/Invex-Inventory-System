@@ -34,10 +34,11 @@ before(async () => {
 });
 after(() => db?.end());
 
-test('everything that was there is as it was, and no site has counts every day', async () => {
+test('everything that was there is as it was, and every site has the usual number of counts a day', async () => {
   assert.deepEqual(await contents(), old);
   assert.equal(old.adjustments.length, 1);
-  assert.deepEqual((await rows('SELECT DISTINCT daily_counts FROM invex.locations')).map((l) => l.daily_counts), [0]);
+  const [{ usual }] = await rows(`SELECT column_default::int AS usual FROM information_schema.columns WHERE table_schema = 'invex' AND table_name = 'locations' AND column_name = 'daily_counts'`);
+  assert.deepEqual((await rows('SELECT DISTINCT daily_counts FROM invex.locations')).map((l) => l.daily_counts), [usual]);
   assert.deepEqual(await rows('SELECT id FROM invex.counts'), []);
 });
 
@@ -55,7 +56,7 @@ test('the database keeps one waiting count per product and site, and running it 
   await assert.rejects(wait(ids.storeA), /counts_one_waiting/);
   await wait(ids.storeB);
   await rows(`INSERT INTO invex.count_tasks (location_id, day, product_id, count_id) VALUES ($1, '2026-01-01', $2, $3)`, [ids.storeA, ids.gadget, id]);
-  await rows(`INSERT INTO invex.stock_reviews (kind, location_id, user_id) VALUES ('count_difference', $1, $2), ('count_changed', $1, $2)`, [ids.storeA, ids.admin]);
+  await rows(`INSERT INTO invex.stock_reviews (kind, location_id, user_id) VALUES ('count_difference', $1, $2), ('count_changed', $1, $2), ('counted_twice', $1, $2)`, [ids.storeA, ids.admin]);
   await rows('UPDATE invex.locations SET daily_counts = 7 WHERE id = $1', [ids.storeA]);
   await assert.rejects(rows('UPDATE invex.locations SET daily_counts = 51'), /daily_counts/);
   const all = async () => [await contents(), await rows('SELECT * FROM invex.counts ORDER BY id'), await rows('SELECT * FROM invex.count_tasks'), await rows('SELECT id, daily_counts FROM invex.locations ORDER BY id')];

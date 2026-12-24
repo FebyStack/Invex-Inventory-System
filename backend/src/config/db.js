@@ -2,6 +2,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { Pool } = require('pg');
 const config = require('./env');
 const { slots } = require('../utils/slots');
+const { setZone } = require('../utils/dbTime');
 
 // A Pool opens no connection until the first query, so the server still boots without a reachable database.
 const pool = new Pool({
@@ -28,7 +29,8 @@ const pool = new Pool({
   // waits for this before it hands the connection out, so no other query runs on it at the same time.
   // The last one ends what a server that went away left half done, with the rows it had locked.
   onConnect: (client) => client.query(`SET search_path TO invex, public; SET statement_timeout = '30s';
-    SET idle_in_transaction_session_timeout = '60s'`)
+    SET idle_in_transaction_session_timeout = '60s'; SHOW timezone`)
+    .then((results) => setZone(results.at(-1).rows[0].TimeZone))
     .catch((err) => {
       if (isStuck(err)) throw err;
       console.error('❌ search_path:', err.message);

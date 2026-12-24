@@ -596,7 +596,7 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   `BACKUP_KEY` and `BACKUP_DIR` on the clinic's server, `BACKUP_HOUR=off` on every other. `scripts/restore-backup.js` puts one into
   an empty database; README has the steps. Losing `BACKUP_KEY` loses the backups. The script (`makeSafe`) moves every sequence of the schema far ahead, further with every second since the backup (ids are int4: its comment says how long that holds), makes `product_codes_seq` (the floor of new product codes, only there after a restore), and deletes the sessions of people; the iPads keep theirs. Whatever counts up without a sequence has to be added there. Files are never replaced. One goes only when it is older than `BACKUP_KEEP_DAYS` before the one just made and that many days with a backup are newer; files dated later are left alone and named on the System page. A migration that makes a new table: a restore of an older backup needs it run after the script, so its numbers start at 1 again. 027 got the columns `stopped` and `folder` of `backup_runs` before it went anywhere: a test database made with the first form has to be made again. `pnpm start` keeps node's memory for short-lived objects small (`--max-semi-space-size=8`): large exports need half as much. 027 is **not applied on Supabase**; it goes
   before the code, after 026, by whoever owns the database: `psql -v ON_ERROR_STOP=1 -d "<connection string>" -f
-  database/migrations/027_system_health.sql`. When 023, 024 or 025 runs again later, 027 has to run again after it. A new migration goes on
+  database/migrations/027_system_health.sql`. When one of 022 to 026 runs again later, it names the files that have to follow (up to 028). A new migration goes on
   top of `MIGRATIONS` in `systemModel.js` (a test says so).
   - **The app half** (same branch): the System page (`/system`, `lib/system.ts` has the words of every card), Compare sites as a tab of
     Reports, CSV and Excel on Records and Transfers with the filters of the page (`lib/exports.ts`, `ExportButtons.tsx`), the guide after
@@ -611,10 +611,27 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   is still to be counted, except for its Count card. The scan pages got another layout, not another way to save: `ListSheet.tsx`,
   `Sheet.tsx` and `useSheet.ts` hold the card and the list, `ModeBar.tsx` the five modes (`lib/modes.ts`: + starts with Stock out, a list
   with items asks before another mode). A swipe never changes stock. The super admin moves no stock, so no Today and no +.
+- Clinic 10, counts (branch `clinic-10-fix`, migration `028_count_between.sql`): what the independent tests of counts found. The rules are in `context.md`
+  ("A count …"): a number between the two right ones while a write-off waits, small differences that add up over 7 days, counts that staff take back
+  (`counted_twice`), and pieces of an open transfer that somebody counts (`closed`, `of_transfer`). `countRandom.test.js` knows all of them; a new
+  rule about counts goes into its model first. A site that counted while a transfer was open counts the product again after each step that
+  moves its pieces (`count_tasks.asked_at`, `countAgain.test.js`); until then Invex can be wrong there.
+  - 028 is **not applied on Supabase**. It goes before the code, after 026 and 027, by whoever owns the database: `psql -v ON_ERROR_STOP=1
+    -d "<connection string>" -f database/migrations/028_count_between.sql`. When 026 runs again later, 028 has to run again after it.
   A list that is not saved survives a closed app (`lib/offline/drafts.ts`): it is in the store `meta` under `list …`, with its owner, no
   photos, no PIN and no stock numbers. Saving takes it away in the same step as the record is kept (`addEntry`, `settle` puts a refused one
   back); one tab keeps them (the lock `invex-lists`); a request for stock keeps its submission key. A task of another site changes the
   site of an admin's device only until its page is left (`lib/detour.ts`).
+- Import (part 10): for a product that exists it only adds pieces; price, unit, levels, and whether it keeps lots stay (`importModel.saveRows`),
+  and `whatStays` in `lib/importRows.ts` says at the row what the file has instead. When more came with a transfer than was sent, both sites
+  get the product on their list until they counted it (`countModel.ask`), and the review closes when both have counted it. `lib/detour.ts`: "Count this item"
+  changes the site of the device only until that count is left. `helpNames.test.js` checks every button that the help names.
+- Clinic 10, fixes after the hard tests (branch `clinic-10-fix2`, on top of 9b, no new migration): a database that misses a migration
+  from 018 on is named in the log and on System, `/api/health` is 503 `UPDATING` and the sign-in page says so (`systemModel.MIGRATIONS`).
+  020 run again changes no function or rule that a later file made; 022 to 025 run again say in a NOTICE which files have to follow
+  (`migrationAgain.test.js`). Old times without a zone are read in the database's zone (`utils/dbTime.js`). Transfers have a period
+  (the day sent, or asked for) on the Done tab and in their file. What an unknown account or iPad left on a device is handed in by an
+  admin who signs in there (`made_as`). A held record of a deleted site says to record it elsewhere and refuse it.
 - Evening check (branch `evening-check`, no new migration; 026 now starts with `daily_counts` 0, and no database outside development had it
   yet). Staff do not count every day: from 5 PM Manila time `EveningCheck.tsx` asks everybody once whether everything is recorded
   (`lib/evening.ts`; kept on the device per `ownerId`, so it works offline). It waits on pages with a camera or a Save bar and behind

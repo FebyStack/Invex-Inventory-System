@@ -311,6 +311,12 @@ test('the check for two people looks at everybody involved: who made, handed ove
   const seven = (await k.decide((await strange('transfer_send', storeA, { to_location_id: storeB, items: items(2) })).id, { action: 'apply' })).body.result.record.id;
   k.refused(await k.receive(seven, [[p, 2]]), 'SAME_PERSON');
   k.saved(await k.receive(seven, [[p, 2]], { by: 'admin', override_reason: 'Seen by me' }));
+  // It can be the person who asked, so it does not answer the request.
+  const asked = (await k.request([[p, 2]])).id;
+  const alone = await k.decide((await strange('transfer_send', storeA, { to_location_id: storeB, request_id: asked, items: items(2) })).id, { action: 'apply' });
+  assert.equal(alone.status, 200, alone.text);
+  assert.notEqual(alone.body.result.record.id, asked);
+  assert.equal((await k.details('b', asked)).status, 'cancelled');
   assert.equal((await k.details('b', five)).receipt_handed_by, 'Back');
   await k.whole(p);
 });

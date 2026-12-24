@@ -775,7 +775,7 @@ test('the snapshot holds the stock of one site and nothing a device should not k
   // Who recorded what lately is the one place for names (entered.test.js).
   const { recent, ...rest } = r.body;
   assert.doesNotMatch(JSON.stringify(rest), /price|supplier|12\.5|7777|FAR-LOT|email|@|ana|manager|notes/i);
-  assert.doesNotMatch(JSON.stringify(recent), /price|supplier|12\.5|7777|FAR-LOT|email|@|lots|short|note/i);
+  assert.doesNotMatch(JSON.stringify(recent.map((r) => ({ ...r, made_at: null }))), /price|supplier|12\.5|7777|FAR-LOT|email|@|lots|short|note/i);
   const { count } = await one('SELECT count(*)::int FROM invex.active_products');
   assert.equal(r.body.products.length, count);
 });

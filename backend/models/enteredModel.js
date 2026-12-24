@@ -22,7 +22,8 @@ function byProduct(kind, items) {
 
 /**
  * [{ id, kind, made_at, by, to, items: [{ product_id, name, quantity, label_code: [], expiry: [] }] }], the newest first: stock in and out, write-offs
- * (as the stock out they were recorded with), sendings, and what still waits for an admin. Not what was undone or refused, nor what a count
+ * (as the stock out they were recorded with), sendings, and what waits for an admin as maybe twice. One that waits for another reason may be of somebody who has no rights here; it is
+ * compared when an admin applies it. Not what was undone or refused, nor what a count
  * corrected. `quantity` is what somebody said, also when Invex had less. `id` tells them apart (idsOf).
  */
 const near = async (client, locationId, from, to) => (await client.query(
@@ -56,7 +57,7 @@ const near = async (client, locationId, from, to) => (await client.query(
                             r.details #>> ARRAY['record', 'data', 'items', (n - 1)::text, 'expiry'] AS expiry
                        FROM jsonb_array_elements(r.details -> 'items') WITH ORDINALITY AS e(e, n)) i ${PRODUCT('i')})
        FROM invex.stock_reviews r ${BY('r', 'user_id', 'device_id')}
-      WHERE r.made_at BETWEEN $2 AND $3 AND r.location_id = $1 AND r.kind = 'held' AND r.status = 'waiting' AND r.details ->> 'kind' IN ('stock_in', 'stock_out', 'transfer_send')
+      WHERE r.made_at BETWEEN $2 AND $3 AND r.location_id = $1 AND r.kind = 'held' AND r.status = 'waiting' AND r.reason = 'maybe_twice' AND r.details ->> 'kind' IN ('stock_in', 'stock_out', 'transfer_send')
    ) e WHERE items IS NOT NULL ORDER BY made_at DESC, id`, [locationId, from, to])).rows.map((row) => ({ ...row, items: byProduct(row.kind, row.items) })).filter((row) => row.items.length);
 
 /** The ids of `near` that these records have by now. A device knows its own records by the number it gave them. */

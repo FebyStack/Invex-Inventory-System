@@ -310,6 +310,19 @@ test('nothing of another site is compared or told', async () => {
 
 // ---- the device itself ----
 
+test('what somebody may not record at a site says nothing there, and is still compared when an admin applies it', async () => {
+  const id = await product();
+  const dora = await signIn(t.db, await addUser(t.db, 'dora', 'staff', ids.storeB));
+  const forbidden = out([[id, 3]], 5);
+  assert.equal((await save(dora, forbidden)).code, 'LOCATION_FORBIDDEN');
+  const recent = (await t.call(ana, 'GET', '/sync/snapshot')).body.recent;
+  assert.ok(!recent.some((r) => r.id === forbidden.id));
+  assert.equal((await save(ana, out([[id, 3]], 2))).status, 'saved');
+  const [review] = await held(forbidden);
+  assert.equal((await decide(review, 'apply')).body.code, 'MAYBE_TWICE');
+  assert.equal(await stock(id), 17);
+});
+
 test('the device finds the same as the server, from what waits on it and from what the site recorded', async () => {
   const id = await product();
   const { recent } = (await t.call(ana, 'GET', '/sync/snapshot')).body;

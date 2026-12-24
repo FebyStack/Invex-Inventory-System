@@ -38,6 +38,15 @@ exports.create = async (req, res) => {
 /** GET /api/devices */
 exports.list = async (req, res) => res.json({ success: true, data: await deviceModel.list() });
 
+/** POST /api/devices/:id/confirm: after a restore. From now on it goes on where it was, with what waits on it. */
+exports.confirm = async (req, res) => {
+  const id = toId(req.params.id);
+  const device = id && await deviceModel.confirm(id);
+  if (!device) throw new HttpError(404, 'That device does not wait to be confirmed.');
+  void logActivity(req.user.id, 'CONFIRM_DEVICE', 'devices', id, { name: device.name }, device.location_id);
+  return res.json({ success: true, message: 'Device confirmed.' });
+};
+
 /** DELETE /api/devices/:id: signed out at once. What it still holds it hands over (syncController.handover). */
 exports.remove = async (req, res) => {
   const id = toId(req.params.id);

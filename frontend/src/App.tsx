@@ -44,13 +44,13 @@ import CabinetLinksPage from '@/pages/CabinetLinksPage';
 
 export default function App() {
   const { search } = useLocation();
-  const { phase, waiting } = useSync(); // lib/offline/sync.ts opens the app: with the server, or from the device
+  const { phase, waiting, error } = useSync(); // lib/offline/sync.ts opens the app: with the server, or from the device
   const phone = usePhone();
   if (phase === 'opening') return <div className="boot-screen" role="status"><img src="/icons/icon-192.png" alt="" width="40" height="40" /><span className="sr-only">Loading Invex…</span></div>;
   if (phase !== 'ready') return (
     <div className="boot-screen" role="alert">
       <p>
-        {phase === 'locked' ? 'Connect to the internet to keep using Invex.' : friendlyError(0)}
+        {error || (phase === 'locked' ? 'Connect to the internet to keep using Invex.' : friendlyError(0))}
         {waiting.length > 0 && ` ${count(waiting.length)} ${waiting.length === 1 ? 'is' : 'are'} safe on this device.`}
       </p>
       <button type="button" className="btn btn-primary" onClick={tryAgain}>Try again</button>

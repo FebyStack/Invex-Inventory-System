@@ -11,6 +11,14 @@ const person = (id) => `(SELECT COALESCE(NULLIF(full_name, ''), username) FROM i
 const device = (id) => `(SELECT name FROM invex.devices WHERE id = ${id})`;
 const site = (id) => `(SELECT json_build_object('id', id, 'name', name) FROM invex.locations WHERE id = ${id})`;
 
+// The held record of the sending or the receipt of transfer `t` that an admin applied. `details.sent_by`: who handed it over, no
+// number when that was a shared device.
+const held = (kind) => `invex.stock_reviews h WHERE h.transfer_id = t.id AND h.kind = 'held' AND h.status = 'approved' AND h.details ->> 'kind' = '${kind}'`;
+const handedBy = (kind) => `(SELECT max(h.details ->> 'sent_by_name') FROM ${held(kind)})`;
+// In SQL: who else had a part in sending transfer `t`: handed its record over or applied it. null is somebody nobody knows.
+const ALSO_SENT = `ARRAY(SELECT h.decided_by FROM ${held('transfer_send')} UNION SELECT (h.details ->> 'sent_by')::int FROM ${held('transfer_send')} AND h.details ? 'sent_by_name'
+  UNION SELECT NULL::int FROM ${held('transfer_send')} AND h.details ? 'made_as')`;
+
 // What was sent of an item by lot, however many boxes that was in, and what of it arrived.
 const LOTS = `, 'lots', (SELECT COALESCE(json_agg(y ORDER BY y.expiry, y.lot), '[]') FROM (
     SELECT x.lot, x.expiry, sum(x.sent)::int AS sent, sum(x.received)::int AS received FROM invex.transfer_lots x WHERE x.item_id = i.id GROUP BY x.lot, x.expiry) y)`;
@@ -20,6 +28,7 @@ const rowsOf = (more = '') => `
   SELECT t.id, t.status, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to", t.note,
          ${person('t.requested_by')} AS requested_by, t.requested_by AS requested_by_id, t.requested_at, ${device('t.requested_device_id')} AS requested_device,
          ${person('t.sent_by')} AS sent_by, t.sent_by AS sent_by_id, t.sent_at, ${device('t.sent_device_id')} AS sent_device,
+         ${ALSO_SENT} AS also_sent, ${handedBy('transfer_send')} AS sending_handed_by, ${handedBy('transfer_receive')} AS receipt_handed_by,
          ${person('t.received_by')} AS received_by, t.received_by AS received_by_id, t.received_at, ${device('t.received_device_id')} AS received_device,
          t.override_reason, ${person('t.stopped_by')} AS stopped_by, t.stopped_at, t.stop_reason, ${device('t.stopped_device_id')} AS stopped_device,
          ${person('t.back_by')} AS back_by, t.back_at, ${device('t.back_device_id')} AS back_device,
@@ -59,7 +68,7 @@ const waitingForAdmin = async (locationId) => (await query(
 
 /** Locks a transfer until the transaction ends: its row with `from` and `to`, or undefined. With `sendId` the one that this record sent. */
 const lock = async (client, id, sendId = null) => (await client.query(
-  `SELECT t.*, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to"
+  `SELECT t.*, ${ALSO_SENT} AS also_sent, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to"
      FROM invex.transfers t WHERE t.id = $1 OR t.submission_id = $2 ORDER BY t.id LIMIT 1 FOR UPDATE`, [id, sendId])).rows[0];
 
 /** The transfer a record is about, when this site is part of it: for the review that keeps the record. */
@@ -164,6 +173,6 @@ const claimLate = async (client, now) => (await client.query(
    RETURNING t.id, ${site('t.from_location_id')} AS "from", ${site('t.to_location_id')} AS "to"`, [now])).rows;
 
 module.exports = {
-  STATUSES, get, list, forExport, waitingAt, waitingForAdmin, lock, idFor, insert, update, saveItems, saveReceived, sentItems, lots, saveLots, noteArrived, resolveItem,
+  STATUSES, ALSO_SENT, get, list, forExport, waitingAt, waitingForAdmin, lock, idFor, insert, update, saveItems, saveReceived, sentItems, lots, saveLots, noteArrived, resolveItem,
   comingTo, openAt, broughtAfter, otherSite, claimLate,
 };

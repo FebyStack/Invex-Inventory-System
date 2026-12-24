@@ -11,13 +11,14 @@ import { TableSkeletonRows } from '@/components/Skeleton';
 import { toast } from '@/components/Toast';
 
 // Field names follow GET /api/devices.
-type Device = { id: number; name: string; location_name: string; created_by: string | null; created_at: string; last_seen_at: string | null; waiting: number | null };
+type Device = { id: number; name: string; location_name: string; created_by: string | null; created_at: string; last_seen_at: string | null; waiting: number | null; /** After a restore. */ unconfirmed: boolean };
 
 /** Devices that several people use: they belong to a site, and every record on them asks for a name and a PIN. */
 export default function DevicesPage() {
   const { data, error, reload } = useLoad(() => apiJson<{ data: Device[] }>('/devices').then((r) => r.data), []);
   const [sharing, setSharing] = useState(false);
   const [removing, setRemoving] = useState<Device | null>(null);
+  const [confirming, setConfirming] = useState<Device | null>(null);
   return (
     <>
       <header className="top-header">
@@ -26,6 +27,7 @@ export default function DevicesPage() {
       </header>
       <section className="page-shell page-pad">
         <ErrorText message={error} onRetry={reload} />
+        {data?.some((d) => d.unconfirmed) && <p className="field-hint warn" style={{ marginBottom: 16 }}>Invex was put back from a backup. Until you confirm an iPad here, it reads and sends nothing, and keeps what waits on it. Confirm those that are still in use, and remove the others.</p>}
         {data?.length === 0 ? (
           <div className="list-empty"><div className="title">No shared devices yet</div><div>Open Invex on the iPad, sign in there as an admin, and press Share this device.</div></div>
         ) : (data || !error) && (
@@ -35,11 +37,11 @@ export default function DevicesPage() {
               {!data && <TableSkeletonRows rows={3} cols={[{ w: '60%' }, { w: '60%' }, { w: '50%' }, { w: '60%' }, { w: 70, right: true }]} />}
               {data?.map((d) => (
                 <tr key={d.id}>
-                  <td className="name">{d.name}</td>
+                  <td className="name">{d.name}{d.unconfirmed && <div className="field-hint warn">Not confirmed</div>}</td>
                   <td data-label="Site">{d.location_name}</td>
                   <td data-label="Last seen"><div><div>{d.last_seen_at ? timeAgo(d.last_seen_at) : 'Not yet'}</div>{!!d.waiting && <div className="sub">{count(d.waiting)} waiting on it</div>}</div></td>
                   <td data-label="Shared by"><div><div>{d.created_by ?? '—'}</div><div className="sub">{fmtDate(d.created_at)}</div></div></td>
-                  <td className="right" data-label="Actions"><button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove ${d.name}`} onClick={() => setRemoving(d)}>Remove</button></td>
+                  <td className="right" data-label="Actions">{d.unconfirmed && <button type="button" className="btn btn-sm btn-ghost" aria-label={`Confirm ${d.name}`} onClick={() => setConfirming(d)}>Confirm</button>}<button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove ${d.name}`} onClick={() => setRemoving(d)}>Remove</button></td>
                 </tr>
               ))}
             </tbody>
@@ -47,6 +49,11 @@ export default function DevicesPage() {
         )}
       </section>
       {sharing && <ShareDialog onClose={() => setSharing(false)} />}
+      {confirming && (
+        <ConfirmDialog title={`Is ${confirming.name} still in use?`} confirmLabel="Confirm"
+          text={`It goes on as a shared device of ${confirming.location_name} and sends what waits on it. Remove it instead if it is lost, or was removed after the backup.`}
+          onConfirm={async () => { await apiJson(`/devices/${confirming.id}/confirm`, { method: 'POST' }); toast(`${confirming.name} is confirmed`); reload(); }} onClose={() => setConfirming(null)} />
+      )}
       {removing && (
         <ConfirmDialog title={`Remove ${removing.name}?`} danger confirmLabel="Remove"
           text="It stops being a shared device and shows the sign-in page. Records still waiting on it go to an admin."

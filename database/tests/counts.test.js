@@ -677,3 +677,30 @@ test('counts that are handed over are held up to the limit, once each', async (c
   assert.deepEqual([more.status, more.body.code], [429, 'TOO_MANY_HELD']);
   assert.equal((await hand(first)).body.results?.[0].duplicate, true);
 });
+
+test("a count that an admin only hands in, for an account Invex does not know, is not that admin's own", async () => {
+  /** The admin hands it in and applies it: how it was saved. */
+  const handIn = async (p, counted) => {
+    const record = { id: randomUUID(), v: 1, kind: 'count', location_id: k.ids.storeA, made_at: ago(1), live: false, made_as: 'Dan', data: { items: [{ product_id: p, counted }] } };
+    const r = await k.t.call(k.token.admin, 'POST', '/sync/handover', { device_time: ago(0), from_user_id: 900_000, records: [record] });
+    assert.equal(r.status, 200, r.text);
+    const [held] = await k.rows(`SELECT id FROM invex.stock_reviews WHERE submission_id = $1 AND kind = 'held'`, [record.id]);
+    const put = await k.decide(held.id, { action: 'apply' });
+    assert.equal(put.status, 200, put.text);
+    return k.short(put.body.result);
+  };
+  // No admin saw the small differences before it, nor its own.
+  const p = await k.product(500);
+  await k.count([[p, 498]], { live: false, made_at: ago(2) });
+  assert.equal(await handIn(p, 496), 'corrected 496 of 498');
+  assert.equal(k.short(await k.count([[p, 494]])), 'waiting 494 of 496');
+  assert.equal((await k.waiting(p, 'count_difference'))[0].details.week, -6);
+  // Pieces it left out are not written off after all: what is missing now waits, also when the same admin decides that.
+  const q = await k.product(100);
+  await k.move('stock_out', [[q, 50]], { reason: 'damaged', live: false, made_at: ago(2) });
+  assert.equal(await handIn(q, 50), 'matched 50 of 50');
+  const [report] = await k.waiting(q, 'write_off');
+  assert.equal((await k.decide(report.id, { action: 'refuse', note: 'x' })).status, 200);
+  assert.deepEqual((await k.waiting(q, 'count_difference')).map((r) => r.details.difference), [-50]);
+  assert.equal(await k.stock(q), 100);
+});

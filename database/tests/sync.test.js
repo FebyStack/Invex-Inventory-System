@@ -156,7 +156,8 @@ test('a number that something else has already: refused live, held under a new n
     assert.equal(waiting.length, more);
     const review = waiting.at(-1);
     assert.notEqual(review.submission_id, rec.id);
-    assert.deepEqual([review.kind, review.user_id, review.details.record.data], ['held', token === admin ? ids.admin : staffId, other.data]);
+    assert.deepEqual([review.kind, review.user_id, review.details.record.data],
+      ['held', token === admin ? ids.admin : staffId, other.kind === 'stock_in' ? { items: other.data.items } : other.data]); // a delivery has no reason
   }
   assert.equal(await stock(id), 8);
   // It is a record like any other: an admin can apply it.
@@ -259,7 +260,7 @@ test('an error nobody expected holds a later record and never saves half of it; 
   const records = require('../../backend/services/records');
   const logged = ctx.mock.method(console, 'error', () => {});
   const id = await product([['L1', day(30), 9]]);
-  records.register('broken', { capability: 'stock.move', validate: (data) => data, apply: async (client) => {
+  records.register('broken', { capability: 'stock.move', fields: { note: (value) => value }, validate: (data) => data, apply: async (client) => {
     await client.query('UPDATE invex.product_stock SET quantity = 0 WHERE product_id = $1', [id]);
     throw new Error('SECRET contents');
   } });
@@ -386,7 +387,13 @@ test('contents that make no sense: refused live, held whole when made earlier', 
     const rec = record('stock_out', data, later);
     const held = await save(rec);
     assert.deepEqual([held.status, held.code], ['held', 'INVALID_RECORD']);
-    assert.deepEqual((await reviewsOf(rec.id))[0].details.record, JSON.parse(JSON.stringify(rec)));
+    const { data: sent, ...envelope } = JSON.parse(JSON.stringify(rec));
+    const { data: held_, ...around } = (await reviewsOf(rec.id))[0].details.record;
+    assert.deepEqual(around, envelope);
+    // Of the data what has the right type; what is too long stays too long.
+    for (const [key, value] of Object.entries(held_ ?? {})) if (key !== 'items') assert.ok(value === null || value === sent[key], key);
+    for (const [i, kept] of (held_?.items ?? []).entries()) assert.deepEqual(kept, Object.fromEntries(Object.entries(kept).map(([key]) => [key, sent.items[i][key]])));
+    if (Array.isArray(sent?.items)) assert.equal(held_.items.length, sent.items.length);
   }
   assert.equal(await stock(id), 500);
   const at = await save(used([item(), item({ quantity: 0 })]));
@@ -1079,6 +1086,13 @@ test('an account Invex does not know: an admin hands its records in, and they ke
   assert.equal((await send([known], boss, staffId)).status, 200);
   const [theirs] = await reviewsOf(known.id);
   assert.deepEqual([theirs.user_id, theirs.details.made_as], [staffId, undefined]);
+  // A count is not the admin's own either: far off, it waits, also when the same admin hands it in and applies it.
+  const before = await stock(id);
+  const counted = record('count', { items: [{ product_id: id, counted: before + 90 }] }, { ...later, made_as: 'Dan' });
+  assert.equal((await send([counted], boss)).status, 200);
+  const put = await t.call(boss, 'POST', `/reviews/${(await reviewsOf(counted.id))[0].id}/decide`, { action: 'apply' });
+  assert.equal(put.status, 200, put.text);
+  assert.deepEqual([put.body.result.record.items[0].status, put.body.result.reviews, await stock(id)], ['waiting', ['count_difference'], before]);
   // Nor in a record that somebody sends themselves: they still see what of it waits.
   const mine = used([{ product_id: id, quantity: 500 }], { ...later, made_as: 'Dan' });
   await save(mine);

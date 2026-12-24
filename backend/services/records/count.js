@@ -4,6 +4,7 @@ const { MAX_INT } = require('../../src/utils/input');
 const countModel = require('../../models/countModel');
 const transferModel = require('../../models/transferModel');
 const countService = require('../countService');
+const { number, flag, itemList } = require('./fields');
 const { invalid, readItems, openStock, openLabels, readCodes } = require('./stock');
 
 /** Each product once, with how many there are: 0 is a number too. */
@@ -25,7 +26,7 @@ const askAbout = (name, item, product_id, transfers) => new HttpError(409,
   `You counted more of ${name} than Invex expected, and a transfer from ${transfers[0].from.name} to ${transfers[0].to.name} is still open. Are the extra pieces those of the transfer?`,
   { code: 'TRANSFER_ON_WAY', item, product_id, transfers: transfers.map(({ pieces, ...t }) => t) });
 
-async function apply(client, { user, record, mode, approver }) {
+async function apply(client, { user, record, mode, approver, made_as }) {
   const { location_id, made_at, data: { items } } = record;
   const live = mode === 'live';
   const stock = await openStock(client, location_id, items, mode);
@@ -42,7 +43,7 @@ async function apply(client, { user, record, mode, approver }) {
       ...had, product_id, location_id, made_at, counted, as_used, submission_id: record.id, counted_by: user.id, device_id: user.device?.id });
     const { id, expected, difference } = count;
     const { small, week } = await countService.addUp(client, count);
-    const own = approver && user.id === approver;
+    const own = approver && user.id === approver && !made_as; // `made_as`: they only handed it in for somebody Invex does not know
     const twice = own ? [] : await countModel.takenBack(client, product_id, location_id);
     if (own) await countModel.seen(client, product_id, location_id);
     const transfers = difference > 0 ? await transferModel.openAt(client, { product_id, location_id, made_at: live ? 'infinity' : made_at }) : [];
@@ -71,4 +72,6 @@ async function apply(client, { user, record, mode, approver }) {
   return { order: null, log: 'COUNT', reviews, result: { id: record.id, items: results, undo: undos.length === 1 ? undos[0] : null } };
 }
 
-module.exports = { capability: 'stock.count', validate, apply };
+const fields = { items: itemList({ counted: number, as_used: flag }) };
+
+module.exports = { capability: 'stock.count', fields, validate, apply };

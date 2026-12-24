@@ -4,6 +4,7 @@ const labelModel = require('../../models/labelModel');
 const restockModel = require('../../models/restockModel');
 const transferModel = require('../../models/transferModel');
 const { manilaToday } = require('../askTime');
+const { text, object, itemList } = require('./fields');
 const { MAX_QUANTITY, invalid, tooMany, readText, readItems, openStock, openLabels, labelError, onItsWay, readCodes, lotsNamed, saveOrder, showDate } = require('./stock');
 
 const validate = (data) => ({
@@ -150,4 +151,6 @@ async function apply(client, { user, record, mode, now, approver }) {
   };
 }
 
-module.exports = { capability: 'stock.move', validate, apply };
+const fields = { items: itemList({ expiry: text(10) }), separate_delivery: object({ reason: text(500) }) };
+
+module.exports = { capability: 'stock.move', fields, validate, apply };

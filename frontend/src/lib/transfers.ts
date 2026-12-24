@@ -15,14 +15,14 @@ export type TransferItem = {
 export type Transfer = {
   id: number; status: TransferStatus; from: Site; to: Site; note: string | null;
   requested_by: string | null; requested_by_id: number | null; requested_at: string | null;
-  sent_by: string | null; sent_by_id: number | null; sent_at: string | null;
-  received_by: string | null; received_by_id: number | null; received_at: string | null;
+  sent_by: string | null; sent_by_id: number | null; /** Who handed the record over for them. */ sending_handed_by: string | null; sent_at: string | null;
+  received_by: string | null; received_by_id: number | null; receipt_handed_by: string | null; received_at: string | null;
   reversal_of: number | null; reversed_by: number | null; /** On its way for more than a day. */ late: boolean;
   on_the_way: number | null; items: TransferItem[]; /** What this person may do now; every button follows it. */ actions: Action[];
 };
 export type TimelineStep = {
   what: 'requested' | 'sent' | 'declined' | 'withdrawn' | 'cancelled' | 'confirmed_back' | 'received' | Outcome | 'reversed';
-  by: string | null; at: string; device: string | null; reason: string | null; product_name: string | null;
+  by: string | null; at: string; device: string | null; reason: string | null; product_name: string | null; handed_by: string | null;
 };
 export type TransferDetails = Transfer & { timeline: TimelineStep[] };
 
@@ -58,7 +58,7 @@ export const amountOf = ({ sent, requested, product_name }: Pick<TransferItem, '
 export type Incoming = {
   /** As in the address /scan/receive/<key>. */
   key: string; transfer_id?: number; /** The record of the sending, when that waits on this device too. */ send_id?: string;
-  from: string; sent_at: string | null; sent_by_id: number | null; product_ids: number[];
+  from: string; sent_at: string | null; sent_by_id: number | null; also_sent?: (number | null)[]; product_ids: number[];
 };
 
 const unique = (items: { product_id: number }[]) => [...new Set(items.map((i) => i.product_id))];
@@ -68,14 +68,16 @@ export function incomingOf({ site, sites, transfers }: Pick<Snapshot, 'site' | '
   const counted = waiting.filter((e) => e.record.kind === 'transfer_receive').map((e) => e.record.data?.send_id);
   return [
     ...transfers.filter((t) => t.status === 'in_transit').map((t) => (
-      { key: String(t.id), transfer_id: t.id, from: t.from.name, sent_at: t.sent_at, sent_by_id: t.sent_by_id, product_ids: unique(t.items) })),
+      { key: String(t.id), transfer_id: t.id, from: t.from.name, sent_at: t.sent_at, sent_by_id: t.sent_by_id, also_sent: t.also_sent, product_ids: unique(t.items) })),
     ...waiting.filter(({ record: r }) => r.kind === 'transfer_send' && r.data?.to_location_id === site.id && !counted.includes(r.id)).map(({ user_id, record: r }) => (
       { key: r.id, send_id: r.id, from: sites.find((s) => s.id === r.location_id)?.name ?? 'another site', sent_at: r.made_at, sent_by_id: r.who?.user_id ?? (user_id > 0 ? user_id : null), product_ids: unique(r.data.items) })),
   ];
 }
 
-/** One person may not send and receive: only an admin can, with a reason. Also when Invex does not know who sent it. */
-export const isSender = (t: Pick<Incoming, 'sent_by_id'>, id: number | null | undefined) => t.sent_by_id === null || t.sent_by_id === id;
+type Senders = Pick<Incoming, 'sent_by_id' | 'also_sent'>;
+export const isUnknown = ({ sent_by_id, also_sent = [] }: Senders) => [sent_by_id, ...also_sent].includes(null);
+/** One person may not have a part in sending and in receiving: only an admin can, with a reason. Also when Invex does not know who sent it. */
+export const isSender = (t: Senders, id: number | null | undefined) => isUnknown(t) || t.sent_by_id === id || !!t.also_sent?.some((one) => one === id);
 
 /** What is on its way here with one of these products in it: a stock in of them can be that transfer. */
 export const comingWith = (stock: Parameters<typeof incomingOf>[0], waiting: Parameters<typeof incomingOf>[1], product_ids: number[]) =>

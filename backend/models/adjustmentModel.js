@@ -93,7 +93,7 @@ const getProductHistory = async (productId, locationId, hide) => {
     values.push(locationId);
   }
 
-  sql += ' ORDER BY sm.movement_date DESC';
+  sql += ' ORDER BY sm.movement_date DESC, sm.source_type, sm.movement_id DESC, sm.location_id';
 
   const result = await query(sql, values);
   return result.rows;

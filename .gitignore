@@ -12,20 +12,28 @@ backend/.env
 !frontend/.env.example
 !backend/.env.supabase.example
 # The clinic's real site names and super admin (copy clinic.setup.example.json)
-clinic.setup.json
+clinic.setup*.json
+!clinic.setup.example.json
 *.pem
 *.key
 *.p12
+*.p8
+BACKUP_KEY*
 # The Supabase CA certificate (backend/certs/supabase-ca.crt) is public and IS committed.
 
 # Documentation stays local, never pushed (proposal, diagrams, setup guides)
 docs/
 
-# Database dumps (contain real data)
-invex_supabase_*.sql
-*.dump
+# Database dumps, backups and exports (contain real data)
+*.sql
+!database/**/*.sql
+*.sql.gz
+*.dump*
 *.backup
-*.dump.enc
+*.part
+*.xlsx
+*.csv
+!postman/fixtures/*.csv
 
 # Postman environments may contain credentials — keep out of git
 postman/environments/*.environment.yaml

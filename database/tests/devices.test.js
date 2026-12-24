@@ -94,7 +94,7 @@ test('an admin turns this browser into a shared device: their session here ends,
   const { data } = (await t.call(admin, 'GET', '/devices')).body;
   const row = data.find((d) => d.id === user.device.id);
   assert.deepEqual({ ...row, created_at: null, last_seen_at: null },
-    { id: user.device.id, name: 'Room 2 iPad', location_id: ids.storeA, location_name: 'Store A', created_by: 'manager', created_at: null, last_seen_at: null, waiting: null });
+    { id: user.device.id, name: 'Room 2 iPad', location_id: ids.storeA, location_name: 'Store A', created_by: 'manager', created_at: null, last_seen_at: null, waiting: null, unconfirmed: false });
 });
 
 test('a device needs a name and a site that exists', async () => {

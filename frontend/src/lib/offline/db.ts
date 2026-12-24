@@ -31,6 +31,7 @@ export type StockLabel = {
 export type OpenTransfer = {
   id: number; status: 'in_transit' | 'requested'; from: Site; to: Site; note: string | null;
   requested_by_id: number | null; requested_at: string | null; sent_by_id: number | null; sent_at: string | null;
+  /** Who else had a part in sending it, null for somebody nobody knows. An older Invex did not keep it. */ also_sent?: (number | null)[];
   items: { product_id: number; requested?: number }[];
 };
 /** What the site counts on that day (YYYY-MM-DD, Manila). */

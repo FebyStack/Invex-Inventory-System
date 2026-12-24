@@ -247,7 +247,7 @@ const deviceRecord = object({
     reason: { ...choice('used', 'damaged', 'expired', 'other'), description: 'Stock out.' }, note: { ...text, maxLength: 500 },
     to_location_id: { ...id, description: 'transfer_send.' }, request_id: { ...id, description: 'transfer_send: the transfer that was asked for.' },
     transfer_id: { ...id, description: 'transfer_receive. Or send_id.' }, send_id: { ...text, description: 'transfer_receive: the id of the record that sent it, when the device does not know its transfer yet.' },
-    override_reason: { ...text, maxLength: 500, description: 'transfer_receive: why an admin receives what they sent themselves, or what nobody knows the sender of.' },
+    override_reason: { ...text, maxLength: 500, description: 'transfer_receive: why an admin receives what they had a part in sending, or what nobody knows the sender of.' },
     separate_delivery: { ...object({ reason: { ...text, maxLength: 500 } }, ['reason']), description: 'Stock in, after 409 TRANSFER_ON_WAY: this is not that transfer.' },
     items: { type: 'array', items: stockItem, maxItems: 100, description: 'At least one, except for transfer_receive: what is left out did not arrive.' },
   }, ['items']),
@@ -321,6 +321,9 @@ add('Shared devices', '/devices', 'post', 'Turn the browser that asks into a sha
   description: 'Ends the session of the admin here and puts the device in its cookie. It belongs to one site and stays signed in until it is removed.',
   requestBody: body(object({ name: { ...text, maxLength: 60, example: 'Front desk iPad' }, location_id: id }, ['name', 'location_id'])),
 });
+add('Shared devices', '/devices/{id}/confirm', 'post', 'After a restore: this shared device is still in use', {
+  ...manageDevices, failures: [404], description: 'A restored database lets no shared device read or send anything until it is confirmed (unconfirmed in the list). Its records wait on it meanwhile.',
+});
 add('Shared devices', '/devices/{id}', 'delete', 'Remove a shared device', { ...manageDevices, failures: [404] });
 
 add('Reviews', '/reviews', 'get', 'List things an admin has to look at', {
@@ -345,7 +348,7 @@ const reason = { ...text, maxLength: 500 };
 const requestKey = { name: 'Idempotency-Key', in: 'header', schema: { ...text, minLength: 16, maxLength: 64 }, description: 'New for every request. A shared device needs it: the PIN is given for this key.' };
 add('Transfers', '/transfers', 'get', 'List transfers between sites, newest first', {
   needs: 'records.view',
-  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null until the transfer was counted, except for staff of the sending site. actions: what this person may do now. `from` and `to` are days in Manila, both included: when it was sent, or asked for while nothing was sent.',
+  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null until the transfer was counted, except for staff of the sending site. sending_handed_by and receipt_handed_by: who handed the record over for sent_by or received_by. actions: what this person may do now. `from` and `to` are days in Manila, both included: when it was sent, or asked for while nothing was sent.',
   parameters: [location, query('from', date), query('to', date), query('status', { ...text, example: 'requested,in_transit', description: `One or more, with commas: ${transferStatus.join(', ')}.` }), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
   failures: [400],
 });

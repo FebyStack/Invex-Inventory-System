@@ -141,7 +141,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 | `box_labels` | one row per printed box label: `code`, `pieces`, `pieces_left`, `status` (printed, in_stock, in_transit, empty, void) |
 | `product_batches` | batches (lots) per product and site. `expiry_date` is empty for pieces nobody has entered a date for yet |
 | `orders`, `order_items` | saved stock ins and stock outs, one line per lot (older rows can be transfers). `short_quantity`: pieces taken that Invex did not have |
-| `stock_reviews` | what an admin has to look at: write-offs, held records, and records that did not match the stock |
+| `stock_reviews` | what an admin has to look at: write-offs, held records (only the fields their kind knows: `services/records/fields.js`), and records that did not match the stock |
 | `stock_adjustments` | corrections: of a count (`COUNT`, with their lots in `lots`), approved write-offs, and those typed in by hand before 026. `user_id` is empty when a shared device does not know who |
 | `counts` | one row per product counted: `counted`, `expected`, `difference`, `status`, and the correction or stock out it led to |
 | `count_tasks` | what each site counts on a day. `open_counts` (a view): those of today nobody counted yet, those that were asked for (`asked_at`) until a later count stands, and counts that were taken back; `open_shorts`: records that asked for more than there was of such a product |

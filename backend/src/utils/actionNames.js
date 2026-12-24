@@ -3,7 +3,7 @@
 const NAMES = {
   LOGIN: 'Signed in', LOGOUT: 'Signed out', END_SESSION: 'Signed a device out', CHANGE_PASSWORD: 'Changed their password',
   CREATE_USER: 'Added a person', UPDATE_USER: 'Changed a person', SET_PIN: 'Set a PIN', PIN_WRONG: 'Wrong PIN', PIN_LOCKED: 'PIN locked', UNLOCK_PIN: 'Unlocked a PIN',
-  SHARE_DEVICE: 'Shared a device', REMOVE_DEVICE: 'Removed a shared device',
+  SHARE_DEVICE: 'Shared a device', REMOVE_DEVICE: 'Removed a shared device', CONFIRM_DEVICE: 'Confirmed a shared device',
   CREATE_PRODUCT: 'Added a product', UPDATE_PRODUCT: 'Changed a product', DELETE_PRODUCT: 'Deleted a product', RESTORE_PRODUCT: 'Put a product back',
   IMPORT_PRODUCTS: 'Imported products', SET_PACK_SIZE: 'Set a pack size',
   CREATE_CATEGORY: 'Added a category', UPDATE_CATEGORY: 'Changed a category', DELETE_CATEGORY: 'Deleted a category',

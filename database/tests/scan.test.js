@@ -168,6 +168,18 @@ test('a scanned photo and what was read from it leave no trace: not in the datab
     }
     replies.push(await byPhoto(staff, { photo: `${more.photo}!` }));
     replies.push(await t.raw(staff, '/scan/photo', `{"photo": "${more.photo}", ${marks.image}`));
+    // A record that is held keeps the fields of its kind and nothing that was put beside them.
+    const { photo: picture } = more;
+    const items = [{ product_id: 2_000_000_000, quantity: 1, lot: 'L1', photo: picture, code: { picture }, expiry: [picture] }];
+    const strange = [record(items, { photo: picture }), record(items, {}, 'stock_in'), record(items, {}, 'count'), record(items, {}, picture), record([], { data: picture }), record([], { data: [picture] }),
+      record(items, { data: { reason: 'used', items, photo: picture, note: { picture }, separate_delivery: { picture }, to_location_id: picture } }), picture, [picture]];
+    for (const one of strange) {
+      const { status, ...answer } = await save(one.id ? { ...one, live: false } : one);
+      assert.ok(one.id ? status === 'held' : ['held', 'refused'].includes(status), JSON.stringify(answer).slice(0, 200));
+    }
+    const [{ details }] = (await t.db.query('SELECT details FROM invex.stock_reviews WHERE submission_id = $1', [strange[0].id])).rows;
+    const { id, kind, location_id, made_at } = strange[0];
+    assert.deepEqual(details.record, { id, kind, location_id, made_at, live: false, data: { reason: 'used', items: [{ product_id: 2_000_000_000, quantity: 1, lot: 'L1' }] } });
     // Several products agree: the choice is by id, not with their or the box's text.
     await new Promise((resolve) => setTimeout(resolve, 200)); // what is written after the answer
   } finally {

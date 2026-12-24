@@ -230,7 +230,8 @@ test('it stays on the list until somebody counts it, on any day and with no dail
       assert.ok(cards.some((card) => card.key === `count ${p}`));
     }
     const seen = await k.t.call(k.token.a, 'GET', `/products/${p}/stock`);
-    assert.ok(seen.status === 200 && !/\b(27|32)\b/.test(seen.text), seen.text);
+    const numbers = [...seen.text.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, '').matchAll(/\b(27|32)\b/g)]; // a time may hold any number
+    assert.ok(seen.status === 200 && !numbers.length, seen.text);
     await counted(p, A, 32);
     await k.right(p, 32);
     assert.notEqual(await open(p, A), true);

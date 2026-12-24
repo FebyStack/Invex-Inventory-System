@@ -1086,6 +1086,13 @@ test('an account Invex does not know: an admin hands its records in, and they ke
   assert.equal((await send([known], boss, staffId)).status, 200);
   const [theirs] = await reviewsOf(known.id);
   assert.deepEqual([theirs.user_id, theirs.details.made_as], [staffId, undefined]);
+  // A count is not the admin's own either: far off, it waits, also when the same admin hands it in and applies it.
+  const before = await stock(id);
+  const counted = record('count', { items: [{ product_id: id, counted: before + 90 }] }, { ...later, made_as: 'Dan' });
+  assert.equal((await send([counted], boss)).status, 200);
+  const put = await t.call(boss, 'POST', `/reviews/${(await reviewsOf(counted.id))[0].id}/decide`, { action: 'apply' });
+  assert.equal(put.status, 200, put.text);
+  assert.deepEqual([put.body.result.record.items[0].status, put.body.result.reviews, await stock(id)], ['waiting', ['count_difference'], before]);
   // Nor in a record that somebody sends themselves: they still see what of it waits.
   const mine = used([{ product_id: id, quantity: 500 }], { ...later, made_as: 'Dan' });
   await save(mine);

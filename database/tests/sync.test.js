@@ -1079,6 +1079,11 @@ test('an account Invex does not know: an admin hands its records in, and they ke
   assert.equal((await send([known], boss, staffId)).status, 200);
   const [theirs] = await reviewsOf(known.id);
   assert.deepEqual([theirs.user_id, theirs.details.made_as], [staffId, undefined]);
+  // Nor in a record that somebody sends themselves: they still see what of it waits.
+  const mine = used([{ product_id: id, quantity: 500 }], { ...later, made_as: 'Dan' });
+  await save(mine);
+  const shown = (await t.call(staff, 'GET', '/reviews?limit=200')).body.data.find((x) => x.submission_id === mine.id);
+  assert.deepEqual([shown.made_by, shown.details.made_as], ['ana', undefined]);
 });
 
 // ---- the records list ----

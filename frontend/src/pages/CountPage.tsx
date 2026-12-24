@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { countData } from '@/lib/counts';
 import { fullName } from '@/lib/format';
@@ -53,7 +53,8 @@ function Count({ id, stock }: { id: number; stock: Snapshot }) {
   const listKey = `count ${stock.site.id} ${id}`;
   const list = useListForm<Form>({ kind: 'count', siteId: stock.site.id, listKey, empty: EMPTY, cannot: () => false, dataOf });
   const { form: { rows: [row], product, as_used }, change, saved } = list;
-  function dataOf(): object { return countData(row, as_used); }
+  const answer = useRef<boolean>(undefined); // are the extra pieces those of a transfer? Only for the number that was asked about
+  function dataOf(): object { return countData(row, as_used, answer.current); }
   const { syncing } = useSync();
   const now = stock.products.find((p) => p.id === id);
   const [wanted, keep] = useState(now); // it stays when it leaves the list on this device
@@ -64,6 +65,7 @@ function Count({ id, stock }: { id: number; stock: Snapshot }) {
   function pick(box: Box) {
     touchList(listKey);
     list.setError('');
+    answer.current = undefined;
     change(() => ({ product: box.product, rows: addBox([], box, { out: false, counting: true }).map((r) => ({ ...r, quantity: '' })), started: Date.now() }));
   }
   const onBox = (box: Box) => (id && box.product.id !== id ? setOther(box) : pick(box));
@@ -73,8 +75,16 @@ function Count({ id, stock }: { id: number; stock: Snapshot }) {
     e.preventDefault();
     if (!row || list.isLeft()) return;
     wakeSound();
+    go();
+  }
+  function go() {
     if (isShared()) list.setAsking(true);
     else void save();
+  }
+  function say(ofTransfer: boolean) {
+    list.askOfTransfer('');
+    answer.current = ofTransfer;
+    go();
   }
 
   const sheet = saved && <SavedSheet saved={saved.result} lines={saved.lines} more="Count another"
@@ -100,7 +110,7 @@ function Count({ id, stock }: { id: number; stock: Snapshot }) {
           {product && (
             <fieldset disabled={list.saving} className="count-form">
               {!list.form.sent && <KeptNote listKey={listKey} />}
-              <HowMany product={product} value={row.quantity} onChange={(quantity) => list.setRow(row.key, { quantity })} />
+              <HowMany product={product} value={row.quantity} onChange={(quantity) => { answer.current = undefined; list.setRow(row.key, { quantity }); }} />
               <label className="check-line">
                 <input type="checkbox" checked={!!as_used} onChange={(e) => change((f) => ({ ...f, as_used: e.target.checked }))} />
                 <span>If some are missing, they were used<small>They are recorded as used, not as a correction.</small></span>
@@ -114,6 +124,18 @@ function Count({ id, stock }: { id: number; stock: Snapshot }) {
       )}
 
       <ListDialogs list={list} stock={stock} why={null} onPerson={() => true} onSave={save} />
+      {list.ofTransfer && (
+        <Modal title="Pieces of a transfer?" onClose={() => list.askOfTransfer('')} width={440}>
+          <div className="modal-body">
+            <p>{list.ofTransfer}</p>
+            <p>Those of the transfer: it puts them in the stock itself, when it is received or settled. Really extra: they are added now.</p>
+          </div>
+          <div className="modal-footer sign-out-choices">
+            <button type="button" className="btn btn-secondary btn-lg" onClick={() => say(false)}>Really extra</button>
+            <button type="button" className="btn btn-primary btn-lg" onClick={() => say(true)} autoFocus>Those of the transfer</button>
+          </div>
+        </Modal>
+      )}
       {other && (
         <Modal title="Another product" onClose={() => setOther(null)} width={420}>
           <div className="modal-body"><p>This is <b>{fullName(other.product)}</b>. You came to count {fullName(wanted!)}.</p></div>

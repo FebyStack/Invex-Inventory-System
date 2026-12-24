@@ -86,28 +86,28 @@ test('what does not touch the stock before the count changes nothing', async () 
 });
 
 test('of several counts only the first one after the record changes', async () => {
-  const p = await old({ L1: [30, GOOD] });
-  await k.count([[p, 28]], later(ago(30)));
-  await k.count([[p, 26]], later(ago(20)));
-  await k.count([[p, 27]], later(ago(10)));
-  await k.right(p, 27);
+  const p = await old({ L1: [60, GOOD] });
+  await k.count([[p, 58]], later(ago(30)));
+  await k.count([[p, 56]], later(ago(20)));
+  await k.count([[p, 57]], later(ago(10)));
+  await k.right(p, 57);
   await k.move('stock_out', [[p, 2]], { reason: 'used', by: 'a2', ...later(ago(40)) });
-  await k.right(p, 27);
-  assert.deepEqual((await k.counts(p)).map((c) => [c.stock, c.difference]), [[28, 0], [28, -2], [26, 1]]);
+  await k.right(p, 57);
+  assert.deepEqual((await k.counts(p)).map((c) => [c.stock, c.difference]), [[58, 0], [58, -2], [56, 1]]);
   assert.equal((await changed(p)).length, 1);
   // Between the first and the second.
   await k.move('stock_out', [[p, 1]], { reason: 'used', by: 'a2', ...later(ago(25)) });
-  await k.right(p, 27);
-  assert.deepEqual((await k.counts(p)).map((c) => [c.stock, c.difference]), [[28, 0], [27, -1], [26, 1]]);
+  await k.right(p, 57);
+  assert.deepEqual((await k.counts(p)).map((c) => [c.stock, c.difference]), [[58, 0], [57, -1], [56, 1]]);
 });
 
 test('a count from before another count changes that one, not the stock', async () => {
-  const p = await old({ L1: [20, GOOD] });
-  assert.equal(k.short(await k.count([[p, 18]], later(ago(10)))), 'corrected 18 of 20');
-  const r = await k.count([[p, 19]], { by: 'a2', ...later(ago(20)) });
-  assert.equal(k.short(r), 'corrected 19 of 20');
-  await k.right(p, 18);
-  assert.deepEqual((await k.counts(p)).map((c) => [c.counted, c.difference]), [[19, -1], [18, -1]]);
+  const p = await old({ L1: [60, GOOD] });
+  assert.equal(k.short(await k.count([[p, 58]], later(ago(10)))), 'corrected 58 of 60');
+  const r = await k.count([[p, 59]], { by: 'a2', ...later(ago(20)) });
+  assert.equal(k.short(r), 'corrected 59 of 60');
+  await k.right(p, 58);
+  assert.deepEqual((await k.counts(p)).map((c) => [c.counted, c.difference]), [[59, -1], [58, -1]]);
 });
 
 test('a record that needs the pieces a count took off finds them', async () => {
@@ -229,7 +229,7 @@ test('transfers that arrive late: sent before the count, received before it', as
   assert.deepEqual((await k.counts(p)).map((c) => c.status), ['matched']);
   // At the other site the box was opened and counted before the receipt reached Invex.
   await k.rows('INSERT INTO invex.product_stock (product_id, location_id, quantity) VALUES ($1, $2, 0) ON CONFLICT DO NOTHING', [p, storeB]);
-  assert.equal(k.short(await k.count([[p, 5]], { by: 'admin', site: storeB, ...later(ago(5)) })), 'corrected 5 of 0');
+  assert.equal(k.short(await k.count([[p, 5]], { by: 'admin', site: storeB, ...later(ago(5)) })), 'waiting 5 of 0');
   const got = await k.receive(sent.id, [[p, 5]], later(ago(8)));
   assert.ok(['saved', 'review'].includes(got.status), JSON.stringify(got));
   await k.right(p, 5, storeB);

@@ -33,9 +33,9 @@ const setLevels = (client, productId, levels) => client.query(
 /**
  * Lock every stock row a change will touch, always in the same order, so two changes naming the same products the
  * other way round cannot wait on each other. A row missing so far is created at 0: a refused change takes it back.
- * Returns the locked rows; 404 when a product or site does not exist (or was deleted and never held any).
+ * Returns the locked rows: none for a product or site that does not exist (or was deleted and never held any).
  */
-const lockStock = async (client, productIds, locationIds) => {
+const holdStock = async (client, productIds, locationIds) => {
   await client.query(
     `INSERT INTO invex.product_stock (product_id, location_id, quantity)
      SELECT p.id, l.id, 0 FROM invex.active_products p, invex.active_locations l
@@ -43,13 +43,18 @@ const lockStock = async (client, productIds, locationIds) => {
      ON CONFLICT DO NOTHING`,
     [productIds, locationIds]
   );
-  const { rows } = await client.query(
+  return (await client.query(
     `SELECT product_id, location_id, quantity FROM invex.product_stock
       WHERE product_id = ANY($1::int[]) AND location_id = ANY($2::int[])
       ORDER BY product_id, location_id
         FOR UPDATE`,
     [productIds, locationIds]
-  );
+  )).rows;
+};
+
+/** The same, for a change that needs them all: 404 when one is not there. */
+const lockStock = async (client, productIds, locationIds) => {
+  const rows = await holdStock(client, productIds, locationIds);
   const count = (ids) => new Set(ids.map(Number)).size;
   if (rows.length < count(productIds) * count(locationIds)) throw new HttpError(404, 'Product or site not found.');
   return rows;
@@ -80,5 +85,6 @@ module.exports = {
   getStockByProduct,
   setLevels,
   undatedLots,
+  holdStock,
   lockStock,
 };

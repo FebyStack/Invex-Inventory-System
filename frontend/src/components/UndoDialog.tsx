@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { undoRecord, useSync, type Undo } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
-import { itemText, staysText, undoneText, type HeldItem, type SavedLater } from '@/lib/records';
+import { itemText, staysText, undoneText, undoWhat, type HeldItem, type SavedLater } from '@/lib/records';
 import { can, isShared } from '@/lib/session';
 import { ErrorText, Modal } from '@/components/Modal';
 import WhoAreYou from '@/components/scan/WhoAreYou';
@@ -38,7 +38,7 @@ export default function UndoDialog({ record, what, children, onClose, onDone }: 
       <form onSubmit={(e) => { e.preventDefault(); if (isShared()) setAsking(true); else void undo(); }}>
         <ErrorText message={error} />
         {children}
-        <p style={{ margin: '12px 0' }}>The pieces go back to where they were. The record stays in this list as undone.</p>
+        <p style={{ margin: '12px 0' }}>{undoWhat(record.kind)} The record stays in this list as undone.</p>
         {stays && <p style={{ margin: '12px 0' }}>{stays}</p>}
         {!!record.not_saved?.length && <p style={{ margin: '12px 0' }}>What was not saved of it is not looked at any more: {record.not_saved.map(itemText).join('; ')}.</p>}
         {!own && (

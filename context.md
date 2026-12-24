@@ -144,7 +144,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 | `stock_reviews` | what an admin has to look at: write-offs, held records, and records that did not match the stock |
 | `stock_adjustments` | corrections: of a count (`COUNT`, with their lots in `lots`), approved write-offs, and those typed in by hand before 026. `user_id` is empty when a shared device does not know who |
 | `counts` | one row per product counted: `counted`, `expected`, `difference`, `status`, and the correction or stock out it led to |
-| `count_tasks` | what each site counts on a day. `open_counts` (a view): those of today nobody counted yet; `open_shorts`: records that asked for more than there was of such a product |
+| `count_tasks` | what each site counts on a day. `open_counts` (a view): those of today nobody counted yet, and counts that were taken back; `open_shorts`: records that asked for more than there was of such a product |
 | `transfers`, `transfer_items`, `transfer_lots` | transfers: who asked, sent, counted, cancelled and why; one row per product (requested, sent, received, what became of the missing ones); the lots and boxes that travel |
 | `location_transfer_logs` | transfers from before 025, only read |
 | `submissions` | one row per saved form or device record, so sending it twice moves the stock once. `result`: the first answer to a device record |
@@ -229,13 +229,24 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   before 026 can be without one. `counts.test.js` tries every old address.
 - **A count** (`services/records/count.js`, `services/countService.js`) is a record like stock in. It is compared with the stock at the moment it was
   made: pieces that are reported damaged or expired and wait for an admin may be in it or not. Up to 5 pieces and up to 10% off is corrected at
-  once, more waits (`count_difference`), and approving applies the difference, so what moved since stays. Missing pieces come off the lots that
-  expire first; found ones go to the lot `No date`. "Record as used" makes it a stock out instead.
+  once, together with what the other counts of 7 days corrected there the same way since an admin last counted or approved (`addUp`;
+  `countModel.recent` goes by when the server got them, as a device can give any date; the review says it as `details.week`, for admins only);
+  more waits (`count_difference`), and approving applies the difference, so what moved since stays. Missing pieces come off the lots that
+  expire first; found ones go to the lot `No date`. A count that waits is a record of its own (`count` in `recordModel.js`), so who made it can
+  undo it; once decided, its correction is the record. When staff take a count back, `counts.taken_back_at` is set until an admin has seen it: the product is in
+  `open_counts` until somebody counts it, and that count, right or not, tells admins about all of them (`details.twice`, or a review `counted_twice`
+  that staff never get); a large one that nobody counts again comes to To review after the next day (`countService.tellForgotten`). "Record as used" makes it a stock out instead.
 - **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what
   was counted, and an admin gets a `count_changed`. `countRandom.test.js` plays random days against a model of its own.
+- **Locks**: what is about a count holds the `product_stock` row first, then the review or the record (`recordModel.lock`, `reviewModel.lock`).
+  An undo and a decision that the database stops all the same (`40P01`) run once more: `withTransaction(work, { again: true })`, only for work
+  that changes nothing but the database. More than 2,147,483,647 pieces are refused in words (`TOO_MANY_IN_STOCK`), never sent again.
+- **While a write-off waits, two numbers can be right**: the stock with those pieces and without them. A count between the two is right only
+  within the small limit of one of them; else it is off by what lies between it and the nearer one (the lower one when both are as near).
+  `invex.fn_count_expected` (028) says so for `counts.expected`; the limit is also in `countService.js`, and a test compares the two.
 - **A count that left out pieces of a waiting write-off** believed that they go. When that write-off is refused or taken back, they are noted in
-  `counts.returned`, and the last count that stands is compared again (`settle` in `countService.js`): a small difference, one that is
+  `counts.returned`, and the last count that stands is compared again (`settle` in `countService.js`): a small difference (added up as above), one that is
   no larger than an admin approved, or a count of the admin who ends the write-off, is corrected at once; any other waits
   (`count_difference`). A correction is never larger under the name of who approved it than what they approved, and once an admin approved a count, only who may undo
   the records of others undoes its correction. The answer names it in `counts`. Earlier counts keep the
@@ -244,6 +255,13 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   `null` for how many there are: no finished stock figure, and no number that gives it in one step (what a stock out was short of). `countModel.told`
   lists what an answer may keep; a new field is hidden until it is named there. A new route that shows stock uses `open_counts`, and one that
   shows what a record took uses `open_shorts` (`countBlind.test.js` walks every route). Movements can still be added up; that is accepted.
+- **A count that finds more than expected, while a transfer with that product to or back to the site was open** when it was made, may have found
+  its pieces: nobody pressed Receive, or It is back, yet, or missing ones turned up. It always waits, however small it is and whoever
+  counted; the review names the transfers (`transferModel.openAt`, `details.transfers`, admins only). `approve`: the pieces are really extra;
+  `transfer`: they are those of the transfer, which puts them in itself, before or after; the count is `closed` and changes nothing. An admin who counts
+  is asked before it is saved (409 `TRANSFER_ON_WAY`, answered by `of_transfer`). A sending or receipt that comes late makes the counts at the
+  other site ask too (`transferModel.otherSite`). Only the last count can wait: an earlier one that would is `closed`. When the pieces that
+  such a count added are used already it stays as it is, and `count_changed` names the transfer. While such a count waits, the transfer cannot be reversed.
 - **Undo** (`backend/services/recordService.js`) is the only way back: every piece returns to its lot, once, under the locks
   record, stock, lots. Refused when the pieces were used since, or are in another lot since (`LOT_MOVED`:
   they got a date). The record stays in the list as undone. A transfer is taken back with `reverse` instead.

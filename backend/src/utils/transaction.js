@@ -45,14 +45,20 @@ const claimSubmission = async (client, { userId, deviceId, key, hash }) => {
  *    to stop early, throw (HttpError for an expected failure).
  *  - Pass `client` to every model call inside `work`. A call that uses the shared pool instead runs
  *    outside the transaction and takes a second connection (the pool is small on the shared database).
+ *  - `again`: `work` changes nothing but the database, so it may run a second time when two waited for each other and the database
+ *    stopped this one.
  */
-const withTransaction = async (work) => {
+const withTransaction = async (work, { again = false } = {}) => {
   // Whoever sent the request becomes the author of every audit row this transaction writes.
   const who = actor.getStore();
   const giveBack = await takeShare(who);
+  // What `work` asks outside of the transaction must not wait for a place that this transaction has.
+  const once = () => (who ? actor.run({ ...who, holds: true }, run, work, who) : run(work));
   try {
-    // What `work` asks outside of the transaction must not wait for a place that this transaction has.
-    return await (who ? actor.run({ ...who, holds: true }, run, work, who) : run(work));
+    return await once().catch((err) => {
+      if (again && err.code === '40P01') return once();
+      throw err;
+    });
   } finally {
     giveBack();
   }
@@ -81,6 +87,8 @@ const run = async (work, who) => {
     }
     // trg_site_open (migration 024): something was on its way to a site that was deleted meanwhile.
     if (err.code === 'SITE1') throw new HttpError(400, 'That site was deleted, so nothing can be added there. Choose another site.', { code: 'INVALID_SITE' });
+    // "Out of range": a stock is a whole number up to MAX_INT (input.js).
+    if (err.code === '22003') throw new HttpError(409, 'This would be more than 2,147,483,647 pieces, the most that Invex can count. Check the numbers.', { code: 'TOO_MANY_IN_STOCK' });
     throw err;
   } finally {
     // A connection whose ROLLBACK failed is in an unknown state: passing the error makes the pool discard it.

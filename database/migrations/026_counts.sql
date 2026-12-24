@@ -69,7 +69,7 @@ ALTER TABLE invex.stock_reviews
 -- ---------------------------------------------------------------- what to count today
 
 ALTER TABLE invex.locations
-    ADD COLUMN IF NOT EXISTS daily_counts INTEGER NOT NULL DEFAULT 5 CONSTRAINT locations_daily_counts_check CHECK (daily_counts BETWEEN 0 AND 50);
+    ADD COLUMN IF NOT EXISTS daily_counts INTEGER NOT NULL DEFAULT 0 CONSTRAINT locations_daily_counts_check CHECK (daily_counts BETWEEN 0 AND 50);
 
 CREATE TABLE IF NOT EXISTS invex.count_tasks (
     location_id INTEGER NOT NULL REFERENCES invex.locations(id),

@@ -388,7 +388,7 @@ function HoursDialog({ site, onClose, onSaved }: { site: Hours; onClose: () => v
   );
 }
 
-const emptyLocation = { name: '', address_line: '', barangay: '', city: '', province: '', postal_code: '', open_time: '09:00', close_time: '18:00', daily_counts: '5' };
+const emptyLocation = { name: '', address_line: '', barangay: '', city: '', province: '', postal_code: '', open_time: '09:00', close_time: '18:00', daily_counts: '0' };
 
 function AddLocationDialog({ codes, onClose, onSaved }: { codes: string[]; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState(emptyLocation);

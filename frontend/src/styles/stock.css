@@ -31,10 +31,20 @@
   .main-content > .sync-label ~ .top-header .header-actions,
   .main-content > .sync-label ~ .top-header .forecast-actions { margin-right: 260px !important; }
 }
-@media (min-width: 769px) and (max-width: 1100px) { /* three buttons, or two filters, go under the title: beside it they leave no room for a name */
+@media (min-width: 769px) and (max-width: 1100px) { /* three buttons, or two on an upright iPad, or two filters, go under the title: beside it they leave no room for a name */
   .top-header:has(> .header-actions > :nth-child(3)), .forecast-header { flex-wrap: wrap; }
   .top-header:has(> .header-actions > :nth-child(3)) .header-title, .forecast-header .header-title { width: 100%; padding-right: 260px; }
   .sync-label ~ .top-header:has(> .header-actions > :nth-child(3)) .header-actions, .main-content > .sync-label ~ .forecast-header .forecast-actions { margin: 0 !important; }
+}
+@media (min-width: 769px) and (max-width: 899px) {
+  .top-header:has(> .header-actions > :nth-child(2)) { flex-wrap: wrap; }
+  .top-header:has(> .header-actions > :nth-child(2)) .header-title { width: 100%; padding-right: 260px; }
+  .sync-label ~ .top-header:has(> .header-actions > :nth-child(2)) .header-actions { margin: 0 !important; }
+}
+@media (min-width: 768px) and (max-width: 1099px) { /* names on one or two lines beside the menu */
+  .stock-list .list-table th, .stock-list .list-table td { padding-inline: 10px; }
+  .stock-list .list-table th:first-child, .stock-list .list-table th:last-child { width: 36%; }
+  .stock-list .list-table td { font-size: 13px; }
 }
 @media (max-width: 768px) {
   .main-content > .sync-label { display: none; }
@@ -86,11 +96,23 @@ body:has(.done-bar) .update-bar { display: none; } /* a list is being made: the 
 .stock-search .search input { height: 44px; font-size: 14px; }
 .stock-list .list-table, .page-pad > .list-table { min-width: 0; }
 .stock-list .unit { color: var(--fg-3); }
+.evening-check .modal-body .link { display: inline-flex; align-items: center; min-height: 44px; margin-top: 4px; }
+.evening-check .btn { min-height: 44px; }
+@media (max-width: 480px) { .evening-check .modal-footer { flex-direction: column-reverse; } }
 .lots { list-style: none; line-height: 1.6; overflow-wrap: anywhere; }
 .lots b { color: var(--fg-1); font-weight: 600; font-variant-numeric: tabular-nums; }
 .lots .expired, .lots .warn { color: var(--danger); }
 @media (max-width: 767px) {
   .stock-search .search { width: 100%; }
+  /* A product in two or three short lines: what it is on the left, how many on the right, its lots below. */
+  .stock-list .stack-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 10px 12px; margin-bottom: 8px; }
+  .stock-list .stack-table td { min-height: 0; padding: 0 !important; border: 0 !important; }
+  .stock-list .stack-table td::before, .stock-list td:has(> .none) { display: none; }
+  .stock-list .stack-table td:first-child { grid-row: 1 / span 2; align-self: center; }
+  .stock-list .stack-table td:nth-child(2) { grid-column: 2; align-self: end; font-size: 17px; font-weight: 600; }
+  .stock-list .stack-table td:nth-child(3) { grid-column: 2; align-self: start; padding-top: 2px !important; }
+  .stock-list .stack-table td:nth-child(2):has(+ td > .none) { grid-row: 1 / span 2; align-self: center; font-size: 14px; }
+  .stock-list .stack-table td:nth-child(4) { grid-column: 1 / -1; justify-content: flex-start; margin-top: 8px; padding-top: 8px !important; border-top: 1px solid var(--border) !important; font-size: 13px; text-align: left !important; }
 }
 
 /* ---------- Restock ---------- */
@@ -119,7 +141,16 @@ body:has(.done-bar) .update-bar { display: none; } /* a list is being made: the 
 .suggestions .sub { font-size: 12px; color: var(--fg-3); }
 .notifications summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; text-decoration: underline; }
 .notifications details .btn { margin-top: 8px; }
-@media (max-width: 767px) { .restock-state { align-items: flex-end; } }
+@media (max-width: 767px) { /* the product, its three numbers side by side, then its state with the button */
+  .restock-page .stack-table tr { display: grid; grid-template-columns: 3fr 4fr 3fr; gap: 10px 8px; padding: 12px; }
+  .restock-page .stack-table td { display: block; min-height: 0; padding: 0 !important; border: 0 !important; text-align: left !important; }
+  .restock-page .stack-table td:first-child, .restock-page .stack-table td:has(.restock-state .sub) { grid-column: 1 / -1; }
+  .restock-page .stack-table td[data-label]::before { display: block; margin-bottom: 2px; padding: 0; letter-spacing: 0; white-space: nowrap; }
+  .restock-page .stack-table td[data-label="State"] { align-self: center; }
+  .restock-page .stack-table td[data-label="State"]::before { content: none; }
+  .restock-page .stack-table .restock-actions { grid-column: 2 / -1; text-align: right !important; }
+  .restock-page .stack-table td:has(.restock-state .sub) + .restock-actions { grid-column: 1 / -1; }
+}
 @media (min-width: 768px) and (max-width: 1100px) { /* iPad: six columns do not fit beside the menu, so each item is a card of two lines */
   .restock-page table, .restock-page tbody { display: block; }
   .restock-page thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -286,6 +317,7 @@ body:has(.plus-button) .toast-region, body:has(.done-bar) .toast-region { bottom
 @media (max-width: 767px) {
   .record-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
   .record-filters > :not(label):not(.btn) { width: 100%; }
+  .record-filters > :not(label):nth-child(odd):has(+ label) { grid-column: 1 / -1; } /* the dates stay side by side */
   .record-filters label { flex-direction: column; align-items: flex-start; gap: 4px; }
   .record-filters input { width: 100%; padding-inline: 10px; }
   .record-status { align-items: flex-end; text-align: right; }

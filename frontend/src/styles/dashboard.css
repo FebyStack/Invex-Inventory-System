@@ -87,6 +87,7 @@
   justify-content: space-between;
   margin-bottom: 16px;
 }
+.dash-reveal .section-head { padding: 0; } /* in line with the cards under it */
 .section-title {
   font-size: 16px;
   font-weight: 600;

@@ -50,7 +50,7 @@ const createLocation = async ({
 }) => {
   const result = await query(
     `INSERT INTO invex.locations (name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time, daily_counts)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::time, '09:00'), COALESCE($11::time, '18:00'), COALESCE($12::int, 5))
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::time, '09:00'), COALESCE($11::time, '18:00'), COALESCE($12::int, 0))
      RETURNING ${COLUMNS}`,
     [name, code, address_line, barangay, city, province, postal_code, type, color, open_time, close_time, daily_counts]
   );

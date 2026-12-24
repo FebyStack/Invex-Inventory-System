@@ -637,5 +637,6 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   screen is asked (`EnteredBefore.tsx`), a later one waits in To review. The hour and the 12 hours are `NEAR` and `LIST`, in that file and in
   `frontend/src/lib/offline/entered.ts`: change both (`entered.test.js` compares them). Other tests record the same again on purpose, so
   `database/tests/api.js` lets that pass; `noDoubles(true)` turns the check on. One question is about one part of the list (`asOne` in `useSaveList.ts`).
+  What an admin answers goes before the answers in the record itself, of which 100 are kept (`toldOf` in `syncService.js`).
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

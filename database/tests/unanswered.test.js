@@ -699,11 +699,11 @@ test('after a restore Invex does not know who made what waits here: an admin who
   const { sync, session } = await browser.load();
   browser.net.down = true;
   await done({ sync }, 3);
-  browser.net.down = false;
   // The database is an older one now.
   await t.db.query('DELETE FROM invex.sessions WHERE user_id = $1', [dan]);
   await t.db.query('DELETE FROM invex.activity_logs WHERE user_id = $1', [dan]);
   await t.db.query('DELETE FROM invex.users WHERE id = $1', [dan]);
+  browser.net.down = false; // not before: the record would still be Dan's
   const as = async (userId) => {
     const user = (await t.call(await signIn(t.db, userId), 'GET', '/auth/me')).body.user;
     await sync.signedIn(await signIn(t.db, userId), user);

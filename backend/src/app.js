@@ -2,7 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const config = require('./config/env');
-const { query } = require('./config/db');
+const { missingMigrations } = require('../services/systemService');
 const swaggerUi = require('swagger-ui-express');
 const openApi = require('./openapi');
 
@@ -100,9 +100,12 @@ const askRoutes = require('../routes/askRoute');
 // ---------------------
 app.use('/api/auth', authRoutes);
 
-// For the hosting platform: is it up, and can it reach its database? Nothing else, because anyone may ask.
+// For the hosting platform and the sign-in page: is it up, can it reach its database, and is that the one this version needs? Which files
+// are missing is for the log and the System page, because anyone may ask here.
 app.get('/api/health', (req, res) => {
-  query('SELECT 1').then(() => res.json({ ok: true }), () => res.status(503).json({ ok: false }));
+  missingMigrations().then((files) => (files.length
+    ? res.status(503).json({ ok: false, code: 'UPDATING', message: 'Invex is being updated. An admin has to finish it.' })
+    : res.json({ ok: true })), () => res.status(503).json({ ok: false }));
 });
 
 // Everything below needs a signed-in account, addresses that do not exist included. Someone who works at one site can

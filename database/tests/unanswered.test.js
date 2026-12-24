@@ -359,8 +359,8 @@ test('the site is taken away while the answer comes in: the page closes at once,
   } finally { await t.db.query(MOVE, [ana, ids.storeA]); }
 });
 
-test('the app starts again while a list is on its way, or just after the answer: one message afterwards, and it is true', async () => {
-  for (const [how, title] of [[null, /^Your list is saved/], ['lose', /^Your list is saved/], ['never', /^Your list was not saved/]]) {
+test('the app starts again while a list is on its way, or just after the answer: said once afterwards, and it is true', async () => {
+  for (const how of [null, 'lose', 'never']) {
     const it = await phone('safari');
     const on = pageOf(it);
     await on.put([ids.gadget, 5]);
@@ -369,10 +369,12 @@ test('the app starts again while a list is on its way, or just after the answer:
     await on.done();
     on.close();
     const page = await it.browser.load();
-    const [note, ...more] = notes(page);
-    assert.deepEqual([more.length, note?.lines], [0, ['5 × Gadget']], String(how));
-    assert.match(note.title, title);
+    await on.drawn();
+    // One that is not saved is back on the page, so no message may ask to enter it again.
+    const back = page.drafts.openDrafts().flatMap(([, draft]) => draft.rows ?? []);
+    assert.deepEqual([notes(page).map((n) => [n.title, n.lines]), back], how === 'never' ? [[], [[ids.gadget, 5]]] : [[['Your list is saved', ['5 × Gadget']]], []], String(how));
   }
+  assert.deepEqual(await taken(), ['ana 5', 'ana 5'], 'never the last one, the others once');
   const it = await phone('safari');
   const on = pageOf(it);
   await on.put([ids.gadget, 5]);
@@ -689,3 +691,30 @@ for (const [name, open] of [['a phone', phone], ['a shared iPad', ipad]]) {
     assert.deepEqual(notes(page), []);
   });
 }
+
+test('after a restore Invex does not know who made what waits here: an admin who signs in hands it in, with the name', async () => {
+  const boss = ids.admin;
+  const dan = await addUser(t.db, 'dan', 'staff', ids.storeA);
+  const browser = openBrowser('chrome', t.port, await cookieOf(dan));
+  const { sync, session } = await browser.load();
+  browser.net.down = true;
+  await done({ sync }, 3);
+  // The database is an older one now.
+  await t.db.query('DELETE FROM invex.sessions WHERE user_id = $1', [dan]);
+  await t.db.query('DELETE FROM invex.activity_logs WHERE user_id = $1', [dan]);
+  await t.db.query('DELETE FROM invex.users WHERE id = $1', [dan]);
+  browser.net.down = false; // not before: the record would still be Dan's
+  const as = async (userId) => {
+    const user = (await t.call(await signIn(t.db, userId), 'GET', '/auth/me')).body.user;
+    await sync.signedIn(await signIn(t.db, userId), user);
+    await sync.syncNow();
+    return (await rows("SELECT details ->> 'made_as' AS made_as, details ->> 'sent_by' AS sent_by FROM invex.stock_reviews WHERE details ->> 'made_as' IS NOT NULL"));
+  };
+  assert.deepEqual(await as(ana), []);
+  const [entry] = sync.getSync().waiting;
+  assert.match(entry.message, /An admin has to sign in on this device/);
+  // At once, although it failed before and rests.
+  assert.deepEqual(await as(boss), [{ made_as: 'dan', sent_by: String(boss) }]);
+  assert.equal(sync.getSync().waiting.length, 0);
+  assert.equal(session.getUser().id, boss);
+});

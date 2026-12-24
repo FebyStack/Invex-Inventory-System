@@ -1,6 +1,7 @@
 const { query } = require('../src/config/db');
 const { nameOf, TABLES } = require('../src/utils/actionNames');
 const { can } = require('../src/utils/capabilities');
+const { readTime, manilaDayStart } = require('../src/utils/dbTime');
 
 const ACTIONS = ['INSERT', 'UPDATE', 'DELETE'];
 const INT_MAX = 2147483647;
@@ -35,6 +36,10 @@ function parseFilters(q) {
   if (!WHOLE.test(offset) || Number(offset) > INT_MAX) return { error: 'offset must be a whole number, 0 or more.' };
   return { ...out, limit: Number(limit), offset: Number(offset) };
 }
+
+/** The row as it was, with the zone in the times of the older columns: '2026-03-10T09:30:00' there is a time of the database. */
+const withZone = (data) => data && Object.fromEntries(Object.entries(data).map(([key, value]) => (
+  [key, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?$/.test(value) ? readTime(value) : value])));
 
 /**
  * GET /api/audit-logs
@@ -72,12 +77,12 @@ exports.getAuditLogs = async (req, res, next) => {
 
     if (start_date) {
       values.push(start_date);
-      conditions.push(`changed_at >= $${values.length}::timestamp`);
+      conditions.push(`changed_at >= ${manilaDayStart(`$${values.length}`)}`);
     }
 
     if (end_date) {
       values.push(end_date);
-      conditions.push(`changed_at < $${values.length}::date + 1`);
+      conditions.push(`changed_at < ${manilaDayStart(`$${values.length}`, 1)}`);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -118,7 +123,9 @@ exports.getAuditLogs = async (req, res, next) => {
       limit: parsedLimit,
       offset: parsedOffset,
       table_labels: TABLES,
-      data: dataResult.rows.map((row) => ({ ...row, action_label: nameOf(row.action), table_label: TABLES[row.table_name] ?? row.table_name })),
+      data: dataResult.rows.map((row) => ({
+        ...row, old_data: withZone(row.old_data), new_data: withZone(row.new_data), action_label: nameOf(row.action), table_label: TABLES[row.table_name] ?? row.table_name,
+      })),
     });
   } catch (err) {
     if (err.code === '42P01') {

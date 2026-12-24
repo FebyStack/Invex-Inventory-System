@@ -784,4 +784,16 @@ END $$;
 -- The ask_v_ views use this one, and a view runs its functions as whoever reads it.
 GRANT EXECUTE ON FUNCTION invex.fn_product_label(VARCHAR, VARCHAR) TO invex_ask_reader;
 
+-- Run again on a database that has later parts, this file puts older versions back: say which files have to follow.
+DO $$
+DECLARE
+  later text;
+BEGIN
+  SELECT string_agg(file, ', ' ORDER BY file) INTO later
+    FROM (VALUES ('025_transfers.sql', 'invex.transfers'), ('026_counts.sql', 'invex.counts'), ('027_system_health.sql', 'invex.backup_runs'), ('028_count_between.sql', 'invex.idx_stock_reviews_write_offs')) AS f(file, makes) WHERE to_regclass(makes) IS NOT NULL;
+  IF later IS NOT NULL THEN
+    RAISE NOTICE 'Older versions are back. Run these again now, in this order: %', later;
+  END IF;
+END $$;
+
 COMMIT;

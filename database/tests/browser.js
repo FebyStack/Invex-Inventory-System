@@ -17,7 +17,7 @@ registerHooks({
     if (page && STAND_INS[name]) return { url: `data:text/javascript,${encodeURIComponent(STAND_INS[name])}`, format: 'module', shortCircuit: true };
     if (!page || !/^(@\/|\.)/.test(name)) return next(name, context);
     const file = name.startsWith('@/') ? new URL(name.slice(2), SRC) : new URL(name, context.parentURL);
-    return { url: `${file.origin === 'null' ? 'file://' : ''}${file.pathname}.ts${page}`, format: 'module-typescript', shortCircuit: true };
+    return { url: `${file.origin === 'null' ? 'file://' : ''}${file.pathname.replace(/\.ts$/, '')}.ts${page}`, format: 'module-typescript', shortCircuit: true };
   },
 });
 

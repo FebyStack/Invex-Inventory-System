@@ -29,12 +29,14 @@ async function start() {
 
   /** A page or file of the app itself, by its whole path. */
   const page = (path, options) => fetch(`http://127.0.0.1:${port}${path}`, options);
+  /** The app sends a name with every record; Invex may only use it for an account that it does not know. */
+  const named = (body) => (Array.isArray(body?.records) ? { ...body, records: body.records.map((r) => (r?.kind ? { made_as: 'Not to be used', ...r } : r)) } : body);
   /** One request. `url` is the part after /api. Returns { status, headers, body, text }. */
   const call = async (token, method, url, body, headers = {}) => {
     const res = await page(`/api${url}`, {
       method,
       headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }), ...headers },
-      body: body instanceof Buffer || body === undefined ? body : JSON.stringify(body),
+      body: body instanceof Buffer || body === undefined ? body : JSON.stringify(url === '/sync' ? named(body) : body),
     });
     const text = await res.text();
     const json = /json/.test(res.headers.get('content-type') || '') ? JSON.parse(text) : null;

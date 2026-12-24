@@ -12,11 +12,11 @@ export const tasksOf = ({ counts, products }: Pick<Snapshot, 'counts' | 'product
     .sort((a, b) => Number(a.done) - Number(b.done) || a.product.name.localeCompare(b.product.name)));
 
 /** One product with what was counted. Nothing entered is sent as null, which Invex refuses: it is never 0. */
-export const countData = (r: Row, as_used?: boolean) => ({ items: [{
-  product_id: r.product_id, counted: r.quantity.trim() ? Number(r.quantity) : null, as_used: as_used || undefined, code: r.raw ?? undefined, chosen: r.chosen, label_code: r.label?.code,
+export const countData = (r: Row, as_used?: boolean, of_transfer?: boolean) => ({ items: [{
+  product_id: r.product_id, counted: r.quantity.trim() ? Number(r.quantity) : null, as_used: as_used || undefined, of_transfer, code: r.raw ?? undefined, chosen: r.chosen, label_code: r.label?.code,
 }] });
 
-export type CountStatus = 'matched' | 'corrected' | 'waiting' | 'approved' | 'refused' | 'undone';
+export type CountStatus = 'matched' | 'corrected' | 'waiting' | 'approved' | 'refused' | 'closed' | 'undone';
 /** The numbers are null when the product is to be counted again today. */
 export type Counted = { counted: number | null; expected: number | null; difference: number | null; reported: number | null; as_used: boolean; status: CountStatus };
 
@@ -28,5 +28,6 @@ export function countText({ counted, expected, difference, reported, as_used, st
   if (expected === null) return 'Invex has it.'; // it is to be counted again
   return [`You counted ${counted}. Invex expected ${expected}${status === 'matched' ? ' too' : ''}${reported ? `, without ${reported} that ${reported === 1 ? 'waits' : 'wait'} to be written off` : ''}.`,
     status === 'waiting' && 'An admin will check this.',
+    status === 'closed' && 'The stock stays as it is: the transfer puts the extra pieces in.',
     status === 'corrected' && (as_used && difference! < 0 ? `Corrected: ${-difference!} recorded as used.` : 'Corrected.')].filter(Boolean).join(' ');
 }

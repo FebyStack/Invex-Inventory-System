@@ -9,6 +9,7 @@ const notificationService = require('./notificationService');
 const countService = require('./countService');
 const { putBack, used } = require('./putBack');
 const { can, everySite } = require('../src/utils/capabilities');
+const { toId } = require('../src/utils/ids');
 const { seesSite } = require('../src/utils/locationScope');
 const { withTransaction, HttpError } = require('../src/utils/transaction');
 
@@ -27,6 +28,7 @@ function check(user, record) {
     throw new HttpError(403, 'Only the person who made this, or an admin, can undo it.', { code: 'NOT_YOURS' });
   }
   if (!anyones && !recent(record)) throw new HttpError(403, 'You can undo for 5 minutes. Ask an admin.', { code: 'UNDO_TOO_LATE' });
+  if (record.status === 'closed') throw new HttpError(409, 'An admin already closed this count: it changed nothing.', { code: 'ALREADY_DECIDED' });
   if (record.status === 'refused') throw new HttpError(409, 'An admin refused this one: nothing left the stock.', { code: 'ALREADY_DECIDED' });
   if (!anyones && approved(record)) throw new HttpError(409, 'An admin already approved this one. Ask an admin to undo it.', { code: 'ALREADY_DECIDED' });
 }
@@ -63,10 +65,17 @@ function show(user, { source, row_id, uncounted, decided, ...record }) {
  * (countService.around).
  */
 async function undoIn(client, user, kind, id, why) {
-  const found = await recordModel.get(kind, id, client);
-  if (!found || !seesSite(user, found.location_id, found.to_location_id)) throw new HttpError(404, 'Record not found.');
+  const read = async () => {
+    const found = await recordModel.get(kind, id, client);
+    if (found && seesSite(user, found.location_id, found.to_location_id)) return found;
+    // A count is a record of its own only while it changed nothing.
+    const count = kind === 'count' && toId(id) && await countModel.get(client, id);
+    if (count && seesSite(user, count.location_id)) throw new HttpError(409, 'This count does not wait any more. Look at it in Counts.', { code: 'ALREADY_DECIDED' });
+    throw new HttpError(404, 'Record not found.');
+  };
+  const found = await read();
   await recordModel.lock(client, found);
-  check(user, await recordModel.get(kind, id, client)); // as it is now that nobody else can change it
+  check(user, await read()); // as it is now that nobody else can change it
   if (!why && !can(user.role, 'stock.move')) throw new HttpError(400, 'Say why you undo this.', { code: 'REASON_REQUIRED' });
   const moves = await recordModel.movesOf(client, found);
   const boxes = await recordModel.boxesOf(client, found);
@@ -74,11 +83,12 @@ async function undoIn(client, user, kind, id, why) {
   await productModel.lockIfDeleted(client, ids);
   const { counts } = await countService.around(client, { user, location_id: found.location_id, ids, made_at: found.made_at }, async () => {
     await recordModel.markUndone(client, found, user.id, why);
-    await countModel.markUndone(client, found);
+    await countModel.markUndone(client, found, !can(user.role, 'reviews.decide'));
     await putBack(client, found, moves);
     if (kind === 'stock_in') await restockModel.giveBack(client, found.row_id);
     if (boxes.length && kind !== 'stock_in') await labelModel.putBack(client, boxes, found.location_id);
     else if (boxes.length && !await labelModel.sendBack(client, boxes.map((box) => box.id), found.location_id)) throw used();
+    if (kind === 'stock_in') for (const id of ids) await labelModel.unmark(client, id, found.location_id);
   });
   const back = await productModel.bringBack(client, moves, found.location_id, user.id);
   await activityLogModel.insertLog(client, {
@@ -93,9 +103,9 @@ async function undo(user, kind, id, reason) {
   if (reason !== undefined && reason !== null && (typeof reason !== 'string' || reason.length > 500)) {
     throw new HttpError(400, 'The reason can have at most 500 characters.', { code: 'INVALID_REASON' });
   }
-  const { record, back, counts } = await withTransaction((client) => undoIn(client, user, kind, id, reason?.trim() || null));
+  const { record, back, counts } = await withTransaction((client) => undoIn(client, user, kind, id, reason?.trim() || null), { again: true });
   notificationService.requestScan();
-  return { ...show(user, record), ...(back.length && { back }), counts: await countModel.hide(user, counts, ['counted', 'expected', 'difference']) };
+  return { ...show(user, record), ...(back.length && { back }), counts: await countModel.hide(user, counts, ['counted', 'expected', 'difference', 'taken_back']) };
 }
 
 module.exports = { readable, mayUndo, show, undo, undoIn };

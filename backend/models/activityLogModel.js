@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const { manilaDayStart } = require('../src/utils/dbTime');
 
 /**
  * Fetch activity logs with optional filters. All filters are AND-combined.
@@ -10,8 +11,8 @@ const { query } = require('../src/config/db');
  * @param {string} [filters.action]        Exact action string (e.g. 'LOGIN')
  * @param {string} [filters.entity_type]   e.g. 'products', 'users'
  * @param {number} [filters.location_id]
- * @param {string} [filters.start_date]    ISO date — inclusive lower bound
- * @param {string} [filters.end_date]      ISO date — inclusive upper bound
+ * @param {string} [filters.start_date]    ISO date: this day in Manila and later
+ * @param {string} [filters.end_date]      ISO date: up to and with this day in Manila
  * @param {string} [filters.search]        Substring match on action/entity_type/details
  * @param {number} [filters.limit]         Default 200, capped at 1000
  * @param {number} [filters.offset]        Default 0
@@ -38,12 +39,11 @@ const getAll = async (filters = {}) => {
     values.push(filters.location_id);
   }
   if (filters.start_date) {
-    conditions.push(`al.created_at >= $${idx++}`);
+    conditions.push(`al.created_at >= ${manilaDayStart(`$${idx++}`)}`);
     values.push(filters.start_date);
   }
   if (filters.end_date) {
-    // End date is inclusive — push the boundary to end-of-day.
-    conditions.push(`al.created_at < ($${idx++}::date + INTERVAL '1 day')`);
+    conditions.push(`al.created_at < ${manilaDayStart(`$${idx++}`, 1)}`);
     values.push(filters.end_date);
   }
   if (filters.search) {

@@ -28,7 +28,7 @@ const location = query('location_id', id); // without `sites.all`: only the pers
 const days = query('days', { ...id, default: 30 });
 const pagination = [query('limit', id), query('offset', count)];
 const orderType = choice('IN', 'OUT', 'TRANSFER');
-const recordKind = choice('stock_in', 'stock_out', 'correction', 'transfer', 'write_off');
+const recordKind = choice('stock_in', 'stock_out', 'correction', 'transfer', 'write_off', 'count');
 const horizon = { type: 'integer', enum: [7, 14, 30, 60, 90], default: 30 };
 const forecastQuery = [location, query('horizon', horizon)];
 const binary = { type: 'string', format: 'binary' };
@@ -72,9 +72,9 @@ function add(tag, path, method, summary, options = {}) {
   };
 }
 
-add('Health', '/health', 'get', 'Is the API up and its database reachable?', {
+add('Health', '/health', 'get', 'Is the API up, and its database reachable and up to date?', {
   publicRoute: true, failures: [503],
-  response: { description: 'Both work.', content: json(object({ ok: boolean }, ['ok'])) },
+  response: { description: 'All of it works. 503 with the code UPDATING: the database misses a migration.', content: json(object({ ok: boolean }, ['ok'])) },
 });
 
 const role = choice('staff', 'admin', 'super_admin');
@@ -232,7 +232,7 @@ const time = { ...text, format: 'date-time' };
 const recordId = { ...text, minLength: 16, maxLength: 64, description: 'Made by the device; the same for every retry.' };
 const stockItem = object({
   product_id: id, quantity: { ...id, maximum: 100000, description: 'Needed, except for stock in with a label and for a count.' },
-  counted: { ...count, maximum: 2147483647, description: 'Count: how many pieces are at the site.' }, as_used: { ...boolean, description: 'Count: when there are fewer than expected, they were used.' }, lot: { ...text, maxLength: 50 },
+  counted: { ...count, maximum: 2147483647, description: 'Count: how many pieces are at the site.' }, as_used: { ...boolean, description: 'Count: when there are fewer than expected, they were used.' }, of_transfer: { ...boolean, description: 'Count by an admin, after 409 TRANSFER_ON_WAY: are the extra pieces those of a transfer that is open (true: the count is closed, the transfer puts them in) or really extra (false)?' }, lot: { ...text, maxLength: 50 },
   batch_id: { ...id, description: 'Stock out: the lot, by its id in the snapshot.' },
   expiry: { ...date, description: 'Stock in: needed for a product that tracks expiry.' },
   code: { ...text, maxLength: 500, description: 'The barcode as scanned. A controlled product cannot be taken out without it.' },
@@ -243,7 +243,7 @@ const stockItem = object({
 const deviceRecord = object({
   id: recordId, kind: choice('stock_in', 'stock_out', 'transfer_send', 'transfer_receive', 'count'), location_id: { ...id, description: 'The site it was made at. transfer_receive: the site that receives.' }, made_at: time,
   live: { ...boolean, description: 'true: the person waits for the answer, so a rule that is broken refuses the record. false: made earlier, so what can be saved is saved, and an admin gets a review of the rest.' },
-  who, data: object({
+  who, made_as: { ...text, description: 'Whose name the device had when it was made. Used only when Invex does not know the account any more.' }, data: object({
     reason: { ...choice('used', 'damaged', 'expired', 'other'), description: 'Stock out.' }, note: { ...text, maxLength: 500 },
     to_location_id: { ...id, description: 'transfer_send.' }, request_id: { ...id, description: 'transfer_send: the transfer that was asked for.' },
     transfer_id: { ...id, description: 'transfer_receive. Or send_id.' }, send_id: { ...text, description: 'transfer_receive: the id of the record that sent it, when the device does not know its transfer yet.' },
@@ -276,7 +276,7 @@ add('Records from devices', '/sync/snapshot', 'get', 'Get the stock of one site,
   parameters: [location, query('waiting', count)], failures: [400, 404],
 });
 add('Records from devices', '/sync/handover', 'post', 'Hand over records that can no longer be sent by their maker', {
-  description: 'Without from_user_id: with the cookie of a session that was ended. With it: signed in, for another person who used this device. Nothing is applied; an admin decides. An ended session can hand over at most 1,000 records, until 14 days after it ended and until a request without more; then 401 SESSION_EXPIRED. Results: id, status, and the code of a refused one.',
+  description: 'Without from_user_id: with the cookie of a session that was ended. With it: signed in, for another person who used this device. Nothing is applied; an admin decides. A person or device that Invex does not know (after a backup was put back) needs reviews.decide, else 400 INVALID_PERSON; the records then keep the name in made_as. An ended session can hand over at most 1,000 records, until 14 days after it ended and until a request without more; then 401 SESSION_EXPIRED. Results: id, status, and the code of a refused one.',
   requestBody: body(object({ ...deviceRecords(200), from_user_id: id, from_device_id: { ...id, description: 'Instead of from_user_id: records of a removed shared device.' }, more: { ...boolean, description: 'More requests follow: keep the cookie.' } }, ['device_time', 'records'])),
   failures: [400, 409, 413, 503],
 });
@@ -293,23 +293,23 @@ add('Scan', '/scan/photo', 'post', 'Find the product on a photo', {
 
 add('Counts', '/counts/today', 'get', 'List what a site counts today', {
   needs: 'stock.count', parameters: [location], failures: [400],
-  description: 'The same products for everybody, chosen once a day (Manila). done: somebody counted it today. Saving a count is a record: POST /sync with count.',
+  description: 'The same products for everybody, chosen once a day (Manila), and those that have to be counted again, until that is done: their count was taken back, more came with a transfer than was sent, or they were counted while a transfer was open whose pieces moved since. done: somebody counted it today. Saving a count is a record: POST /sync with count.',
 });
 add('Counts', '/counts', 'get', 'List counts, newest first', {
   needs: 'records.view', failures: [400],
   description: 'counted, expected, difference and reported are null for staff while the product is to be counted today.',
-  parameters: [location, query('product_id', id), query('status', choice('matched', 'corrected', 'waiting', 'approved', 'refused', 'undone')), query('from', date), query('to', date), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
+  parameters: [location, query('product_id', id), query('status', choice('matched', 'corrected', 'waiting', 'approved', 'refused', 'closed', 'undone')), query('from', date), query('to', date), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
 });
 
 add('Records', '/records', 'get', 'List every record that moved stock, newest first', {
   needs: 'records.view',
-  description: 'by is null when nobody confirmed the record with a PIN: picked_by is then who was chosen. sent_by handed it over for them. not_saved: items of the record that wait for an admin. saved_later: records an admin made of such items; undoing this record leaves them. For a transfer it is always empty: such items are a transfer of their own.',
+  description: 'count: one that waits for an admin, or was refused, closed or taken back; what a count corrected is a correction or a stock out. by is null when nobody confirmed the record with a PIN: picked_by is then who was chosen. sent_by handed it over for them. not_saved: items of the record that wait for an admin. saved_later: records an admin made of such items; undoing this record leaves them. For a transfer it is always empty: such items are a transfer of their own.',
   parameters: [location, query('kind', recordKind), query('user_id', id), query('from', date), query('to', date), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
   failures: [400],
 });
-add('Records', '/records/{kind}/{id}/undo', 'post', 'Undo a record: the pieces go back into the lots they came from', {
+add('Records', '/records/{kind}/{id}/undo', 'post', 'Undo a record: pieces that left go back into the lots they came from, pieces that came in leave them', {
   needs: 'records.view',
-  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off is text: use the one in the list. 409 when something else has used the pieces (ALREADY_USED), they are in another lot since, by their date (LOT_MOVED), or it was undone before; CANNOT_UNDO for a transfer: an admin takes it back with /transfers/{id}/reverse. back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back. counts: counts made since that took the record into account and were compared again, as in the answer of /reviews/{id}/decide.',
+  description: 'Staff: their own, for 5 minutes. Admins: any, at any time. The super admin gives a reason. The id of a write-off is text: use the one in the list. 409 when something else has used the pieces (ALREADY_USED), they are in another lot since, by their date (LOT_MOVED), or it was undone before; ALREADY_DECIDED for a count that does not wait any more; CANNOT_UNDO for a transfer: an admin takes it back with /transfers/{id}/reverse. back names deleted products that are back in Products, because there are pieces of them again; 409 PRODUCT_NAME_TAKEN or CATEGORY_DELETED when one cannot come back. counts: counts made since that took the record into account and were compared again, as in the answer of /reviews/{id}/decide.',
   requestBody: body(object({ reason: { ...text, maxLength: 500 }, who }), { required: false }),
   failures: [400, 404, 409],
 });
@@ -324,9 +324,9 @@ add('Shared devices', '/devices', 'post', 'Turn the browser that asks into a sha
 add('Shared devices', '/devices/{id}', 'delete', 'Remove a shared device', { ...manageDevices, failures: [404] });
 
 add('Reviews', '/reviews', 'get', 'List things an admin has to look at', {
-  description: 'Staff get only those of their own records. comes_back, for a held record that waits: the names of deleted products that are back in Products once it is applied, because there are pieces of them. After that they are in details.back. count_assumed, for a write-off that waits: a count since then left these pieces out, so refusing it compares that count again.',
+  description: 'Staff get only those of their own records. comes_back, for a held record that waits: the names of deleted products that are back in Products once it is applied, because there are pieces of them. After that they are in details.back. count_assumed, for a write-off that waits: a count since then left these pieces out, so refusing it compares that count again. details.week, for admins, of a count_difference: how far the counts of the last 7 days were off together, when that is why it waits or adds to it. details.transfers, for admins, of a count_difference: it found more than expected while these had pieces to come here or back here, [{ id, from, to, sent_at, pieces }]; such a count always waits. counted_twice, for admins only: staff took a count of this product back, and somebody counted it again, or nobody did by the end of the next day (then without counted). details.twice, also of a count_difference: [{ count_id, counted, expected, difference, made_at, taken_back_at, counted_by, device }].',
   parameters: [location, query('user_id', id), query('device_id', id), query('status', choice('waiting', 'approved', 'refused', 'checked', 'undone')),
-    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'other_product', 'pack_size', 'label_used', 'write_off', 'held', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed')), ...pagination],
+    query('kind', choice('short', 'expired_lot', 'lot_changed', 'clock', 'person', 'no_barcode', 'other_product', 'pack_size', 'label_used', 'write_off', 'held', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed', 'counted_twice')), ...pagination],
 });
 add('Reviews', '/reviews/count', 'get', 'Count what waits');
 add('Reviews', '/reviews/refuse-held', 'post', 'Refuse all held records of one person or one device', {
@@ -335,8 +335,8 @@ add('Reviews', '/reviews/refuse-held', 'post', 'Refuse all held records of one p
 });
 add('Reviews', '/reviews/{id}/decide', 'post', 'Decide a review', {
   needs: 'reviews.decide',
-  description: 'write_off: approve or refuse. count_difference: approve (corrects the stock by the difference; 409 NOT_ENOUGH when fewer are left) or refuse (its number is not used; an earlier count can be compared again). held: apply or refuse (with a note). separate_delivery: accept or refuse (undoes the stock in). After refusing one of these, result.counts: [{ count_id, product_id, name, status, counted, expected, difference }], counts made since that took it into account and were compared again; status is what they are now: corrected or approved (the stock was changed with them), waiting (for an admin) or matched. Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. 409 ALREADY_DECIDED when somebody else was first: the message says who, and what they decided. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved. result.back names deleted products that are back in Products, because there are pieces of them now, here or on their way; an item stays held with PRODUCT_NAME_TAKEN when another product has the name now, and with CATEGORY_DELETED when its category was deleted too.',
-  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'accept', 'checked'), note: { ...text, maxLength: 500 }, items: { type: 'array', maxItems: 100, items: object({ item: count, expiry: date }, ['item', 'expiry']), description: 'apply: expiry dates that were missing. item is the place in details.items, from 0.' }, pack_size: { ...packSize, nullable: false, description: 'Only for the kind pack_size: how many are inside this barcode.' }, override_reason: { ...text, maxLength: 500, description: 'apply: needed for a transfer that the same person, or nobody known, sent and counted.' }, who }, ['action'])),
+  description: 'write_off: approve or refuse. count_difference: approve (corrects the stock by the difference; 409 NOT_ENOUGH when fewer are left) or refuse (its number is not used; an earlier count can be compared again), or, when it has details.transfers, transfer: the extra pieces are those of that transfer, which puts them in the stock itself, before or after; the count is closed. held: apply or refuse (with a note). separate_delivery: accept or refuse (undoes the stock in). After refusing one of these, result.counts: [{ count_id, product_id, name, status, counted, expected, difference, taken_back }], counts made since that took it into account and were compared again; status is what they are now: corrected or approved (the stock was changed with them), waiting (for an admin) or matched. taken_back: what a count that waits now had corrected; the stock is without that until an admin decides. Every other kind: checked. pack_size: with another number when the one staff gave is wrong; 409 BARCODE_GONE when the barcode is no longer on the product. 409 ALREADY_DECIDED when somebody else was first: the message says who, and what they decided. Applying saves what can be saved; the rest waits in a new review and is in result.left_out. 409 with left_out when nothing can be saved. result.back names deleted products that are back in Products, because there are pieces of them now, here or on their way; an item stays held with PRODUCT_NAME_TAKEN when another product has the name now, and with CATEGORY_DELETED when its category was deleted too.',
+  requestBody: body(object({ action: choice('approve', 'refuse', 'apply', 'accept', 'checked', 'transfer'), note: { ...text, maxLength: 500 }, items: { type: 'array', maxItems: 100, items: object({ item: count, expiry: date }, ['item', 'expiry']), description: 'apply: expiry dates that were missing. item is the place in details.items, from 0.' }, pack_size: { ...packSize, nullable: false, description: 'Only for the kind pack_size: how many are inside this barcode.' }, override_reason: { ...text, maxLength: 500, description: 'apply: needed for a transfer that the same person, or nobody known, sent and counted.' }, who }, ['action'])),
   failures: [400, 404, 409],
 });
 
@@ -345,8 +345,8 @@ const reason = { ...text, maxLength: 500 };
 const requestKey = { name: 'Idempotency-Key', in: 'header', schema: { ...text, minLength: 16, maxLength: 64 }, description: 'New for every request. A shared device needs it: the PIN is given for this key.' };
 add('Transfers', '/transfers', 'get', 'List transfers between sites, newest first', {
   needs: 'records.view',
-  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null until the transfer was counted, except for staff of the sending site. actions: what this person may do now.',
-  parameters: [location, query('status', { ...text, example: 'requested,in_transit', description: `One or more, with commas: ${transferStatus.join(', ')}.` }), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
+  description: 'Sending and receiving are records: POST /sync with transfer_send and transfer_receive. requested, sent and on_the_way are null until the transfer was counted, except for staff of the sending site. actions: what this person may do now. `from` and `to` are days in Manila, both included: when it was sent, or asked for while nothing was sent.',
+  parameters: [location, query('from', date), query('to', date), query('status', { ...text, example: 'requested,in_transit', description: `One or more, with commas: ${transferStatus.join(', ')}.` }), query('page', id), query('limit', { ...id, maximum: 200, default: 50 })],
   failures: [400],
 });
 add('Transfers', '/transfers/count', 'get', 'Count the transfers that wait for this person', { needs: 'records.view', parameters: [location] });
@@ -365,7 +365,7 @@ for (const [step, needs, summary, description, properties = { reason }, required
   ['confirm-back', 'transfers.move', 'Say that the stock of a cancelled transfer is back', `Somebody at the sending site. ${BACK}`, {}],
   ['resolve', 'transfers.manage', 'Say what became of missing pieces', 'Some products or all; the last one closes the transfer. found: at the receiving site. returned: at the sending site. ' + BACK,
     { items: list(object({ product_id: id, outcome: choice('found', 'returned', 'lost') }, ['product_id', 'outcome'])) }, ['items']],
-  ['reverse', 'transfers.manage', 'Take a received transfer back', 'What arrived goes back to the lots it came from. Answers the new transfer. 409 ALREADY_USED when some of it was used, LOT_MOVED when it is in another lot since, by its date. ' + BACK, { reason }, ['reason']],
+  ['reverse', 'transfers.manage', 'Take a received transfer back', 'What arrived goes back to the lots it came from. Answers the new transfer. 409 COUNT_WAITING while a count of its pieces waits for an admin, ALREADY_USED when some of it was used, LOT_MOVED when it is in another lot since, by its date. ' + BACK, { reason }, ['reason']],
 ]) {
   add('Transfers', `/transfers/{id}/${step}`, 'post', summary, { needs, description, failures: [400, 404, 409], requestBody: body(object({ ...properties, who }, required), { required: required.length > 0 }) });
 }
@@ -439,7 +439,7 @@ add('Import and export', '/import/products', 'post', 'Upload a CSV or Excel file
 });
 add('Import and export', '/import/products/commit', 'post', 'Commit the reviewed product import rows', {
   needs: 'products.edit', status: 201, failures: [400, 409],
-  description: 'All rows or none. 400: errors has the position of each row that needs a change. A row goes to the product with the same name and strength, however they are spelled; when it can be several it is one of the errors. 409 CHECK_ROWS: warnings has what a person has to look at; send all of them back in checked to import it as it is. The levels are those of the site of the row. The pieces come in as one delivery for each site, with the note Import, in records: [{ kind, id, reference_no, location_id, items }]; it is undone like any other.',
+  description: 'All rows or none. 400: errors has the position of each row that needs a change. A row goes to the product with the same name and strength, however they are spelled; when it can be several it is one of the errors. 409 CHECK_ROWS: warnings has what a person has to look at; send all of them back in checked to import it as it is. The levels are those of the site of the row. The pieces come in as one delivery for each site, with the note Import, in records: [{ kind, id, reference_no, location_id, items }]; undoing it takes them off the stock again.',
   requestBody: body(object({
     rows: list(object({ ...stockedProduct, ...siteLevels }, ['name', 'location_id', 'category_id', 'unit_price'])),
     file: { ...text, description: 'From the upload: tells when the same file was imported before.' }, checked: list(text),
@@ -462,18 +462,18 @@ for (const [path, label] of Object.entries({
   });
 }
 
-add('Import and export', '/export/records', 'get', 'Export stock in, stock out, write-offs and corrections', {
+add('Import and export', '/export/records', 'get', 'Export stock in, stock out, write-offs, corrections and counts that wait', {
   needs: 'records.view', failures: [400], response: download,
   description: 'One row per item and lot, newest record first. `from` and `to` are days in Manila, both included. More than 20,000 records: 400 TOO_MANY_ROWS.',
   parameters: [
-    query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), query('kind', choice('in', 'out', 'write_off', 'correction')),
+    query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), query('kind', choice('in', 'out', 'write_off', 'correction', 'count')),
     query('from', date), query('to', date), location, query('user_id', id),
   ],
 });
 add('Import and export', '/export/transfers', 'get', 'Export transfers', {
   needs: 'records.view', failures: [400], response: download,
   description: 'One row per item and lot, newest transfer first, with the filters of GET /transfers. While the receiving site has not counted, only who works at the sending site gets the numbers and lots; for the others these cells are empty. More than 5,000 transfers: 400 TOO_MANY_ROWS.',
-  parameters: [query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), location, query('status', { type: 'string', example: 'in_transit,short', description: 'One or more, with commas.' })],
+  parameters: [query('format', { ...choice('csv', 'xlsx'), default: 'csv' }), query('from', date), query('to', date), location, query('status', { type: 'string', example: 'in_transit,short', description: 'One or more, with commas.' })],
 });
 
 const pdf = { description: 'A4.', content: { 'application/pdf': { schema: binary } } };

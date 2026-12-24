@@ -43,7 +43,7 @@ export type Snapshot = {
 /** `username` only when somebody else on the list has the same name. */
 export type Person = { id: number; full_name: string; username?: string };
 
-export type OfflineRecord = { id: string; kind: string; location_id: number; made_at: string; v: number; data: any; who?: Who };
+export type OfflineRecord = { id: string; kind: string; location_id: number; made_at: string; v: number; data: any; who?: Who; /** Whose it is, for when Invex does not know the account any more. */ made_as?: string };
 export type Entry = {
   seq: number;
   /** Whose it is: see ownerId in lib/session.ts. */

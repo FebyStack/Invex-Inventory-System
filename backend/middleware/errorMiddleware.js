@@ -24,6 +24,9 @@ const errorHandler = (err, req, res, next) => {
     return res.status(400).json({ success: false, code: 'INVALID_REQUEST', message: 'The request could not be read.' });
   }
 
+  // The client went away before its text was read, on a poor connection for example: nobody is left to answer, and nothing is wrong here.
+  if (/^(request\.aborted|stream\.not\.readable)$/.test(err.type) && req.socket.destroyed) return undefined;
+
   const [status, message] = answerFor(err);
   // Never the message itself: it can quote what somebody typed. Where it happened says enough.
   console.error('❌ Error:', describeError(err));

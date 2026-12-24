@@ -88,7 +88,7 @@ async function apply(client, { user, who, record, mode, override_reason }) {
   }
 
   const parts = rows.filter((row) => row.received).map((row) => ({ row, pieces: row.received }));
-  const back = await transferService.bring(client, t.to_location_id, parts, 'to_batch_id', who.id);
+  const back = await transferService.bring(client, t, t.to_location_id, parts, 'to_batch_id', who.id, record.made_at);
   await transferModel.noteArrived(client, rows);
   await labelModel.arrive(client, transferService.boxes(parts, 'to_batch_id'), t.to_location_id);
   await transferModel.saveReceived(client, t.id, sent.map((i) => ({ product_id: i.product_id, quantity: results.find((r) => r.product_id === i.product_id).received })));

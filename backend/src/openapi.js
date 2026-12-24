@@ -293,7 +293,7 @@ add('Scan', '/scan/photo', 'post', 'Find the product on a photo', {
 
 add('Counts', '/counts/today', 'get', 'List what a site counts today', {
   needs: 'stock.count', parameters: [location], failures: [400],
-  description: 'The same products for everybody, chosen once a day (Manila). done: somebody counted it today. Saving a count is a record: POST /sync with count.',
+  description: 'The same products for everybody, chosen once a day (Manila), and those that have to be counted again, until that is done: their count was taken back, more came with a transfer than was sent, or they were counted while a transfer was open whose pieces moved since. done: somebody counted it today. Saving a count is a record: POST /sync with count.',
 });
 add('Counts', '/counts', 'get', 'List counts, newest first', {
   needs: 'records.view', failures: [400],

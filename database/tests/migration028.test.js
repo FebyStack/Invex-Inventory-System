@@ -21,10 +21,24 @@ test('counts from before keep what they said, also when it runs twice', async ()
   await add(90, 100, 0, 'waiting');
   await add(0, 3, 5);
   const now = () => rows('SELECT id, counted, stock, status, expected, difference FROM invex.counts ORDER BY id');
+  // What is on a list stays there: today's until it is done, that of another day not.
+  const task = (site, daysAgo, count = null) => rows(`INSERT INTO invex.count_tasks (location_id, day, product_id, count_id) VALUES ($1, (now() AT TIME ZONE 'Asia/Manila')::date - $2::int, $3, $4)`, [site, daysAgo, ids.gadget, count]);
+  await task(ids.storeA, 0, 1); await task(ids.storeA, 1); await task(ids.storeB, 0);
+  const open = async () => (await rows('SELECT location_id FROM invex.open_counts')).map((o) => o.location_id);
+  assert.deepEqual(await open(), [ids.storeB]);
   const was = await now();
   assert.deepEqual(was.map((c) => c.difference), [0, 0, -10, -10, 0]);
   applyMigration(FILE);
-  assert.deepEqual(await now(), was);
+  assert.deepEqual([await now(), await open()], [was, [ids.storeB]]);
+  // Asked for, it is to be counted until a later count stands, and not while one waits.
+  await rows(`UPDATE invex.count_tasks SET asked_at = now() - INTERVAL '1 day' WHERE location_id = $1 AND count_id IS NULL`, [ids.storeA]);
+  assert.deepEqual(await open(), [ids.storeB]);
+  await rows(`UPDATE invex.count_tasks SET asked_at = now() + INTERVAL '1 minute' WHERE asked_at IS NOT NULL`);
+  assert.deepEqual(await open(), [ids.storeB], 'one waits');
+  await rows(`UPDATE invex.counts SET status = 'approved' WHERE status = 'waiting'`);
+  assert.deepEqual((await open()).sort(), [ids.storeA, ids.storeB].sort());
+  applyMigration(FILE);
+  assert.deepEqual((await open()).sort(), [ids.storeA, ids.storeB].sort());
   const again = await add(98, 100, 5);
   const reported = () => rows('SELECT id, reported FROM invex.counts ORDER BY id');
   const all = await reported();

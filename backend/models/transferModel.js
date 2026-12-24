@@ -133,6 +133,18 @@ const openAt = async (client, { product_id, location_id, made_at }) => (await cl
     WHERE x.site = $2 AND x.pieces > 0 AND x.since <= $3::timestamptz AND (x.until IS NULL OR x.until > $3::timestamptz) ORDER BY t.id`,
   [product_id, location_id, made_at])).rows;
 
+/** When pieces of a product that this site sent, or that were sent to it, before `at` came into a stock after `at`: [{ from_location_id, to_location_id, sent_at, site, pieces, at }]. */
+const broughtAfter = async (client, { product_id, location_id }, at) => (await client.query(
+  `SELECT t.from_location_id, t.to_location_id, t.sent_at, x.site, x.pieces, x.at
+     FROM invex.transfers t JOIN invex.transfer_items i ON i.transfer_id = t.id AND i.product_id = $1 LEFT JOIN invex.transfers r ON r.reversal_of = t.id
+    CROSS JOIN LATERAL (VALUES
+      (t.to_location_id, i.received, t.received_at),
+      (t.from_location_id, i.sent, t.back_at),
+      (CASE i.missing_outcome WHEN 'found' THEN t.to_location_id WHEN 'returned' THEN t.from_location_id END, i.sent - i.received, i.resolved_at),
+      (t.from_location_id, i.sent, r.sent_at)) x(site, pieces, at)
+    WHERE $2 IN (t.from_location_id, t.to_location_id) AND t.sent_at < $3 AND x.at > $3 AND x.site IS NOT NULL AND x.pieces > 0 ORDER BY x.at`,
+  [product_id, location_id, at])).rows;
+
 /** The other site of a sending or a receipt that a device sends, and what is in it: { location_id, ids }, or undefined. */
 const otherSite = async (client, { kind, data }, ids) => {
   if (kind === 'transfer_send') return { location_id: data.to_location_id, ids };
@@ -153,5 +165,5 @@ const claimLate = async (client, now) => (await client.query(
 
 module.exports = {
   STATUSES, get, list, forExport, waitingAt, waitingForAdmin, lock, idFor, insert, update, saveItems, saveReceived, sentItems, lots, saveLots, noteArrived, resolveItem,
-  comingTo, openAt, otherSite, claimLate,
+  comingTo, openAt, broughtAfter, otherSite, claimLate,
 };

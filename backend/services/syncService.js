@@ -162,10 +162,10 @@ async function apply(client, sent) {
   return done;
 }
 
-/** The records that whoever made this one saw, and said that it is something else (entered.js). */
-const toldOf = (again) => (Array.isArray(again) ? again.filter((id) => typeof id === 'string' && id.length <= 64).slice(0, 500) : []);
+/** The records that whoever made this one saw, and said that it is something else (entered.js). Of a record itself no more than 100. */
+const toldOf = (again, most = 100) => (Array.isArray(again) ? again.filter((id) => isId(id) || /^(order|transfer):\d{1,10}$/.test(id)).slice(0, most) : []);
 
-async function save(client, { user, who, raw, key, live, held, override_reason, now, made_at, clock, unconfirmed, sent_by, made_as, picked, rest_of }) {
+async function save(client, { user, who, raw, key, live, held, override_reason, now, made_at, clock, unconfirmed, sent_by, made_as, picked, rest_of, told = toldOf(raw.again) }) {
   const approver = can(who.role, 'reviews.decide') ? who.id : null;
   const mode = held ? 'held' : live ? 'live' : 'later';
   const { record, done, back, left_out } = await leaveOut(client, raw, live, async (some) => {
@@ -174,7 +174,7 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
     if (entered.KINDS.has(checked.kind) && (!live || Array.isArray(raw.again))) {
       // As sent: `checked` puts equal lines together.
       const items = some.data.items.map((item) => ({ ...item, product_id: toId(item?.product_id) }));
-      await entered.refuseTwice(client, { ...checked, made_at, items, to: checked.data.to_location_id, told: toldOf(raw.again), key });
+      await entered.refuseTwice(client, { ...checked, made_at, items, to: checked.data.to_location_id, told, key });
     }
     const saved = await handler.apply(client, { user, who, record: { ...checked, id: key, made_at }, mode, now, approver, override_reason, sent_by, made_as });
     const back = saved.back ?? (held ? await productModel.bringBack(client, checked.data.items, checked.location_id, who.id, writtenOff(saved.reviews)) : []);
@@ -534,9 +534,11 @@ async function decide(id, { action, note, override_reason, pack_size, dates, aga
     }
     if (action === 'apply') {
       const raw = review.details.record && typeof review.details.record === 'object' ? review.details.record : {};
+      // What the review names and what this admin says come first: a long list in the record itself must not push them out.
+      const told = [...(review.details.items ?? []).flatMap((item) => item.twice ?? []), ...toldOf(again, Infinity), ...toldOf(raw.again)];
       applied = await apply(client, {
         user: { id: review.user_id, ...(review.device_id && { device: { id: review.device_id } }) }, who: user,
-        raw: { ...withDates(raw, dates), again: [...toldOf(raw.again), ...toldOf(again), ...(review.details.items ?? []).flatMap((item) => item.twice ?? [])] }, key: review.submission_id, held: true, override_reason, now: review.created_at, made_at: review.made_at,
+        raw: { ...withDates(raw, dates), again: told }, told, key: review.submission_id, held: true, override_reason, now: review.created_at, made_at: review.made_at,
         picked: 'picked' in review.details && { picked: review.details.picked, picked_name: review.details.picked_name },
         rest_of: review.details.rest_of,
         sent_by: 'sent_by_name' in review.details && { id: review.details.sent_by ?? null, full_name: review.details.sent_by_name }, made_as: review.details.made_as,

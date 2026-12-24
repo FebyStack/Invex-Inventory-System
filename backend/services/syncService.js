@@ -310,16 +310,19 @@ const marksOf = (user, values) => values.map((value) => {
 
 const isId = (id) => typeof id === 'string' && /^[\w-]{16,64}$/.test(id);
 
-/** What the service needs to know about one record as it was sent. The PIN (`who`) is taken off: it is never kept. */
+/**
+ * What the service needs to know about one record as it was sent. The PIN (`who`) is taken off: it is never kept. `named`: the name that every
+ * record brings along, unchecked. It only counts for an account Invex does not know (holdAll).
+ */
 function read(value, user, device_time, now) {
   const cleaned = clean(value);
   const isRecord = cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned);
-  const { who, made_as, ...raw } = isRecord ? cleaned : {};
+  const { who, made_as: named, ...raw } = isRecord ? cleaned : {};
   const sent = isRecord ? raw : cleaned;
   const valid = isId(raw.id);
   const contents = JSON.stringify([raw.kind, raw.location_id, raw.made_at, raw.data]);
   return {
-    user, who, made_as, raw, valid, now, contents: [value?.kind, value?.location_id, value?.made_at, value?.data], id: typeof raw.id === 'string' ? raw.id : null,
+    user, who, named, raw, valid, now, contents: [value?.kind, value?.location_id, value?.made_at, value?.data], id: typeof raw.id === 'string' ? raw.id : null,
     // Without a usable id the contents are the key, so sending it again still adds nothing.
     key: valid ? raw.id : sha256(`${user.device ? `device ${user.device.id}` : user.id}\n${JSON.stringify(sent)}`),
     hash: sha256(contents), live: raw.live === true,
@@ -460,7 +463,7 @@ const saveAll = async (user, values, device_time) => forEars(user, await each(va
 const holdAll = async (user, values, device_time, { unknown, ...why }) =>
   (await each(values, user, device_time, async (record) => {
     if (unknown) {
-      const made_as = (typeof record.made_as === 'string' && record.made_as.trim().slice(0, 100)) || unknown;
+      const made_as = (typeof record.named === 'string' && record.named.trim().slice(0, 100)) || unknown;
       const result = await keep(record, { ...why, made_as });
       return result.code === 'ALREADY_SAVED' ? { id: record.id, status: 'held', duplicate: true } : result;
     }

@@ -38,7 +38,7 @@ test('020 again changes nothing: the trail leaves out what it left out', async (
   assert.doesNotMatch(JSON.stringify(rows), /pin_hash|the-hash/);
 });
 
-for (const file of FILES.filter((f) => f >= '022' && f < '026')) {
+for (const file of FILES.filter((f) => f >= '022' && f < '027')) {
   test(`${file} again names the files to run after it, and then the database is as before`, async () => {
     const said = await run(file);
     assert.equal(said.length, 1);

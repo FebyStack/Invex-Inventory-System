@@ -28,7 +28,7 @@ test('refused: far off waits for an admin, who can still correct it', async () =
     await k.right(p, 20);
     const [waits, ...others] = await k.waiting(p);
     assert.deepEqual([waits.kind, waits.quantity, others], ['count_difference', 5, []]);
-    assert.deepEqual(waits.details, { count_id: id, counted: 15, expected: 20, difference: -5, reported: 0, as_used: false, week: null, was: { expected: 15, difference: 0 } });
+    assert.deepEqual(waits.details, { count_id: id, counted: 15, expected: 20, difference: -5, reported: 0, as_used: false, week: null, transfers: [], was: { expected: 15, difference: 0 } });
     assert.ok((await decide(waits, 'approve')).result.correction);
     await k.right(p, 15);
     assert.deepEqual(await now(p), ['approved 15 of 20, -5']);
@@ -358,8 +358,9 @@ test('other things that wait: held records and short stock outs change nothing, 
   assert.deepEqual(came.reviews, ['separate_delivery']);
   assert.equal(k.short(await k.count([[s, 10]], { by: 'b2', site: storeB })), 'matched 10 of 10');
   const [review] = (await k.reviews(came)).filter((r) => r.kind === 'separate_delivery');
-  assert.deepEqual(said(await refuse(review)), ['corrected 10 of 0, 10']);
-  await k.right(s, 10, storeB);
+  // Nobody received that transfer yet, and the count found its pieces: an admin says whose they are.
+  assert.deepEqual(said(await refuse(review)), ['waiting 10 of 0, 10']);
+  await k.right(s, 0, storeB);
 });
 
 test('a product with a write-off that waits is not deleted', async () => {

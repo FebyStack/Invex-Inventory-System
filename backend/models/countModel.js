@@ -215,7 +215,7 @@ const stockAt = async (client, { product_id, location_id }, at) => (await client
  */
 const COUNT = `SELECT c.*, CASE c.status WHEN 'approved' THEN r.decided_by END AS approved_by, (r.details ->> 'difference')::int AS approved, r.details -> 'twice' AS twice, r.details -> 'transfers' AS transfers FROM invex.counts c LEFT JOIN invex.stock_reviews r ON r.id = c.review_id`;
 async function after(client, ids, locationId, at) {
-  await stockModel.lockStock(client, ids, [locationId]); // also of a product that never was here: its first pieces can come at this moment
+  await stockModel.holdStock(client, ids, [locationId]); // also of a product that never was here: its first pieces can come at this moment
   return (await client.query(
     `${COUNT} WHERE c.product_id = ANY($1::int[]) AND c.location_id = $2 AND c.made_at > $3 AND c.status NOT IN ('refused', 'closed', 'undone')
       ORDER BY c.made_at, c.id FOR UPDATE OF c`, [ids, locationId, at])).rows;

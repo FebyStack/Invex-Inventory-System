@@ -147,7 +147,7 @@ async function apply(client, sent) {
   const data = raw.data ?? {};
   const other = await transferModel.otherSite(client, { kind: raw.kind, data: {
     to_location_id: toId(data.to_location_id), transfer_id: toId(data.transfer_id), send_id: typeof data.send_id === 'string' ? data.send_id : null } }, ids);
-  if (other) await stockModel.lockStock(client, [...new Set([...ids, ...other.ids])], [here.location_id, other.location_id]);
+  if (other) await stockModel.holdStock(client, [...new Set([...ids, ...other.ids])], [here.location_id, other.location_id]);
   const { done, changed } = other ? (await countService.around(client, { ...here, ...other }, work)).done : await work();
   if (changed) Object.assign(done, { status: 'review', reviews: [...done.reviews, 'count_changed'] });
   return done;

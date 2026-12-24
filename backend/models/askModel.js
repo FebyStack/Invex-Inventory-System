@@ -128,7 +128,7 @@ const productMovements = ({ productId, days, from = null, to = null, locationId,
       AND CASE WHEN $4::date IS NULL THEN m.movement_date > now() - make_interval(days => $2::int)
                ELSE ${manilaDate('m.movement_date')} BETWEEN $4::date AND $5::date END
       AND ($3::int IS NULL OR m.location_id = $3)
-    ORDER BY m.movement_date DESC LIMIT ${MAX_ROWS}`, [productId, from ? null : days, locationId, from, to, hide]);
+    ORDER BY m.movement_date DESC, m.id DESC LIMIT ${MAX_ROWS}`, [productId, from ? null : days, locationId, from, to, hide]);
 
 /** Orders and transfers. How much is on its way to `locationId` is not said: it is counted there first. `hide` as above. */
 const orders = ({ type, days, from = null, to = null, locationId, hide = false }) => rowsOf(

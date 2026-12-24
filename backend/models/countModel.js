@@ -93,10 +93,10 @@ const isTold = (count, more = '') => `EXISTS (SELECT 1 FROM invex.stock_reviews 
 
 /** All counts of a product at a site that staff took back and that no admin has seen yet (seen), as a review keeps them; none when reviews of later counts tell of each. */
 const takenBack = async (client, productId, locationId) => (await client.query(
-  `WITH open AS (SELECT * FROM invex.counts WHERE product_id = $1 AND location_id = $2 AND taken_back_at IS NOT NULL)
+  `WITH back AS (SELECT * FROM invex.counts WHERE product_id = $1 AND location_id = $2 AND taken_back_at IS NOT NULL)
    SELECT c.id AS count_id, c.counted, c.expected, c.difference, c.made_at, c.taken_back_at, ${name('u')} AS counted_by, v.name AS device
-     FROM open c LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id
-    WHERE EXISTS (SELECT 1 FROM open o WHERE NOT ${isTold('o', " AND r.details ? 'counted'")}) ORDER BY c.taken_back_at, c.id`, [productId, locationId])).rows;
+     FROM back c LEFT JOIN invex.users u ON u.id = c.counted_by LEFT JOIN invex.devices v ON v.id = c.device_id
+    WHERE EXISTS (SELECT 1 FROM back o WHERE NOT ${isTold('o', " AND r.details ? 'counted'")}) ORDER BY c.taken_back_at, c.id`, [productId, locationId])).rows;
 
 /** An admin counted the product, or (`ids`) decided about a review that tells of these counts. */
 const seen = (client, productId, locationId, ids = null) => client.query(

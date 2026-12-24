@@ -350,7 +350,7 @@ DECLARE
   later text;
 BEGIN
   SELECT string_agg(file, ', ' ORDER BY file) INTO later
-    FROM (VALUES ('024_what_if_fixes.sql', 'invex.vw_usable_stock'), ('025_transfers.sql', 'invex.transfers'), ('026_counts.sql', 'invex.counts'), ('027_system_health.sql', 'invex.backup_runs')) AS f(file, makes) WHERE to_regclass(makes) IS NOT NULL;
+    FROM (VALUES ('024_what_if_fixes.sql', 'invex.vw_usable_stock'), ('025_transfers.sql', 'invex.transfers'), ('026_counts.sql', 'invex.counts'), ('027_system_health.sql', 'invex.backup_runs'), ('028_count_between.sql', 'invex.idx_stock_reviews_write_offs')) AS f(file, makes) WHERE to_regclass(makes) IS NOT NULL;
   IF later IS NOT NULL THEN
     RAISE NOTICE 'Older versions are back. Run these again now, in this order: %', later;
   END IF;

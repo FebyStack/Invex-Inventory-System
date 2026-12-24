@@ -346,7 +346,7 @@ test('a migration that is missing: the log and the System page name its file, a 
       assert.doesNotMatch(r.text, /0\d\d|sql|photos|submissions/);
     }
     const { app } = await health();
-    assert.deepEqual([app.status, app.missing, app.migration], ['check', ['018_submissions.sql', '021_product_photos_barcodes.sql'], '027_system_health']);
+    assert.deepEqual([app.status, app.missing, app.migration], ['check', ['018_submissions.sql', '021_product_photos_barcodes.sql'], '028_count_between']);
     const named = logged.filter((line) => /018_submissions\.sql, 021_product_photos_barcodes\.sql/.test(line));
     assert.equal(named.length, 1, 'said once, not at every question');
   } finally {

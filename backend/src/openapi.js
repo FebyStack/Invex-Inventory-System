@@ -243,7 +243,7 @@ const stockItem = object({
 const deviceRecord = object({
   id: recordId, kind: choice('stock_in', 'stock_out', 'transfer_send', 'transfer_receive', 'count'), location_id: { ...id, description: 'The site it was made at. transfer_receive: the site that receives.' }, made_at: time,
   live: { ...boolean, description: 'true: the person waits for the answer, so a rule that is broken refuses the record. false: made earlier, so what can be saved is saved, and an admin gets a review of the rest.' },
-  again: { type: 'array', maxItems: 500, items: text, description: 'Records that may be the same and that somebody saw: their id in twice, in recent of the snapshot, or the id this device gave them. Send an empty list when there are none: without it a live record is not compared.' },
+  again: { type: 'array', maxItems: 100, items: text, description: 'Records that may be the same and that somebody saw: their id in twice, in recent of the snapshot, or the id this device gave them. Send an empty list when there are none: without it a live record is not compared.' },
   who, made_as: { ...text, description: 'Whose name the device had when it was made. Used only when Invex does not know the account any more.' }, data: object({
     reason: { ...choice('used', 'damaged', 'expired', 'other'), description: 'Stock out.' }, note: { ...text, maxLength: 500 },
     to_location_id: { ...id, description: 'transfer_send.' }, request_id: { ...id, description: 'transfer_send: the transfer that was asked for.' },

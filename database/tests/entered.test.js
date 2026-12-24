@@ -308,6 +308,31 @@ test('nothing of another site is compared or told', async () => {
   assert.ok(!(await names(ana)).includes('cara'));
 });
 
+test('a long list of answers in a record does not push out what the admin says', async () => {
+  const id = await product();
+  const junk = Array.from({ length: 600 }, () => randomUUID());
+  await save(ana, out([[id, 3]], 20 * MINUTE));
+  const second = out([[id, 3]], 15 * MINUTE, { again: junk });
+  assert.equal((await save(ben, second)).code, 'MAYBE_TWICE');
+  const [review] = await held(second);
+  // Recorded since: the review does not name it, so the admin is asked, and answers with more than one record may hold.
+  assert.equal((await save(ana, out([[id, 3]], 10 * MINUTE, { again: [...await ordersOf(id), second.id] }))).status, 'saved');
+  const asked = await decide(review, 'apply');
+  assert.equal(asked.body.code, 'MAYBE_TWICE');
+  assert.equal((await decide(review, 'apply', { again: [...junk, ...asked.body.twice.map((r) => r.id)] })).status, 200);
+  assert.equal(await stock(id), 11);
+  assert.equal(review.details.record.again.length, 100);
+});
+
+test('only what can be the id of a record is kept as an answer', async () => {
+  const id = await product();
+  await save(ana, out([[id, 3]], 20 * MINUTE));
+  const real = ['order:1', 'transfer:2', randomUUID(), 'a'.repeat(64)];
+  const second = out([[id, 3]], 15 * MINUTE, { again: ['x', 7, null, 'order:', 'order:1 ', ...real] });
+  assert.equal((await save(ben, second)).status, 'held');
+  assert.deepEqual((await held(second))[0].details.record.again, real);
+});
+
 // ---- the device itself ----
 
 test('what somebody may not record at a site says nothing there, and is still compared when an admin applies it', async () => {

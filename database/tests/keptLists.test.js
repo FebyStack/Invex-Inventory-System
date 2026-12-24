@@ -52,10 +52,10 @@ test('a closed app: the list is there again and says so, until it is emptied', a
   const { browser, page } = await phone();
   await make(page, list(3));
   const again = await browser.load();
-  assert.deepEqual([quantities(again), again.drafts.isBack(KEY())], [['3'], true]);
+  assert.deepEqual([quantities(again), again.drafts.isBack(KEY()), again.drafts.unsaved()], [['3'], true, 1]); // unsaved: logging out says so
   assert.deepEqual(toasts, ['A stock out list from before is still here. It is not saved yet.']);
   await make(again, list(0, { rows: [] }));
-  assert.equal(again.drafts.isBack(KEY()), false);
+  assert.deepEqual([again.drafts.isBack(KEY()), again.drafts.unsaved()], [false, 0]);
   assert.deepEqual(quantities(await browser.load()), []);
 });
 

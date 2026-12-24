@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { count, getSync, holdBack, signOut, syncNow, useSync } from '@/lib/offline/sync';
+import { unsaved } from '@/lib/offline/drafts';
 import { useOnline } from '@/lib/online';
 import { ownerId } from '@/lib/session';
 import { ConfirmDialog, ErrorText, Modal } from '@/components/Modal';
@@ -15,6 +16,8 @@ export default function SignOutDialog({ onClose }: { onClose: () => void }) {
   const waiting = left.length ? left : asked;
   const them = waiting.length === 1 ? 'it' : 'them';
   const maybe = waiting.filter((e) => e.tries).length;
+  const lists = unsaved();
+  const lost = lists ? ` ${lists === 1 ? 'A list that is' : `${lists} lists that are`} not saved yet will be deleted.` : '';
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -32,7 +35,7 @@ export default function SignOutDialog({ onClose }: { onClose: () => void }) {
 
   if (!waiting.length && !busy) return (
     <ConfirmDialog key="plain" title="Log out" confirmLabel="Log out" danger onConfirm={() => signOut()} onClose={onClose}
-      text={blocked ? `Records may still wait on this device, but Invex cannot read them. ${blocked}` : online ? 'This removes your site\'s stock from this device. You need to sign in again to use Invex.' : 'Logging out needs the internet. Try again when the connection is back.'} />
+      text={blocked ? `Records may still wait on this device, but Invex cannot read them. ${blocked}${lost}` : online ? `This removes your site's stock from this device.${lost} You need to sign in again to use Invex.` : 'Logging out needs the internet. Try again when the connection is back.'} />
   );
   if (deleting) return (
     <ConfirmDialog title={`Delete ${count(waiting.length)}?`} confirmLabel="Delete and sign out" danger onConfirm={() => { setAsked(left); return signOut(left); }}
@@ -44,7 +47,7 @@ export default function SignOutDialog({ onClose }: { onClose: () => void }) {
     <Modal title={waiting.length === 1 ? '1 record is still waiting' : `${count(waiting.length)} are still waiting`} onClose={onClose} width={420}>
       <div className="modal-body">
         <ErrorText message={error} />
-        <p>{online ? `Send ${them} to Invex before you sign out.` : `You are offline. Sending ${them} and signing out both need the internet.`}</p>
+        <p>{online ? `Send ${them} to Invex before you sign out.` : `You are offline. Sending ${them} and signing out both need the internet.`}{lost}</p>
       </div>
       <div className="modal-footer sign-out-choices">
         <button type="button" className="btn btn-primary" onClick={syncAndSignOut} disabled={busy} autoFocus>{busy ? 'Syncing…' : 'Sync and sign out'}</button>

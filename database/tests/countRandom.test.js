@@ -31,7 +31,7 @@ const within = (difference, approved = 0) => difference * approved > 0 && Math.a
 
 /** One product at one site. `at` orders what happened: late records by the time they were made, live ones after all of those. */
 class Shelf {
-  constructor(start) { this.start = start; this.events = []; this.parcels = []; this.asked = 0; this.closed = 0; this.kept = 0; }
+  constructor(start) { this.start = start; this.events = []; this.parcels = []; this.trips = []; this.shut = []; this.asked = 0; this.closed = 0; this.kept = 0; }
 
   /** The transfers that had pieces to come here, or back here, at that moment. */
   open(at) { return this.parcels.filter((x) => x.since <= at && !(x.until <= at)).map((x) => x.id); }
@@ -55,9 +55,9 @@ class Shelf {
       const isNew = e.was && (e.was.difference !== e.difference || open.some((id) => !e.was.open.includes(id)));
       if (!e.waits && isNew && open.some((id) => !(e.approved && e.known.includes(id))) && this.left(e, stock) < 0) this.kept += 1;
       else if (!e.waits && isNew && open.some((id) => !(e.approved && e.known.includes(id)))) {
-        if (this.events.some((x) => x.type === 'count' && x.at > e.at)) { this.drop(e); this.closed += 1; continue; }
+        if (this.events.some((x) => x.type === 'count' && x.at > e.at)) { this.close(e); this.closed += 1; continue; }
         const other = this.waiting();
-        if (other) this.drop(other);
+        if (other) this.close(other);
         Object.assign(e, { waits: true, approved: 0 });
         this.asked += 1;
       }
@@ -97,6 +97,21 @@ class Shelf {
   }
 
   waiting() { return this.events.find((e) => e.type === 'count' && e.waits); }
+
+  /** It changed nothing, and no later count goes by it. */
+  close(count) { this.drop(count); this.shut.push(Object.assign(count, { waits: true })); }
+
+  /**
+   * Pieces of a transfer that was sent at `trip.at` came here, or into the other site, at `step.at`. If the last count before that was made after it
+   * was sent, the product is counted again, but not where a count that waits, or was closed, found just as many more.
+   */
+  again(trip, step) {
+    const last = [...this.events, ...this.shut].filter((e) => e.type === 'count' && e.at > trip.at && e.at <= step.at).sort((a, b) => a.at - b.at).at(-1);
+    if (last && !(last.waits && step.s === this && last.difference === step.pieces)) this.recount = Math.max(this.recount ?? 0, step.at);
+  }
+
+  /** Is it to be counted again? */
+  isOpen() { return this.recount !== undefined && !this.events.some((e) => e.type === 'count' && (e.waits || e.at > this.recount)); }
 
   drop(event) { this.events.splice(this.events.indexOf(event), 1); }
 
@@ -154,6 +169,15 @@ async function run(seed, steps) {
   const done = {};
   const seen = (what) => { done[what] = (done[what] ?? 0) + 1; };
 
+  /** Pieces of transfer `id` came into the stock of `s`, one of its sites. */
+  const came = (id, s, pieces, at) => {
+    const trip = s.trips.find((t) => t.id === id);
+    trip.steps.push({ s, pieces, at });
+    for (const x of trip.shelves) x.again(trip, trip.steps.at(-1));
+  };
+  /** A count that comes after such a step, and was made before it. */
+  const late = (s, count) => { for (const trip of s.trips) for (const step of trip.steps) if (count.at > trip.at && count.at < step.at) s.again(trip, step); };
+
   const save = async ({ kind, by, s, data, isLive, at: made }) => {
     const at = isLive ? (live += 1) : made;
     const [item] = data.items;
@@ -186,20 +210,29 @@ async function run(seed, steps) {
       const open = e.difference > 0 ? s.open(at) : [];
       if (open.length && by === 'admin' && item.of_transfer) {
         assert.equal(got.status, 'closed', what);
-        s.drop(e);
+        s.close(e);
+        late(s, e);
         return seen('closed by who counted');
       }
       e.waits &&= !(free + e.difference >= 0 && (small || by === 'admin') && (!open.length || (by === 'admin' && item.of_transfer === false)));
       if (open.length) seen(`more while a transfer is open: ${got.status}`);
+      late(s, e);
+      if (got.expected === null) {
+        assert.ok(s.isOpen() && by !== 'admin', what);
+        Object.assign(got, (await k.counts(s.p, s.site)).find((c) => c.id === got.count_id));
+      }
       assert.deepEqual([got.expected, got.difference, got.status], [e.expected, e.difference, e.waits ? 'waiting' : e.difference ? 'corrected' : 'matched'], what);
       if (e.waits) assert.equal((await k.reviews(r)).find((review) => review.kind === 'count_difference').details.week ?? e.difference, e.week, what);
       return seen(got.status);
     }
+    // Of a product that is to be counted again staff hear only that it was too many.
+    if (got.too_many) got.short = (await k.reviews(r)).find((review) => review.kind === 'short').quantity;
     const pieces = item.quantity - (got.short ?? 0);
     if (kind === 'stock_in' || kind === 'transfer_receive') s.events.push({ type: 'move', at, pieces, kind, id: r.record.id });
     if (kind === 'transfer_receive') {
       const from = shelves.get(`${s.p}:${other[s.site]}`);
       s.parcels.find((x) => x.id === r.record.id).until = at;
+      if (pieces) came(r.record.id, s, pieces, at);
       const missing = data.sent - pieces;
       if (missing) {
         for (const x of [s, from]) { x.parcels.push({ id: r.record.id, since: at }); x.play(); }
@@ -223,6 +256,8 @@ async function run(seed, steps) {
         const to = shelves.get(`${s.p}:${other[s.site]}`);
         road.push({ id: r.record.id, s: to, pieces, isLive });
         to.parcels.push({ id: r.record.id, since: at });
+        const trip = { id: r.record.id, at, shelves: [s, to], steps: [] };
+        trip.shelves.forEach((x) => x.trips.push(trip));
         to.play();
       }
     }
@@ -247,7 +282,7 @@ async function run(seed, steps) {
     }
     assert.equal(r.status, 200, `${approve ? 'approve' : 'refuse'} ${JSON.stringify(review)}, leaves ${left} → ${r.text}`);
     if (e.type === 'count') {
-      if (approve) Object.assign(e, { waits: false, approved: e.difference, approver: by, seen: (order += 1), known }); else s.drop(e);
+      if (approve) Object.assign(e, { waits: false, approved: e.difference, approver: by, seen: (order += 1), known }); else if (ofTransfer) s.close(e); else s.drop(e);
       if (ofTransfer) seen('pieces of a transfer');
     } else if (approve) {
       e.decided = (live += 1);
@@ -271,6 +306,7 @@ async function run(seed, steps) {
     assert.equal(r.status, 200, r.text);
     const at = (live += 1);
     for (const x of [t.s, t.from]) x.parcels.findLast((y) => y.id === t.id).until = at;
+    if (outcome !== 'lost') came(t.id, outcome === 'found' ? t.s : t.from, t.missing, at);
     if (outcome !== 'lost') (outcome === 'found' ? t.s : t.from).events.push({ type: 'move', at, pieces: t.missing, kind: outcome });
     seen(outcome);
   };
@@ -328,6 +364,9 @@ async function run(seed, steps) {
         LEFT JOIN invex.stock_adjustments a ON a.id = c.adjustment_id WHERE c.product_id = $1 AND c.location_id = $2 AND c.status IN ('corrected', 'approved')`, [s.p, s.site]);
       assert.deepEqual(inOrder(books.map((c) => [c.id, c.user_id])),
         inOrder(s.events.filter((e) => e.type === 'count' && !e.waits && e.difference).map((e) => [e.id, k.people[e.approved ? e.approver : e.by]])));
+      const todo = await k.rows('SELECT 1 FROM invex.open_counts WHERE product_id = $1 AND location_id = $2', [s.p, s.site]);
+      assert.equal(todo.length > 0, s.isOpen(), 'to be counted again');
+      if (todo.length) seen('to be counted again');
       const open = (await k.waiting(s.p, 'count_difference')).filter((r) => saved.some((c) => c.id === r.details.count_id));
       assert.deepEqual(open.map((r) => [r.details.count_id, r.details.difference]), s.events.filter((e) => e.type === 'count' && e.waits).map((e) => [e.id, e.difference]));
     }

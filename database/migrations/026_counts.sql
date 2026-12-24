@@ -63,7 +63,8 @@ ALTER TABLE invex.stock_reviews
     DROP CONSTRAINT IF EXISTS stock_reviews_kind_check,
     ADD CONSTRAINT stock_reviews_kind_check
         CHECK (kind IN ('short', 'expired_lot', 'lot_changed', 'clock', 'write_off', 'held', 'person', 'no_barcode', 'label_used',
-                        'other_product', 'pack_size', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed'));
+                        'other_product', 'pack_size', 'transfer_difference', 'separate_delivery', 'count_difference', 'count_changed',
+                        'counted_twice')); -- of 028, so that this file can run again after it
 
 -- ---------------------------------------------------------------- what to count today
 

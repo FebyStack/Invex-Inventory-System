@@ -59,6 +59,8 @@ async function apply(client, { user, record, mode, approver }) {
     }
     if (twice.length && count.status !== 'waiting') reviews.push(countService.countedTwice(count, twice));
     await countModel.doTask(client, count);
+    // A step of a transfer that was made after this count got here before it.
+    if (!live) for (const { at, site, pieces, ...t } of await transferModel.broughtAfter(client, count, made_at)) await countModel.askAgain(client, t, { site, parts: [{ product_id, pieces }], at, sites: [location_id] });
     await countModel.answerShort(client, live ? { ...count, made_at: 'infinity' } : count);
     results.push({
       product_id, name, count_id: id, counted, expected, difference, reported: count.stock - expected, as_used, status: count.status,

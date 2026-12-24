@@ -21,9 +21,9 @@ function validate(data) {
  * Who allows that one person has a part in sending and in receiving, or that nobody knows for sure: { override_by, override_reason }, or
  * an error. Nothing when all are different people. A part: made the record, handed it over (`sent_by`) or applied it as an admin.
  */
-function requireTwoPeople(t, { user, who, record, mode, override_reason, sent_by }) {
+function requireTwoPeople(t, { user, who, record, mode, override_reason, sent_by, made_as }) {
   const senders = [t.sent_by, ...t.also_sent];
-  const receivers = [user.id, ...(mode === 'held' ? [who.id] : []), ...(sent_by ? [sent_by.id] : [])];
+  const receivers = [user.id, ...(mode === 'held' ? [who.id] : []), ...(sent_by ? [sent_by.id] : []), ...(made_as ? [null] : [])]; // `made_as`: Invex does not know who made it
   const unknown = [...senders, ...receivers].includes(null);
   if (!unknown && !receivers.some((id) => senders.includes(id))) return {};
   // On a held record the reason of the admin who decides counts, never the one that came with it.
@@ -55,14 +55,14 @@ function countIn(rows, lines) {
   return left.reduce((extra, { quantity }) => extra + fill(rows, quantity), 0);
 }
 
-async function apply(client, { user, who, record, mode, override_reason, sent_by }) {
+async function apply(client, { user, who, record, mode, override_reason, sent_by, made_as }) {
   const { transfer_id, send_id, items } = record.data;
   const live = mode === 'live';
   const t = await transferModel.lock(client, transfer_id, send_id);
   if (!t || t.to_location_id !== record.location_id) throw transferService.notFound();
   // An admin can still take the count of a transfer that was cancelled while it was made.
   if (t.status !== 'in_transit' && !(mode === 'held' && t.status === 'cancelling')) throw transferService.wrongState(t);
-  const override = requireTwoPeople(t, { user, who, record, mode, override_reason, sent_by });
+  const override = requireTwoPeople(t, { user, who, record, mode, override_reason, sent_by, made_as });
 
   const sent = await transferModel.sentItems(client, t.id);
   // A product may have been deleted since it was sent: its pieces are here all the same.

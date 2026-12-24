@@ -16,7 +16,8 @@ const site = (id) => `(SELECT json_build_object('id', id, 'name', name) FROM inv
 const held = (kind) => `invex.stock_reviews h WHERE h.transfer_id = t.id AND h.kind = 'held' AND h.status = 'approved' AND h.details ->> 'kind' = '${kind}'`;
 const handedBy = (kind) => `(SELECT max(h.details ->> 'sent_by_name') FROM ${held(kind)})`;
 // In SQL: who else had a part in sending transfer `t`: handed its record over or applied it. null is somebody nobody knows.
-const ALSO_SENT = `ARRAY(SELECT h.decided_by FROM ${held('transfer_send')} UNION SELECT (h.details ->> 'sent_by')::int FROM ${held('transfer_send')} AND h.details ? 'sent_by_name')`;
+const ALSO_SENT = `ARRAY(SELECT h.decided_by FROM ${held('transfer_send')} UNION SELECT (h.details ->> 'sent_by')::int FROM ${held('transfer_send')} AND h.details ? 'sent_by_name'
+  UNION SELECT NULL::int FROM ${held('transfer_send')} AND h.details ? 'made_as')`;
 
 // What was sent of an item by lot, however many boxes that was in, and what of it arrived.
 const LOTS = `, 'lots', (SELECT COALESCE(json_agg(y ORDER BY y.expiry, y.lot), '[]') FROM (

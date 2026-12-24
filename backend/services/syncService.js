@@ -162,7 +162,7 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
   const mode = held ? 'held' : live ? 'live' : 'later';
   const { record, done, back, left_out } = await leaveOut(client, raw, live, async (some) => {
     const { handler, record: checked } = await check(client, who, some);
-    const saved = await handler.apply(client, { user, who, record: { ...checked, id: key, made_at }, mode, now, approver, override_reason, sent_by });
+    const saved = await handler.apply(client, { user, who, record: { ...checked, id: key, made_at }, mode, now, approver, override_reason, sent_by, made_as });
     const back = saved.back ?? (held ? await productModel.bringBack(client, checked.data.items, checked.location_id, who.id, writtenOff(saved.reviews)) : []);
     return { record: checked, done: saved, back };
   });

@@ -298,6 +298,19 @@ test('the check for two people looks at everybody involved: who made, handed ove
   const r = await k.t.call(back.token, 'POST', '/sync/handover', { device_time: new Date().toISOString(), from_user_id: k.people.b, records: [record] });
   assert.equal(r.status, 200, r.text);
   await needsReason(await heldOf(record), five, 'admin');
+
+  // Invex does not know who made it (after a restore): anybody could be both.
+  const strange = async (kind, location_id, data) => {
+    const made = { id: randomUUID(), v: 1, kind, location_id, made_at: new Date().toISOString(), data, made_as: 'Cora' };
+    const given = await post('admin2', '/sync/handover', { device_time: new Date().toISOString(), from_user_id: 999999, records: [made] });
+    assert.deepEqual(given.body.results, [{ id: made.id, status: 'held' }], given.text);
+    return heldOf(made);
+  };
+  const six = k.saved(await k.send([[p, 2]])).id;
+  await needsReason(await strange('transfer_receive', storeB, { transfer_id: six, items: items(2) }), six, 'admin');
+  const seven = (await k.decide((await strange('transfer_send', storeA, { to_location_id: storeB, items: items(2) })).id, { action: 'apply' })).body.result.record.id;
+  k.refused(await k.receive(seven, [[p, 2]]), 'SAME_PERSON');
+  k.saved(await k.receive(seven, [[p, 2]], { by: 'admin', override_reason: 'Seen by me' }));
   assert.equal((await k.details('b', five)).receipt_handed_by, 'Back');
   await k.whole(p);
 });

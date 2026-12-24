@@ -135,10 +135,11 @@ async function lockProducts(client, parts, sites) {
  * Puts pieces of a transfer in the stock of one of its sites: in the lot they were in there (hidden meanwhile, it shows again),
  * unless its date was corrected since; else in the one with their name and date, made when it is new. `parts`: [{ row
  * (transferModel.lots), pieces }]; notes the lot in `row[lot]`: `to_batch_id` at the receiving site, `batch_id` back at the sending
- * one. `at`: when that was, for the counts of both sites (countModel.askAgain). Returns the names of deleted products that are in
+ * one. `at`: when that was, for the counts of both sites (countModel.askAgain);
+ * without it now, once nobody else can count these products. Returns the names of deleted products that are in
  * Products again (productModel.bringBack). The caller holds the transfer `t`.
  */
-async function bring(client, t, locationId, parts, lot, userId, at = new Date()) {
+async function bring(client, t, locationId, parts, lot, userId, at) {
   await lockProducts(client, parts, [locationId]);
   for (const { row } of parts) {
     const name = row.lot ?? (row.track_expiry ? 'No date' : null);
@@ -149,7 +150,7 @@ async function bring(client, t, locationId, parts, lot, userId, at = new Date())
     }
   }
   await putBack(client, { location_id: locationId }, parts.map(({ row, pieces }) => moved('OUT', row, row[lot], pieces)));
-  await countModel.askAgain(client, t, { site: locationId, parts: sums(parts), at });
+  await countModel.askAgain(client, t, { site: locationId, parts: sums(parts), at: at ?? new Date() });
   return productModel.bringBack(client, parts.map(({ row }) => row), locationId, userId);
 }
 

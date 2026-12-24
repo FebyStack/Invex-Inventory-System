@@ -241,3 +241,19 @@ test('it stays on the list until somebody counts it, on any day and with no dail
   }
   await k.rows('UPDATE invex.locations SET daily_counts = 0');
 });
+
+test('somebody counts while the answer to Receive is on its way', async () => {
+  const p = await k.product(30);
+  k.saved(await k.move('stock_in', [[p, 20]], { by: 'b', site: B }));
+  const id = await sent(p, 10);
+  const { db } = k.t;
+  await db.query('BEGIN');
+  await db.query('SELECT 1 FROM invex.product_stock WHERE product_id = $1 AND location_id = $2 FOR UPDATE', [p, B]);
+  const answer = receive(id, p, 10);
+  await new Promise((r) => { setTimeout(r, 300); });
+  // 20 on the shelf, the 10 of the parcel among them: 10 were used without a record.
+  await db.query(`INSERT INTO invex.counts (location_id, product_id, made_at, counted, stock, status, counted_by) VALUES ($1, $2, clock_timestamp(), 20, 20, 'matched', $3)`, [B, p, k.people.b]);
+  await db.query('COMMIT');
+  k.saved(await answer);
+  await thenRight(p, [B], { [A]: 20, [B]: 20 });
+});

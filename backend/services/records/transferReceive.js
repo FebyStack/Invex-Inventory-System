@@ -95,7 +95,7 @@ async function apply(client, { user, who, record, mode, override_reason, sent_by
   }
 
   const parts = rows.filter((row) => row.received).map((row) => ({ row, pieces: row.received }));
-  const back = await transferService.bring(client, t, t.to_location_id, parts, 'to_batch_id', who.id, record.made_at);
+  const back = await transferService.bring(client, t, t.to_location_id, parts, 'to_batch_id', who.id, live ? undefined : record.made_at); // live: somebody may have counted since it was sent
   await transferModel.noteArrived(client, rows);
   await labelModel.arrive(client, transferService.boxes(parts, 'to_batch_id'), t.to_location_id);
   await transferModel.saveReceived(client, t.id, sent.map((i) => ({ product_id: i.product_id, quantity: results.find((r) => r.product_id === i.product_id).received })));

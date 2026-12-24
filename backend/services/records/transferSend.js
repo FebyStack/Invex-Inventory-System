@@ -7,7 +7,8 @@ const labelModel = require('../../models/labelModel');
 const productModel = require('../../models/productModel');
 const transferService = require('../transferService');
 const { movePieces, pieces, shown } = require('./stock');
-const { readLines, pickPieces } = require('./stockOut');
+const { id } = require('./fields');
+const { lines, readLines, pickPieces } = require('./stockOut');
 
 function validate(data) {
   const request_id = toId(data?.request_id);
@@ -19,12 +20,12 @@ function validate(data) {
  * The request this answers, locked, or null. An admin who applies a held record sends it without its request when that
  * one was answered already, or was (or can be) asked by the same person: the parcel did leave.
  */
-async function openRequest(client, { user, who, record, mode }) {
+async function openRequest(client, { user, who, record, mode, made_as }) {
   const { request_id, to_location_id } = record.data;
   if (!request_id) return null;
   const t = await transferModel.lock(client, request_id);
   if (!t || t.from_location_id !== record.location_id) throw transferService.notFound();
-  const unknown = user.id === null || t.requested_by === null;
+  const unknown = user.id === null || made_as || t.requested_by === null; // `made_as`: `user` only handed it in
   const own = unknown || t.requested_by === user.id;
   if (mode === 'held' && t.status !== 'requested') return null;
   if (t.status !== 'requested') throw transferService.wrongState(t);
@@ -65,10 +66,10 @@ async function pack(client, items) {
   return [...rows.values()];
 }
 
-async function apply(client, { user, who, record, mode, now }) {
+async function apply(client, { user, who, record, mode, now, made_as }) {
   const { items, to_location_id } = record.data;
   await transferService.requireSites(client, record.location_id, to_location_id);
-  const request = await openRequest(client, { user, who, record, mode });
+  const request = await openRequest(client, { user, who, record, mode, made_as });
   const { stock, reviews } = await pickPieces(client, { ...record, user, reason: 'used', items, mode, now });
   const rows = await pack(client, items);
 
@@ -91,4 +92,6 @@ async function apply(client, { user, who, record, mode, now }) {
   };
 }
 
-module.exports = { capability: 'transfers.move', validate, apply };
+const fields = { to_location_id: id, request_id: id, items: lines };
+
+module.exports = { capability: 'transfers.move', fields, validate, apply };

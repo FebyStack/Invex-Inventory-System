@@ -83,6 +83,10 @@ test('nothing about how much was sent reaches the count, whatever the device has
   const [own] = app.incomingOf(S({ transfers: [comes({ items: [{ product_id: 1, sent: 4711, requested: 4712 }], on_the_way: 4713 }), asked()] }), []);
   const [mine] = app.incomingOf(S(), [{ user_id: 40, record: rec('transfer_send', { to_location_id: 1, items: [{ product_id: 1, quantity: 4711 }, { product_id: 1, quantity: 4712 }] }, { id: 'send-1', location_id: 2 }) }]);
   for (const t of [own, mine]) assert.doesNotMatch(JSON.stringify(t), /471/);
+  // Whoever else had a part in sending it counts as the sender too; an older Invex did not keep that.
+  const shared = { ...own, also_sent: [41] };
+  assert.deepEqual([40, 41, 42].map((id) => app.isSender(shared, id)), [true, true, false]);
+  assert.deepEqual([app.isSender({ ...own, also_sent: [null] }, 42), app.isSender({ ...own, also_sent: undefined }, 42)], [true, false]);
   assert.deepEqual([own.transfer_id, own.from, own.product_ids, own.sent_by_id], [7, 'Site B', [1], 40]);
   assert.deepEqual([mine.send_id, mine.transfer_id, mine.from, mine.product_ids, mine.sent_by_id], ['send-1', undefined, 'Site B', [1], 40]);
 });

@@ -5,8 +5,8 @@ const { parseCode } = require('../../src/utils/barcode');
 const stockModel = require('../../src/models/stockModel');
 const labelModel = require('../../models/labelModel');
 const productModel = require('../../models/productModel');
+const { MAX_ITEMS } = require('./fields');
 
-const MAX_ITEMS = 100;
 const MAX_QUANTITY = 100_000;
 
 // Kept apart from INVALID_RECORD: held alone, the rest can still be applied.

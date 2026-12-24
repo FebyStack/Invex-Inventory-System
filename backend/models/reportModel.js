@@ -104,7 +104,7 @@ const getRecentActivity = async (locationId, limit, hide = false, blind = false)
      JOIN invex.locations l ON sm.location_id = l.id
      LEFT JOIN invex.users u ON sm.user_id = u.id
      WHERE ${AT_SITE('sm.location_id')}
-     ORDER BY sm.movement_date DESC
+     ORDER BY sm.movement_date DESC, sm.source_type, sm.movement_id DESC, sm.location_id
      LIMIT $2`,
     [locationId, limit, blind, hide]
   );
@@ -247,7 +247,7 @@ const getMovementLog = async ({ limit = 100, offset = 0, location_id } = {}) => 
     JOIN invex.locations l ON sm.location_id = l.id
     LEFT JOIN invex.users u ON sm.user_id = u.id
     ${whereClause}
-    ORDER BY sm.movement_date DESC
+    ORDER BY sm.movement_date DESC, sm.source_type, sm.movement_id DESC, sm.location_id
     LIMIT $${limitParam} OFFSET $${offsetParam}
   `, values);
   return result.rows;
@@ -348,7 +348,7 @@ const exportMovementLog = async ({ location_id, hide = false } = {}) => {
     JOIN invex.locations l ON sm.location_id = l.id
     LEFT JOIN invex.users u ON sm.user_id = u.id
     ${whereClause}
-    ORDER BY sm.movement_date DESC
+    ORDER BY sm.movement_date DESC, sm.source_type, sm.movement_id DESC, sm.location_id
   `, values);
   return result.rows;
 };

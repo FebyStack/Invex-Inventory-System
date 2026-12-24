@@ -5,10 +5,11 @@ const countModel = require('../models/countModel');
 const reviewModel = require('../models/reviewModel');
 const sessionModel = require('../models/sessionModel');
 const userModel = require('../models/userModel');
+const entered = require('../services/entered');
 const deviceModel = require('../models/deviceModel');
 const { cookieToken, clearSession, UNCONFIRMED } = require('./authController');
 const { authenticate } = require('../middleware/authMiddleware');
-const { actor } = require('../src/config/db');
+const { actor, query } = require('../src/config/db');
 const { can } = require('../src/utils/capabilities');
 const { pinKey } = require('../src/utils/pinBox');
 const { scopeLocation } = require('../src/utils/locationScope');
@@ -40,6 +41,7 @@ exports.snapshot = async (req, res) => {
   await countModel.choose(scope.locationId);
   const snapshot = await snapshotModel.read(scope.locationId);
   if (!snapshot) throw new HttpError(404, 'This site no longer exists.', { code: 'INVALID_SITE' });
+  snapshot.recent = await entered.recent({ query }, scope.locationId);
   if (req.user.device) Object.assign(snapshot, { people: await userModel.peopleAt(scope.locationId), pin_key: pinKey });
   await sessionModel.synced(req.sessionId, req.query.waiting, req.user.device?.id);
 

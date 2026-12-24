@@ -7,6 +7,7 @@ const { TASKS } = require('./countModel');
 /**
  * What a device keeps to work without a connection: { site, products, sites, restock_orders, transfers, labels, counts }, or null when the site is gone. One
  * statement, so stock and lots belong together. Never prices, suppliers, people, or how much another site has.
+ * syncController adds `recent` (services/entered.js), with who recorded it.
  * Labels: the boxes here, those nobody received yet, and those on their way here. Transfers: to receive here, without how much was
  * sent (nor how much is in those boxes), and requests this site can send. Counts: what the site counts today; how much there is of
  * those nobody counted yet is null, for everybody. With `productId` only that product, with its numbers (for a scan).

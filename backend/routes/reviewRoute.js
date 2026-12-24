@@ -19,7 +19,7 @@ router.get('/count', asyncHandler(reviewController.count));
 router.post('/refuse-held', requireCan('reviews.decide'), asyncHandler(reviewController.refuseHeld));
 
 // POST   /api/reviews/:id/decide
-const decision = ({ body }) => [body?.action, body?.note, body?.items, body?.pack_size ?? null, ...(body?.override_reason ? [body.override_reason] : [])];
+const decision = ({ body }) => [body?.action, body?.note, body?.items, body?.pack_size ?? null, ...(body?.override_reason ? [body.override_reason] : []), ...(body?.again?.length ? [body.again] : [])];
 router.post('/:id/decide', asPerson((req) => `decide:${req.params.id}`, decision), requireCan('reviews.decide'), asyncHandler(reviewController.decide));
 
 module.exports = router;

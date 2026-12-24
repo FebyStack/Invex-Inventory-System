@@ -637,5 +637,10 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   (`lib/evening.ts`; kept on the device per `ownerId`, so it works offline). It waits on pages with a camera or a Save bar and behind
   any open dialog. On a phone the Today cards are as tall as what is in them, with the next one in view; only the last item fills the
   screen, so that the last tasks can still come to the top. Stock and Restock rows are compact grids there (`stock.css`).
+- Clinic 12, nothing twice (branch `clinic-12-no-doubles`, no migration): the same stock in, stock out or sending entered as two records, by one person
+  or on two devices without a connection, is noticed before the stock moves (`backend/services/entered.js`, rules in `context.md`). Whoever is at the
+  screen is asked (`EnteredBefore.tsx`), a later one waits in To review. The hour and the 12 hours are `NEAR` and `LIST`, in that file and in
+  `frontend/src/lib/offline/entered.ts`: change both (`entered.test.js` compares them). Other tests record the same again on purpose, so
+  `database/tests/api.js` lets that pass; `noDoubles(true)` turns the check on. One question is about one part of the list (`asOne` in `useSaveList.ts`).
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

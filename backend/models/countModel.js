@@ -150,7 +150,7 @@ const LOTS = keys('lot expiry');
 const TOLD = {
   // of an item in the answer to a record: `quantity` is what was asked for
   item: keys('product_id name quantity too_many sent received missing extra count_id as_used status undo', { lots: LOTS }),
-  refusal: keys('id status code message item product_id lot expiry label_code location_name transfers left_out duplicate'),
+  refusal: keys('id status code message item product_id lot expiry label_code location_name transfers left_out duplicate each twice'),
   review: keys(`id kind status location_id location_name product_id product_name sku unit_of_measure lot expiry label_code reason note order_id reference_no transfer_id transfer_status
     adjustment_id submission_id user_id made_by device_id device made_at created_at decided_by decided_by_name decided_at decision_note pack_size comes_back from_location_id from_location_name`.replace(/\s+/g, ' '), {
     details: keys(`asked asked_lot saved_lot expiry saved_expiry products barcode_id code pack_size saved others count_id as_used product_name label_code received_at location_name

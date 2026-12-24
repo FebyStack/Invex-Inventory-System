@@ -51,7 +51,7 @@ export default function SavedSheet({ saved, lines, note, more = 'Scan more', onA
           {undone === 'now' ? undoneSays
             : undone ? 'This may already be in Invex. It is sorted out at the next connection, and a message here says how.'
             : status === 'waiting' ? 'It will sync by itself.'
-            : status === 'held' ? 'Invex could not use this record as it is. An admin will look at it.'
+            : status === 'held' ? 'code' in answer && answer.code === 'MAYBE_TWICE' ? 'This may be recorded already, so it is not counted yet. An admin will look at it first.' : 'Invex could not use this record as it is. An admin will look at it.'
             : 'message' in answer ? answer.message
             : count ? countText(count)
             : status === 'review' ? `${later ? 'Synced. ' : ''}An admin will check this.`

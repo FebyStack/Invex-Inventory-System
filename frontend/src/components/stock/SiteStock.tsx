@@ -28,7 +28,7 @@ export default function SiteStock({ children }: { children: (stock: Snapshot) =>
   return <div role="status"><span className="sr-only">Loading the stock…</span><Skeleton height={56} radius={8} style={{ marginBottom: 12 }} /><Skeleton height={220} radius={8} /></div>;
 }
 
-function FirstSite() {
+export function FirstSite() {
   const { data, error, reload } = useLoad(() => apiJson<{ data: Site[] }>('/locations').then((r) => r.data), []);
   if (error) return <ErrorText message={error} onRetry={reload} />;
   if (!data) return <Skeleton height={56} radius={8} />;
@@ -37,7 +37,7 @@ function FirstSite() {
 }
 
 /** For people who work with every site: the device keeps the stock of one of them at a time. */
-function SitePicker({ sites, current }: { sites: Site[]; current?: number }) {
+export function SitePicker({ sites, current }: { sites: Site[]; current?: number }) {
   const online = useOnline();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

@@ -3,21 +3,25 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { fmtRecent, fullName } from '@/lib/format';
 import type { Person, Snapshot } from '@/lib/offline/db';
 import { syncNow, useSync } from '@/lib/offline/sync';
+import { useWayBack } from '@/lib/phone';
+import { wordsOf } from '@/lib/offline/unanswered';
 import type { Pin } from '@/lib/pin';
 import { receiveTrouble } from '@/lib/scan';
 import { getUser, isShared } from '@/lib/session';
 import { wakeSound } from '@/lib/sound';
-import { incomingOf, notCounted, receiveData, type Incoming } from '@/lib/transfers';
+import { incomingOf, isSender, notCounted, receiveData, type Incoming } from '@/lib/transfers';
 import { ErrorText, Modal } from '@/components/Modal';
+import ListSheet from '@/components/scan/ListSheet';
 import Scanner from '@/components/scan/Scanner';
+import { useSheet } from '@/components/scan/useSheet';
 import { Skeleton } from '@/components/Skeleton';
-import DoneBar from '@/components/stock/DoneBar';
 import ItemList from '@/components/stock/ItemList';
 import SiteStock from '@/components/stock/SiteStock';
 import Checklist from '@/components/transfers/Checklist';
 import ListDialogs from '@/components/transfers/ListDialogs';
+import KeptNote from '@/components/stock/KeptNote';
 import ReceivedSheet from '@/components/transfers/ReceivedSheet';
-import { cannotCount, isSender, whyNot } from '@/components/transfers/sender';
+import { cannotCount, whyNot } from '@/components/transfers/sender';
 import { useListForm, type Form } from '@/components/transfers/useListForm';
 
 const EMPTY: Form = { rows: [], started: 0 };
@@ -25,11 +29,12 @@ const EMPTY: Form = { rows: [], started: 0 };
 /** Nothing on this page says how much was sent: whoever counts must not know it. Admins are not told either. */
 export default function ReceivePage() {
   const { id } = useParams();
+  const back = useWayBack('/stock');
   return (
     <>
       <header className="top-header">
         <div className="header-title"><h1>Receive</h1><p>Count what came from another site</p></div>
-        <div className="header-actions"><Link to={id ? '/scan/receive' : '/stock'} className="btn btn-secondary">{id ? 'Back' : 'Close'}</Link></div>
+        <div className="header-actions"><Link to={id ? '/scan/receive' : back} className="btn btn-secondary">{id ? 'Back' : 'Close'}</Link></div>
       </header>
       <section className="page-shell page-pad stock-form">
         <SiteStock>{(stock) => (id ? <Arrival key={`${stock.site.id} ${id}`} id={id} stock={stock} /> : <Arrivals stock={stock} />)}</SiteStock>
@@ -81,12 +86,14 @@ function Arrival({ id, stock }: { id: string; stock: Snapshot }) {
 
 function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean; stock: Snapshot }) {
   const navigate = useNavigate();
+  const back = useWayBack('/stock');
   const products = stock.products.filter((p) => t.product_ids.includes(p.id));
   const list = useListForm<Form>({
     kind: 'transfer_receive', siteId: stock.site.id, listKey: `transfer_receive ${stock.site.id} ${t.key}`, empty: EMPTY, counting: true,
     cannot: ({ product }) => !t.product_ids.includes(product.id), dataOf,
   });
   const { form: { rows, sent }, error, saved, question } = list;
+  const sheet = useSheet(rows, error);
   const [reason, setReason] = useState('');
   const [sharedNeeds, setSharedNeeds] = useState(false);
   const [nothing, setNothing] = useState<number[] | null>(null);
@@ -129,9 +136,10 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
         {!here && !saved && !sent && !error && <p className="field-hint warn" role="status">This transfer is not on its way here any more. Somebody may have received it already.</p>}
       </div>
       <fieldset disabled={list.saving} className="scan-find">
-        <Scanner stock={stock} counting="receive" only={products} onBox={list.onBox} refuse={receiveTrouble} status={list.status} removed={list.removed} paused={list.paused || !!nothing} />
+        <Scanner stock={stock} counting="receive" only={products} onBox={list.onBox} refuse={receiveTrouble} status={list.status} removed={list.removed} paused={list.paused || !!nothing || sheet.view === 'list'} />
       </fieldset>
-      <fieldset disabled={list.saving} className="scan-list">
+      <ListSheet sheet={sheet} items={rows.length} busy={list.saving}>
+        {!sent && <KeptNote listKey={list.listKey} button={wordsOf(list.kind).button} />}
         <Checklist title="In this transfer" lines={t.product_ids.map((id) => {
           const n = rows.filter((r) => r.product_id === id).reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
           return { id, name: nameOf(stock, id), done: n > 0, text: n ? `${n} counted` : 'Not counted' };
@@ -144,10 +152,9 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
             <p className="field-hint" id="receive-reason-hint">{t.sent_by_id === null ? 'Invex does not know who sent it. Say why you receive it.' : isShared() ? 'Only an admin can send and receive. Say why one person does both.' : 'You sent it yourself. Say why you also receive it.'} The reason stays with the transfer. Do not enter patient details.</p>
           </div>
         )}
-        <ItemList rows={rows} products={stock.products} onChange={list.setRow} onRemove={list.remove}
+        <ItemList rows={rows} now={sheet.now} products={stock.products} onChange={(key, next) => { list.setStatus(''); list.setRow(key, next); }} onRemove={list.remove}
           detail={(row) => (row.label ? <p className="field-hint">Box with an Invex label{row.lotNo && `, lot ${row.lotNo}`}. Count what is inside.</p> : row.lotNo && <p className="field-hint">Lot {row.lotNo}</p>)} />
-      </fieldset>
-      <DoneBar items={rows.length} busy={list.saving} />
+      </ListSheet>
 
       <ListDialogs list={list} stock={stock} onPerson={onPerson} onSave={save}
         why={question && !t.product_ids.includes(question.box.product.id) && (
@@ -168,7 +175,7 @@ function Count({ transfer: t, here, stock }: { transfer: Incoming; here: boolean
           </div>
         </Modal>
       )}
-      {saved && <ReceivedSheet saved={saved.result} lines={saved.lines} onClose={() => navigate('/stock')} />}
+      {saved && <ReceivedSheet saved={saved.result} lines={saved.lines} onClose={() => navigate(back)} />}
     </form>
   );
 }

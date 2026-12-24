@@ -30,7 +30,7 @@ export default function Notifications() {
         : !state ? <Skeleton height={44} radius={8} />
         : (
           <>
-            {state === 'server_off' && <p>Notifications are not set up on the server of Invex yet. Ask the person who takes care of Invex. {restock ? 'The restock list works' : 'The bell at the top right works'} without them.</p>}
+            {state === 'server_off' && <p>Notifications are not set up on the server of Invex yet. Ask the person who takes care of Invex. {restock ? 'The restock list works' : 'The messages in Invex work'} without them.</p>}
             {state === 'unsupported' && <p>This browser cannot show notifications. {isApple(navigator) ? 'Update this iPhone or iPad to the newest iOS, then open Invex again.' : 'Open Invex in the newest Chrome, Edge, Firefox or Safari.'}</p>}
             {state === 'blocked' && (
               <details>

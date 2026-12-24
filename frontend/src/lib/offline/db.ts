@@ -4,8 +4,8 @@ import { fromOlder } from './stock';
 import { isResting } from './waiting';
 
 // Everything Invex keeps on the device (IndexedDB `invex`), and nothing else: the signed-in person, the last contact
-// with the server, the chosen site with that one site's stock and small photos of its products, and the records still
-// waiting to be sent.
+// with the server, the chosen site with that one site's stock and small photos of its products, the records still
+// waiting to be sent, and the lists that are not saved yet.
 
 export type Site = { id: number; name: string };
 /** How many there are. Null: nobody may know before somebody counted them; then it is null for the product, its lots and its boxes. */
@@ -63,6 +63,8 @@ export type Entry = {
   /** Taken back when Invex may have had it already: undone there as soon as Invex answers for it (sync.ts). */
   undo?: boolean;
 };
+/** A list on a page that is not a record yet. `draft`: as the page has it, without what may not stay here (drafts.ts). `at`: when somebody last worked on it. */
+export type KeptList = { owner: number; at: number; draft: unknown };
 export type Kept = {
   user: InvexUser | null; lastContact: number | null; syncedAt: number | null; siteId: number | null;
   /** The person of an ended session whose records could not be handed over yet. */
@@ -187,10 +189,20 @@ export const keepSnapshot = (snapshot: Snapshot) => tx('readwrite', async (store
   await ask(store('snapshot').put(snapshot, snapshot.site.id));
 });
 
-/** Resolves once the record is on the device's disk. Throws StorageError when it could not be kept. */
-export const addEntry = (entry: Omit<Entry, 'seq'>): Promise<number> =>
+const LIST = 'list ';
+type ListChange = { key: string; list: KeptList | null };
+const putList = (meta: IDBObjectStore, { key, list }: ListChange) => (list ? meta.put(list, LIST + key) : meta.delete(LIST + key));
+export const keepList = (change: ListChange) => tx('readwrite', (store) => ask(putList(store('meta'), change) as IDBRequest<unknown>));
+export const readLists = () => tx('readonly', async (store) => {
+  const keys = (await ask(store('meta').getAllKeys()) as string[]).filter((key) => key.startsWith(LIST));
+  return Promise.all(keys.map(async (key): Promise<[string, KeptList]> => [key.slice(LIST.length), await ask(store('meta').get(key))]));
+});
+
+/** Resolves once the record is on the device's disk. In the same step its list leaves the device (`rest`). Throws StorageError when it could not be kept. */
+export const addEntry = (entry: Omit<Entry, 'seq'>, rest?: ListChange): Promise<number> =>
   tx('readwrite', async (store) => {
     await keepMark(store('meta'));
+    if (rest) putList(store('meta'), rest);
     return ask(store('outbox').add(entry)) as Promise<number>;
   }).catch((e) => { throw new StorageError(e); });
 
@@ -218,8 +230,9 @@ export function takeBatch(userId: number, limit: number, skip: Set<number>, live
   return take().catch(() => tx('readwrite', (store) => ask(store('photos').clear())).then(take)).catch((e) => { throw new StorageError(e); });
 }
 
-/** The server answered: `done` leaves the device, `notes` stay, with what changed about them, `change` updates the stock kept here. */
-export const settle = (done: number[], notes: (Pick<Entry, 'seq'> & Partial<Entry>)[] = [], change?: (stock: Snapshot) => Snapshot) => tx('readwrite', async (store) => {
+/** The server answered: `done` leaves the device, `notes` stay, with what changed about them, `change` updates the stock kept here. `back`: the list of a record that was refused. */
+export const settle = (done: number[], notes: (Pick<Entry, 'seq'> & Partial<Entry>)[] = [], change?: (stock: Snapshot) => Snapshot, back?: ListChange) => tx('readwrite', async (store) => {
+  if (back) putList(store('meta'), back);
   for (const seq of done) await ask(store('outbox').delete(seq));
   for (const note of notes) {
     const entry = await ask<Entry | undefined>(store('outbox').get(note.seq));

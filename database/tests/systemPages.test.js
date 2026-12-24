@@ -37,6 +37,12 @@ test('the file of transfers has the statuses of the tab and the site', () => {
 
 test('staff get 4 cards, admins 5, the super admin 4, a shared iPad the 4 of staff in its own words', () => {
   assert.deepEqual(['staff', 'admin', 'super_admin'].map((role) => app.guideOf(as(role), false).length), [4, 5, 4]);
+  for (const [role, shared] of [['staff', false], ['staff', true], ['admin', false]]) { // a phone has another first card, and it ends the same
+    const [usual, ...rest] = app.guideOf(as(role), shared);
+    const [phone, ...same] = app.guideOf(as(role), shared, true);
+    assert.deepEqual([same, /Today/.test(phone.title), phone.lines.includes(usual.lines.at(-1))], [rest, true, true]);
+  }
+  assert.deepEqual(app.guideOf(as('super_admin'), false, true), app.guideOf(as('super_admin'), false)); // moves no stock
   assert.equal(app.guideOf(as('staff'), true).length, 4);
 });
 

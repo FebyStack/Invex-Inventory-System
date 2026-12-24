@@ -26,8 +26,11 @@ const TYPE_LABEL: Record<string, string> = {
 // Staff can't open Reports or Sites, so they go to the matching stock list instead.
 const toRoute = (n: Notification) => can('analytics.view') || n.type === 'TRANSFER' ? n.link!.replace(/\.html(?=$|[?#])/, '') : n.type === 'RESTOCK' ? '/restock' : n.type.endsWith('_BATCH') ? '/lots' : '/products';
 
-/** Header bell with low-stock and expiring-batch alerts, updated live over the /ws socket. */
-export default function NotificationsBell() {
+/** A number in the bar of a phone. */
+export const BarBadge = ({ n, what }: { n: number; what: string }) => (n > 0 ? <span className="bar-badge"><span className="sr-only">, </span>{n > 99 ? '99+' : n}<span className="sr-only"> {what}</span></span> : null);
+
+/** Header bell with low-stock and expiring-batch alerts, updated live over the /ws socket. `inBar`: Inbox in the bar of a phone. */
+export default function NotificationsBell({ inBar }: { inBar?: boolean }) {
   const [items, setItems] = useState<Notification[] | null>(null);
   const [failed, setFailed] = useState(false); // first load failed: say so instead of "Loading…" forever
   const [open, setOpen] = useState(false);
@@ -113,17 +116,17 @@ export default function NotificationsBell() {
   const unread = !!items?.length;
 
   return (
-    <div className="notif-dock">
+    <div className={inBar ? 'bar-inbox' : 'notif-dock'}>
       <span className="notif-anchor" ref={anchorRef}>
-        <button type="button" className={`icon-btn ${unread ? 'has-unread' : ''}`} title="Notifications" aria-label="Notifications" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <button type="button" className={inBar ? 'bar-item' : `icon-btn ${unread ? 'has-unread' : ''}`} title={inBar ? undefined : 'Notifications'} aria-label={inBar ? undefined : 'Notifications'} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
             <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" />
           </svg>
-          <span className="dot" />
+          {inBar ? <><span>Inbox</span><BarBadge n={items?.length ?? 0} what="new" /></> : <span className="dot" />}
         </button>
         <div className={`notif-panel ${open ? 'open' : ''}`} inert={!open}>
           <div className="notif-header">
-            <span className="title">Notifications</span>
+            <span className="title">{inBar ? 'Inbox' : 'Notifications'}</span>
             <button className="clear-btn" type="button" disabled={!unread} onClick={markAllRead}>Mark all read</button>
           </div>
           <div className="notif-list">

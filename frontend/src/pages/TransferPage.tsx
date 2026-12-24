@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
-import { chooseSite, useSync } from '@/lib/offline/sync';
+import { siteDetour } from '@/lib/detour';
+import { useSync } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
 import { doneText } from '@/lib/records';
 import { can, isShared } from '@/lib/session';
@@ -36,7 +37,6 @@ export default function TransferPage() {
   const { id } = useParams();
   const [asked, setAsked] = useState<string>(); // the transfer of which an admin wants the number before the count
   const { data: t, error, loading, reload } = useLoad(() => apiJson<{ data: TransferDetails }>(`/transfers/${id}${asked === id ? '/sent' : ''}`).then((r) => r.data), [id, asked]);
-  const { snapshot } = useSync();
   const navigate = useNavigate();
   const [step, setStep] = useState<Step | null>(null);
   const [going, setGoing] = useState('');
@@ -46,11 +46,11 @@ export default function TransferPage() {
   useEffect(() => { if (acted.current && document.activeElement === document.body) title.current?.focus(); }, [t]); // the button that was pressed is gone
   useEffect(() => { window.addEventListener(TRANSFERS_EVENT, reload); return () => window.removeEventListener(TRANSFERS_EVENT, reload); }, [reload]);
 
-  /** The scan pages work for the site of this device: someone who works at every site changes it here. */
+  /** The scan pages work for the site of this device: for someone who works at every site it changes until they are done. */
   async function go(site: number, to: string) {
     setGoing('');
     try {
-      if (can('sites.all') && snapshot?.site.id !== site) await chooseSite(site);
+      if (can('sites.all')) await siteDetour(site, to.replace(/\/\d+$/, ''));
       navigate(to);
     } catch (e: any) { setGoing(e.message); }
   }

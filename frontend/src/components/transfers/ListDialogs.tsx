@@ -24,7 +24,7 @@ export default function ListDialogs({ list, stock, why, onPerson, onSave }: {
       {list.twin && <SameList note={list.twin} onSame={() => list.answerTwin(true)} onOther={() => { list.answerTwin(false); if (isShared()) list.setAsking(true); else void onSave(); }} />}
       {found && <FoundList what={wordsOf(list.kind).list} started={form.started} rows={form.rows} products={stock.products} onDecide={list.decide} />}
       {list.leaves && (
-        <ConfirmDialog title="Leave without saving?" danger confirmLabel="Leave" text={leaveText(list.kind, form.sent)} onConfirm={list.leave} onClose={list.stay} />
+        <ConfirmDialog title={form.sent ? 'Leave this page?' : 'Leave without saving?'} danger confirmLabel="Leave" text={leaveText(list.kind, form.sent)} onConfirm={list.leave} onClose={list.stay} />
       )}
     </>
   );

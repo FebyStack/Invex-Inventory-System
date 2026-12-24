@@ -1,20 +1,13 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiJson } from '@/lib/api';
+import { recordExpired, type ExpiredLot } from '@/lib/expired';
 import { fmtDay } from '@/lib/format';
-import type { Pieces } from '@/lib/offline/db';
-import { putDraft } from '@/lib/offline/drafts';
-import { touchList } from '@/lib/offline/leftList';
-import { chooseSite, getSync, syncNow } from '@/lib/offline/sync';
 import { can } from '@/lib/session';
-import { emptyList, withExpired, withLot, type StockList } from '@/lib/stockList';
 import { useLoad } from '@/lib/useLoad';
 import { ErrorText } from '@/components/Modal';
 import CountFirst from '@/components/stock/CountFirst';
 import { toast } from '@/components/Toast';
-
-/** GET /api/batches/expired. `left`: without what somebody reported already. The numbers are null while the product is still to be counted today. */
-type ExpiredLot = { id: number; product_id: number; location_id: number; batch_no: string; expiry: string; quantity: Pieces; reported: Pieces; left: Pieces; product_name: string; location_name: string };
 
 /** Lots past their date that Invex still has in the stock. A button fills in a stock out for the whole lot. */
 export default function ExpiredLots() {
@@ -24,18 +17,7 @@ export default function ExpiredLots() {
 
   async function record(lot: ExpiredLot) {
     setBusy(lot.id);
-    try {
-      if (can('sites.all') && getSync().snapshot?.site.id !== lot.location_id) await chooseSite(lot.location_id);
-      else await syncNow();
-      const product = getSync().snapshot?.products.find((p) => p.id === lot.product_id);
-      if (!product) throw new Error('This device does not have this product yet. Try again in a moment.');
-      const key = `stock_out ${lot.location_id}`; // as ScanPage keeps it
-      if (product.is_controlled) toast(`This is a controlled product: scan its barcode, then choose lot ${lot.batch_no}.`);
-      putDraft<StockList>(key, (f = emptyList) => (product.is_controlled ? withExpired(f, (rows) => rows)
-        : withLot(f, product, { id: lot.id, lot: lot.batch_no, expiry: lot.expiry, quantity: lot.quantity }, lot.left!)));
-      touchList(key);
-      navigate('/scan/out');
-    } catch (e: any) { toast(e.message, 'error'); setBusy(0); }
+    try { await recordExpired(lot, navigate); } catch (e: any) { toast(e.message, 'error'); setBusy(0); }
   }
 
   if (error) return <ErrorText message={error} onRetry={reload} />;

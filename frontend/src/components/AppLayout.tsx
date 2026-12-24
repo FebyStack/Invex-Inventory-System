@@ -2,19 +2,23 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { can, getUser, isShared, needsLocation, type Capability } from '@/lib/session';
 import { apiJson, NO_LOCATION_EVENT, REVIEWS_EVENT } from '@/lib/api';
 import { useOnline } from '@/lib/online';
+import { usePhone } from '@/lib/phone';
 import { Restock, useLoadRestock } from '@/lib/restock';
 import { useLoad } from '@/lib/useLoad';
 import { guideDue, guideSeen, tellGuideSeen } from '@/lib/guideSeen';
 import { roleLabel } from '@/lib/format';
 import { useSync } from '@/lib/offline/sync';
 import { TRANSFERS_EVENT } from '@/lib/transfers';
+import { endDetour } from '@/lib/detour';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import BottomBar, { type BarLink } from '@/components/BottomBar';
 import Guide from '@/components/Guide';
 import HomeScreenNotice from '@/components/HomeScreenNotice';
 import NoLocationDialog from '@/components/NoLocationDialog';
 import PageNotes from '@/components/PageNotes';
 import NotificationsBell from '@/components/NotificationsBell';
 import AskOverlay, { AskTrigger } from '@/components/AskOverlay';
+import ModeBar from '@/components/scan/ModeBar';
 import PlusButton from '@/components/scan/PlusButton';
 import SignOutDialog from '@/components/SignOutDialog';
 import { SyncLabel, SyncSheet } from '@/components/SyncStatus';
@@ -24,6 +28,7 @@ import { canInstall, install } from '@/lib/offline/updates';
 /** One outline icon family (Lucide paths, 24px grid, stroke drawn by sidebar.css). */
 const Icon = ({ children }: { children: ReactNode }) => <svg viewBox="0 0 24 24" aria-hidden="true">{children}</svg>;
 const icons = {
+  today: <><path d="M3 2h18M3 22h18"/><rect x="3" y="6" width="18" height="12" rx="2"/></>,
   dashboard: <><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></>,
   stock: <><path d="M3 9l9-6 9 6v12H3z"/><path d="M7 21v-8h10v8M7 17h10"/></>,
   stockOut: <path d="M12 15V3M7 8l5-5 5 5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>,
@@ -57,8 +62,8 @@ const icons = {
 
 type NavItem = [label: string, to: string, icon: keyof typeof icons, needs?: Capability];
 /** `needs` mirrors the route guards in App.tsx: nobody sees a link they cannot open. */
-const navGroups = (): { label?: string; items: NavItem[] }[] => [
-  { items: [['Dashboard', '/dashboard', 'dashboard'], ['Stock', '/stock', 'stock'], ['Restock', '/restock', 'restock'], ['Stock out', '/scan/out', 'stockOut', 'stock.move'], ['Stock in', '/scan/in', 'stockIn', 'stock.move'], ['Counts', '/counts', 'counts'], ['Transfers', '/transfers', 'transfers'], ['To review', '/reviews', 'reviews', 'sites.all']] },
+const navGroups = (phone: boolean): { label?: string; items: NavItem[] }[] => [
+  { items: [...(phone ? [['Today', '/today', 'today', 'stock.move'] satisfies NavItem] : []), ['Dashboard', '/dashboard', 'dashboard'], ['Stock', '/stock', 'stock'], ['Restock', '/restock', 'restock'], ['Stock out', '/scan/out', 'stockOut', 'stock.move'], ['Stock in', '/scan/in', 'stockIn', 'stock.move'], ['Counts', '/counts', 'counts'], ['Transfers', '/transfers', 'transfers'], ['To review', '/reviews', 'reviews', 'sites.all']] },
   { label: 'Catalog', items: [['Products', '/products', 'products'], ['Categories', '/categories', 'categories'], ['Lots', '/lots', 'batches']] },
   { label: 'Operations', items: [['Records', '/records', 'records'], ['Suppliers', '/suppliers', 'suppliers'], ['Sites', '/locations', 'locations', 'sites.all']] },
   { label: 'Insights', items: [['Reports', '/reports', 'reports', 'analytics.view'], ['Forecast', '/forecast', 'forecast', 'analytics.view']] },
@@ -66,7 +71,7 @@ const navGroups = (): { label?: string; items: NavItem[] }[] => [
   { label: 'Admin', items: [[can('users.admins') ? 'Accounts' : 'Staff', '/users', 'users', 'users.staff'], ['Shared iPads', '/devices', 'devices', 'devices.manage'], ['Cabinet links', '/cabinet-links', 'links', 'products.edit'], ['Logs', '/logs', 'logs', 'logs.view'], ['System', '/system', 'system', 'system.view']] },
 ];
 /** All there is on a shared device; the server refuses the rest there. */
-const SHARED_LINKS = ['/stock', '/restock', '/scan/out', '/scan/in', '/counts', '/transfers', '/records'];
+const SHARED_LINKS = ['/today', '/stock', '/restock', '/scan/out', '/scan/in', '/counts', '/transfers', '/records'];
 
 /** Pages with a camera or a Save bar where the + would be: no + there. */
 const OWN_BUTTONS = /^\/(scan\/|transfers\/new$|products\/(new|\d+\/edit)$)/;
@@ -74,6 +79,7 @@ const OWN_BUTTONS = /^\/(scan\/|transfers\/new$|products\/(new|\d+\/edit)$)/;
 export default function AppLayout() {
   const user = getUser();
   const shared = isShared();
+  const phone = usePhone();
   const { pathname } = useLocation();
   const [theme, setThemeState] = useState<'dark'|'light'>(() => {
     try { const saved = localStorage.getItem('invex_theme'); if (saved === 'light' || saved === 'dark') return saved; } catch {}
@@ -106,7 +112,9 @@ export default function AppLayout() {
     (openMenu.current?.getClientRects().length ? openMenu : account).current?.focus();
     setMenuOpen(false); setMobileOpen(false); setGuide(true);
   }
-  const groups = navGroups().map((g) => ({ ...g, items: g.items.filter(([, to, , needs]) => (!needs || can(needs)) && (!shared || SHARED_LINKS.includes(to))) })).filter((g) => g.items.length);
+  const groups = navGroups(phone).map((g) => ({ ...g, items: g.items.filter(([, to, , needs]) => (!needs || can(needs)) && (!shared || SHARED_LINKS.includes(to))) })).filter((g) => g.items.length);
+  const links = groups.flatMap((g) => g.items);
+  const barLink = (to: string): BarLink => { const [label, , icon] = links.find((l) => l[1] === to)!; return { to, label, icon: <Icon>{icons[icon]}</Icon> }; };
   const name = user?.device?.name || user?.full_name || user?.username || 'User';
   const initials = name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
 
@@ -125,7 +133,7 @@ export default function AppLayout() {
     return () => document.removeEventListener('keydown', onKey);
   }, [mobileOpen]);
   // Account menu: closes on outside click, Escape, or navigation.
-  useEffect(() => { setMenuOpen(false); }, [pathname]);
+  useEffect(() => { setMenuOpen(false); endDetour(pathname); }, [pathname]);
   useEffect(() => {
     if (!menuOpen) return;
     const onDown = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false); };
@@ -147,14 +155,14 @@ export default function AppLayout() {
     <>
     <div className="min-h-screen flex" inert={noLocation}>
       <div className="mobile-topbar">
-        <button ref={openMenu} className="mobile-menu-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
+        {!phone && <button ref={openMenu} className="mobile-menu-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
-        </button>
+        </button>}
         <div className="mobile-brand"><img draggable={false} src="/icons/icon-192.png" alt="Invex" /><span aria-hidden="true">Invex</span></div>
         {!noLocation && <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <AskTrigger onClick={() => setAskOpen(true)} />}</>}
       </div>
       <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} aria-hidden="true" />
-      <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''} ${menuOpen ? 'menu-open' : ''}`}>
+      <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''} ${menuOpen ? 'menu-open' : ''}`} inert={phone && !mobileOpen}>
         <div className="sidebar-header">
           <button className="mobile-close-btn" onClick={()=>setMobileOpen(false)} aria-label="Close menu"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
           <div className="logo-container"><img draggable={false} src="/icons/icon-192.png" alt="Invex Logo" className="logo-image" /><div className="logo-text-wrapper"><span className="logo-text">Invex</span></div></div>
@@ -195,14 +203,17 @@ export default function AppLayout() {
         </div>
       </aside>
       {/* Pages stay unmounted while blocked, so nothing behind the pop-up calls the API. */}
-      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} /><NotificationsBell /></>}<PageNotes /><HomeScreenNotice /><Restock value={restock}><Outlet /></Restock></>}</main>
+      <main className="main-content">{noLocation ? null : <><SyncLabel onClick={() => setSyncOpen(true)} />{!shared && <><AskTrigger onClick={() => setAskOpen(true)} />{!phone && <NotificationsBell />}</>}<PageNotes /><HomeScreenNotice /><Restock value={restock}><Outlet /></Restock></>}</main>
     </div>
     <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
     {guide && !noLocation && <Guide onClose={() => { setGuide(false); guideSeen(); }} />}
     {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}
     {noLocation && !signingOut && <NoLocationDialog onSignOut={() => setSigningOut(true)} />}
     {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}
-    {!noLocation && can('stock.move') && !OWN_BUTTONS.test(pathname) && <PlusButton />}
+    {!noLocation && phone && <BottomBar start={barLink(can('stock.move') ? '/today' : '/dashboard')} stock={barLink('/stock')} last={shared ? barLink('/records') : undefined}
+      waiting={(transfers.data ?? 0) + (reviews.data ?? 0)} menuOpen={mobileOpen} menuButton={openMenu} onMenu={() => setMobileOpen(true)} />}
+    {!noLocation && phone && pathname.startsWith('/scan/') && <ModeBar />}
+    {!noLocation && !phone && can('stock.move') && !OWN_BUTTONS.test(pathname) && <PlusButton />}
     <UpdateBar />
     </>
   );

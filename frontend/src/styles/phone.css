@@ -1,0 +1,218 @@
+/* ============================================
+   PHONE — narrower than 768px: the bar at the bottom, Today, the camera over the whole screen (lib/phone.ts)
+   ============================================ */
+@media (max-width: 767px) {
+  body { --bar: calc(60px + env(safe-area-inset-bottom)); --above-bar: var(--bar); }
+  .main-content { padding-bottom: var(--bar); } /* the last row can be scrolled above it */
+
+  /* The bell is Inbox in the bar, so the headers do not make room for it. */
+  .top-header .header-title { padding-right: 0 !important; }
+  .top-header:has(+ :is(.stock-form, .request-page)) .header-actions { margin-right: 0 !important; }
+  .request-page .item-search > .btn { display: none; } /* the search does not lie over a camera here */
+  .main-content > .page-note { margin-right: var(--content-pad); }
+
+  .bottom-bar {
+    position: fixed; inset: auto 0 0; z-index: 110; display: flex; height: var(--bar); padding: 0 4px env(safe-area-inset-bottom);
+    background: var(--bg); border-top: 1px solid var(--border);
+  }
+  .bottom-bar[hidden] { display: none; }
+  /* It comes back a moment after somebody stops typing: else what they tap at that moment moves away from under the finger. */
+  .bottom-bar { transition: visibility 0s 300ms; }
+  .done-bar { transition: bottom 0s 300ms; }
+  .bottom-bar > * { flex: 1 1 0; min-width: 0; }
+  .bar-item {
+    position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 100%; height: 100%; padding: 0;
+    border: 0; background: none; color: var(--fg-3); font-family: inherit; font-size: 11px; font-weight: 500; line-height: 1.2; cursor: pointer;
+  }
+  .bar-item svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+  .bar-item[aria-current="page"], .bar-item[aria-expanded="true"] { color: var(--fg-1); font-weight: 600; }
+  .bar-item[aria-current="page"]::before, .bar-item[aria-expanded="true"]::before { content: ''; position: absolute; top: -1px; width: 28px; height: 2px; background: var(--fg-1); }
+  .bottom-bar:has([aria-expanded="true"]) [aria-current="page"]::before { content: none; }
+  .bar-item:focus-visible, .bar-plus:focus-visible { outline: 2px solid var(--accent-cool); outline-offset: -3px; border-radius: 10px; }
+  .bar-badge {
+    position: absolute; top: 5px; left: calc(50% + 5px); min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--fg-1); color: var(--bg);
+    font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--bg);
+  }
+  .bar-plus { align-self: center; display: grid; place-items: center; height: 44px; margin: 0 4px; border-radius: 12px; background: var(--fg-1); color: var(--bg); }
+  .bar-plus svg { width: 26px; height: 26px; }
+  .bar-plus:active { transform: scale(0.96); }
+
+  /* Inbox: the messages between the two bars. */
+  .bar-inbox .notif-anchor { position: static; width: 100%; height: 100%; }
+  .bar-inbox .notif-panel {
+    position: fixed; inset: 56px 0 var(--bar); width: auto; max-width: none; max-height: none; border-width: 0; border-radius: 0; background: var(--bg); box-shadow: none;
+    transform: translateY(12px); text-align: left;
+  }
+  .bar-inbox .notif-panel.open { transform: none; }
+  .bar-inbox .notif-header { padding: 14px 16px; }
+  .bar-inbox .notif-header .title { font-size: 18px; font-weight: 600; }
+  .bar-inbox .notif-list { padding: 8px; overscroll-behavior: contain; }
+  .bar-inbox .notif-item .item-title { font-size: 15px; }
+  .bar-inbox .notif-item .item-body { font-size: 14px; -webkit-line-clamp: 4; }
+  .bar-inbox .notif-item .item-meta { color: var(--fg-3); }
+
+  /* Menu comes from the side its button is on. */
+  .sidebar { right: 0; left: auto; border-right: 0; border-left: 1px solid var(--border); transform: translateX(100%); height: 100dvh; padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+
+  /* What sits at the bottom of a page sits above the bar; while somebody types the bar is not there. */
+  body:has(:is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"])):focus) { --above-bar: 0px; }
+  body:has(:is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"])):focus) .bottom-bar { visibility: hidden; transition: none; }
+  body:has(:is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="date"])):focus) .done-bar { transition: none; }
+  .done-bar { bottom: var(--above-bar); }
+  .update-bar { bottom: calc(var(--above-bar) + 12px); }
+  body:has(.mode-bar) .update-bar { display: none; } /* it can wait until the camera is closed */
+  .toast-region { bottom: calc(var(--above-bar) + 12px); }
+  body:has(.done-bar) .toast-region { bottom: calc(var(--above-bar) + 88px); }
+
+  /* Today: one task fills the screen between the two bars. */
+  .main-content:has(> .today) { display: flex; flex-direction: column; height: 100dvh; }
+  .main-content > .today { flex: 1; display: flex; flex-direction: column; min-height: 230px; padding: 0; }
+  .today-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 6px 16px; }
+  .today-head h1 { font-size: 20px; line-height: 1.2; }
+  .today-head p { font-size: 13px; color: var(--fg-3); }
+  .today-head .site-picker { width: 50%; margin: 0; }
+  .today-head .site-picker label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .today-head .site-picker .field-hint { margin: 0; font-size: 12px; }
+  .today-head .site-picker .field-hint:empty { display: none; }
+  .today-cards { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scroll-snap-type: y mandatory; scroll-behavior: smooth; list-style: none; scrollbar-width: none; }
+  .today > .error-text { margin: 0 16px 8px; }
+  .today-cards:last-child { margin-bottom: 12px; }
+  .today-cards:focus-visible { outline: 2px solid var(--accent-cool); outline-offset: -2px; }
+  .today-cards > li { display: flex; min-height: 100%; padding: 0 16px; scroll-snap-align: start; scroll-snap-stop: always; }
+  .today-card { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); overflow-wrap: anywhere; }
+  .today-card .kind { font-size: 13px; font-weight: 600; color: var(--fg-3); }
+  .today-card.records .kind, .today-card.expired .kind { color: var(--danger); }
+  .today-card.low .kind, .today-card.soon .kind { color: var(--warning); }
+  .today-card h2 { font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; }
+  .today-card > p:not(.kind) { font-size: 16px; line-height: 1.5; color: var(--fg-2); }
+  .today-card ul { list-style: none; margin: 4px 0; border-top: 1px solid var(--border); font-size: 17px; }
+  .today-card ul li { padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .today-card .product-photo { flex: 1 1 96px; width: 100%; height: auto; max-height: 260px; margin: 0; border-radius: 10px; }
+  .today-card .btn-lg { width: 100%; min-height: 52px; margin-top: auto; font-size: 17px; }
+  .today-steps { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 10px 16px; }
+  .today-steps p { min-width: 64px; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--fg-2); }
+  .today-steps .btn { min-height: 44px; }
+  .today-steps .btn[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+}
+@media (max-width: 767px) and (max-height: 500px) { /* a phone on its side */
+  .main-content > .today { display: grid; grid-template: auto 1fr / 150px minmax(0, 1fr); padding: 0 16px 0 0; }
+  .today > .error-text { grid-column: 1; }
+  .today-cards { grid-area: 1 / 2 / span 3; padding: 8px 0; }
+  .today-cards > li { padding: 0; }
+  .today-card:has(.product-photo) { display: grid; grid-template: auto auto auto 1fr / 34% minmax(0, 1fr); gap: 4px 16px; }
+  .today-card .product-photo { grid-area: 1 / 1 / span 4; height: 100%; max-height: 190px; }
+  .today-card h2 { font-size: 21px; }
+  .today-steps { grid-template-columns: 1fr; align-content: end; gap: 6px; padding: 8px 16px; }
+  .today-steps p { grid-row: 1; }
+}
+
+/* ---------- The camera over the whole screen, dark in both themes ---------- */
+.side-icon, .scan-search, .sheet-grip { display: none; }
+.scan-sheet { display: contents; }
+@media (max-width: 767px) {
+  .main-content:has(> .stock-form) {
+    --modes: calc(52px + env(safe-area-inset-bottom));
+    position: fixed; inset: 0; z-index: 121; display: flex; flex-direction: column; min-height: 0; padding: env(safe-area-inset-top) 0 var(--modes); background: #000; overflow: hidden;
+  }
+  .main-content:has(> .stock-form) > :not(.stock-form) { position: relative; z-index: 1; flex: none; }
+  .main-content > .top-header:has(+ .stock-form) { order: -1; align-items: center; min-height: 56px; padding: 6px 16px; border: 0; background: none; } /* above the notes: Close and the sync label stay where they are */
+  .top-header:has(+ .stock-form) h1 { width: max-content; padding: 9px 14px; border-radius: 12px; background: rgba(0, 0, 0, 0.7); color: #F5F5F1; }
+  .top-header:has(+ .stock-form) p { display: none; }
+  .main-content > .top-header:has(+ .stock-form) .header-actions .btn, .main-content:has(> .stock-form) > .sync-label, .stock-form .scan-form .scanner .scan-search.btn, .stock-form .scanner .camera .camera-file.btn, .scanner .camera .camera-view button.btn.btn-secondary {
+    border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(0, 0, 0, 0.7); color: #F5F5F1; box-shadow: none;
+  }
+  .main-content:has(> .stock-form) > .sync-label:not(.synced) { display: inline-flex; position: absolute; top: calc(6px + env(safe-area-inset-top)); right: 88px; z-index: 2; }
+
+  .main-content > .stock-form { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; padding: 0; }
+  .stock-form > .site-picker { margin: 0 16px 8px; }
+  .stock-form > .site-picker .invex-select-trigger { background: var(--bg); }
+  .stock-form > .site-picker label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .stock-form > .site-picker .field-hint:empty { display: none; }
+  .stock-form > .site-picker .field-hint { color: #F5F5F1; }
+  /* No camera on this page: what it says is on a sheet. */
+  .stock-form > :not(.site-picker, .scan-form) { flex: 1; min-height: 0; margin: 0; padding: 16px; border: 0; border-radius: 16px 16px 0 0; background: var(--bg); overflow-y: auto; }
+  .stock-form > .choice-list { align-content: start; }
+
+  .scan-form { flex: 1; min-height: 0; max-width: none; }
+  .scan-form > .scan-about { flex: none; max-height: 34dvh; margin: 0 16px 8px; padding: 12px; border-radius: 12px; background: var(--surface); overflow-y: auto; }
+  .scan-about > :last-child, .scan-about .form-group { margin-bottom: 0; }
+  .scan-about .product-photo { margin: 0; }
+  .scan-form > .scan-find { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .scan-form .scanner { position: relative; flex: 1; min-height: 0; margin: 0; }
+  .scan-form .scan-said { z-index: 1; align-items: center; margin: 0 16px; padding: 10px 14px; border-radius: 12px; background: rgba(0, 0, 0, 0.7); }
+  .scan-form .scan-find .scan-step { min-height: 0; margin: 0; color: #F5F5F1; }
+  .scan-form .scan-find .scan-step strong { color: inherit; }
+  .scanner .camera { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 0 84px 90px 16px; }
+  .scanner .camera-view, .scanner .camera-actions { display: contents; }
+  .scanner .camera-view video { position: fixed; inset: 0; z-index: -1; object-fit: cover; }
+  .scanner .camera-view p { padding: 0; color: #F5F5F1; }
+  .scanner .camera > .field-hint { order: 3; margin: 0; padding: 10px 14px; border-radius: 12px; background: rgba(0, 0, 0, 0.7); color: #FFD27A; font-size: 14px; }
+  .scanner .camera > .field-hint:empty { display: none; }
+  .scanner .shutter { position: absolute; bottom: 16px; left: calc(50% - 36px); border-color: #000; background: #F5F5F1; box-shadow: 0 0 0 3px #F5F5F1; }
+
+  /* At the side, at the thumb: light, search by name, choose a photo. */
+  .scan-form .scanner :is(.camera-torch, .scan-search, .camera-file).btn {
+    position: absolute; top: auto; right: 8px; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    width: 68px; height: auto; min-height: 66px; padding: 7px 4px; border-radius: 12px; font-size: 12px; font-weight: 500; line-height: 1.2; white-space: normal; text-align: center;
+  }
+  .scanner .side-icon { display: block; width: 24px; height: 24px; flex: none; }
+  .scanner .camera-file.btn { bottom: 16px; }
+  .scanner .scan-search.btn { bottom: 90px; }
+  .scan-form .scanner .camera-torch.btn { bottom: 164px; min-height: 52px; }
+
+  /* Search is on the screen while somebody is in it; there is always the field to go to. */
+  .scanner .item-search { position: fixed; inset: 0 0 auto; z-index: 5; margin: 0; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; border-radius: 0 0 16px 16px; background: var(--bg); }
+  .scanner .item-search:not(:focus-within) { height: 1px; padding: 0; overflow: hidden; opacity: 0; pointer-events: none; }
+  .scanner .item-search > .btn { position: absolute; top: calc(4px + env(safe-area-inset-top)); right: 8px; min-height: 44px; }
+  .scanner .item-search label { display: block; padding: 6px 0 12px; }
+  .scanner .item-search-list { position: static; max-height: 44dvh; margin-top: 8px; box-shadow: none; }
+
+  /* The list, and what was scanned last, come up from the bottom. */
+  .scan-sheet { display: flex; flex-direction: column; flex: none; min-height: 0; background: var(--bg); transition: translate 160ms ease; }
+  .scan-sheet .done-bar { position: static; flex: none; margin: 0; padding: 10px 16px; gap: 10px; }
+  .scan-sheet .done-bar .btn { flex: 1 1 0; min-width: 0; padding: 0 10px; font-size: 15px; white-space: normal; line-height: 1.2; }
+  .scan-sheet .done-bar .btn-primary { flex-grow: 1.15; }
+  .scan-sheet:not(.open) .scan-list { display: none; }
+  .scan-sheet:not(.open):not(:has(.item-list > li, .checklist)) { display: none; }
+  .scan-sheet.open { position: fixed; inset: auto 0 0; z-index: 4; max-height: 72dvh; border-radius: 16px 16px 0 0; animation: sheet-up 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+  .scan-sheet.open .done-bar { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .scan-sheet.open.all { max-height: none; top: calc(56px + env(safe-area-inset-top)); }
+  .scan-sheet.open .sheet-grip { display: block; flex: none; height: 28px; touch-action: none; cursor: grab; }
+  .sheet-grip::before { content: ''; display: block; width: 40px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--border-strong); translate: 0 12px; }
+  .scan-sheet .scan-list, .scan-sheet .count-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 4px 16px 12px; overflow-y: auto; overscroll-behavior: contain; }
+  .scan-sheet .scan-list > * { flex: none; }
+  /* Only its card: the line that was scanned last, then the reason. */
+  .scan-sheet.open:not(.all) :is(.item-list > li:not(.now), .checklist) { display: none; }
+  .scan-sheet.open:not(.all) .item-list { order: -1; }
+  .scan-sheet.open:not(.all) .item-list > li { margin-bottom: 12px; padding: 0; border: 0; background: none; }
+  .scan-sheet.open:not(.all) .item-name { font-size: 18px; }
+  .scan-sheet .item-name .sub { font-size: 12px; font-weight: 400; }
+  .scan-sheet.open:not(.all) .item-head .product-photo { width: 72px; height: 72px; margin: 0; }
+  .scan-sheet .reasons { gap: 6px; margin-bottom: 8px; }
+  .scan-sheet .reasons span { padding: 0 13px; }
+  .scan-sheet .see-all { align-self: center; min-height: 44px; }
+  .scan-form:has(.scan-sheet.all) .scan-find { visibility: hidden; }
+  @keyframes sheet-up { from { translate: 0 100%; } }
+
+  .mode-bar {
+    position: fixed; inset: auto 0 0; z-index: 122; display: flex; height: calc(52px + env(safe-area-inset-bottom)); padding: 0 8px env(safe-area-inset-bottom); background: #000; overflow-x: auto; scrollbar-width: none;
+  }
+  .mode-bar a { position: relative; flex: 1 0 auto; display: grid; place-items: center; min-width: 48px; padding: 0 5px; color: rgba(245, 245, 241, 0.72); font-size: 14px; font-weight: 500; white-space: nowrap; }
+  .mode-bar a[aria-current="page"] { color: #F5F5F1; font-weight: 700; }
+  .mode-bar a[aria-current="page"]::after { content: ''; position: absolute; bottom: 8px; width: 20px; height: 2px; background: #F5F5F1; }
+  .mode-bar a:focus-visible { outline: 2px solid var(--accent-cool); outline-offset: -4px; border-radius: 10px; }
+  body:has(.scan-sheet.open) .mode-bar { display: none; }
+  body:has(.stock-form) .toast-region { bottom: calc(64px + env(safe-area-inset-bottom)); }
+  body:has(.scan-sheet) .toast-region { bottom: calc(136px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 767px) and (max-height: 500px) { /* a phone on its side: the list beside the camera */
+  .scan-sheet.open { left: 40%; top: 0; max-height: none; border-radius: 16px 0 0 16px; }
+  .scan-sheet.open.all { left: 0; top: 0; border-radius: 0; }
+  .scanner .camera { padding: 0 90px 0 16px; }
+  .scan-form .scan-said { margin-right: 92px; }
+  .scan-form .scan-about { max-height: 26dvh; }
+  .scanner .shutter { width: 60px; height: 60px; bottom: 10px; }
+  .scan-form .scanner :is(.camera-torch, .scan-search, .camera-file).btn { min-height: 58px; bottom: 6px; }
+  .scan-form .scanner .scan-search.btn { bottom: 84px; }
+  .scan-form .scanner .camera-torch.btn { bottom: 162px; min-height: 48px; }
+}

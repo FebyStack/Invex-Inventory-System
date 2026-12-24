@@ -139,7 +139,7 @@ export type Row = {
   /** This line is this one box: all of it comes in, and no more than `pieces_left` goes out. */
   label?: StockLabel;
 };
-let lastKey = 0;
+let lastKey = Date.now(); // not from 0: a list from before the app was closed has keys too
 const sameName = (a: string | null, b: string | null) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
 
 /** How many pieces one scan of this barcode stands for; null when nobody has said so yet, here or in a waiting record. */

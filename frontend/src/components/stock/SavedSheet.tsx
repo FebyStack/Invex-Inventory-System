@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { countOf, countText } from '@/lib/counts';
 import { fmtDay, fmtTime } from '@/lib/format';
+import { isExpired } from '@/lib/offline/stock';
 import { takeBack, undoRecord, useSync, type Saved } from '@/lib/offline/sync';
 import type { Pin } from '@/lib/pin';
 import { undoneText } from '@/lib/records';
@@ -63,7 +64,7 @@ export default function SavedSheet({ saved, lines, note, more = 'Scan more', onA
               {count ? <li><b>{count.name}</b>{count.on_hand !== null && <span className="sub">{count.on_hand} on hand now</span>}</li> : 'record' in saved ? saved.record.items.map((item, i) => (
                 <li key={i}>
                   <span><b>{item.quantity}</b> × {item.name}</span>
-                  {item.lots.filter((l) => l.lot).map((l) => <span className="sub" key={l.lot}>{l.quantity} from lot {l.lot}{l.expiry && `, expires ${fmtDay(l.expiry)}`}</span>)}
+                  {item.lots.filter((l) => l.lot).map((l) => <span className="sub" key={l.lot}>{l.quantity} from lot {l.lot}{l.expiry && `, ${isExpired(l) ? 'expired' : 'expires'} ${fmtDay(l.expiry)}`}</span>)}
                   {item.too_many && <span className="sub">More than Invex has</span>}
                   {item.on_hand !== null && <span className="sub">{item.on_hand} on hand now</span>}
                 </li>

@@ -143,11 +143,11 @@ body:has(.done-bar) .update-bar { display: none; } /* a list is being made: the 
 .scanner .camera-view { height: min(44dvh, 480px); }
 @media (max-width: 768px) { /* room for the search and the reasons under the camera */
   .scanner .camera-view { height: 34dvh; }
-  .top-header:has(+ .stock-form) { flex-wrap: nowrap; }
-  .top-header:has(+ .stock-form) .header-title, .top-header:has(+ .stock-form) .header-actions { width: auto; }
-  .top-header:has(+ .stock-form) .header-actions { margin-left: auto; }
-  .ask-trigger ~ .top-header:has(+ .stock-form) .header-actions { margin-right: 54px; } /* the bell */
-  .top-header:has(+ .stock-form) .header-title { padding-right: 0 !important; }
+  .top-header:has(+ :is(.stock-form, .request-page)) { flex-wrap: nowrap; }
+  .top-header:has(+ :is(.stock-form, .request-page)) .header-title, .top-header:has(+ :is(.stock-form, .request-page)) .header-actions { width: auto; }
+  .top-header:has(+ :is(.stock-form, .request-page)) .header-actions { margin-left: auto; }
+  .ask-trigger ~ .top-header:has(+ :is(.stock-form, .request-page)) .header-actions { margin-right: 54px; } /* the bell */
+  .top-header:has(+ :is(.stock-form, .request-page)) .header-title { padding-right: 0 !important; }
 }
 .scan-step { min-height: 44px; margin-bottom: 8px; font-size: 14px; line-height: 1.5; color: var(--fg-2); }
 .scan-said { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -155,8 +155,8 @@ body:has(.done-bar) .update-bar { display: none; } /* a list is being made: the 
 .other-date { flex: none; min-height: 44px; }
 .counted { flex-basis: 100%; align-items: center; font-size: 14px; color: var(--fg-1); }
 .scan-step strong { display: block; font-size: 16px; color: var(--fg-1); }
-.stock-form fieldset { border: 0; min-width: 0; }
-.stock-form fieldset[disabled] { opacity: 0.6; }
+:is(.stock-form, .request-page) fieldset { border: 0; min-width: 0; }
+:is(.stock-form, .request-page) fieldset[disabled] { opacity: 0.6; }
 .reasons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .reasons legend, .lot-choice label { margin-bottom: 6px; font-size: 11px; font-weight: 500; color: var(--fg-3); text-transform: uppercase; letter-spacing: 0.02em; }
 .reasons label { position: relative; display: inline-flex; cursor: pointer; }
@@ -302,3 +302,4 @@ body:has(.plus-button) .toast-region, body:has(.done-bar) .toast-region { bottom
 .review-date { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; color: var(--fg-3); }
 .review-date input { width: 170px; }
 .refuse-all { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.kept-note { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; color: var(--fg-1); }

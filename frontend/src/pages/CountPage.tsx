@@ -5,6 +5,7 @@ import { fullName } from '@/lib/format';
 import type { Snapshot, StockProduct } from '@/lib/offline/db';
 import { touchList } from '@/lib/offline/leftList';
 import { syncNow, useSync } from '@/lib/offline/sync';
+import { useWayBack } from '@/lib/phone';
 import type { Pin } from '@/lib/pin';
 import { addBox, countTrouble, type Box } from '@/lib/scan';
 import { isShared } from '@/lib/session';
@@ -14,8 +15,10 @@ import { ErrorText, Modal } from '@/components/Modal';
 import ProductPhoto from '@/components/ProductPhoto';
 import MatchCard from '@/components/scan/MatchCard';
 import Scanner from '@/components/scan/Scanner';
+import Sheet from '@/components/scan/Sheet';
 import { Skeleton } from '@/components/Skeleton';
 import DoneBar from '@/components/stock/DoneBar';
+import KeptNote from '@/components/stock/KeptNote';
 import SavedSheet from '@/components/stock/SavedSheet';
 import SiteStock from '@/components/stock/SiteStock';
 import Stepper from '@/components/stock/Stepper';
@@ -29,11 +32,12 @@ const EMPTY: Form = { rows: [], started: 0 };
 /** Nothing on this page says how many there should be, or that this device does not know it: whoever counts must not guess. */
 export default function CountPage() {
   const id = Number(useParams().product) || 0;
+  const back = useWayBack('/counts');
   return (
     <>
       <header className="top-header">
         <div className="header-title"><h1>Count</h1><p>How many are really here</p></div>
-        <div className="header-actions"><Link to="/counts" className="btn btn-secondary">Close</Link></div>
+        <div className="header-actions"><Link to={back} className="btn btn-secondary">Close</Link></div>
       </header>
       <section className="page-shell page-pad stock-form">
         <SiteStock>{(stock) => <Count key={`${stock.site.id} ${id}`} id={id} stock={stock} />}</SiteStock>
@@ -45,6 +49,7 @@ export default function CountPage() {
 /** `id`: the product somebody came to count, from today's list or from a review. 0: whatever they scan. */
 function Count({ id, stock }: { id: number; stock: Snapshot }) {
   const navigate = useNavigate();
+  const back = useWayBack('/counts');
   const listKey = `count ${stock.site.id} ${id}`;
   const list = useListForm<Form>({ kind: 'count', siteId: stock.site.id, listKey, empty: EMPTY, cannot: () => false, dataOf });
   const { form: { rows: [row], product, as_used }, change, saved } = list;
@@ -63,6 +68,7 @@ function Count({ id, stock }: { id: number; stock: Snapshot }) {
   }
   const onBox = (box: Box) => (id && box.product.id !== id ? setOther(box) : pick(box));
   const save = (pin?: Pin) => list.save({ title: 'Count', lines: [`${fullName(product!)}: ${row.quantity} counted`] }, pin);
+  const notThis = () => { change(null); list.setError(''); };
   function done(e: FormEvent) {
     e.preventDefault();
     if (!row || list.isLeft()) return;
@@ -72,7 +78,7 @@ function Count({ id, stock }: { id: number; stock: Snapshot }) {
   }
 
   const sheet = saved && <SavedSheet saved={saved.result} lines={saved.lines} more="Count another"
-    onAnother={() => { list.closeSaved(); navigate('/scan/count', { replace: true }); }} onClose={() => navigate('/counts')} />;
+    onAnother={() => { list.closeSaved(); navigate('/scan/count', { replace: true }); }} onClose={() => navigate(back)} />;
   if (id && !wanted && !saved) return syncing ? <div role="status"><span className="sr-only">Loading the product…</span><Skeleton height={220} radius={8} /></div> : (
     <div className="list-empty">
       <div className="title">This product is not in Invex any more</div>
@@ -89,18 +95,23 @@ function Count({ id, stock }: { id: number; stock: Snapshot }) {
           </div>
         </>
       )}
-      {row && product && (
-        <fieldset disabled={list.saving} className="count-form">
-          <HowMany product={product} value={row.quantity} onChange={(quantity) => list.setRow(row.key, { quantity })} />
-          <label className="check-line">
-            <input type="checkbox" checked={!!as_used} onChange={(e) => change((f) => ({ ...f, as_used: e.target.checked }))} />
-            <span>If some are missing, they were used<small>They are recorded as used, not as a correction.</small></span>
-          </label>
-          <ErrorText message={list.error} />
-          <button type="button" className="btn btn-ghost" onClick={() => { change(null); list.setError(''); }}>Not this product</button>
-        </fieldset>
+      {row && (
+        <Sheet open onClose={row.quantity ? undefined : notThis}>
+          {product && (
+            <fieldset disabled={list.saving} className="count-form">
+              {!list.form.sent && <KeptNote listKey={listKey} />}
+              <HowMany product={product} value={row.quantity} onChange={(quantity) => list.setRow(row.key, { quantity })} />
+              <label className="check-line">
+                <input type="checkbox" checked={!!as_used} onChange={(e) => change((f) => ({ ...f, as_used: e.target.checked }))} />
+                <span>If some are missing, they were used<small>They are recorded as used, not as a correction.</small></span>
+              </label>
+              <ErrorText message={list.error} />
+              <button type="button" className="btn btn-ghost" onClick={notThis}>Not this product</button>
+            </fieldset>
+          )}
+          <DoneBar said={row.quantity ? `${row.quantity} counted` : 'Not counted yet'} button="Save" busy={list.saving} />
+        </Sheet>
       )}
-      {row && <DoneBar said={row.quantity ? `${row.quantity} counted` : 'Not counted yet'} button="Save" busy={list.saving} />}
 
       <ListDialogs list={list} stock={stock} why={null} onPerson={() => true} onSave={save} />
       {other && (

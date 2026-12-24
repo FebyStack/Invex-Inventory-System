@@ -54,7 +54,7 @@ export default function CabinetLinksPage() {
           <section className="system-card" aria-labelledby="does-title">
             <div className="system-head"><h2 id="does-title">What it does</h2></div>
             <ul className="plain">
-              <li>It only opens the page Stock out. It never takes anything out of the stock: somebody still chooses the products and presses Done.</li>
+              <li>It only opens the page Stock out. It never takes anything out of the stock: somebody still chooses the products and saves.</li>
               <li>Who is not signed in signs in first, and then comes to Stock out.</li>
               <li>The link is the same for every cabinet and every site. Invex uses the site of the person.</li>
             </ul>

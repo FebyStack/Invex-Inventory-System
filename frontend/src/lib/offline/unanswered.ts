@@ -12,8 +12,9 @@ export type Sent = true | (SentList & { data: string });
 
 /** What tells two counts apart: the transfer that was received, or the product that was counted. Other lists have nothing of the kind. */
 export const aboutOf = (kind: string, data: { transfer_id?: number; items?: { product_id: number }[] }) => (kind === 'count' ? data.items?.[0]?.product_id : data.transfer_id);
+const onPhone = () => !!globalThis.matchMedia?.('(max-width: 767px)').matches; // not lib/phone.ts: this file also runs without a page
 /** What it is called on the screen, and the button there that saves it. */
-export const wordsOf = (kind: string) => (kind === 'count' ? { list: 'count', button: 'Save' } : { list: 'list', button: 'Done' });
+export const wordsOf = (kind: string) => (kind === 'count' ? { list: 'count', button: 'Save' } : { list: 'list', button: onPhone() ? 'Save' : 'Done' });
 
 const KEY = 'invex_unanswered';
 let unkept: SentList[] = []; // the browser did not take these: known as long as Invex is open

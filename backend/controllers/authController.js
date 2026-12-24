@@ -37,6 +37,7 @@ const setSession = (req, res, token, user) => {
 const cookieToken = (req) => /(?:^|;\s*)invex_session=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 
 const CLOSED = { SESSION_ENDED: 'You were signed out on this device.', SESSION_EXPIRED: 'Please sign in again.' };
+const UNCONFIRMED = 'Invex was put back from a backup. An admin has to confirm this iPad first, under Shared iPads on another device. What is saved here stays on it until then.';
 
 /** `last_sync_at`: so that a browser notices that its storage was cleared since. */
 const signedIn = ({ id, user, last_sync_at }) => ({
@@ -99,6 +100,7 @@ exports.cookieToken = cookieToken;
 exports.clearSession = clearSession;
 exports.setSession = setSession;
 exports.signedIn = signedIn;
+exports.UNCONFIRMED = UNCONFIRMED;
 
 exports.login = async (req, res) => {
   const { username, email, password } = req.body;
@@ -108,7 +110,7 @@ exports.login = async (req, res) => {
   }
 
   const token = cookieToken(req);
-  if (token && (await sessionModel.findByToken(token))?.user.device) {
+  if (token && await sessionModel.isShared(token)) {
     return res.status(409).json({ success: false, code: 'SHARED_DEVICE', message: 'This is a shared device. An admin can remove it under Shared iPads.' });
   }
 
@@ -141,6 +143,7 @@ exports.refresh = async (req, res) => {
     return res.json(signedIn(session));
   }
   const { code } = await sessionModel.whyClosed(token);
+  if (code === 'DEVICE_UNCONFIRMED') return res.status(403).json({ success: false, code, message: UNCONFIRMED }); // no 401: the app would clear the device
   // Someone else ended it: the device needs the cookie once more, to hand over what it still holds (syncController).
   if (code !== 'SESSION_ENDED') clearSession(req, res);
   return res.status(401).json({ success: false, code: code || 'NO_SESSION', message: CLOSED[code] || 'Please sign in.' });
@@ -150,7 +153,7 @@ exports.refresh = async (req, res) => {
 exports.logout = async (req, res) => {
   const token = cookieToken(req);
   try {
-    if (token && (await sessionModel.findByToken(token))?.user.device) {
+    if (token && await sessionModel.isShared(token)) {
       return res.status(403).json({ success: false, code: 'SHARED_DEVICE', message: 'This is a shared device. An admin can remove it under Shared iPads.' });
     }
     const ended = token && await sessionModel.endByToken(token);

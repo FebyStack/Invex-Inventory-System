@@ -12,6 +12,7 @@ const { Client } = require('pg');
 const { DB, signIn, addUser } = require('./setup');
 const { kit, PIN } = require('./transferKit');
 const { shareDevice, setPin } = require('./pins');
+const { openBrowser } = require('./browser');
 const config = require('../../backend/src/config/env');
 const backupService = require('../../backend/services/backupService');
 const sessionModel = require('../../backend/models/sessionModel');
@@ -30,8 +31,9 @@ const call = async (token, method, url, body, headers = {}) => {
     method, headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }), ...headers }, body: body && JSON.stringify(body) });
   return { status: res.status, body: await res.json().catch(() => null) };
 };
-const restore = (database) => spawnSync(process.execPath, [path.join(root, 'scripts/restore-backup.js'), path.join(dir, fs.readdirSync(dir)[0]), database, '--yes'], {
-  cwd: root, encoding: 'utf8', timeout: 60_000, env: { ...process.env, BACKUP_KEY: KEY } });
+/** `typed`: what somebody types in a terminal; without it there is none. */
+const restore = (database, typed) => spawnSync(process.execPath, [...(typed ? ['--import', 'data:text/javascript,process.stdin.isTTY=true'] : []), path.join(root, 'scripts/restore-backup.js'), path.join(dir, fs.readdirSync(dir)[0]), database, '--yes'], {
+  cwd: root, encoding: 'utf8', timeout: 60_000, input: typed ?? '', env: { ...process.env, BACKUP_KEY: KEY } });
 const record = (kind, location_id, data) => ({ id: randomUUID(), v: 1, kind, location_id, made_at: new Date().toISOString(), live: false, data });
 const send = async (token, ...records) => {
   const r = await call(token, 'POST', '/sync', { device_time: new Date().toISOString(), records });
@@ -52,7 +54,10 @@ before(async () => {
   there.known = await k.product({ L1: [50, '2027-12-31'] });
   there.sent = k.saved(await k.send([[there.known, 6]])).id;
   await setPin(t, people.a, PIN);
-  there.ipad = await shareDevice(t);
+  there.ipad = await shareDevice(t, { name: 'Front desk' });
+  there.lost = await shareDevice(t, { name: 'Lost iPad' });
+  there.app = openBrowser('homeScreen', { toString: () => port ?? t.port }, there.ipad.cookie);
+  there.page = await there.app.load();
   there.ana = await browser(people.a);
   there.ben = await browser(people.a2);
   await db.query(`UPDATE invex.products SET sku = 'P-5000000' WHERE id = $1`, [ids.empty]);
@@ -66,6 +71,14 @@ before(async () => {
   there.transfer = k.saved(await k.send([[there.known, 5]])).id;
   k.saved(await k.sync('stock_out', { reason: 'used', items: [{ product_id: there.known, quantity: 1 }] }, { by: 'a', site: ids.storeA }));
   there.reference = (await k.rows('SELECT reference_no FROM invex.orders'))[0].reference_no;
+  assert.equal((await t.call(k.token.admin, 'DELETE', `/devices/${there.lost.id}`)).status, 200);
+  // The iPad at the front desk has no connection: two records wait on it.
+  there.app.net.down = true;
+  await there.page.sync.syncNow(); // it notices
+  for (const quantity of [1, 2]) {
+    await there.page.sync.saveRecord('stock_out', ids.storeA, { reason: 'used', items: [{ product_id: there.known, quantity }] },
+      { title: 'Stock out', lines: [] }, AbortSignal.abort(), { user_id: people.a, pin: PIN });
+  }
   there.dan = await addUser(db, 'dan', 'staff', ids.storeA);
   there.danCookie = await browser(there.dan);
   there.danToken = await signIn(db, there.dan);
@@ -75,8 +88,8 @@ before(async () => {
   const out = (product_id, quantity) => record('stock_out', ids.storeA, { reason: 'used', items: [{ product_id, quantity }] });
   const receive = (transfer_id, quantity) => record('transfer_receive', ids.storeB, { transfer_id, items: [{ product_id: there.known, quantity }] });
   Object.assign(waiting, {
-    lostProduct: out(there.product, 4), known: out(there.known, 2), lostTransfer: receive(there.transfer, 5), known2: receive(there.sent, 6), dan: out(there.known, 3), ipad: out(there.known, 1) });
-  waiting.ipad.who = await there.ipad.sign(waiting.ipad, people.a, PIN);
+    lostProduct: out(there.product, 4), known: out(there.known, 2), lostTransfer: receive(there.transfer, 5), known2: receive(there.sent, 6), dan: out(there.known, 3), stolen: out(there.known, 9) });
+  waiting.stolen.who = await there.lost.sign(waiting.stolen, people.a, PIN);
 
   pg('dropdb', '--if-exists', '--force', COPY);
   pg('createdb', COPY);
@@ -109,9 +122,60 @@ test('a restore signs everybody out, and an old token never becomes another pers
   await refused('at once');
   for (let i = 0; i < 40; i += 1) await signIn(copy, k.ids.admin);
   await refused('after others signed in');
-  // The iPad stays the iPad.
-  const ipad = await refresh(there.ipad.cookie);
-  assert.deepEqual([ipad.status, ipad.body.user.device.id], [200, there.ipad.id]);
+});
+
+test('no shared iPad reads or sends anything before an admin confirmed it, one that was removed after the backup neither', async () => {
+  const saved = () => read('SELECT (SELECT count(*)::int FROM invex.orders) AS orders, (SELECT count(*)::int FROM invex.stock_reviews) AS reviews, (SELECT count(*)::int FROM invex.submissions) AS submissions');
+  const before = await saved();
+  for (const { token, cookie } of [there.lost, there.ipad]) {
+    for (const url of ['/auth/me', '/sync/snapshot', '/records', '/restock', '/transfers']) assert.equal((await call(token, 'GET', url)).status, 401, url);
+    assert.equal((await call(token, 'POST', '/sync', { device_time: new Date().toISOString(), records: [waiting.stolen] })).status, 401);
+    // Not "removed" and not "expired": an app that hears that clears the iPad.
+    const res = await fetch(`http://127.0.0.1:${port}/api/auth/refresh`, { method: 'POST', headers: { Cookie: cookie } });
+    const body = await res.json();
+    assert.deepEqual([res.status, body.code, 'token' in body, res.headers.get('set-cookie')], [403, 'DEVICE_UNCONFIRMED', false, null]);
+    assert.match(body.message, /confirm this iPad .*Shared iPads/);
+    const over = await call(null, 'POST', '/sync/handover', { device_time: new Date().toISOString(), records: [waiting.stolen] }, { Cookie: cookie });
+    assert.deepEqual([over.status, over.body.code], [403, 'DEVICE_UNCONFIRMED']);
+    // It stays the iPad: nobody signs in over it, or out.
+    for (const url of ['/auth/login', '/auth/logout']) {
+      const r = await call(null, 'POST', url, { username: 'staff-a', password: 'x' }, { Cookie: cookie });
+      assert.equal(r.body.code, 'SHARED_DEVICE', url);
+    }
+  }
+  assert.deepEqual(await saved(), before);
+});
+
+test('an iPad that is not confirmed keeps its records and says why; confirmed, it sends each once', async () => {
+  const { app, page: { sync } } = there;
+  const waits = () => sync.getSync().waiting.map((e) => e.record.data.items[0].quantity);
+  const said = /An admin has to confirm this iPad .*stays on it/;
+  app.net.down = false;
+  await sync.syncNow();
+  assert.deepEqual([waits(), said.test(sync.getSync().error)], [[1, 2], true], sync.getSync().error);
+  // Opened again it is still the iPad.
+  const { sync: again, session } = await app.load();
+  assert.deepEqual([again.getSync().waiting.length, again.getSync().phase, session.isShared(), said.test(again.getSync().error)], [2, 'ready', true, true], again.getSync().error);
+
+  const admin = await signIn(copy, k.ids.admin);
+  const list = async () => (await call(admin, 'GET', '/devices')).body.data.map((d) => [d.name, d.unconfirmed]);
+  assert.deepEqual(await list(), [['Front desk', true], ['Lost iPad', true]]);
+  assert.equal((await call(await signIn(copy, k.people.a), 'POST', `/devices/${there.ipad.id}/confirm`)).status, 403);
+  assert.equal((await call(admin, 'POST', `/devices/${there.ipad.id}/confirm`)).status, 200);
+  assert.equal((await call(admin, 'POST', `/devices/${there.ipad.id}/confirm`)).status, 404);
+  assert.deepEqual(await list(), [['Front desk', false], ['Lost iPad', true]]);
+
+  const before = await stock(there.known, k.ids.storeA);
+  await again.syncNow();
+  await again.syncNow();
+  assert.deepEqual([again.getSync().waiting, again.getSync().error, before - await stock(there.known, k.ids.storeA)], [[], '', 3]);
+  assert.deepEqual(await read(`SELECT i.quantity, o.user_id FROM invex.orders o JOIN invex.order_items i ON i.order_id = o.id WHERE o.device_id = $1 ORDER BY 1`, [there.ipad.id]),
+    [{ quantity: 1, user_id: k.people.a }, { quantity: 2, user_id: k.people.a }]);
+
+  // Removed, the other one hears that, and hands over what it has: an admin looks at it.
+  assert.equal((await call(admin, 'DELETE', `/devices/${there.lost.id}`)).status, 200);
+  assert.equal((await call(admin, 'POST', `/devices/${there.lost.id}/confirm`)).status, 404);
+  assert.equal((await refresh(there.lost.cookie)).body.code, 'SESSION_ENDED');
 });
 
 test('no number that was given out after the backup is given out again', async () => {
@@ -136,7 +200,7 @@ test('what waits on devices reaches what it was made for, or an admin, and never
 
   const [lost, known] = await send(a, waiting.lostProduct, waiting.known);
   assert.deepEqual([lost.status, lost.code, known.status], ['held', 'PRODUCT_NOT_FOUND', 'saved']);
-  const [{ reference_no }] = await read('SELECT reference_no FROM invex.orders');
+  const [{ reference_no }] = await read('SELECT reference_no FROM invex.orders ORDER BY id DESC LIMIT 1');
   assert.match(reference_no, /^OUT-MOVE001-\d{7}$/);
   assert.notEqual(reference_no, there.reference);
   assert.deepEqual([await stock(other, ids.storeA), await stock(there.known, ids.storeA)], [30, before - 2]);
@@ -146,31 +210,31 @@ test('what waits on devices reaches what it was made for, or an admin, and never
   assert.deepEqual(await read('SELECT id, status FROM invex.transfers ORDER BY id'), [{ id: there.sent, status: 'received' }, { id: parcel.record.id, status: 'in_transit' }]);
   assert.equal(await stock(there.known, ids.storeB), 6);
 
-  const [shared] = await send((await refresh(there.ipad.cookie)).body.token, waiting.ipad);
-  assert.equal(shared.status, 'saved', JSON.stringify(shared));
-
   // An account that is not in the backup: its records stay on the device, and nobody else gets them.
   const lostPerson = await call(a, 'POST', '/sync/handover', { device_time: new Date().toISOString(), from_user_id: there.dan, records: [waiting.dan] });
   assert.deepEqual([lostPerson.status, lostPerson.body.code], [400, 'INVALID_PERSON']);
   assert.deepEqual(await read('SELECT id FROM invex.stock_reviews WHERE user_id = $1 UNION ALL SELECT id FROM invex.orders WHERE user_id = $1', [fay]), []);
-  assert.equal(await stock(there.known, ids.storeA), before - 3);
+  assert.equal(await stock(there.known, ids.storeA), before - 2);
 
   const reviews = (await call(await signIn(copy, ids.admin), 'GET', '/reviews')).body.data.filter((r) => r.kind === 'held');
   assert.deepEqual(reviews.map((r) => [r.reason, Boolean(r.details.message)]).sort().slice(0, 2), [['product_not_found', true], ['transfer_not_found', true]]);
   assert.deepEqual(await read('SELECT * FROM invex.vw_batch_drift'), []);
 });
 
-test('the same file put back twice in a row never gives the same numbers', async () => {
+test('the same file put back twice in a row never gives the same numbers, and in a terminal it asks which iPads stay', async () => {
   const again = `${COPY}2`;
   pg('dropdb', '--if-exists', '--force', again);
   pg('createdb', again);
   const db = new Client({ ...DB, database: again });
   try {
-    const run = restore(again);
+    const run = restore(again, '7\n2\n'); // the first is no iPad on the list
     assert.equal(run.status, 0, run.stderr);
     await db.connect();
     const second = await numbers(db);
     for (const [name, n] of Object.entries(there.first)) assert.ok(second[name] > n && second[name] < n + 100_000, `${name}: ${n}, then ${second[name]}`);
+    assert.match(run.stdout, /1\. Front desk, Store A, set up \d{4}-\d\d-\d\d\n.*2\. Lost iPad, Store A/);
+    const { rows } = await db.query(`SELECT d.name FROM invex.devices d JOIN invex.sessions s ON s.device_id = d.id WHERE s.ended_at IS NULL`);
+    assert.deepEqual(rows, [{ name: 'Lost iPad' }], 'only the one that was chosen');
   } finally {
     await db.end();
     pg('dropdb', '--if-exists', '--force', again);
@@ -179,8 +243,8 @@ test('the same file put back twice in a row never gives the same numbers', async
 
 test('the script says from when the data is and what to do again', () => {
   assert.match(script.stdout, /as it was on \d{4}-\d\d-\d\d at \d\d:\d\d \(Manila\)/);
-  for (const words of [/everybody is signed out/i, /accounts .*disabled/i, /passwords or PINs/i, /iPads .*removed/i, /stays on the device/]) assert.match(script.stdout, words);
-  // First the devices are kept away, then the stock that is gone from them as well, then the rest.
-  const places = [/iPads? .*offline/, /start Invex/, /are gone, also from the devices/, /disable them again/, /To review/].map((words) => script.stdout.search(words));
+  for (const words of [/everybody is signed out/i, /accounts .*disabled/i, /passwords or PINs/i, /iPad .*removed/i, /stays on the device/, /1\. Front desk, Store A/, /None .*confirmed/]) assert.match(script.stdout, words);
+  // The iPads come last, when the stock that is gone from them as well is entered.
+  const places = [/start Invex/, /are gone, also from the devices/, /disable them again/, /Confirm .*Shared iPads/, /To review/].map((words) => script.stdout.search(words));
   assert.ok(places.every((at, i) => at > (places[i - 1] ?? 0)), places.join());
 });

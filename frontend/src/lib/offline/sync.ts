@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { toast } from '@/components/Toast';
-import { ApiError, apiFetch, apiJson, friendlyError, lastSyncAt, newSubmitKey, refreshSession, REVIEWS_EVENT } from '@/lib/api';
+import { ApiError, apiFetch, apiJson, friendlyError, lastSyncAt, newSubmitKey, refreshSession, refusal, REVIEWS_EVENT } from '@/lib/api';
 import { fmtDateTime } from '@/lib/format';
 import { needsHomeScreen } from '@/lib/homeScreen';
 import { isOnline } from '@/lib/online';
@@ -569,7 +569,7 @@ export async function openDevice() {
       owner: ownerId(), title: 'This device lost what Invex kept on it', lines: [], text: 'Records that were not sent before are gone. Check the last ones in Records, and enter what is missing.',
     });
   } else if (outcome === 'unavailable') {
-    if (!kept?.user) return set({ phase: tooLong() ? 'locked' : 'unreachable' });
+    if (!kept?.user) return set({ phase: tooLong() ? 'locked' : 'unreachable', error: refusal?.message ?? '' });
     if (!getUser()) setSession(null, kept.user);
     if (tooLong()) return lock();
   } else if (getUser() === before) await closeDevice(outcome === 'ended'); // else someone signed in meanwhile

@@ -57,12 +57,15 @@ async function request(path: string, init: RequestInit): Promise<Response> {
 // 'unavailable': the server could not answer: keep the session and let the caller show the error.
 export type RefreshOutcome = 'ok' | 'ended' | 'expired' | 'unavailable';
 let refreshing: Promise<RefreshOutcome> | null = null;
+/** Why the server does not let this device go on for now, although nothing ended: a shared iPad after a restore. */
+export let refusal: ApiError | null = null;
 /** When this browser synced last, by the server: it remembers that also when the browser cleared its storage. */
 export let lastSyncAt: string | null = null;
 async function doRefresh(): Promise<RefreshOutcome> {
   try {
     const res = await request('/auth/refresh', { method: 'POST', signal: AbortSignal.timeout(15_000) });
     const data = await res.json().catch(() => null);
+    refusal = res.status === 403 && data?.message ? new ApiError(data.message, 403, data.code) : null;
     if (res.status === 401 && data?.code) return data.code === 'SESSION_ENDED' ? 'ended' : 'expired';
     if (!res.ok || !data?.token) return 'unavailable';
     const current = getUser();
@@ -77,7 +80,7 @@ async function doRefresh(): Promise<RefreshOutcome> {
     setSession(data.token, data.user);
     await keepUser(data.user).catch(() => {}); // without storage the app still works online
     return 'ok';
-  } catch { return 'unavailable'; }
+  } catch { refusal = null; return 'unavailable'; }
 }
 export function refreshSession(): Promise<RefreshOutcome> {
   refreshing ||= doRefresh().finally(() => { refreshing = null; });
@@ -90,7 +93,7 @@ export async function apiFetch(path: string, init: RequestInit = {}, retried = f
     const outcome = await refreshSession();
     if (outcome === 'ended' || outcome === 'expired') endSession();
     token = getToken();
-    if (!token) throw new ApiError(friendlyError(0), 0);
+    if (!token) throw refusal ?? new ApiError(friendlyError(0), 0);
   }
   const headers = new Headers(init.headers || {});
   if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
@@ -104,6 +107,7 @@ export async function apiFetch(path: string, init: RequestInit = {}, retried = f
       const outcome = await refreshSession();
       if (outcome === 'ok') return apiFetch(path, init, true);
       if (outcome !== 'unavailable') endSession();
+      if (refusal) throw refusal;
     }
     if (code === 'NO_LOCATION_ASSIGNMENT') { startsAgain(true); window.dispatchEvent(new Event(NO_LOCATION_EVENT)); } // it closes every page
   }

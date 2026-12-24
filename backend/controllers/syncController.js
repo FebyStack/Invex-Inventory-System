@@ -6,7 +6,7 @@ const reviewModel = require('../models/reviewModel');
 const sessionModel = require('../models/sessionModel');
 const userModel = require('../models/userModel');
 const deviceModel = require('../models/deviceModel');
-const { cookieToken, clearSession } = require('./authController');
+const { cookieToken, clearSession, UNCONFIRMED } = require('./authController');
 const { authenticate } = require('../middleware/authMiddleware');
 const { actor } = require('../src/config/db');
 const { can } = require('../src/utils/capabilities');
@@ -53,6 +53,7 @@ exports.snapshot = async (req, res) => {
 const CLOSED = {
   NO_SESSION: [401, 'Please sign in.'],
   SESSION_EXPIRED: [401, 'Please sign in again.'],
+  DEVICE_UNCONFIRMED: [403, UNCONFIRMED],
   SESSION_OPEN: [409, 'You are still signed in on this device.'],
 };
 

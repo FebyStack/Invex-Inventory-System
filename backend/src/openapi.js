@@ -148,7 +148,7 @@ add('Reason codes', '/reason-codes/{id}', 'get', 'Get a reason', { failures: [40
 
 const clock = { ...text, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: '09:00', description: 'In Manila. The hourly restock message goes out from opening to closing.' };
 const locationFields = { name: text, code: text, type: choice('warehouse', 'store', 'storeroom'), color: category.color, open_time: clock, close_time: clock,
-  daily_counts: { ...count, maximum: 50, default: 5, description: 'How many products the site counts a day; from the next list on.' }, ...address };
+  daily_counts: { ...count, maximum: 50, default: 0, description: 'How many products the site counts a day, 0 for no list; from the next list on.' }, ...address };
 resource('Sites', '/locations', 'site', {
   needs: 'settings.manage', fields: locationFields, required: ['name'], updateFields: locationFields,
 });

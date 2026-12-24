@@ -20,7 +20,7 @@ import { toast } from '@/components/Toast';
 
 const KIND: Record<Kind, string> = { records: 'Needs you', transfer: 'Transfer', count: 'Count today', review: 'To review', low: 'Running low', expired: 'Expired', soon: 'Expires soon' };
 
-/** The first page on a phone: one task fills the screen, a swipe shows the next. A swipe changes nothing; the button of a card opens its page. */
+/** The first page on a phone: one card for each task, a swipe shows the next. A swipe changes nothing; the button of a card opens its page. */
 export default function TodayPage() {
   return usePhone() ? <Today /> : <Navigate to="/" replace />;
 }
@@ -58,8 +58,8 @@ function Today() {
   const end = cards.length; // the card after the last task
   const at = Math.min(now, end);
   const look = () => {
-    const { scrollTop, clientHeight, children } = list.current!;
-    setNow([...children].findLastIndex((card) => (card as HTMLElement).offsetTop <= scrollTop + clientHeight / 2));
+    const { scrollTop, children } = list.current!;
+    setNow([...children].findLastIndex((card) => (card as HTMLElement).offsetTop <= scrollTop + 80));
   };
   // Tasks come in one after the other. The browser keeps the card on the screen; at the first card, a new first card is shown.
   const keys = cards.map((card) => card.key).join();
@@ -100,7 +100,7 @@ function Today() {
               <p>{end ? 'New tasks come here by themselves.' : 'Nothing waits for you. New tasks come here by themselves.'}</p>
             </article>
           ) : !online ? <article className="today-card"><h2>No stock list yet</h2><p>Connect to the internet once, so that this phone gets the stock of your site.</p></article>
-            : noSite ? <article className="today-card"><h2>Which site are you at?</h2><p>Then Today shows what waits for you, and what to count there.</p><FirstSite /></article>
+            : noSite ? <article className="today-card"><h2>Which site are you at?</h2><p>Then Today shows what waits for you there.</p><FirstSite /></article>
             : syncError ? <article className="today-card"><ErrorText message={syncError} onRetry={() => { void syncNow(); }} /></article>
             : <article className="today-card" role="status"><span className="sr-only">Loading your tasks…</span><Skeleton height={180} radius={12} /><Skeleton height={32} radius={8} /><Skeleton height={20} radius={8} /></article>}
         </li>

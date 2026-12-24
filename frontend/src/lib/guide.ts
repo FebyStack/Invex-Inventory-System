@@ -27,7 +27,7 @@ const STAFF: GuideCard[] = [
   plus('A mistake? Press Undo right after saving, or in Records within 5 minutes.'),
   { title: 'See what there is to do', lines: [
     'Restock: what is low at your site, and what is ordered already.',
-    "Counts: today's products to count. Count what is on the shelf. Invex then says whether it is right.",
+    'At 5 PM Invex asks whether everything is recorded. Record then what you took without scanning it.',
     'Transfers: what another site asks for, and what is on its way to you.',
   ] },
   { title: 'It works without internet', lines: [OFFLINE, 'Press that label to see them, or to send them now.', 'Sync before you log out: what was not sent is only on this device.'] },
@@ -72,7 +72,7 @@ const SUPER_ADMIN: GuideCard[] = [
     'Putting a backup back is done on the server. The README says how.',
   ] },
   { title: 'People, sites and what happened', lines: [
-    'Accounts: add staff and admins, and give staff a site. Sites: opening hours, and how many products are counted a day.',
+    'Accounts: add staff and admins, and give staff a site. Sites: opening hours, and how many products are counted a day, if any.',
     'Reports: compare the sites. Logs: who did what, and when.',
     'You see every site, but moving stock is done by staff and admins.',
   ] },

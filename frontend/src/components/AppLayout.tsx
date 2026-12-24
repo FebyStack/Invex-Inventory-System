@@ -12,6 +12,7 @@ import { TRANSFERS_EVENT } from '@/lib/transfers';
 import { endDetour } from '@/lib/detour';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import BottomBar, { type BarLink } from '@/components/BottomBar';
+import EveningCheck from '@/components/EveningCheck';
 import Guide from '@/components/Guide';
 import HomeScreenNotice from '@/components/HomeScreenNotice';
 import NoLocationDialog from '@/components/NoLocationDialog';
@@ -207,6 +208,7 @@ export default function AppLayout() {
     </div>
     <AskOverlay open={askOpen} onClose={() => setAskOpen(false)} />
     {guide && !noLocation && <Guide onClose={() => { setGuide(false); guideSeen(); }} />}
+    {!noLocation && <EveningCheck busy={guide || askOpen || mobileOpen || menuOpen || OWN_BUTTONS.test(pathname)} />}
     {syncOpen && <SyncSheet onClose={() => setSyncOpen(false)} />}
     {noLocation && !signingOut && <NoLocationDialog onSignOut={() => setSigningOut(true)} />}
     {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}

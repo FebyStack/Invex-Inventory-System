@@ -54,7 +54,7 @@ function StockTable({ stock }: { stock: Snapshot }) {
                 <tr key={p.id}>
                   <td><div className="with-photo"><ProductPhoto product={p} /><div><Link to={`/products/${p.id}`} className="name">{fullName(p)}</Link><div className="sub">{p.sku}</div></div></div></td>
                   <td data-label="On hand" className="num">{p.on_hand === null ? <CountFirst id={p.id} counted={isCounted(stock.counts, p.id)} /> : <>{p.on_hand}{p.unit_of_measure && <span className="unit"> {p.unit_of_measure}</span>}</>}</td>
-                  <td data-label="Level">{p.on_hand === null ? '—' : <StatusBadge tone={tone}>{WORDS[tone]}</StatusBadge>}</td>
+                  <td data-label="Level">{p.on_hand === null ? <span className="none">—</span> : <StatusBadge tone={tone}>{WORDS[tone]}</StatusBadge>}</td>
                   <td data-label="Lots">
                     {p.lots.length ? (
                       <ul className="lots">
@@ -64,7 +64,7 @@ function StockTable({ stock }: { stock: Snapshot }) {
                           </li>
                         ))}
                       </ul>
-                    ) : '—'}
+                    ) : <span className="none">—</span>}
                   </td>
                 </tr>
               );

@@ -567,7 +567,7 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
     a saved count is only compared with a count of the same transfer (`maybeSame`). A form in a dialog over one of these pages
     needs `stopPropagation`, or Done of the page is pressed too. The device database is version 4: `db.ts` cannot go back.
 - Clinic 8 of 11 (branch `clinic-8-counts`, migration `026_counts.sql`): the stock is corrected by counting it, and in no other way. A
-  count is a record (`count`), so it works without a connection. Five products a day per site (`locations.daily_counts`), chosen
+  count is a record (`count`), so it works without a connection. No daily list unless a site sets one (`locations.daily_counts`, 0 since the evening check), chosen
   once a day. Up to 5 pieces and up to 10% off is corrected at once; more waits for an admin (`count_difference`). Typing in a correction,
   choosing its reason and changing the quantity of a lot are gone (`POST /api/adjustments`, reason codes); old rows stay readable. The
   rules are in `context.md` ("A count …"). What to know when adding code:
@@ -615,5 +615,10 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   photos, no PIN and no stock numbers. Saving takes it away in the same step as the record is kept (`addEntry`, `settle` puts a refused one
   back); one tab keeps them (the lock `invex-lists`); a request for stock keeps its submission key. A task of another site changes the
   site of an admin's device only until its page is left (`lib/detour.ts`).
+- Evening check (branch `evening-check`, no new migration; 026 now starts with `daily_counts` 0, and no database outside development had it
+  yet). Staff do not count every day: from 5 PM Manila time `EveningCheck.tsx` asks everybody once whether everything is recorded
+  (`lib/evening.ts`; kept on the device per `ownerId`, so it works offline). It waits on pages with a camera or a Save bar and behind
+  any open dialog. On a phone the Today cards are as tall as what is in them, with the next one in view; only the last item fills the
+  screen, so that the last tasks can still come to the top. Stock and Restock rows are compact grids there (`stock.css`).
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

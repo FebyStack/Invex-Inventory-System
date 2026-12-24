@@ -34,10 +34,10 @@ before(async () => {
 });
 after(() => db?.end());
 
-test('everything that was there is as it was, and every site has five counts a day', async () => {
+test('everything that was there is as it was, and no site has counts every day', async () => {
   assert.deepEqual(await contents(), old);
   assert.equal(old.adjustments.length, 1);
-  assert.deepEqual((await rows('SELECT DISTINCT daily_counts FROM invex.locations')).map((l) => l.daily_counts), [5]);
+  assert.deepEqual((await rows('SELECT DISTINCT daily_counts FROM invex.locations')).map((l) => l.daily_counts), [0]);
   assert.deepEqual(await rows('SELECT id FROM invex.counts'), []);
 });
 

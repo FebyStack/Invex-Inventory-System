@@ -78,17 +78,18 @@
   .today > .error-text { margin: 0 16px 8px; }
   .today-cards:last-child { margin-bottom: 12px; }
   .today-cards:focus-visible { outline: 2px solid var(--accent-cool); outline-offset: -2px; }
-  .today-cards > li { display: flex; min-height: 100%; padding: 0 16px; scroll-snap-align: start; scroll-snap-stop: always; }
-  .today-card { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); overflow-wrap: anywhere; }
+  .today-cards > li { display: flex; align-items: flex-start; padding: 0 16px 12px; scroll-snap-align: start; scroll-snap-stop: always; }
+  .today-cards > li:last-child { min-height: 100%; } /* so that the last tasks can come to the top too */
+  .today-card { flex: 1; min-width: 0; max-width: 460px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); overflow-wrap: anywhere; }
   .today-card .kind { font-size: 13px; font-weight: 600; color: var(--fg-3); }
   .today-card.records .kind, .today-card.expired .kind { color: var(--danger); }
   .today-card.low .kind, .today-card.soon .kind { color: var(--warning); }
-  .today-card h2 { font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; }
-  .today-card > p:not(.kind) { font-size: 16px; line-height: 1.5; color: var(--fg-2); }
-  .today-card ul { list-style: none; margin: 4px 0; border-top: 1px solid var(--border); font-size: 17px; }
-  .today-card ul li { padding: 12px 0; border-bottom: 1px solid var(--border); }
-  .today-card .product-photo { flex: 1 1 96px; width: 100%; height: auto; max-height: 260px; margin: 0; border-radius: 10px; }
-  .today-card .btn-lg { width: 100%; min-height: 52px; margin-top: auto; font-size: 17px; }
+  .today-card h2 { font-size: 20px; line-height: 1.25; letter-spacing: -0.01em; }
+  .today-card > p:not(.kind) { font-size: 15px; line-height: 1.45; color: var(--fg-2); }
+  .today-card ul { list-style: none; margin: 4px 0; border-top: 1px solid var(--border); font-size: 15px; }
+  .today-card ul li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .today-card .product-photo { width: 100%; height: clamp(96px, 19dvh, 170px); margin: 2px 0 4px; border-radius: 10px; }
+  .today-card .btn-lg { width: 100%; min-height: 48px; margin-top: 6px; font-size: 16px; }
   .today-steps { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 10px 16px; }
   .today-steps p { min-width: 64px; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--fg-2); }
   .today-steps .btn { min-height: 44px; }
@@ -97,11 +98,11 @@
 @media (max-width: 767px) and (max-height: 500px) { /* a phone on its side */
   .main-content > .today { display: grid; grid-template: auto 1fr / 150px minmax(0, 1fr); padding: 0 16px 0 0; }
   .today > .error-text { grid-column: 1; }
-  .today-cards { grid-area: 1 / 2 / span 3; padding: 8px 0; }
-  .today-cards > li { padding: 0; }
+  .today-cards { grid-area: 1 / 2 / span 3; padding: 8px 0; scroll-padding-top: 8px; }
+  .today-cards > li { padding: 0 0 8px; }
+  .today-card { max-width: none; }
   .today-card:has(.product-photo) { display: grid; grid-template: auto auto auto 1fr / 34% minmax(0, 1fr); gap: 4px 16px; }
-  .today-card .product-photo { grid-area: 1 / 1 / span 4; height: 100%; max-height: 190px; }
-  .today-card h2 { font-size: 21px; }
+  .today-card .product-photo { grid-area: 1 / 1 / span 4; height: 100%; max-height: 150px; }
   .today-steps { grid-template-columns: 1fr; align-content: end; gap: 6px; padding: 8px 16px; }
   .today-steps p { grid-row: 1; }
 }

@@ -1,4 +1,5 @@
 const { query } = require('../src/config/db');
+const { ALSO_SENT } = require('./transferModel');
 const photoModel = require('./productPhotoModel');
 const barcodeModel = require('./productBarcodeModel');
 
@@ -33,7 +34,7 @@ const read = async (locationId, productId = null) => {
                FROM invex.open_restock_orders WHERE location_id = $1 AND ($2::int IS NULL OR product_id = $2)) AS restock_orders,
             (SELECT COALESCE(json_agg(json_build_object(
                       'id', t.id, 'status', t.status, 'from', json_build_object('id', f.id, 'name', f.name), 'to', json_build_object('id', g.id, 'name', g.name),
-                      'note', t.note, 'requested_by_id', t.requested_by, 'requested_at', t.requested_at, 'sent_by_id', t.sent_by, 'sent_at', t.sent_at,
+                      'note', t.note, 'requested_by_id', t.requested_by, 'requested_at', t.requested_at, 'sent_by_id', t.sent_by, 'also_sent', ${ALSO_SENT}, 'sent_at', t.sent_at,
                       'items', (SELECT json_agg(CASE t.status WHEN 'requested' THEN json_build_object('product_id', i.product_id, 'requested', i.requested)
                                                               ELSE json_build_object('product_id', i.product_id) END ORDER BY i.id)
                                   FROM invex.transfer_items i WHERE i.transfer_id = t.id AND (t.status = 'requested' OR i.sent IS NOT NULL))) ORDER BY t.id), '[]')

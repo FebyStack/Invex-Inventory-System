@@ -183,6 +183,26 @@ test('nor does Ask, whichever way it is asked', async () => {
   const one = await askService.ask({ user, question: 'how many', choice: { tool: 'stock_of_product', params: { product: name } } });
   assert.equal(one.answer, `${name} is to be counted today. Its number shows after that.`);
   assert.deepEqual([one.rows[0].on_hand, one.rows[0].expired, one.rows[0].low_level], [null, null, FILL]);
+  // What runs out: the same answer whether there is a lot or little of it, and it says that some are not in it.
+  const [{ id: order }] = await k.rows(`INSERT INTO invex.orders (order_type, user_id, source_location_id, order_date) VALUES ('OUT', $1, $2, CURRENT_DATE - 30) RETURNING id`, [k.people.a, k.ids.storeA]);
+  await k.rows('INSERT INTO invex.order_items (order_id, product_id, quantity, unit_price) VALUES ($1, $2, 900, 1)', [order, loose]);
+  const [{ quantity: had }] = await k.rows('SELECT quantity FROM invex.product_stock WHERE product_id = $1 AND location_id = $2', [loose, k.ids.storeA]);
+  const holds = (n) => k.rows('UPDATE invex.product_stock SET quantity = $3 WHERE product_id = $1 AND location_id = $2', [loose, k.ids.storeA, n]);
+  const runsOut = async (who = user, question = 'what runs out') => {
+    const r = await askService.ask({ user: who, question, choice: { tool: 'run_out', params: { horizon: 90 } } });
+    return [r.outcome, r.answer, r.rows.map((row) => row.sku)];
+  };
+  await holds(LOOSE * 10);
+  const much = await runsOut();
+  await holds(60);
+  assert.deepEqual(await runsOut(), much);
+  assert.match(much[1], / Products still to be counted today are left out\.$/);
+  const [, all, skus] = await runsOut({ id: k.people.admin, role: 'admin' });
+  assert.ok(skus.length && !all.includes('left out'), all);
+  await holds(had);
+  await k.rows('DELETE FROM invex.order_items WHERE order_id = $1', [order]);
+  await k.rows('DELETE FROM invex.orders WHERE id = $1', [order]);
+
   const boss = await askService.ask({ user: { id: k.people.admin, role: 'admin' }, question: 'how many', choice: { tool: 'stock_of_product', params: { product: name } } });
   assert.match(JSON.stringify(boss.rows), SECRET);
 

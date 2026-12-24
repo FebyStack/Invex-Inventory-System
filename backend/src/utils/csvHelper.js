@@ -41,17 +41,23 @@ const parseCSV = (file) => {
   return { headers: first.map(header), older, ...kept };
 };
 
+// What a formula starts with: = + - @, also as full-width letters, or a tab or line break before it.
+const FORMULA = '[=+\\-@\\t\\r\\n\\uff1d\\uff0b\\uff0d\\uff20]';
+
 /**
  * Convert an array of objects to CSV format
  * @param {Array} data - Array of objects
  * @param {Array} [columns] - their names, so that a file without rows still has them
- * Text that a spreadsheet would run as a formula (=, +, -, @ first) gets an apostrophe in front.
+ * Text that a spreadsheet would run as a formula (FORMULA) gets an apostrophe in front.
  * Our own pattern: the library's misses text with a line break in it.
  * @returns {string} CSV formatted string
  */
-const toCSV = (data, columns) => Papa.unparse(columns ? { fields: columns, data } : data, { escapeFormulae: /^[=+\-@\t\r\n]/ });
+const toCSV = (data, columns) => Papa.unparse(columns ? { fields: columns, data } : data, { escapeFormulae: new RegExp(`^${FORMULA}`) });
+/** The apostrophe that toCSV puts in front. */
+const APOSTROPHE = new RegExp(`^'(?=${FORMULA})`);
 
 module.exports = {
   parseCSV,
   toCSV,
+  APOSTROPHE,
 };

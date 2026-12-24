@@ -45,12 +45,14 @@ function actionsOf(user, t) {
   if (!can(user.role, 'transfers.move')) return [];
   const [from, to] = [seesSite(user, t.from.id), seesSite(user, t.to.id)];
   const is = (id) => !device && user.id === id;
+  const senders = [t.sent_by_id, ...t.also_sent];
+  const sender = senders.includes(null) || senders.some(is);
   return Object.entries({
     send: t.status === 'requested' && from && !is(t.requested_by_id),
     decline: t.status === 'requested' && from,
     withdraw: t.status === 'requested' && (manage || is(t.requested_by_id)),
-    receive: t.status === 'in_transit' && to && t.sent_by_id !== null && !is(t.sent_by_id),
-    override: t.status === 'in_transit' && to && (t.sent_by_id === null || is(t.sent_by_id)) && manage,
+    receive: t.status === 'in_transit' && to && !sender,
+    override: t.status === 'in_transit' && to && sender && manage,
     cancel: t.status === 'in_transit' && manage,
     confirm_back: t.status === 'cancelling' && from,
     resolve: t.status === 'short' && manage,
@@ -58,16 +60,16 @@ function actionsOf(user, t) {
   }).filter(([, may]) => may).map(([action]) => action);
 }
 
-/** What happened to it, oldest first. */
+/** What happened to it, oldest first. `handed_by`: who handed the record over for them. */
 function timelineOf(t) {
-  const step = (what, at, by, on = null, reason = null, product_name = null) => at && { what, by, at, device: on, reason, product_name };
+  const step = (what, at, by, on = null, reason = null, product_name = null, handed_by = null) => at && { what, by, at, device: on, reason, product_name, handed_by };
   const stopped = t.status === 'declined' ? 'declined' : t.sent_at ? 'cancelled' : 'withdrawn';
   return [
     step('requested', t.requested_at, t.requested_by, t.requested_device),
-    step('sent', t.sent_at, t.sent_by, t.sent_device),
+    step('sent', t.sent_at, t.sent_by, t.sent_device, null, null, t.sending_handed_by),
     step(stopped, t.stopped_at, t.stopped_by, t.stopped_device, t.stop_reason),
     step('confirmed_back', t.back_at, t.back_by, t.back_device),
-    step('received', t.received_at, t.received_by, t.received_device, t.override_reason),
+    step('received', t.received_at, t.received_by, t.received_device, t.override_reason, null, t.receipt_handed_by),
     ...t.items.map((i) => step(i.outcome, i.resolved_at && new Date(i.resolved_at), i.resolved_by, null, null, i.product_name)),
     step('reversed', t.reversed_at, t.reversed_name, t.reversed_device, t.reverse_reason),
   ].filter(Boolean).sort((a, b) => a.at - b.at);
@@ -87,8 +89,8 @@ function show(user, t, asked = false) {
   return {
     id: t.id, status: t.status, from: t.from, to: t.to, note: t.note,
     requested_by: t.requested_by, requested_by_id: t.requested_by_id, requested_at: t.requested_at,
-    sent_by: t.sent_by, sent_by_id: t.sent_by_id, sent_at: t.sent_at,
-    received_by: t.received_by, received_by_id: t.received_by_id, received_at: t.received_at,
+    sent_by: t.sent_by, sent_by_id: t.sent_by_id, sending_handed_by: t.sending_handed_by, sent_at: t.sent_at,
+    received_by: t.received_by, received_by_id: t.received_by_id, receipt_handed_by: t.receipt_handed_by, received_at: t.received_at,
     reversal_of: t.reversal_of, reversed_by: t.reversed_by,
     late: t.status === 'in_transit' && Date.now() - t.sent_at >= DAY,
     on_the_way: hidden || items.some((i) => i.too_many) ? null : t.items.reduce((sum, i) => sum + away(i), 0),

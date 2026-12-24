@@ -175,7 +175,7 @@ function readRows({ headers, rows }) {
     unknown: [...headers.filter((h) => !/^(_\d+)?$/.test(h) && !isKnown(h)), ...(unnamed ? ['(no name)'] : [])],
     data: rows.map(({ row, cells }) => {
       // toCSV puts the apostrophe in front.
-      const plain = Object.entries(cells).map(([key, v]) => [key.toLowerCase(), typeof v === 'string' ? v.replace(/^'(?=[=+\-@\t\r\n])/, '') : v]);
+      const plain = Object.entries(cells).map(([key, v]) => [key.toLowerCase(), typeof v === 'string' ? v.replace(csvHelper.APOSTROPHE, '') : v]);
       const read = normalizeRow(Object.fromEntries(plain));
       return { row, ...read, errors: validateRow(read) };
     }),
@@ -267,6 +267,7 @@ const commitImportedProducts = async (req, res, next) => {
   if (rows.length > MAX_ROWS) {
     return res.status(400).json({ success: false, message: tooMany(rows.length) });
   }
+  if (rows.some((row) => typeof row !== 'object' || row === null)) throw new HttpError(400, 'A row could not be read.', { code: 'INVALID_REQUEST' });
 
   // Pre-flight reference checks so we fail fast before opening a tx.
   const { categoryIds, supplierIds, locationIds } = await productModel.getActiveImportReferenceIds();
@@ -437,8 +438,10 @@ const TRANSFER_COLUMNS = {
   'Requested by': (t) => t.requested_by,
   'Requested on': (t) => when(t.requested_at),
   'Sent by': (t) => t.sent_by,
+  'Sending handed over by': (t) => t.sending_handed_by,
   'Sent on': (t) => when(t.sent_at),
   'Received by': (t) => t.received_by,
+  'Receipt handed over by': (t) => t.receipt_handed_by,
   'Received on': (t) => when(t.received_at),
   'Takes back': (t) => t.reversal_of,
 };

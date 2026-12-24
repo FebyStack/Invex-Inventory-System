@@ -233,6 +233,106 @@ test('records left on a device when somebody signed out wait for an admin, who c
   await k.whole(p);
 });
 
+/** Hands a record over for somebody else; answers its review. */
+const handOver = async (by, forWhom, kind, location_id, data) => {
+  const record = { id: randomUUID(), v: 1, kind, location_id, made_at: new Date().toISOString(), data };
+  const r = await post(by, '/sync/handover', { device_time: new Date().toISOString(), from_user_id: k.people[forWhom], records: [record] });
+  assert.deepEqual(r.body.results, [{ id: record.id, status: 'held' }], r.text);
+  return heldOf(record);
+};
+const overrideOf = async (id) => (await k.rows('SELECT status, override_by, override_reason FROM invex.transfers WHERE id = $1', [id]))[0];
+
+test('the check for two people looks at everybody involved: who made, handed over and applied both records', async () => {
+  const { storeA, storeB } = k.ids;
+  const p = await k.product({ L1: [90, GOOD] });
+  const items = (quantity) => [{ product_id: p, quantity }];
+  const arrival = (by, id, quantity) => handOver(by, 'b', 'transfer_receive', storeB, { transfer_id: id, items: items(quantity) });
+  /** Applying it asks for a reason, and that is kept. */
+  const needsReason = async (review, id, who) => {
+    k.no(await k.decide(review.id, { action: 'apply' }, who), 403, 'SAME_PERSON');
+    assert.equal(await statusOf(id), 'in_transit');
+    assert.equal((await k.decide(review.id, { action: 'apply', override_reason: 'Seen by me' }, who)).status, 200);
+    assert.deepEqual(await overrideOf(id), { status: 'received', override_by: k.people[who], override_reason: 'Seen by me' });
+  };
+
+  // Handed over by who sent it, whoever applies it.
+  const one = k.saved(await k.send([[p, 2]])).id;
+  await needsReason(await arrival('a', one, 2), one, 'admin');
+  const two = k.saved(await k.send([[p, 2]], { by: 'admin' })).id;
+  await needsReason(await arrival('admin', two, 2), two, 'admin2');
+  // Applied by who sent it.
+  const three = k.saved(await k.send([[p, 2]], { by: 'admin' })).id;
+  await needsReason(await arrival('a2', three, 2), three, 'admin');
+
+  // The transfer and its file say who handed it over.
+  const shown = await k.details('b', one);
+  assert.deepEqual([shown.received_by, shown.receipt_handed_by, shown.sending_handed_by], ['staff-b', 'staff-a', null]);
+  assert.deepEqual(shown.timeline.map((s) => [s.what, s.by, s.handed_by]), [['sent', 'staff-a', null], ['received', 'staff-b', 'staff-a']]);
+
+  // The sending was handed over by one, applied by another: neither receives it alone.
+  const sent = await handOver('a2', 'a', 'transfer_send', storeA, { to_location_id: storeB, items: items(3) });
+  const { id } = (await k.decide(sent.id, { action: 'apply' })).body.result.record;
+  assert.deepEqual([(await k.details('admin', id)).actions[0], (await k.details('admin2', id)).actions[0]], ['override', 'receive']);
+  const kept = (await k.t.call(k.token.b, 'GET', '/sync/snapshot')).body;
+  const { sent_by_id, also_sent } = (kept.data ?? kept).transfers.find((t) => t.id === id);
+  assert.deepEqual([sent_by_id, also_sent.sort()], [k.people.a, [k.people.a2, k.people.admin].sort()]);
+  k.refused(await k.receive(id, [[p, 3]], { by: 'admin' }), 'SAME_PERSON');
+  await k.rows('UPDATE invex.users SET location_id = $2 WHERE id = $1', [k.people.a2, storeB]);
+  assert.deepEqual((await k.details('a2', id)).actions, []);
+  k.refused(await k.receive(id, [[p, 3]], { by: 'a2' }), 'SAME_PERSON');
+  await k.rows('UPDATE invex.users SET location_id = $2 WHERE id = $1', [k.people.a2, storeA]);
+  k.saved(await k.receive(id, [[p, 3]]));
+  assert.equal((await k.details('b', id)).sending_handed_by, 'staff-a2');
+  const file = (await k.t.call(k.token.admin, 'GET', '/export/transfers')).text;
+  const row = (n) => file.split('\r\n').find((line) => line.startsWith(`${n},`));
+  assert.match(file, /Sending handed over by.*Receipt handed over by/);
+  assert.match(row(one), /staff-b,staff-a,/);
+
+  // Others altogether: no reason is needed.
+  const four = k.saved(await k.send([[p, 2]])).id;
+  assert.equal((await k.decide((await arrival('a2', four, 2)).id, { action: 'apply' })).status, 200);
+  assert.deepEqual(await overrideOf(four), { status: 'received', override_by: null, override_reason: null });
+  // Handed over on a shared device: nobody knows by whom.
+  const five = k.saved(await k.send([[p, 2]])).id;
+  const record = { id: randomUUID(), v: 1, kind: 'transfer_receive', location_id: storeB, made_at: new Date().toISOString(), data: { transfer_id: five, items: items(2) } };
+  const r = await k.t.call(back.token, 'POST', '/sync/handover', { device_time: new Date().toISOString(), from_user_id: k.people.b, records: [record] });
+  assert.equal(r.status, 200, r.text);
+  await needsReason(await heldOf(record), five, 'admin');
+  assert.equal((await k.details('b', five)).receipt_handed_by, 'Back');
+  await k.whole(p);
+});
+
+test('what an admin applied or accepted is undone by an admin only', async () => {
+  const { storeA, storeB } = k.ids;
+  const p = await k.product({ L1: [50, GOOD] });
+  const items = [{ product_id: p, quantity: 5 }];
+  const undo = (who, { kind, id }) => post(who, `/records/${kind}/${id}/undo`, { reason: 'Wrong' });
+  const shown = async (who, { kind, id }) => (await k.t.call(k.token[who], 'GET', `/records?kind=${kind}&limit=100`)).body.data.find((r) => r.id === id).can_undo;
+  const onlyAdmins = async (who, record, site, left, after) => {
+    assert.equal(await k.stock(p, site), left);
+    assert.deepEqual([await shown(who, record), await shown('admin', record)], [false, true]);
+    k.no(await undo(who, record), 409, 'ALREADY_DECIDED');
+    assert.equal(await k.stock(p, site), left);
+    assert.equal((await undo('admin', record)).status, 200);
+    assert.equal(await k.stock(p, site), after);
+  };
+
+  const out = await handOver('a2', 'a', 'stock_out', storeA, { reason: 'used', items });
+  await onlyAdmins('a', (await k.decide(out.id, { action: 'apply' })).body.result.record.undo, storeA, 45, 50);
+  const count = await handOver('a2', 'a', 'count', storeA, { items: [{ product_id: p, counted: 49 }] });
+  const counted = (await k.decide(count.id, { action: 'apply' })).body.result.record;
+  const [{ adjustment_id }] = await k.rows('SELECT adjustment_id FROM invex.counts WHERE id = $1', [counted.items[0].count_id]);
+  await onlyAdmins('a', { kind: 'correction', id: String(adjustment_id) }, storeA, 49, 50);
+
+  k.saved(await k.send([[p, 4]]));
+  const came = await k.sync('stock_in', { items: [{ ...items[0], lot: 'NEW', expiry: LATER }], separate_delivery: { reason: 'From the supplier' } }, { by: 'b', site: storeB });
+  assert.equal(await shown('b', came.record.undo), true, 'not decided yet');
+  assert.equal((await k.decide((await k.reviews(came))[0].id, { action: 'accept' })).status, 200);
+  await onlyAdmins('b', came.record.undo, storeB, 5, 0);
+  // One that nobody decided is still theirs.
+  assert.equal((await undo('a', k.saved(await k.sync('stock_out', { reason: 'used', items }, { by: 'a', site: storeA })).undo)).status, 200);
+});
+
 // ---------------------------------------------------------------- the PIN of a shared device
 
 test('a PIN counts for the transfer as the person saw it: another number, reason or outcome is refused', async () => {

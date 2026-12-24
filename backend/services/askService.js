@@ -398,7 +398,7 @@ async function ask({ user, question, history, choice, retry, rejected }) {
   }
 
   // Step 7: run the query; at most 50 rows, listed columns only.
-  const ctx = { args, locationId, product, hide: closed.size > 0 };
+  const ctx = { args, locationId, product, closed, hide: closed.size > 0 };
   let found;
   try {
     found = await tool.run(ctx);
@@ -437,6 +437,8 @@ async function ask({ user, question, history, choice, retry, rejected }) {
     // The low-stock sentence counts every product, also those after the 50 that are shown.
     answer = compose({ tool: tool.name, args, rows: tool.name === 'low_stock' ? found : rows, lang, locationName: loc, window: window ?? undefined });
   }
+  // Said whether one of them runs out or not.
+  if (tool.name === 'run_out' && !product && closed.size) answer += ` ${line('count_left_out', lang)}`;
   await save(tool.name, args, answer);
   return reply(outcome, answer, ran);
 }

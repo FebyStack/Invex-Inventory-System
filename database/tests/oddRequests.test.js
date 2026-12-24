@@ -31,6 +31,35 @@ test('a field name of 90,000 characters costs nothing', async () => {
   assert.ok(process.cpuUsage(started).user < 500_000, `${process.cpuUsage(started).user} µs`);
 });
 
+test('something else than an object in a list is refused, never an error of ours', async () => {
+  const { storeA, storeB, widget } = t.ids;
+  const now = new Date().toISOString();
+  const lists = [
+    ['POST', '/import/products/commit', (rows) => ({ rows })],
+    ['POST', '/products', (levels) => ({ name: 'Odd', category_id: 1, levels })],
+    ['POST', '/products', (barcodes) => ({ name: 'Odd', category_id: 1, barcodes })],
+    ['PUT', `/products/${widget}`, (levels) => ({ levels })],
+    ['PUT', `/products/${widget}`, (barcodes) => ({ barcodes })],
+    ['POST', '/transfers/request', (items) => ({ from_location_id: storeA, to_location_id: storeB, items })],
+    ['POST', '/transfers/1/resolve', (items) => ({ items })],
+    ['POST', '/reviews/1/decide', (items) => ({ action: 'apply', items })],
+  ];
+  for (const odd of [null, 0, 7, true, 'text']) {
+    for (const [method, url, body] of lists) {
+      const r = await t.call(admin, method, url, body([odd]));
+      assert.equal(r.status, 400, `${method} ${url} ${JSON.stringify(body([odd]))}: ${r.text}`);
+    }
+    for (const url of ['/sync', '/sync/handover']) {
+      const more = url === '/sync' ? {} : { from_user_id: t.ids.user };
+      assert.equal((await t.call(admin, 'POST', url, { device_time: now, records: [odd], ...more })).status, 200, `${url} ${odd}`);
+      for (const kind of ['stock_in', 'stock_out', 'count', 'transfer_send', 'transfer_receive', 'write_off']) {
+        const record = { id: `odd-${kind}-${String(odd)}-${url.length}-000000`, v: 1, kind, location_id: storeA, made_at: now, data: { reason: 'used', to_location_id: storeB, transfer_id: 1, items: [odd] } };
+        assert.equal((await t.call(admin, 'POST', url, { device_time: now, records: [record], ...more })).status, 200, `${url} ${kind} ${odd}`);
+      }
+    }
+  }
+});
+
 test('a number in an address is only a number: what PostgreSQL would also read as 1 reaches no route', async () => {
   const { rows: [before] } = await t.db.query('SELECT count(*) FILTER (WHERE is_deleted)::int AS deleted, min(id)::int AS first FROM invex.products');
   assert.equal(before.first, 1);

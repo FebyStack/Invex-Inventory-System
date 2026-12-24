@@ -24,6 +24,7 @@ const canRead = (key, lang) => {
 const LINES = {
   read_only: ['I can only read data. Use Stock out, Stock in or Count to change stock.', 'Mobasa ra ko og data. Sa Stock out, Stock in o Count usba ang stock.'],
   count_first: ['{names} is to be counted today. Its number shows after that.', 'Ihapon pa karong adlawa ang {names}. Makita ang gidaghanon human ana.'],
+  count_left_out: ['Products still to be counted today are left out.', 'Wala diri ang mga produkto nga ihapon pa karong adlawa.'],
   forbidden_location: ['You can only ask about {loc}.', 'Sa {loc} ra ka makapangutana.'],
   unknown_location: ['I don\'t know a site called {text}.', 'Wala koy nailhan nga site nga {text}.'],
   which_location: ['Which one? {codes}', 'Asa ani? {codes}'],

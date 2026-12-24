@@ -2,6 +2,7 @@ const { query } = require('../src/config/db');
 const { ALSO_SENT } = require('./transferModel');
 const photoModel = require('./productPhotoModel');
 const barcodeModel = require('./productBarcodeModel');
+const { TASKS } = require('./countModel');
 
 /**
  * What a device keeps to work without a connection: { site, products, sites, restock_orders, transfers, labels, counts }, or null when the site is gone. One
@@ -50,8 +51,7 @@ const read = async (locationId, productId = null) => {
                      OR (x.status = 'in_transit' AND EXISTS (SELECT 1 FROM invex.transfer_lots y JOIN invex.transfer_items i ON i.id = y.item_id JOIN invex.transfers t ON t.id = i.transfer_id
                                                               WHERE y.label_id = x.id AND t.status = 'in_transit' AND t.to_location_id = $1))) AND ($2::int IS NULL OR x.product_id = $2)) AS labels,
             (SELECT json_build_object('day', (now() AT TIME ZONE 'Asia/Manila')::date,
-                      'items', COALESCE((SELECT json_agg(json_build_object('product_id', product_id, 'done', count_id IS NOT NULL) ORDER BY product_id) FROM invex.count_tasks
-                                          WHERE location_id = $1 AND day = (now() AT TIME ZONE 'Asia/Manila')::date), '[]'))) AS counts`, [locationId, productId, !productId]);
+                      'items', COALESCE((SELECT json_agg(json_build_object('product_id', product_id, 'done', count_id IS NOT NULL) ORDER BY product_id) FROM ${TASKS} t), '[]'))) AS counts`, [locationId, productId, !productId]);
   return site && { site, ...rest };
 };
 

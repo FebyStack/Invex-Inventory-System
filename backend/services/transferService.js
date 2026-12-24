@@ -1,5 +1,6 @@
 // Transfers: what somebody may see and do, and every step that needs a connection. Sending and receiving are records
 // (services/records/transferSend, transferReceive). Between the two the pieces are at neither site: `bring` puts them in one.
+const countModel = require('../models/countModel');
 const transferModel = require('../models/transferModel');
 const labelModel = require('../models/labelModel');
 const activityLogModel = require('../models/activityLogModel');
@@ -299,11 +300,17 @@ async function reverse(user, id, body) {
   return change(user, id, 'REVERSE_TRANSFER', async (client, t) => {
     if (t.reversal_of) throw new HttpError(409, 'This transfer took another one back. Send the stock again instead.', { code: 'CANNOT_REVERSE' });
     if (t.status !== 'received') throw wrongState(t);
-    const outcomes = new Map((await transferModel.sentItems(client, t.id)).map((i) => [i.product_id, i.missing_outcome]));
+    const sent = await transferModel.sentItems(client, t.id);
+    const outcomes = new Map(sent.map((i) => [i.product_id, i.missing_outcome]));
     const parts = (await transferModel.lots(client, t.id))
       .map((row) => ({ row, pieces: outcomes.get(row.product_id) === 'found' ? row.sent : row.received })).filter((part) => part.pieces);
     if (!parts.length) throw new HttpError(409, 'Nothing of this transfer arrived.', { code: 'CANNOT_REVERSE' });
     await lockProducts(client, parts, [t.from_location_id, t.to_location_id]);
+    for (const { product_id, name } of sent.filter((i) => parts.some(({ row }) => row.product_id === i.product_id))) { // its pieces may be among those that the count found, or missed
+      if (await countModel.waits(client, product_id, t.to_location_id)) {
+        throw new HttpError(409, `A count of ${name} at ${t.to.name} waits for an admin. Decide that one first.`, { code: 'COUNT_WAITING', product_id });
+      }
+    }
     await putBack(client, { location_id: t.to_location_id, at: t.received_at }, parts.map(({ row, pieces }) => moved('IN', row, row.to_batch_id, pieces)));
     const back = await bring(client, t.from_location_id, parts, 'batch_id', user.id);
     const labelled = boxes(parts, 'batch_id');

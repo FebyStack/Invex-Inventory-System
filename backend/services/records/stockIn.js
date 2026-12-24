@@ -1,5 +1,5 @@
 const { HttpError } = require('../../src/utils/transaction');
-const { isDate } = require('../../src/utils/input');
+const { isDate, MAX_INT } = require('../../src/utils/input');
 const labelModel = require('../../models/labelModel');
 const restockModel = require('../../models/restockModel');
 const transferModel = require('../../models/transferModel');
@@ -97,6 +97,9 @@ async function apply(client, { user, record, mode, now, approver }) {
     const product = stock.get(product_id);
     const no = (code, message, extra) => new HttpError(409, message, { code, item, product_id, ...extra });
     product.taken += quantity;
+    if (product.on_hand + product.taken > MAX_INT) {
+      throw no('TOO_MANY_IN_STOCK', `${product.name}: with these it would be more than ${MAX_INT.toLocaleString('en-US')} pieces, the most that Invex can count. Check the number, or count the product.`);
+    }
     // A record from before the product tracked lots has no date: when an admin applies it, the pieces wait for one in a lot without.
     if (!expiry && product.track_expiry && (live || !approver)) throw no('EXPIRY_REQUIRED', `Enter the expiry date of ${product.name}.`);
     if (!expiry && !product.track_expiry) continue; // not tracked: the pieces are in no lot

@@ -1,5 +1,6 @@
 const reviewModel = require('../models/reviewModel');
 const countModel = require('../models/countModel');
+const { tellForgotten } = require('../services/countService');
 const syncService = require('../services/syncService');
 const { everySite } = require('../src/utils/capabilities');
 const { toId, siteId } = require('../src/utils/ids');
@@ -7,14 +8,17 @@ const { packSize } = require('../src/utils/productInput');
 const { isDate } = require('../src/utils/input');
 
 /** People of one site see only what they made themselves; a shared device shows everything of its site. */
-const visible = (user) => (user.device ? { locationId: user.location_id } : everySite(user) ? {} : { userId: user.id });
+const visible = (user) => (user.device ? { locationId: user.location_id } : everySite(user) ? { all: true } : { userId: user.id });
 
 /** GET /api/reviews?status=&location_id=&kind=&user_id=&device_id=&limit=&offset= */
 exports.list = async (req, res) => {
   const { status, kind, limit, offset, location_id, user_id, device_id } = req.query;
   const filter = { locationId: siteId(location_id), userId: toId(user_id), deviceId: toId(device_id), ...visible(req.user), status: status || null, kind: kind || null };
+  if (filter.all) await tellForgotten();
   const { total, data } = await reviewModel.list(filter, { limit: Math.min(toId(limit) || 50, 200), offset: toId(offset) || 0 });
   const closed = await countModel.hidden(req.user);
+  // What the counts of others add up to, and that somebody counted twice, is for admins.
+  if (!everySite(req.user)) data.forEach(({ details }) => { delete details?.week; delete details?.twice; if (details?.count_id) delete details.transfers; });
   // "Person not confirmed" is about a whole record: only its items name products.
   const shown = (review) => (review.kind === 'person' && review.details.items
     ? { ...review, details: { ...review.details, items: countModel.blank(review.details.items, closed, ['quantity']) } } : review);
@@ -22,8 +26,11 @@ exports.list = async (req, res) => {
 };
 
 /** GET /api/reviews/count: how many wait. */
-exports.count = async (req, res) =>
-  res.json({ success: true, data: { waiting: await reviewModel.count({ ...visible(req.user), status: 'waiting' }) } });
+exports.count = async (req, res) => {
+  const filter = visible(req.user);
+  if (filter.all) await tellForgotten();
+  return res.json({ success: true, data: { waiting: await reviewModel.count({ ...filter, status: 'waiting' }) } });
+};
 
 const badNote = (note, res) => note != null && (typeof note !== 'string' || note.length > 500)
   && res.status(400).json({ success: false, code: 'INVALID_NOTE', message: 'The note can have at most 500 characters.' });

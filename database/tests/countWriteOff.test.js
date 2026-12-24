@@ -24,11 +24,11 @@ test('refused: far off waits for an admin, who can still correct it', async () =
     const counts = await refuse(review);
     const [{ id }] = await k.counts(p);
     const [{ name }] = await k.rows('SELECT name FROM invex.products WHERE id = $1', [p]);
-    assert.deepEqual(counts, [{ count_id: id, product_id: p, name, status: 'waiting', counted: 15, expected: 20, difference: -5 }]);
+    assert.deepEqual(counts, [{ count_id: id, product_id: p, name, status: 'waiting', counted: 15, expected: 20, difference: -5, taken_back: 0 }]);
     await k.right(p, 20);
     const [waits, ...others] = await k.waiting(p);
     assert.deepEqual([waits.kind, waits.quantity, others], ['count_difference', 5, []]);
-    assert.deepEqual(waits.details, { count_id: id, counted: 15, expected: 20, difference: -5, reported: 0, as_used: false, was: { expected: 15, difference: 0 } });
+    assert.deepEqual(waits.details, { count_id: id, counted: 15, expected: 20, difference: -5, reported: 0, as_used: false, week: null, transfers: [], was: { expected: 15, difference: 0 } });
     assert.ok((await decide(waits, 'approve')).result.correction);
     await k.right(p, 15);
     assert.deepEqual(await now(p), ['approved 15 of 20, -5']);
@@ -170,7 +170,8 @@ test('an approval is for the difference that the admin saw: a larger one waits f
     await decide((await k.waiting(p, 'count_difference'))[0], 'approve');
     await k.right(p, 115);
     assert.deepEqual(await booked(p), [[admin, -5]]);
-    assert.deepEqual(said((await k.undo('a', r.record.undo)).body.data.counts), ['waiting 15 of 120, -105']);
+    const { counts } = (await k.undo('a', r.record.undo)).body.data;
+    assert.deepEqual([said(counts), counts[0].taken_back], [['waiting 15 of 120, -105'], -5]);
     await k.right(p, 120);
     assert.deepEqual(await booked(p), []);
     const [waits, ...others] = await k.waiting(p);
@@ -217,7 +218,7 @@ test('what an admin decided about a count is only undone by an admin, whoever ha
   for (const as_used of [false, true]) {
     const p = await k.product(40);
     const sent = await k.count([[p, 30, { as_used }]], { by: 'a2', ...later(ago(1)) });
-    assert.equal(sent.record.undo, null);
+    assert.equal(sent.record.undo.kind, 'count');
     await decide((await k.waiting(p))[0], 'approve');
     await k.move('stock_in', [[p, 50]], later(ago(20)));
     assert.deepEqual(await now(p), ['corrected 30 of 90, -60']);
@@ -357,8 +358,9 @@ test('other things that wait: held records and short stock outs change nothing, 
   assert.deepEqual(came.reviews, ['separate_delivery']);
   assert.equal(k.short(await k.count([[s, 10]], { by: 'b2', site: storeB })), 'matched 10 of 10');
   const [review] = (await k.reviews(came)).filter((r) => r.kind === 'separate_delivery');
-  assert.deepEqual(said(await refuse(review)), ['corrected 10 of 0, 10']);
-  await k.right(s, 10, storeB);
+  // Nobody received that transfer yet, and the count found its pieces: an admin says whose they are.
+  assert.deepEqual(said(await refuse(review)), ['waiting 10 of 0, 10']);
+  await k.right(s, 0, storeB);
 });
 
 test('a product with a write-off that waits is not deleted', async () => {
@@ -367,6 +369,105 @@ test('a product with a write-off that waits is not deleted', async () => {
   await k.count([[p, 15]], { by: 'a2' });
   const r = await k.t.call(k.token.admin, 'DELETE', `/products/${p}`);
   assert.equal(r.status, 409, r.text);
+});
+
+test('a count between the stock with the reported pieces and without them is right only close to one of the two', async () => {
+  // [stock, reported, counted, what it says]
+  for (const [stock, pieces, counted, says] of [
+    [100, 5, 98, 'matched 98 of 98, 0'], [100, 50, 55, 'matched 55 of 55, 0'], [100, 50, 95, 'matched 95 of 95, 0'],
+    [100, 50, 50, 'matched 50 of 50, 0'], [100, 50, 100, 'matched 100 of 100, 0'],
+    [100, 50, 60, 'waiting 60 of 50, 10'], [100, 50, 56, 'waiting 56 of 50, 6'], [100, 50, 75, 'waiting 75 of 50, 25'],
+    [100, 50, 76, 'waiting 76 of 100, -24'], [100, 50, 94, 'waiting 94 of 100, -6'],
+    [20, 5, 17, 'waiting 17 of 15, 2'], [20, 5, 18, 'matched 18 of 18, 0'], // 2 pieces are 10% of 20, and more than that of 15
+    [100, 50, 47, 'corrected 47 of 50, -3'], [100, 50, 103, 'corrected 103 of 100, 3'],
+  ]) {
+    const p = await k.product(stock);
+    await report(p, pieces);
+    await k.count([[p, counted]], { by: 'a2' });
+    assert.deepEqual(await now(p), [says], `${stock}, ${pieces} reported, ${counted} counted`);
+  }
+  // An admin's own is applied.
+  const p = await k.product(100);
+  await report(p, 50);
+  await k.count([[p, 60]], { by: 'admin' });
+  assert.deepEqual([await now(p), await k.stock(p)], [['corrected 60 of 50, 10'], 110]);
+});
+
+test('such a count, whatever is decided first: after it all Invex has what was on the shelf', async () => {
+  for (const lots of [100, { L1: [70, GOOD], L2: [30, LATER] }]) {
+    // The reported pieces were gone already, and ten more were there.
+    for (const first of ['write_off', 'count_difference']) {
+      const p = await k.product(lots);
+      await report(p, 50);
+      await k.count([[p, 60]], { by: 'a2' });
+      const [waits] = await k.waiting(p, 'count_difference');
+      assert.deepEqual([waits.quantity, waits.details.expected, waits.details.reported], [10, 50, 50]);
+      await decide((await k.waiting(p, first))[0], 'approve');
+      await decide((await k.waiting(p))[0], 'approve');
+      await k.right(p, 60);
+      // They were on the shelf: 60 is all there is.
+      const q = await k.product(lots);
+      const review = await report(q, 50);
+      await k.count([[q, 60]], { by: 'a2' });
+      if (first === 'count_difference') {
+        await decide((await k.waiting(q, first))[0], 'approve');
+        await k.right(q, 110);
+        assert.deepEqual(said(await refuse(review)), ['waiting 60 of 100, -40'], 'the approval was for 10 more');
+      } else assert.deepEqual(said(await refuse(review)), ['waiting 60 of 100, -40']);
+      assert.deepEqual(await kinds(q), ['count_difference']);
+      await k.right(q, 100);
+      await decide((await k.waiting(q))[0], 'approve');
+      await k.right(q, 60);
+      // Ten were missing, and the reported ones are thrown away now.
+      const r = await k.product(lots);
+      await report(r, 50);
+      await k.count([[r, 90, { as_used: true }]], { by: 'a2' });
+      await decide((await k.waiting(r, first))[0], 'approve');
+      await decide((await k.waiting(r))[0], 'approve');
+      await k.right(r, 40);
+    }
+  }
+});
+
+test('such a count and several reports: each one that ends moves the two ends', async () => {
+  const p = await k.product(100);
+  const [thirty, twenty] = [await report(p, 30), await report(p, 20)];
+  await k.count([[p, 70]], { by: 'a2' });
+  assert.deepEqual(await now(p), ['waiting 70 of 50, 20']);
+  assert.deepEqual(said(await refuse(twenty)), ['matched 70 of 70, 0']); // the thirty were gone
+  assert.deepEqual(await kinds(p), ['write_off']);
+  await decide(thirty, 'approve');
+  await k.right(p, 70);
+  // Taken back after the approval of the write-off: the count found them.
+  const q = await k.product(100);
+  const r = await k.move('stock_out', [[q, 50]], { reason: 'damaged' });
+  await decide((await k.waiting(q))[0], 'approve');
+  assert.equal((await k.undo('admin', r.record.undo, 'wrong')).status, 200);
+  await report(q, 50);
+  await k.count([[q, 90]], { by: 'a2' });
+  await decide((await k.waiting(q, 'count_difference'))[0], 'approve');
+  const [again] = await k.waiting(q, 'write_off');
+  assert.deepEqual(await refuse(again), [], 'it was compared with all of them already');
+  await k.right(q, 90);
+});
+
+test('such a count that arrives late, and a late record before it', async () => {
+  const p = await k.product(100);
+  await report(p, 50, later(ago(20)));
+  assert.equal(k.short(await k.count([[p, 60]], { by: 'a2', ...later(ago(10)) })), 'waiting 60 of 50');
+  await k.move('stock_in', [[p, 10]], later(ago(15)));
+  assert.deepEqual([await now(p), await kinds(p), await k.stock(p)], [['matched 60 of 60, 0'], ['write_off'], 110]);
+});
+
+test('a small difference that shows after a refusal is added to those of the last 7 days', async () => {
+  const p = await k.product(200);
+  await k.count([[p, 196]], { by: 'a2' });
+  const review = await report(p, 4);
+  await k.count([[p, 192]], { by: 'a2' }); // without the four that were reported
+  assert.deepEqual(said(await refuse(review)), ['waiting 192 of 196, -4']);
+  const [waits] = await k.waiting(p, 'count_difference');
+  assert.equal(waits.details.week, -8);
+  await k.right(p, 196);
 });
 
 test('To review says beforehand that a count left the pieces out', async () => {

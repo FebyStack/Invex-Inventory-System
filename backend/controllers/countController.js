@@ -6,7 +6,7 @@ const { isDate, optional, optionalId } = require('../src/utils/input');
 const { scopeLocation } = require('../src/utils/locationScope');
 const { HttpError } = require('../src/utils/transaction');
 
-const STATUSES = ['matched', 'corrected', 'waiting', 'approved', 'refused', 'undone'];
+const STATUSES = ['matched', 'corrected', 'waiting', 'approved', 'refused', 'closed', 'undone'];
 
 /** GET /api/counts/today?location_id= : which products, never how many there should be. */
 exports.today = async (req, res) => {
@@ -18,7 +18,7 @@ exports.today = async (req, res) => {
 };
 
 /** How `user` can undo this count now, or null. */
-const undoFor = (user, count) => (['corrected', 'approved'].includes(count.status)
+const undoFor = (user, count) => (['corrected', 'approved', 'waiting'].includes(count.status)
   && recordService.mayUndo(user, { kind: 'correction', status: 'saved', by_id: count.by_id, decided: count.decided, made_at: count.made_at, items: [] }) ? undoOf(count) : null);
 
 /** GET /api/counts?location_id=&product_id=&status=&from=&to=&page=&limit= */

@@ -27,7 +27,7 @@ test('five pieces and a tenth are still small; more of either waits, and the sto
     assert.deepEqual([r.status, r.reviews], status === 'waiting' ? ['review', ['count_difference']] : ['saved', []]);
     const [item] = r.record.items;
     assert.deepEqual([item.difference, item.reported, item.on_hand], [counted - expected, 0, status === 'waiting' ? expected : counted]);
-    assert.equal(Boolean(item.undo), status === 'corrected');
+    assert.equal(Boolean(item.undo), status !== 'matched');
     await k.right(p, status === 'waiting' ? expected : counted);
   }
 });
@@ -44,13 +44,98 @@ test('missing pieces come off the lots that expire first, extra ones go to a lot
   assert.deepEqual([await k.lots(q), await k.stock(q)], [[], 22]);
 });
 
+test('small differences of 7 days add up: past the limit the next one waits, and an admin hears why', async () => {
+  const said = async (p) => (await k.waiting(p, 'count_difference')).map((r) => [r.details.difference, r.details.week]);
+  const minutes = (n) => ({ live: false, made_at: ago(n) });
+  const p = await k.product(500);
+  assert.equal(k.short(await k.count([[p, 497]])), 'corrected 497 of 500');
+  assert.equal(k.short(await k.count([[p, 495, { as_used: true }]])), 'corrected 495 of 497');
+  const r = await k.count([[p, 494]], { by: 'a2' }); // whoever counts
+  assert.equal(k.short(r), 'waiting 494 of 495');
+  assert.ok(!r.text?.includes('week') && !JSON.stringify(r.record).includes('week'));
+  assert.deepEqual(await said(p), [[-1, -6]]);
+  await k.right(p, 495);
+  // Only an admin hears about the others.
+  const list = async (who) => (await k.t.call(k.token[who], 'GET', '/reviews?status=waiting&kind=count_difference')).body.data.find((review) => review.product_id === p).details;
+  assert.equal((await list('admin')).week, -6);
+  assert.ok(!('week' in await list('a2')));
+  // Refused: nothing starts again. Approved: the sum does.
+  const [first] = await k.waiting(p, 'count_difference');
+  assert.equal((await k.decide(first.id, { action: 'refuse' })).status, 200);
+  assert.equal(k.short(await k.count([[p, 493]])), 'waiting 493 of 495');
+  const [second] = await k.waiting(p, 'count_difference');
+  assert.equal((await k.decide(second.id, { action: 'approve' })).status, 200);
+  assert.equal(k.short(await k.count([[p, 488]])), 'corrected 488 of 493');
+  assert.equal(k.short(await k.count([[p, 489]])), 'corrected 489 of 488'); // the other way: 4 fewer in all
+  assert.equal(k.short(await k.count([[p, 487]])), 'waiting 487 of 489');
+  await k.right(p, 489);
+
+  // An admin who counted, also when it was right, has seen the stock. An undone one never was.
+  const q = await k.product(500);
+  await k.count([[q, 495]]);
+  await k.count([[q, 495]], { by: 'admin' });
+  assert.equal(k.short(await k.count([[q, 490]])), 'corrected 490 of 495');
+  const last = (await k.counts(q)).at(-1);
+  assert.equal((await k.undo('admin', { kind: 'correction', id: last.adjustment_id })).status, 200);
+  assert.equal(k.short(await k.count([[q, 491]])), 'corrected 491 of 495');
+
+  // A tenth of what was expected, too; and not what is older than 7 days, by when it was counted.
+  const small = await k.product(20);
+  await k.count([[small, 19]]);
+  assert.equal(k.short(await k.count([[small, 17]])), 'waiting 17 of 19');
+  const old = await k.product(500);
+  await k.count([[old, 495]], minutes(8 * 1440));
+  await k.rows(`UPDATE invex.counts SET created_at = created_at - INTERVAL '8 days' WHERE product_id = $1`, [old]);
+  await k.count([[old, 490]]);
+  assert.equal(k.short(await k.count([[old, 485]])), 'waiting 485 of 490');
+  assert.deepEqual(await said(old), [[-5, -10]]);
+});
+
+test('no date on a device takes a count out of the 7 days', async () => {
+  const DAY = 1440;
+  const made = (days, more) => ({ live: false, made_at: ago(days * DAY + 1), ...more });
+  const week = async (p) => (await k.waiting(p, 'count_difference')).map((r) => r.details.week);
+  // Each made more than 7 days after the one before, by the device; Invex got them all today.
+  const p = await k.product(500);
+  assert.equal(k.short(await k.count([[p, 495]], made(200))), 'corrected 495 of 500');
+  for (const days of [190, 180, 0]) {
+    assert.equal(k.short(await k.count([[p, 490]], made(days))), 'waiting 490 of 495', `${days} days ago`);
+    assert.deepEqual(await week(p), [-10]);
+    assert.equal((await k.decide((await k.waiting(p, 'count_difference'))[0].id, { action: 'refuse' })).status, 200);
+  }
+  await k.right(p, 495);
+  // One from the future is from now, and one from before a count that Invex has already is added to it.
+  const q = await k.product(500);
+  assert.equal(k.short(await k.count([[q, 495]], { live: false, made_at: ago(-30 * DAY) })), 'corrected 495 of 500');
+  assert.equal(k.short(await k.count([[q, 490]])), 'waiting 490 of 495');
+  const z = await k.product(500);
+  await k.count([[z, 495]]);
+  assert.equal(k.short(await k.count([[z, 495]], made(30))), 'waiting 495 of 500');
+  assert.deepEqual(await week(z), [-10]);
+  // Received long ago, and made within 7 days of this one.
+  const late = await k.product(500);
+  await k.count([[late, 495]], made(30));
+  await k.rows(`UPDATE invex.counts SET created_at = created_at - INTERVAL '29 days' WHERE product_id = $1`, [late]);
+  assert.equal(k.short(await k.count([[late, 490]], made(25))), 'waiting 490 of 495');
+  // What an admin saw is what Invex had then, whatever the dates say.
+  const seen = await k.product(500);
+  await k.count([[seen, 495]], made(1));
+  await k.count([[seen, 495]], made(3, { by: 'admin' }));
+  assert.equal(k.short(await k.count([[seen, 490]])), 'corrected 490 of 495');
+  const after = await k.product(500);
+  await k.count([[after, 500]], { by: 'admin' });
+  await k.count([[after, 495]], made(3)); // older than the admin's, but Invex got it after that
+  assert.equal(k.short(await k.count([[after, 495]])), 'waiting 495 of 500');
+  assert.deepEqual(await week(after), [-10]);
+});
+
 test('several products in one record are each looked at by themselves', async () => {
   const [p, q, z] = [await k.product(20), await k.product(20), await k.product(20)];
-  const r = await k.count([[p, 19], [q, 2], [z, 20]]);
+  const r = await k.count([[p, 21], [q, 2], [z, 20]]);
   assert.deepEqual(r.record.items.map((i) => i.status), ['corrected', 'waiting', 'matched']);
-  assert.deepEqual(r.record.undo, r.record.items[0].undo);
-  assert.deepEqual([await k.stock(p), await k.stock(q), await k.stock(z)], [19, 20, 20]);
-  const both = await k.count([[p, 18], [z, 19]]);
+  assert.deepEqual([r.record.undo, r.record.items.map((i) => i.undo?.kind)], [null, ['correction', 'count', undefined]]); // each by itself
+  assert.deepEqual([await k.stock(p), await k.stock(q), await k.stock(z)], [21, 20, 20]);
+  const both = await k.count([[p, 20], [z, 19]]);
   assert.equal(both.record.undo, null);
   assert.ok(both.record.items.every((i) => i.undo));
 });
@@ -80,7 +165,7 @@ test('approving applies the difference, so what moved since is kept', async () =
   const r = await k.count([[p, 30]]);
   const [review] = await k.waiting(p, 'count_difference');
   const [{ id }] = await k.counts(p);
-  assert.deepEqual([review.quantity, review.details, review.submission_id], [10, { count_id: id, counted: 30, expected: 40, difference: -10, reported: 0, as_used: false }, r.id]);
+  assert.deepEqual([review.quantity, review.details, review.submission_id], [10, { count_id: id, counted: 30, expected: 40, difference: -10, reported: 0, as_used: false, week: null, transfers: [] }, r.id]);
   k.saved(await k.move('stock_out', [[p, 4]], { reason: 'used' }));
   assert.equal((await k.decide(review.id, { action: 'approve' }, 'a')).status, 403);
   k.no(await k.decide(review.id, { action: 'checked' }), 400, 'INVALID_ACTION');
@@ -96,6 +181,165 @@ test('approving applies the difference, so what moved since is kept', async () =
   assert.equal((await k.undo('admin', done.body.result.correction)).status, 200);
   await k.right(p, 36);
   assert.equal((await k.counts(p))[0].status, 'undone');
+});
+
+test('who made a count takes it back within 5 minutes while it waits, and counts again', async () => {
+  const p = await k.product({ L1: [500, GOOD] });
+  const r = await k.count([[p, 5]]);
+  const [{ id }] = await k.counts(p);
+  const undo = { kind: 'count', id: String(id) };
+  assert.deepEqual([k.short(r), r.record.undo, r.record.items[0].undo], ['waiting 5 of 500', undo, undo]);
+  const get = async (who, path) => (await k.t.call(k.token[who], 'GET', path)).body.data;
+  const counted = async (who) => (await get(who, `/counts?product_id=${p}`))[0];
+  const record = async (who) => (await get(who, '/records?kind=count')).find((one) => one.id === String(id));
+  for (const who of ['a', 'admin']) assert.deepEqual([(await counted(who)).undo, (await record(who)).can_undo, (await record(who)).status], [undo, true, 'waiting'], who);
+  assert.deepEqual((await record('a')).items.map((i) => [i.product_id, i.quantity]), [[p, -495]]);
+  assert.deepEqual([(await counted('a2')).undo, (await record('a2')).can_undo], [null, false]);
+  k.no(await k.undo('a2', undo), 403, 'NOT_YOURS');
+
+  assert.equal((await k.undo('a', undo)).status, 200);
+  await k.right(p, 500);
+  assert.deepEqual([(await k.counts(p)).map((c) => c.status), await k.waiting(p)], [['undone'], []]);
+  // The admin still sees it, and by whom.
+  const review = (await get('admin', '/reviews?kind=count_difference')).find((one) => one.product_id === p);
+  assert.deepEqual([review.status, review.decided_by, review.details.counted], ['undone', k.people.a, 5]);
+  assert.deepEqual([(await record('admin')).status, (await record('a')).can_undo], ['undone', false]);
+  k.no(await k.undo('a', undo), 409, 'ALREADY_UNDONE');
+  k.no(await k.decide(review.id, { action: 'approve' }), 409, 'ALREADY_DECIDED');
+  assert.equal(k.short(await k.count([[p, 498]])), 'corrected 498 of 500');
+  assert.equal((await k.undo('a', { kind: 'count', id: '999999' })).status, 404);
+});
+
+test('a count that was taken back tells nobody how many there should be', async () => {
+  const p = await k.product(500);
+  await k.rows(`INSERT INTO invex.count_tasks (location_id, day, product_id) VALUES ($1, (now() AT TIME ZONE 'Asia/Manila')::date, $2)`, [k.ids.storeA, p]);
+  const { record } = await k.count([[p, 0]]);
+  const undone = await k.undo('a', record.undo);
+  assert.equal(undone.status, 200, undone.text);
+  const list = await k.t.call(k.token.a2, 'GET', '/records?kind=count');
+  const [mine] = list.body.data.filter((one) => one.id === record.undo.id);
+  for (const answer of [undone.body.data, mine]) assert.deepEqual([answer.status, answer.items[0].quantity], ['undone', null]);
+});
+
+test('a count is not taken back once an admin decided it, nor by staff after 5 minutes', async () => {
+  const waits = async (more) => {
+    const p = await k.product(100);
+    const r = await k.count([[p, 50]], more);
+    return [p, r.record.undo, (await k.waiting(p, 'count_difference'))[0]];
+  };
+  const [p, approved, first] = await waits();
+  assert.equal((await k.decide(first.id, { action: 'approve' })).status, 200);
+  k.no(await k.undo('a', approved), 409, 'ALREADY_DECIDED');
+  await k.right(p, 50);
+  const [q, refused, second] = await waits();
+  assert.equal((await k.decide(second.id, { action: 'refuse' })).status, 200);
+  k.no(await k.undo('a', refused), 409, 'ALREADY_DECIDED');
+  assert.deepEqual((await k.counts(q)).map((c) => c.status), ['refused']);
+  const [, old] = await waits({ live: false, made_at: ago(6) });
+  k.no(await k.undo('a', old), 403, 'UNDO_TOO_LATE');
+  assert.equal((await k.undo('admin', old)).status, 200);
+  // Approved once, and waiting again because a write-off was taken back: that is for an admin.
+  const z = await k.product(100);
+  const out = await k.move('stock_out', [[z, 50]], { reason: 'damaged' });
+  await k.count([[z, 30]]);
+  assert.equal((await k.decide((await k.waiting(z, 'count_difference'))[0].id, { action: 'approve' })).status, 200);
+  assert.equal((await k.undo('a', out.record.undo)).status, 200);
+  const [{ id, status }] = await k.counts(z);
+  assert.equal(status, 'waiting');
+  k.no(await k.undo('a', { kind: 'count', id }), 409, 'ALREADY_DECIDED');
+});
+
+test('taking back a count that waits lets the one before it be looked at, and a decision at the same moment wins or loses, never both', async () => {
+  const p = await k.product(100);
+  const out = await k.move('stock_out', [[p, 20]], { reason: 'damaged' });
+  await k.count([[p, 80]]); // without them
+  const r = await k.count([[p, 40]]);
+  const review = (await k.waiting(p, 'write_off'))[0];
+  assert.equal((await k.decide(review.id, { action: 'refuse' })).status, 200);
+  assert.ok(out.record.undo);
+  const { counts } = (await k.undo('a', r.record.undo)).body.data;
+  assert.deepEqual(counts.map((c) => [c.status, c.expected]), [['waiting', null]]); // the product is to be counted again
+  assert.deepEqual((await k.waiting(p)).map((r) => [r.kind, r.details.counted, r.details.expected]), [['count_difference', 80, 100]]);
+  for (let n = 0; n < 8; n += 1) {
+    const q = await k.product(100);
+    const { record } = await k.count([[q, 50]]);
+    const [waits] = await k.waiting(q, 'count_difference');
+    const [undone, decided] = await Promise.all([k.undo('a', record.undo), k.decide(waits.id, { action: 'approve' })]);
+    assert.deepEqual([undone.status, decided.status].sort(), [200, 409], undone.text + decided.text);
+    await k.right(q, decided.status === 200 ? 50 : 100);
+  }
+});
+
+test('the undo of a count waits for the stock first, as everything else about that product does', async () => {
+  const { Client } = require('pg');
+  for (const [table, extra] of [['stock_adjustments', {}], ['orders', { as_used: true }]]) {
+    const p = await k.product(100);
+    const { record } = await k.count([[p, 97, extra]]);
+    const other = new Client(require('./setup').DB);
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query('SELECT 1 FROM invex.product_stock WHERE product_id = $1 FOR UPDATE', [p]);
+      const undoing = k.undo('a', record.undo);
+      const blocked = () => k.rows(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))`, [other.processID]);
+      while (!(await blocked()).length) await new Promise((resolve) => setTimeout(resolve, 20));
+      // The other one changes the correction too, as a comparison of the count does.
+      await other.query('SET LOCAL lock_timeout = 500');
+      await other.query(`UPDATE invex.${table} SET id = id WHERE id = $1`, [record.undo.id]);
+      await other.query('COMMIT');
+      const undone = await undoing;
+      assert.equal(undone.status, 200, undone.text);
+    } finally {
+      await other.end();
+    }
+    await k.right(p, 100);
+  }
+});
+
+test('an undo or a decision that the database stopped, because two waited for each other, is tried once more', async (ctx) => {
+  const reviewModel = require('../../backend/models/reviewModel');
+  const recordModel = require('../../backend/models/recordModel');
+  ctx.mock.method(console, 'error', () => {});
+  const stopped = (model, name, times) => {
+    const real = model[name];
+    let left = times;
+    return ctx.mock.method(model, name, (...args) => { if ((left -= 1) >= 0) throw Object.assign(new Error('deadlock detected'), { code: '40P01' }); return real(...args); });
+  };
+  const p = await k.product(100);
+  const { record } = await k.count([[p, 97]]);
+  await k.count([[p, 50]]);
+  const [{ id }] = await k.waiting(p, 'count_difference');
+  const deciding = stopped(reviewModel, 'decide', 1);
+  assert.equal((await k.decide(id, { action: 'refuse' })).status, 200);
+  deciding.mock.restore();
+  const undoing = stopped(recordModel, 'markUndone', 1);
+  assert.equal((await k.undo('a', record.undo)).status, 200);
+  undoing.mock.restore();
+  await k.right(p, 100);
+  const again = await k.count([[p, 97]]);
+  const always = stopped(recordModel, 'markUndone', 2); // once more, not for ever
+  assert.equal((await k.undo('a', again.record.undo)).status, 500);
+  always.mock.restore();
+  await k.right(p, 97);
+});
+
+test('more pieces than a stock can say are refused for good, in words, and nothing else of the record is lost', async () => {
+  const [p, q] = [await k.product(0), await k.product(10)];
+  assert.equal(k.short(await k.count([[p, 2147483640]], { by: 'admin' })), 'corrected 2147483640 of 0');
+  const line = [p, 100, { lot: 'L1', expiry: GOOD }];
+  const live = await k.move('stock_in', [line]);
+  assert.deepEqual([live.status, live.code], ['refused', 'TOO_MANY_IN_STOCK'], JSON.stringify(live));
+  assert.match(live.message, /2,147,483,647/);
+  // Twice in one record, and from a device that was offline: the rest is saved, and this waits for an admin.
+  const late = await k.move('stock_in', [[p, 5, { lot: 'L1', expiry: GOOD }], [q, 5, { lot: 'L1', expiry: GOOD }], [p, 5, { lot: 'L2', expiry: GOOD }]], { live: false, made_at: ago(1) });
+  assert.deepEqual([late.status, late.left_out.map((l) => [l.item, l.code])], ['review', [[2, 'TOO_MANY_IN_STOCK']]], JSON.stringify(late));
+  await k.right(p, 2147483640); // the count was made after it
+  await k.right(q, 15);
+  // Pieces that come back.
+  const out = await k.move('stock_out', [[p, 100]], { reason: 'used' });
+  assert.equal(k.short(await k.count([[p, 2147483640]], { by: 'admin' })), 'corrected 2147483640 of 2147483540');
+  await k.rows(`UPDATE invex.counts SET made_at = made_at - INTERVAL '1 hour' WHERE product_id = $1`, [p]); // so that no count is compared again
+  k.no(await k.undo('a', out.record.undo), 409, 'TOO_MANY_IN_STOCK');
 });
 
 test('refusing changes nothing, and the product can be counted again', async () => {
@@ -121,21 +365,21 @@ test('approving never takes more than there is', async () => {
 });
 
 test('one count of a product at a site waits at a time', async () => {
-  const p = await k.product(40);
-  await k.count([[p, 30]]);
-  k.refused(await k.count([[p, 40]], { by: 'a2' }), 'COUNT_WAITING', { item: 0, product_id: p });
-  k.refused(await k.count([[p, 40]], { by: 'admin' }), 'COUNT_WAITING');
+  const p = await k.product(1040);
+  await k.count([[p, 1030]]);
+  k.refused(await k.count([[p, 1040]], { by: 'a2' }), 'COUNT_WAITING', { item: 0, product_id: p });
+  k.refused(await k.count([[p, 1040]], { by: 'admin' }), 'COUNT_WAITING');
   const [q] = [await k.product(5)];
-  const later = await k.count([[p, 39], [q, 5]], { live: false, by: 'a2' }); // the other item is saved
+  const later = await k.count([[p, 1039], [q, 5]], { live: false, by: 'a2' }); // the other item is saved
   assert.deepEqual([later.status, later.left_out.map((l) => [l.item, l.code]), later.record.items.map((i) => i.product_id)], ['review', [[0, 'COUNT_WAITING']], [q]]);
   const [held] = (await k.reviews(later)).filter((r) => r.kind === 'held');
-  assert.deepEqual(held.details.items.map((i) => [i.product_id, i.counted, i.code]), [[p, 39, 'COUNT_WAITING']]);
-  assert.doesNotMatch(JSON.stringify({ ...held.details, record: null }), /40/);
+  assert.deepEqual(held.details.items.map((i) => [i.product_id, i.counted, i.code]), [[p, 1039, 'COUNT_WAITING']]);
+  assert.doesNotMatch(JSON.stringify({ ...held.details, record: null }), /1040/);
   await k.decide((await k.waiting(p, 'count_difference'))[0].id, { action: 'refuse' });
   const applied = await k.decide(held.id, { action: 'apply' });
   assert.equal(applied.status, 200, applied.text);
   assert.equal(applied.body.result.record.items[0].status, 'corrected');
-  assert.equal(await k.stock(p), 39);
+  assert.equal(await k.stock(p), 1039);
   // The other site is another count.
   await k.rows('INSERT INTO invex.product_stock (product_id, location_id, quantity) VALUES ($1, $2, 8)', [p, k.ids.storeB]);
   await k.count([[p, 20]]);

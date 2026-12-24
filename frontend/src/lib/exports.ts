@@ -1,6 +1,6 @@
 // Which file the export buttons of a page ask for: what the page shows, with its filters. ExportButtons adds the format.
 
-const KINDS: Record<string, string> = { stock_in: 'in', stock_out: 'out', write_off: 'write_off', correction: 'correction' };
+const KINDS: Record<string, string> = { stock_in: 'in', stock_out: 'out', write_off: 'write_off', correction: 'correction', count: 'count' };
 
 const fileOf = (name: string, filters: Record<string, string>) => {
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value)).toString();

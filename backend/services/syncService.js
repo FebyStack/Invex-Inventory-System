@@ -144,9 +144,15 @@ async function apply(client, sent) {
   if (sent.live) return save(client, sent);
   const { raw, user, held, who, made_at } = sent;
   const items = Array.isArray(raw.data?.items) ? raw.data.items : [];
-  const { done, changed } = await countService.around(client, {
-    user: held ? who : user, location_id: toId(raw.location_id), ids: [...new Set(items.map((item) => toId(item?.product_id)).filter(Boolean))], made_at,
-  }, () => save(client, sent));
+  const ids = [...new Set(items.map((item) => toId(item?.product_id)).filter(Boolean))];
+  const here = { user: held ? who : user, location_id: toId(raw.location_id), ids, made_at };
+  const work = () => countService.around(client, here, () => save(client, sent));
+  // The other site of a transfer may have counted its pieces already.
+  const data = raw.data ?? {};
+  const other = await transferModel.otherSite(client, { kind: raw.kind, data: {
+    to_location_id: toId(data.to_location_id), transfer_id: toId(data.transfer_id), send_id: typeof data.send_id === 'string' ? data.send_id : null } }, ids);
+  if (other) await stockModel.holdStock(client, [...new Set([...ids, ...other.ids])], [here.location_id, other.location_id]);
+  const { done, changed } = other ? (await countService.around(client, { ...here, ...other }, work)).done : await work();
   if (changed) Object.assign(done, { status: 'review', reviews: [...done.reviews, 'count_changed'] });
   return done;
 }
@@ -167,6 +173,7 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
     items: done.result.items.map(({ product_id, name, quantity, counted }) => ({ product_id, name, quantity: counted ?? quantity })) } }] : []), ...(clock ? [{ kind: 'clock', ...clock }] : [])];
   for (const review of [...done.reviews, ...odd]) {
     const aboutBarcode = review.kind === 'pack_size'; // the record itself is right
+    const forAdmins = review.kind === 'counted_twice'; // nobody else hears of it
     if (aboutBarcode && can(user.role, 'products.edit')) continue;
     const row = await reviewModel.insert(client, {
       note: record.data.note, ...review, order_id: order?.id, transfer_id: transfer?.id, submission_id: key, location_id: record.location_id,
@@ -175,7 +182,7 @@ async function save(client, { user, who, raw, key, live, held, override_reason, 
     if (review.kind === 'count_difference') await countModel.update(client, review.details.count_id, { review_id: row.id });
     // Of an admin themselves they left when it was made, also when that arrives late: a count since then did not see them.
     if (approver && review.kind === 'write_off') await writeOff(client, row, approver, { at: user.id === approver && !made_as ? made_at : null });
-    else if (!aboutBarcode) waiting.add(review.kind);
+    else if (!aboutBarcode && !forAdmins) waiting.add(review.kind);
   }
   if (left_out.length) {
     const rest = { ...raw, data: { ...raw.data, items: left_out.map(({ item }) => raw.data.items[item]) } };
@@ -490,10 +497,12 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
       if (!barcode) throw new HttpError(409, 'This barcode is no longer on the product. Mark it as checked.', { code: 'BARCODE_GONE' });
       if (barcode.pack_size !== pack_size) await barcodeModel.setPackSize(client, barcode.id, pack_size);
     }
+    if (review.details?.twice) await countModel.seen(client, review.product_id, review.location_id, review.details.twice.map((t) => t.count_id));
     let applied;
+    if (action === 'transfer' && !review.details.transfers?.length) throw new HttpError(400, 'This count found no pieces of a transfer.', { code: 'INVALID_ACTION' });
     if (review.kind === 'count_difference') {
       if (action === 'approve') return countService.approve(client, review, user, note);
-      applied = { counts: await countService.refuse(client, review, user) };
+      applied = { counts: await countService.refuse(client, review, user, action === 'transfer') };
     }
     if (action === 'approve') return void await writeOff(client, review, user.id, { note });
     // Pieces that stay after all, and counts since that left them out.
@@ -520,7 +529,7 @@ async function decide(id, { action, note, override_reason, pack_size, dates }, u
     }
     await reviewModel.decide(client, id, { status, user_id: user.id, note, order_id: applied?.after?.order_id, transfer_id: applied?.after?.transfer_id, back: applied?.back });
     return applied;
-  });
+  }, { again: true });
   void logActivity(user.id, 'DECIDE_REVIEW', 'stock_reviews', id, { action, pack_size, ...(dates?.length && { dates }) });
   if (action !== 'checked') notificationService.requestScan();
   if (!result?.record) return result;

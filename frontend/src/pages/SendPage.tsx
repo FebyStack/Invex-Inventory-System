@@ -88,7 +88,7 @@ function SendForm({ stock }: { stock: Snapshot }) {
   function done(e: FormEvent) {
     e.preventDefault();
     if (list.isLeft() || own) return;
-    if (!to) return fieldError('send-to', 'Choose a site.');
+    if (!to) { sheet.setView('camera'); return fieldError('send-to', 'Choose a site.'); } // on a phone the list may cover it
     if (!rows.length) return fieldError('item-search', 'Add an item first.');
     wakeSound();
     if (isShared()) list.setAsking(true);

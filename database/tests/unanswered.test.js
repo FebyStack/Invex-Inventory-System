@@ -359,8 +359,8 @@ test('the site is taken away while the answer comes in: the page closes at once,
   } finally { await t.db.query(MOVE, [ana, ids.storeA]); }
 });
 
-test('the app starts again while a list is on its way, or just after the answer: one message afterwards, and it is true', async () => {
-  for (const [how, title] of [[null, /^Your list is saved/], ['lose', /^Your list is saved/], ['never', /^Your list was not saved/]]) {
+test('the app starts again while a list is on its way, or just after the answer: said once afterwards, and it is true', async () => {
+  for (const how of [null, 'lose', 'never']) {
     const it = await phone('safari');
     const on = pageOf(it);
     await on.put([ids.gadget, 5]);
@@ -369,10 +369,12 @@ test('the app starts again while a list is on its way, or just after the answer:
     await on.done();
     on.close();
     const page = await it.browser.load();
-    const [note, ...more] = notes(page);
-    assert.deepEqual([more.length, note?.lines], [0, ['5 × Gadget']], String(how));
-    assert.match(note.title, title);
+    await on.drawn();
+    // One that is not saved is back on the page, so no message may ask to enter it again.
+    const back = page.drafts.openDrafts().flatMap(([, draft]) => draft.rows ?? []);
+    assert.deepEqual([notes(page).map((n) => [n.title, n.lines]), back], how === 'never' ? [[], [[ids.gadget, 5]]] : [[['Your list is saved', ['5 × Gadget']]], []], String(how));
   }
+  assert.deepEqual(await taken(), ['ana 5', 'ana 5'], 'never the last one, the others once');
   const it = await phone('safari');
   const on = pageOf(it);
   await on.put([ids.gadget, 5]);

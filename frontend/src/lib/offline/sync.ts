@@ -7,7 +7,7 @@ import { isOnline } from '@/lib/online';
 import { sealPin, type Pin } from '@/lib/pin';
 import { dropPush, renewPush } from '@/lib/push';
 import { notSaved, undoneText, type CountAfter, type SavedLater } from '@/lib/records';
-import { can, canAtSite, getToken, getUser, isShared, LEAVING_EVENT, needsLocation, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
+import { can, canAtSite, getToken, getUser, isLeaving, isShared, LEAVING_EVENT, needsLocation, ownerId, setSession, signOutAllTabs, type InvexUser } from '@/lib/session';
 import {
   addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, lockDevice, readDevice, readMark, removeUnsent, settle, StorageError, takeBatch,
   type Entry, type Kept, type OfflineRecord, type OpenTransfer, type Pieces, type Snapshot,
@@ -391,6 +391,7 @@ async function settleLists(onScreen?: SentList) {
   if (onScreen && !lists.some((l) => l.id === onScreen.id)) lists.push(onScreen);
   for (const list of lists.filter((l) => !state.sent[l.id])) { // else the page is about to say it
     const { record } = await apiJson<{ record: Result | null }>('/sync/settle', { method: 'POST', body: JSON.stringify({ id: list.id }), signal: AbortSignal.timeout(LIVE_MS) });
+    if (isLeaving()) return; // this page closes: the next one asks again, and knows whether the list is back
     const result: Result = record ?? { id: list.id, status: 'refused', code: 'NOT_SAVED', message: '' };
     if (answeredUnseen(list, result.status !== 'refused') && result.status === 'refused') { forget(list.id); tellListsBack(); continue; }
     const shown = openDrafts().some(([, draft]) => (draft as { sent?: SentList }).sent?.id === list.id);

@@ -12,6 +12,7 @@ import {
   addEntry, clearDevice, keepSnapshot, keepSynced, keepUser, lockDevice, readDevice, readMark, removeUnsent, settle, StorageError, takeBatch,
   type Entry, type Kept, type OfflineRecord, type OpenTransfer, type Pieces, type Snapshot,
 } from './db';
+import { remember, type Twice } from './entered';
 import { fetchPhotos } from './photos';
 import { applyRecords } from './stock';
 import { answeredUnseen, emptyAll, isNew, keepAll, keepSent, linesOf, listChanges, openDrafts, openLists, putDraft } from './drafts';
@@ -118,9 +119,9 @@ export type SavedItem = {
 export type Undo = { kind: string; id: string | number };
 type Result =
   | { id: string; status: 'saved' | 'review'; record: { id: string | number; items: SavedItem[]; undo: Undo | null }; reviews: string[]; left_out?: { item: number }[]; /** Products that are back because pieces of them came. */ back?: string[] }
-  | { id: string; status: 'held'; message: string }
+  | { id: string; status: 'held'; code?: string; message: string }
   | Refused;
-export type Refused = { id: string; status: 'refused'; code: string; message: string; item?: number; /** TRANSFER_ON_WAY */ transfers?: Pick<OpenTransfer, 'id' | 'from' | 'sent_at'>[] };
+export type Refused = { id: string; status: 'refused'; code: string; message: string; item?: number; /** TRANSFER_ON_WAY */ transfers?: Pick<OpenTransfer, 'id' | 'from' | 'sent_at'>[]; /** MAYBE_TWICE */ twice?: Twice[] };
 export type Saved = Result | { id: string; status: 'waiting' };
 
 /** Someone at the screen waiting for the answer to one record. `claim` is true once: whoever gets it says the outcome. */
@@ -207,6 +208,7 @@ async function drain(userId: number, live?: Live) {
 
     const done: number[] = [];
     const applied: OfflineRecord[] = [];
+    const known: Entry[] = []; // in Invex now, or with an admin
     const notes: Parameters<typeof settle>[1] = [];
     const sent: SyncState['sent'] = {};
     const takenBack: [Entry, Result][] = [];
@@ -225,6 +227,7 @@ async function drain(userId: number, live?: Live) {
       // Refused, but nobody is looking any more: it stays and is sent as a record made earlier.
       if (result.status === 'refused' && !mine && result.code !== 'ALREADY_SAVED') { notes.push({ seq: entry.seq, message: null }); continue; }
       done.push(entry.seq);
+      if (result.status !== 'refused') known.push(entry);
       if (result.status === 'saved' || result.status === 'review') {
         const { data } = entry.record;
         const out = result.left_out?.map((l) => l.item); // an admin looks at these first, so they did not move
@@ -240,7 +243,7 @@ async function drain(userId: number, live?: Live) {
     const approves = can('reviews.decide');
     const back = (answer as Saved | null)?.status === 'refused' ? live!.list : undefined;
     try {
-      await settle(done, notes, (stock) => ({ ...applyRecords(stock, applied.filter((r) => r.location_id === stock.site.id), approves), etag: null }), back)
+      await settle(done, notes, (stock) => ({ ...remember(applyRecords(stock, applied.filter((r) => r.location_id === stock.site.id), approves), known), etag: null }), back)
         .catch(() => settle(done, notes, undefined, back)); // full: taking records off still works
     } catch (e) {
       // It is still on the device and is sent again, so that is what the person must hear.
@@ -294,8 +297,8 @@ async function fetchStock(siteId: number, etag: string | null): Promise<Snapshot
   if (res.status === 304) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.site) throw new ApiError(data?.message || friendlyError(res.status), res.status, data?.code, data);
-  const { site, products, restock_orders, labels, transfers, counts, sites, people, pin_key } = data;
-  return { site, products, restock_orders, labels, transfers, counts, sites, people, pin_key, etag: res.headers.get('ETag') };
+  const { site, products, restock_orders, labels, transfers, counts, sites, recent, people, pin_key } = data;
+  return { site, products, restock_orders, labels, transfers, counts, sites, recent, people, pin_key, etag: res.headers.get('ETag') };
 }
 
 async function keepStock(snapshot: Snapshot) {
@@ -417,7 +420,7 @@ export async function beforeSaving(kind: string, site: number, who?: number, sen
 }
 
 /** In Invex now, or an error that says what to do. `beforeSaving` comes first. */
-async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | 'data'>, label: Entry['label'], left: AbortSignal, pin?: Pin, listKey?: string): Promise<Saved> {
+async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | 'data' | 'again'>, label: Entry['label'], left: AbortSignal, pin?: Pin, listKey?: string): Promise<Saved> {
   const id = newSubmitKey();
   const made_at = new Date().toISOString();
   const name = state.snapshot?.people?.find((p) => p.id === pin?.user_id)?.full_name ?? '';
@@ -463,10 +466,10 @@ async function saveOnline(record: Pick<OfflineRecord, 'kind' | 'location_id' | '
  * is on the device and is sent by itself. `refused` was saved nowhere. Throws StorageError when the device could not
  * keep it; then nothing was saved either. `left`: the person went to another page, so nobody would see a refusal; the
  * record then stays and is sent like one made earlier. `pin`: on a shared device, who made it. `listKey`: its list, which
- * leaves the device in the same step.
+ * leaves the device in the same step. `again`: see OfflineRecord.
  */
-export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal, pin?: Pin, listKey?: string): Promise<Saved> {
-  if (needsHomeScreen()) return saveOnline({ kind, location_id, data }, label, left, pin, listKey);
+export async function saveRecord(kind: string, location_id: number, data: object, label: Entry['label'], left: AbortSignal, pin?: Pin, listKey?: string, again: string[] = []): Promise<Saved> {
+  if (needsHomeScreen()) return saveOnline({ kind, location_id, data, again }, label, left, pin, listKey);
   const id = newSubmitKey();
   const made_at = new Date().toISOString();
   const who = pin && await sealPin(state.snapshot?.pin_key, pin, id, [kind, location_id, made_at, data]); // good for exactly this
@@ -476,7 +479,7 @@ export async function saveRecord(kind: string, location_id: number, data: object
   const picked = pin && state.snapshot?.people?.find((p) => p.id === pin.user_id)?.full_name;
   const made_as = [picked, me?.device?.name ?? (me?.full_name || me?.username)].filter(Boolean).join(' on ');
   const seq = await addEntry({
-    user_id: ownerId(), record: { id, kind, location_id, made_at, v: 1, data, who, made_as }, label,
+    user_id: ownerId(), record: { id, kind, location_id, made_at, v: 1, data, who, made_as, again }, label,
     tries: 0, message: null, live_until: online ? Date.now() + LIVE_MS : 0,
   }, changes?.rest);
   await deviceChanged();

@@ -23,6 +23,7 @@ import Scanner from '@/components/scan/Scanner';
 import { useSheet } from '@/components/scan/useSheet';
 import WhoAreYou from '@/components/scan/WhoAreYou';
 import Select from '@/components/Select';
+import EnteredBefore from '@/components/stock/EnteredBefore';
 import ItemList from '@/components/stock/ItemList';
 import KeptNote from '@/components/stock/KeptNote';
 import SameList from '@/components/stock/SameList';
@@ -101,14 +102,14 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
     setError(`The reason was chosen by ${before.full_name}, so it is "Used" again. Choose the reason, then save.`);
     return false;
   }
-  const { send, saving, saved, closeSaved, twin, answerTwin } = useSaveList<StockList>({
-    kind, siteId: stock.site.id, listKey, sent, change, takeOff: takeOffScreen,
+  const { send, saving, saved, closeSaved, twin, answerTwin, twice, asks, answerTwice } = useSaveList<StockList>({
+    kind, siteId: stock.site.id, listKey, sent, change, takeOff: takeOffScreen, drop: (lines) => change((f) => ({ ...f, rows: f.rows.filter((_, i) => !lines.includes(i)) })),
     now: () => ({ data: dataOf(), who: chosen.current?.id }), say: (text) => { setAsking(false); setError(text); },
   });
   const left = useRef(false);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => !left.current && asksFirst(Number(unsaved), currentLocation.pathname, nextLocation.pathname));
   useEffect(() => { if (blocker.state === 'blocked' && (saved || !unsaved) && !left.current) blocker.reset(); }, [blocker, saved, unsaved]); // saved while it was asked
-  const [found, goOn] = useLeftList(listKey, unsaved, saving || !!saved || !!twin || blocker.state === 'blocked');
+  const [found, goOn] = useLeftList(listKey, unsaved, saving || !!saved || !!twin || !!twice || blocker.state === 'blocked');
 
   const setRow = (key: number, next: Partial<Row>) => change((f) => ({ ...f, rows: f.rows.map((r) => (r.key === key ? { ...r, ...next } : r)) }));
   /** Off the list again, when nothing else changed since. */
@@ -232,6 +233,10 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   function proceed(why: string) {
     setSeparate(why);
     setComing([]);
+    if (!sent && asks(dataOf(why))) return; // one that was sent: Invex says first what became of it
+    enter(why);
+  }
+  function enter(why = separate) {
     if (isShared()) setAsking(true);
     else void save(undefined, why);
   }
@@ -259,7 +264,7 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
   return (
     <form onSubmit={done} className="scan-form">
       <fieldset disabled={saving} className="scan-find">
-        <Scanner stock={stock} onBox={onBox} refuse={(label) => labelTrouble(label, out)} status={status} action={otherDate} removed={removed} paused={saving || asking || found || !!question || !!saved || !!twin || !!coming.length || blocker.state === 'blocked' || sheet.view === 'list'} />
+        <Scanner stock={stock} onBox={onBox} refuse={(label) => labelTrouble(label, out)} status={status} action={otherDate} removed={removed} paused={saving || asking || found || !!question || !!saved || !!twin || !!twice || !!coming.length || blocker.state === 'blocked' || sheet.view === 'list'} />
       </fieldset>
       <ListSheet sheet={sheet} items={rows.length} busy={saving}>
         {!sent && <KeptNote listKey={listKey} button={wordsOf(kind).button} />}
@@ -314,7 +319,8 @@ function ScanForm({ kind, stock }: { kind: Kind; stock: Snapshot }) {
         onReceive={(t) => { left.current = true; const stay = moveToCount(stock.site.id, t, rows); change((f) => ({ ...f, rows: stay })); navigate(`/scan/receive/${t.key}`); }} />}
       {asking && !found && <WhoAreYou people={stock.people ?? []} onPerson={takesOver} onPin={save} onClose={() => setAsking(false)} />}
       {saved && <SavedSheet saved={saved.result} lines={saved.lines} onAnother={() => { closeSaved(); document.querySelector('.scanner')?.scrollIntoView({ block: 'center' }); }} onClose={() => { if (unsaved) closeSaved(); else navigate(back); }} />}
-      {twin && <SameList note={twin} onSame={() => answerTwin(true)} onOther={() => { answerTwin(false); if (isShared()) setAsking(true); else void save(); }} />}
+      {twin && <SameList note={twin} onSame={() => answerTwin(true)} onOther={() => { answerTwin(false); enter(); }} />}
+      {twice && <EnteredBefore twice={twice} onSame={() => answerTwice(true)} onOther={() => { if (answerTwice(false)) enter(); }} onClose={() => answerTwice(null)} />}
       {found && <FoundList started={started} rows={[...rows, ...expired]} products={stock.products} onDecide={decide} />}
       {blocker.state === 'blocked' && (
         <ConfirmDialog title={sent ? 'Leave this page?' : 'Leave without saving?'} danger confirmLabel="Leave"

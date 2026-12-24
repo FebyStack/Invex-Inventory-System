@@ -45,7 +45,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
   useEffect(() => { isEmpty.current = !unsaved; }, [unsaved]);
   useEffect(() => () => { if (isEmpty.current) change(null); }, [change]);
   const who = useRef<number>(undefined); // entered their PIN last
-  const { send, saving, saved, closeSaved, twin, answerTwin } = useSaveList<F>({
+  const { send, saving, saved, closeSaved, twin, answerTwin, twice, asks, answerTwice } = useSaveList<F>({
     kind, siteId, listKey, sent: form.sent, change, now: () => ({ data: dataOf(who.current), who: who.current }),
     takeOff: () => {
       finishedList(listKey);
@@ -53,6 +53,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
       last.current = null; who.current = undefined;
       setAsking(false); setStatus(''); setError('');
     },
+    drop: (lines) => change((f) => ({ ...f, rows: f.rows.filter((_, i) => !lines.includes(i)) })),
     say: (text) => { setAsking(false); setError(text); },
   });
   const left = useRef(false);
@@ -64,7 +65,7 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
   }
   const stay = () => { if (!left.current) blocker.reset?.(); };
   useEffect(() => { if (blocker.state === 'blocked' && (saved || !unsaved) && !left.current) blocker.reset(); }, [blocker, saved, unsaved]); // saved while it was asked
-  const [found, goOn] = useLeftList(listKey, unsaved, saving || !!saved || !!twin || blocker.state === 'blocked');
+  const [found, goOn] = useLeftList(listKey, unsaved, saving || !!saved || !!twin || !!twice || blocker.state === 'blocked');
 
   const setRow = (key: number, next: Partial<Row>) => change((f) => ({ ...f, rows: f.rows.map((r) => (r.key === key ? { ...r, ...next } : r)) }));
   function add(box: Box, again: boolean, pack: number, asked = false) {
@@ -135,11 +136,13 @@ export function useListForm<F extends Form>({ kind, siteId, listKey, empty, coun
     listKey, kind, form, change, setRow, remove, add, onBox, save, decide, found,
     /** Going to another page with items on the list. */
     leaves: blocker.state === 'blocked', leave, stay,
-    saving, error, setError, status, setStatus, removed, asking, setAsking, saved, closeSaved, twin, answerTwin, ofTransfer, askOfTransfer,
+    saving, error, setError, status, setStatus, removed, asking, setAsking, saved, closeSaved, twin, answerTwin, twice, answerTwice, ofTransfer, askOfTransfer,
+    /** Asks first when the same was recorded a short time ago. */
+    asks: () => !form.sent && asks(dataOf(who.current)),
     /** A box that waits for an answer. */
     question, answered: () => setQuestions((q) => q.slice(1)),
     /** Something else is on screen than the list. */
-    paused: saving || asking || found || !!question || !!saved || !!twin || blocker.state === 'blocked',
+    paused: saving || asking || found || !!question || !!saved || !!twin || !!twice || blocker.state === 'blocked',
     /** Nothing may be saved before somebody said whose list this is. */
     isLeft: () => found || (unsaved && isLeft(listKey)),
   };

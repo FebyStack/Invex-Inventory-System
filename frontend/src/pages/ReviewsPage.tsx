@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { apiJson, REVIEWS_EVENT } from '@/lib/api';
 import { codeText } from '@/lib/barcode';
@@ -114,19 +114,22 @@ export default function ReviewsPage() {
   const [overriding, setOverriding] = useState<Review | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [failed, setFailed] = useState<{ id: number; text: string; code?: string; left_out?: LeftOut[] } | null>(null);
+  const twice = useRef<Record<number, string[]>>({}); // what a review may be the same as, by everything Invex said so far: applied after that, it is something else
   const [decided, setDecided] = useState<{ title: string; text: string; /** A refused count: offer to count again. */ again?: Review } | null>(null); // here, or by somebody else meanwhile
   const [dates, setDates] = useState<Record<string, string>>({}); // `review id-item`: expiry dates filled in
   const { data, error, reload } = useLoad(() => apiJson<{ total: number; data: Review[] }>(`/reviews?status=${status}&limit=${PAGE}&offset=${page * PAGE}`), [status, page]);
 
   async function decide(r: Review, action: Action, more?: { note?: string; pack_size?: number; override_reason?: string }) {
+    const again = action === 'apply' ? twice.current[r.id] : undefined;
     const items = action !== 'apply' ? [] : (r.details?.items ?? []).map((_: unknown, item: number) => ({ item, expiry: dates[`${r.id}-${item}`] })).filter((i: { expiry?: string }) => i.expiry);
     try {
-      const { result } = await apiJson<{ result?: { reviews?: string[]; back?: string[]; counts?: CountAfter[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...more, ...(items.length && { items }) }) });
+      const { result } = await apiJson<{ result?: { reviews?: string[]; back?: string[]; counts?: CountAfter[] } }>(`/reviews/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ action, ...more, ...(items.length && { items }), again }) });
       const counts = countsText(result?.counts ?? []);
       if (action === 'refuse' && r.kind === 'count_difference') setDecided({ title: 'Count refused', text: counts || `The stock of ${r.product_name} stays as it is. Somebody has to count it again.`, again: r });
       else if (counts) setDecided({ title: DONE[action], text: [counts, result?.back && backText(result.back)].filter(Boolean).join(' ') });
       else toast(doneText(result?.reviews?.length ? 'Applied, with something new to check' : DONE[action], result?.back));
     } catch (e: any) {
+      twice.current[r.id] = [...new Set<string>([...again ?? [], ...(e.data?.twice ?? []).map((t: { id: string }) => t.id), ...(e.data?.left_out ?? []).flatMap((l: { twice?: string[] }) => l.twice ?? [])])];
       if (e.code !== 'ALREADY_DECIDED') throw e;
       setDecided({ title: titleOf(r), text: `${e.message}${/[.!?]$/.test(e.message) ? '' : '.'} Your choice changed nothing.` });
     }

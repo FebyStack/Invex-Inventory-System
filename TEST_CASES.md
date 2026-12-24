@@ -138,6 +138,7 @@
 | `/api/orders` | GET | Authenticated | 200 OK list of active orders | 401 Unauthorized | PASS |
 | `/api/transfers/request` | POST | `transfers.move` | 201 Created, `status: requested` | 400 `INVALID_SITE` the same site twice | PASS |
 | `/api/sync` (`transfer_send`, `transfer_receive`) | POST | `transfers.move` | 200 OK, the record is `saved` | refused with `SAME_PERSON`, `ALREADY_RECEIVED`, `NOT_ENOUGH` | PASS |
+| `/api/sync` (the same entered twice) | POST | `stock.move` | 200 OK, a record made earlier is `held` with `MAYBE_TWICE`, the stock moves once | refused with `MAYBE_TWICE` when somebody waits for the answer, saved with `again` | PASS |
 | `/api/transfers/:id/reverse` | POST | `transfers.manage` | 200 OK, the pieces are back in their lots | 409 `ALREADY_USED` | PASS |
 | `/api/orders` | POST | Authenticated | 201 Created `{ order_id: 88 }` | 400 Deficit on stock-out | PASS |
 | `/api/sync` (`count`) | POST | `stock.count` | 200 OK, the record is `saved`, or `review` when it is far off | refused with `COUNT_WAITING`, `BARCODE_REQUIRED` | PASS |

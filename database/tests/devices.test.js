@@ -615,6 +615,16 @@ test('a PIN for a decision or an undo counts only for that decision, with its no
   assert.equal((await undoIt('Wrong box', sealed)).status, 200);
 });
 
+test('a PIN for a decision counts for what somebody saw that it may be the same as', async () => {
+  const { sent } = await save('ana', PIN.ana, { data: { reason: 'damaged', items: [{ product_id: ids.widget, quantity: 1 }] } });
+  const { id } = await one('SELECT id FROM invex.stock_reviews WHERE submission_id = $1', [sent.id]);
+  const decide = (body, who) => t.call(ipad.token, 'POST', `/reviews/${id}/decide`, { ...body, who });
+  const seal = (...again) => ipad.who(ids.admin, `decide:${id}`, PIN.manager, ['approve', null, null, null, ...again]);
+  assert.equal((await decide({ action: 'approve', again: ['order:1'] }, await seal())).body.code, 'PIN_UNREADABLE');
+  assert.equal((await decide({ action: 'approve' }, await seal(['order:1']))).body.code, 'PIN_UNREADABLE');
+  assert.equal((await decide({ action: 'approve', again: ['order:1'] }, await seal(['order:1']))).status, 200);
+});
+
 test('a PIN for a decision counts for its number of pieces too', async () => {
   const { id: barcode_id } = await one(`INSERT INTO invex.product_barcodes (product_id, code, pack_size) VALUES ($1, 'BOX-3', 10) RETURNING id`, [ids.widget]);
   const { id } = await one(`INSERT INTO invex.stock_reviews (kind, location_id, user_id, product_id, details) VALUES ('pack_size', $1, $2, $3, $4) RETURNING id`,

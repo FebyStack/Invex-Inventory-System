@@ -632,5 +632,10 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   (`migrationAgain.test.js`). Old times without a zone are read in the database's zone (`utils/dbTime.js`). Transfers have a period
   (the day sent, or asked for) on the Done tab and in their file. What an unknown account or iPad left on a device is handed in by an
   admin who signs in there (`made_as`). A held record of a deleted site says to record it elsewhere and refuse it.
+- Clinic 12, nothing twice (branch `clinic-12-no-doubles`, no migration): the same stock in, stock out or sending entered as two records, by one person
+  or on two devices without a connection, is noticed before the stock moves (`backend/services/entered.js`, rules in `context.md`). Whoever is at the
+  screen is asked (`EnteredBefore.tsx`), a later one waits in To review. The hour and the 12 hours are `NEAR` and `LIST`, in that file and in
+  `frontend/src/lib/offline/entered.ts`: change both (`entered.test.js` compares them). Other tests record the same again on purpose, so
+  `database/tests/api.js` lets that pass; `noDoubles(true)` turns the check on. One question is about one part of the list (`asOne` in `useSaveList.ts`).
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)

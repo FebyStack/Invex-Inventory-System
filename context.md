@@ -200,6 +200,12 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   later (also of a deleted product), fills in a missing expiry date, or refuses them. At most 100,000 pieces in one record.
   What an admin applied of it is a record of its own (`rest_of` in the details of the review): undoing the first one leaves it, and says so.
   When the database is busy the device gets `TRY_LATER` for that record, or 503 when it is gone, and sends it again.
+- **The same thing entered twice** has two ids, so saving each record once does not stop it. `backend/services/entered.js` compares a stock in, stock out
+  (write-offs too) or sending with what the site recorded around it, before anything moves: the same product with the same number within an hour,
+  or a whole list of two or more within 12 hours, unless both name other labels or, at stock in, other expiry dates. `live` it is refused with
+  `MAYBE_TWICE` and what is there (`twice`); later those items are held. `again` in the record names what somebody saw and said is something else.
+  `frontend/src/lib/offline/entered.ts` has the same rules for the device, over what waits there and `recent` of the snapshot, so the question comes
+  before saving, also without a connection. Another number is not noticed: a count finds that. `recent` says what people entered, by product, never what was there.
 - **On the device** (`frontend/src/lib/offline/sync.ts`) a record that may have been sent is never called undone or removed; it is
   undone in Invex at the next connection. On an iPhone or iPad records wait only in Invex on the Home Screen, not in the browser.
   There a list is kept with its id (`unanswered.ts`) from before it is sent until somebody was told what became of it, and

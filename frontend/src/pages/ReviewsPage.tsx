@@ -159,6 +159,7 @@ export default function ReviewsPage() {
             <button key={label} type="button" className={status === value ? 'active' : ''} aria-pressed={status === value} onClick={() => { setStatus(value); setPage(0); }}>{label}</button>
           ))}
         </div>
+        {!can('reviews.decide') && !!data?.data.length && <p className="field-hint">You can read these. An admin decides them.</p>}
         <ErrorText message={error} onRetry={reload} />
         {!data && !error && <div role="status"><span className="sr-only">Loading…</span>{[0, 1, 2].map((i) => <Skeleton key={i} height={110} radius={8} style={{ marginBottom: 12 }} />)}</div>}
         {data?.data.length === 0 && (

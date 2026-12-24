@@ -144,7 +144,7 @@ API never gives `super_admin`: `scripts/setup-clinic.js` makes the only one, and
 | `stock_reviews` | what an admin has to look at: write-offs, held records (only the fields their kind knows: `services/records/fields.js`), and records that did not match the stock |
 | `stock_adjustments` | corrections: of a count (`COUNT`, with their lots in `lots`), approved write-offs, and those typed in by hand before 026. `user_id` is empty when a shared device does not know who |
 | `counts` | one row per product counted: `counted`, `expected`, `difference`, `status`, and the correction or stock out it led to |
-| `count_tasks` | what each site counts on a day. `open_counts` (a view): those of today nobody counted yet, and counts that were taken back; `open_shorts`: records that asked for more than there was of such a product |
+| `count_tasks` | what each site counts on a day. `open_counts` (a view): those of today nobody counted yet, those that were asked for (`asked_at`) until a later count stands, and counts that were taken back; `open_shorts`: records that asked for more than there was of such a product |
 | `transfers`, `transfer_items`, `transfer_lots` | transfers: who asked, sent, counted, cancelled and why; one row per product (requested, sent, received, what became of the missing ones); the lots and boxes that travel |
 | `location_transfer_logs` | transfers from before 025, only read |
 | `submissions` | one row per saved form or device record, so sending it twice moves the stock once. `result`: the first answer to a device record |
@@ -236,6 +236,11 @@ Triggers write the audit trail, stamp `deleted_at`, and refuse a row that points
   undo it; once decided, its correction is the record. When staff take a count back, `counts.taken_back_at` is set until an admin has seen it: the product is in
   `open_counts` until somebody counts it, and that count, right or not, tells admins about all of them (`details.twice`, or a review `counted_twice`
   that staff never get); a large one that nobody counts again comes to To review after the next day (`countService.tellForgotten`). "Record as used" makes it a stock out instead.
+- **Counted while a transfer was open**: when its pieces come into a stock, or leave it again by a reverse, each of its two sites whose last count of
+  the product before that was made after the sending has to count it again (`countModel.askAgain`, called by `transferService.bring`, and by a
+  late count for steps that Invex has already), because nobody can know on which side of the count the pieces were. Not where a count that waits, or is `closed`,
+  found just as many more. "More came than was sent" asks both sites (`countModel.ask`). The product stays on the list, also on later
+  days and at a site with 0 daily counts, until a count made after `asked_at` stands; one that waits holds it back, and once decided it is asked again.
 - **Whatever changes the stock before a count that is saved already** (a late record, an undo, a decision about an older count) runs inside
   `countService.around()`: it takes the later corrections back, lets the change happen, and compares those counts again. So the stock stays what
   was counted, and an admin gets a `count_changed`. `countRandom.test.js` plays random days against a model of its own.

@@ -35,24 +35,39 @@ async function chooseIn(client, locationId) {
 }
 
 /**
- * These sites have to count a product today, because something at `at` says that their stock can be wrong: also when they counted it
- * before that. A count made after it, or one that waits for an admin, is the answer already.
+ * These sites have to count a product, because something at `at` says that their stock can be wrong: also when they counted it before
+ * that. It is on their list until a count made after it stands (open_counts). One that waits for an admin holds it back meanwhile.
  */
 async function ask(client, { product_id, location_ids, at }) {
   const sites = [...location_ids].sort((a, b) => a - b);
   for (const id of sites) await chooseIn(client, id);
   await client.query(
-    `INSERT INTO invex.count_tasks (location_id, day, product_id, count_id)
-     SELECT l.id, ${TODAY}, $1, (SELECT c.id FROM invex.counts c WHERE c.product_id = $1 AND c.location_id = l.id AND c.status NOT IN ('refused', 'closed', 'undone')
+    `INSERT INTO invex.count_tasks (location_id, day, product_id, asked_at, count_id)
+     SELECT l.id, ${TODAY}, $1, $3::timestamptz, (SELECT c.id FROM invex.counts c WHERE c.product_id = $1 AND c.location_id = l.id AND c.status NOT IN ('refused', 'closed', 'undone')
                                     AND (c.made_at > $3 OR c.status = 'waiting') ORDER BY c.made_at DESC, c.id DESC LIMIT 1)
        FROM unnest($2::int[]) l(id)
-     ON CONFLICT (location_id, day, product_id) DO UPDATE SET count_id = EXCLUDED.count_id`, [product_id, sites, at]);
+     ON CONFLICT (location_id, day, product_id) DO UPDATE SET count_id = EXCLUDED.count_id, asked_at = GREATEST(count_tasks.asked_at, EXCLUDED.asked_at)`, [product_id, sites, at]);
 }
 
-// What site $1 counts today: { product_id, count_id }. A product with a count that was taken back is counted again, whatever was chosen.
-const TASKS = `(SELECT t.product_id, CASE WHEN o.product_id IS NULL THEN t.count_id END AS count_id FROM invex.count_tasks t
-                  LEFT JOIN invex.open_counts o ON o.product_id = t.product_id AND o.location_id = t.location_id WHERE t.location_id = $1 AND t.day = ${TODAY}
-                UNION SELECT product_id, NULL FROM invex.open_counts WHERE location_id = $1)`;
+/**
+ * Pieces of transfer `t` came into the stock of `site`, one of its two, at `at` (`parts`: [{ product_id, pieces }]). Where the last count
+ * before that was made after it was sent, that count may have found or missed them, so these of its `sites` count the product again.
+ * Not where it found just as many more: the count waits for an admin, or was closed, and is right with them.
+ */
+async function askAgain(client, t, { site, parts, at, sites = [t.from_location_id, t.to_location_id] }) {
+  const { rows } = await client.query(
+    `SELECT p.product_id, l.id AS location_id FROM jsonb_to_recordset($1::jsonb) AS p(product_id int, pieces int) CROSS JOIN unnest($2::int[]) l(id)
+      CROSS JOIN LATERAL (SELECT c.status, c.difference FROM invex.counts c WHERE c.product_id = p.product_id AND c.location_id = l.id AND c.status NOT IN ('refused', 'undone')
+                             AND c.made_at > $3 AND c.made_at <= $4 ORDER BY c.made_at DESC, c.id DESC LIMIT 1) c
+      WHERE NOT (c.status IN ('waiting', 'closed') AND l.id = $5 AND c.difference = p.pieces) ORDER BY 2, 1`,
+    [JSON.stringify(parts), sites, t.sent_at, at, site]);
+  for (const { product_id, location_id } of rows) await ask(client, { product_id, location_ids: [location_id], at });
+}
+
+// What site $1 counts today: { product_id, count_id }: all that is open there, and what was done of today's list.
+const TASKS = `(SELECT product_id, NULL::int AS count_id FROM invex.open_counts WHERE location_id = $1
+                UNION ALL SELECT t.product_id, t.count_id FROM invex.count_tasks t WHERE t.location_id = $1 AND t.day = ${TODAY} AND t.count_id IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM invex.open_counts o WHERE o.product_id = t.product_id AND o.location_id = t.location_id))`;
 
 /** What a site counts today: { day, items }, without any number. */
 async function today(locationId) {
@@ -69,7 +84,7 @@ async function today(locationId) {
 
 /** The task of the day this count was made is done, unless another count did it before. */
 const doTask = (client, { id, product_id, location_id, made_at }) => client.query(
-  `UPDATE invex.count_tasks SET count_id = $1 WHERE product_id = $2 AND location_id = $3 AND day = ($4::timestamptz AT TIME ZONE 'Asia/Manila')::date AND count_id IS NULL`,
+  `UPDATE invex.count_tasks SET count_id = $1 WHERE product_id = $2 AND location_id = $3 AND day = ($4::timestamptz AT TIME ZONE 'Asia/Manila')::date AND (count_id IS NULL OR asked_at < $4)`,
   [id, product_id, location_id, made_at]);
 
 /** A count that does not stand: 'refused' or 'undone'. Its product can be counted again today. */
@@ -304,4 +319,4 @@ async function list({ locationId, productId, status, from, to }, { limit, offset
   return { total, data };
 }
 
-module.exports = { TASKS, choose, ask, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, takenBack, seen, forgotten, insert, update, get, insertCorrection, undatedLot, waits, isFollowed, closeOther, stockAt, after, unsettled, different, recent, answerShort, list };
+module.exports = { TASKS, choose, ask, askAgain, today, hidden, blank, hide, told, tookAll, movedAll, known, decided, decidedOf, doTask, drop, markUndone, takenBack, seen, forgotten, insert, update, get, insertCorrection, undatedLot, waits, isFollowed, closeOther, stockAt, after, unsettled, different, recent, answerShort, list };

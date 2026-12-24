@@ -614,8 +614,8 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
 - Clinic 10, counts (branch `clinic-10-fix`, migration `028_count_between.sql`): what the independent tests of counts found. The rules are in `context.md`
   ("A count …"): a number between the two right ones while a write-off waits, small differences that add up over 7 days, counts that staff take back
   (`counted_twice`), and pieces of an open transfer that somebody counts (`closed`, `of_transfer`). `countRandom.test.js` knows all of them; a new
-  rule about counts goes into its model first. Not covered: a parcel that stands there while a count finds as many as expected or fewer (its
-  pieces were used before anybody pressed Receive); the next count finds that.
+  rule about counts goes into its model first. A site that counted while a transfer was open counts the product again after each step that
+  moves its pieces (`count_tasks.asked_at`, `countAgain.test.js`); until then Invex can be wrong there.
   - 028 is **not applied on Supabase**. It goes before the code, after 026 and 027, by whoever owns the database: `psql -v ON_ERROR_STOP=1
     -d "<connection string>" -f database/migrations/028_count_between.sql`. When 026 runs again later, 028 has to run again after it.
   A list that is not saved survives a closed app (`lib/offline/drafts.ts`): it is in the store `meta` under `list …`, with its owner, no
@@ -624,7 +624,7 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   site of an admin's device only until its page is left (`lib/detour.ts`).
 - Import (part 10): for a product that exists it only adds pieces; price, unit, levels, and whether it keeps lots stay (`importModel.saveRows`),
   and `whatStays` in `lib/importRows.ts` says at the row what the file has instead. When more came with a transfer than was sent, both sites
-  get the product on today's list (`countModel.ask`), and the review closes when both have counted it. `lib/detour.ts`: "Count this item"
+  get the product on their list until they counted it (`countModel.ask`), and the review closes when both have counted it. `lib/detour.ts`: "Count this item"
   changes the site of the device only until that count is left. `helpNames.test.js` checks every button that the help names.
 - Clinic 10, fixes after the hard tests (branch `clinic-10-fix2`, on top of 9b, no new migration): a database that misses a migration
   from 018 on is named in the log and on System, `/api/health` is 503 `UPDATING` and the sign-in page says so (`systemModel.MIGRATIONS`).

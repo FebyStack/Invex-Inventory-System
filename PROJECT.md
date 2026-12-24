@@ -611,5 +611,12 @@ the test-account ones as public. `backend/.DS_Store` and `frontend/.DS_Store` ar
   is still to be counted, except for its Count card. The scan pages got another layout, not another way to save: `ListSheet.tsx`,
   `Sheet.tsx` and `useSheet.ts` hold the card and the list, `ModeBar.tsx` the five modes (`lib/modes.ts`: + starts with Stock out, a list
   with items asks before another mode). A swipe never changes stock. The super admin moves no stock, so no Today and no +.
+- Clinic 10, counts (branch `clinic-10-fix`, migration `028_count_between.sql`): what the independent tests of counts found. The rules are in `context.md`
+  ("A count …"): a number between the two right ones while a write-off waits, small differences that add up over 7 days, counts that staff take back
+  (`counted_twice`), and pieces of an open transfer that somebody counts (`closed`, `of_transfer`). `countRandom.test.js` knows all of them; a new
+  rule about counts goes into its model first. Not covered: a parcel that stands there while a count finds as many as expected or fewer (its
+  pieces were used before anybody pressed Receive); the next count finds that.
+  - 028 is **not applied on Supabase**. It goes before the code, after 026 and 027, by whoever owns the database: `psql -v ON_ERROR_STOP=1
+    -d "<connection string>" -f database/migrations/028_count_between.sql`. When 026 runs again later, 028 has to run again after it.
 
 last Claude session: 2026-12-04 (system documentation; local main fast-forwarded to ad4238d, notes folded in)
